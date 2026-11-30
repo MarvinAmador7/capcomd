@@ -175,6 +175,20 @@ describe.skipIf(!NODE)("what the bridge sets up for fx", () => {
     expect(k.seen.env.FX_PROVIDER).toBe("gateway");
   }, 20_000);
 
+  test("the model: the agent's own; else capcomd's default for the fx provider it runs on; else none (fx's own)", async () => {
+    const defaults = { defaultModels: { gateway: "deepseek/deepseek-v4.1-flash" } };
+    const model = (r: Run) => { const i = r.seen.argv.indexOf("--model"); return i >= 0 ? r.seen.argv[i + 1] : null; };
+    // An API key: the AI Gateway, so its default.
+    const key = await bridge({ prompt: "x", config: defaults });
+    expect(model(key)).toBe("deepseek/deepseek-v4.1-flash");
+    expect(key.lines.find((l) => l.type === "session")?.model).toBe("deepseek/deepseek-v4.1-flash");
+    // A plan login: the provider it signed in to, Vercel's (the AI Gateway) or a Grok plan's (no default: fx's own).
+    expect(model(await bridge({ prompt: "x", config: { ...defaults, provider: undefined }, env: { CAPCOMD_FX_PROVIDER: "gateway" } }))).toBe("deepseek/deepseek-v4.1-flash");
+    expect(model(await bridge({ prompt: "x", config: { ...defaults, provider: undefined }, env: { CAPCOMD_FX_PROVIDER: "grok" } }))).toBeNull();
+    // The agent's own model wins.
+    expect(model(await bridge({ prompt: "x", config: { ...defaults, model: "zai/glm-5.3" } }))).toBe("zai/glm-5.3");
+  }, 30_000);
+
   test("a message too big to steer with is the next turn; a steering prompt fx refuses (the turn ended) is the next turn too", async () => {
     const big = "x".repeat(70 * 1024);
     const r = await bridge({ prompt: "first [wait]", stdin: true, messages: [{ on: (l) => toolCall(l) && l.update.toolCallId === "call_1", text: big }, { on: (l) => toolCall(l) && l.update.toolCallId === "call_1", text: "small" }] });

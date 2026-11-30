@@ -6,7 +6,7 @@
 // prompt text is ever served: a prompt row says only whether it is set.
 import { REDACTED, Redactor, SECRET_KEY, withoutUrlCredentials } from "../agents/redact";
 import { agentSeams } from "../plugins/agents";
-import { profileValues } from "./describe";
+import { defaultModel, defaultModelNote, profileValues } from "./describe";
 import type { ResolvedProfile } from "./load";
 import { providerEfforts } from "./v1";
 import { v1Field } from "./write";
@@ -38,8 +38,8 @@ export interface ProfileField {
 type Unit = "turns" | "usd" | "ms" | "count" | "share" | "repeats";
 export interface ProfileFieldSpec {
   id: string; type: FieldType; label: string; help?: string; unit?: Unit;
-  /** What unset means, as `display` says it. */
-  unset: string;
+  /** What unset means, as `display` says it (for the profile, when it depends on it). */
+  unset: string | ((p: ResolvedProfile) => string);
   choices?: (p: ResolvedProfile) => Array<{ value: string; label: string }>;
   untrusted?: boolean;
   /** A prompt: its text is never served. */
@@ -65,7 +65,8 @@ export const PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
   { id: "extends", type: "info", label: "Extends", help: "The profile it is laid over; change it in its file", unset: "Nothing" },
   { id: "harness.provider", type: "choice", label: "Agent", unset: "Not set", choices: () => agentSeams().map((p) => ({ value: p.describe().name, label: p.describe().label })) },
   { id: "harness.auth", type: "choice", label: "Login", help: "Exactly one: a plan login (capcomd auth login) or an API key", unset: "Not set", choices: () => [{ value: "subscription", label: "Plan login" }, { value: "apikey", label: "API key" }] },
-  { id: "harness.model", type: "text", label: "Model", unset: "The agent's default" },
+  // Any id the CLI takes; the choices offer the model capcomd runs when it is unset, where capcomd picks one (fx's).
+  { id: "harness.model", type: "text", label: "Model", unset: (p) => { const d = defaultModel(p.spec); return d ? `${d.name} (${defaultModelNote(d)})` : "The agent's default"; }, choices: (p) => { const d = defaultModel(p.spec); return d ? [{ value: d.id, label: d.name }] : []; } },
   // ADR-028 §4: how its agents run on This Mac only (its own key, harness.hostSandbox: VMs never read it). Unset is the
   // Default choice: the user's setting (Settings › This Mac › Agent permissions).
   { id: "harness.hostSandbox", type: "choice", label: "On This Mac", unset: "Default", unsetChoice: "default",
@@ -115,8 +116,8 @@ const get = (doc: Record<string, unknown>, path: string): unknown => {
 const setByKey = (id: string) => id.split(".").slice(0, 2).join(".");
 
 /** A value as a row shows it. */
-function displayOf(f: ProfileFieldSpec, v: unknown, choices: ProfileField["choices"]): string {
-  if (v === undefined || v === null) return f.unset;
+function displayOf(f: ProfileFieldSpec, v: unknown, choices: ProfileField["choices"], unset: string): string {
+  if (v === undefined || v === null) return unset;
   if (f.prompt) return `Set (${String(v).length} characters)`;
   if (f.type === "toggle") return v ? "Yes" : "No";
   if (f.type === "choice") return choices.find((c) => c.value === v)?.label ?? String(v);
@@ -198,7 +199,7 @@ export function profileFields(p: ResolvedProfile): ProfileField[] {
       editable = false;
     }
     return {
-      id: f.id, type: f.type, label: f.label, help, value: encode(f, v), display: displayOf(f, v, choices), choices,
+      id: f.id, type: f.type, label: f.label, help, value: encode(f, v), display: displayOf(f, v, choices, typeof f.unset === "function" ? f.unset(p) : f.unset), choices,
       source: as === undefined || as === null ? "unset" : as === "extends" ? "inherited" : as, from, editable, untrusted: !!f.untrusted,
     };
   };
