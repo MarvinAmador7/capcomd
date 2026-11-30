@@ -140,6 +140,9 @@ async function satisfies(tx: RawAccess, f: WakeFilter, ev: { seq: number; type: 
  *  and how to answer it as the hint. */
 async function askedWhy(tx: RawAccess, agentId: string, d: Record<string, any>): Promise<Why> {
   const qid = typeof d?.questionId === "string" ? d.questionId : "";
+  // Capability profiles.propose: a profile it proposed is the user's to decide, never this agent's.
+  if (d?.kind === "profile") return { text: `${agentId} proposed a profile to the user (${qid}) and stopped until they decide`, detail: typeof d?.proposal?.name === "string" ? `Profile: ${d.proposal.name}` : "", by: "event",
+    hint: `Only the user decides it; ${agentId} continues by itself once they do. Wait on it again (\`capcomd await ${agentId} --wake\`), or carry on meanwhile.` };
   const s = (v: unknown) => (typeof v === "string" ? v : "");
   const others = Array.isArray(d?.options) ? d.options.slice(1).map(s).filter(Boolean) : [];
   const detail = [s(d?.question), `Recommended: ${s(d?.recommend)}${s(d?.why) ? ` (${s(d.why)})` : ""}.`, others.length ? `Other options: ${others.join("; ")}.` : "", s(d?.holds) ? `Waiting on this: ${s(d.holds)}.` : ""].filter(Boolean).join(" ");

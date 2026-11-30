@@ -25,7 +25,7 @@ import { CODE_MAX_LINES, DIFF_LINE_MAX_CHARS, DIFF_MAX_LINES, ITEM_MAX_BYTES, TA
 export { ThreadItem };
 
 export const ApprovalId = z.string().regex(/^apr-[A-Za-z0-9]+$/).describe("Stable approval id, carried on approval events; decide with it directly");
-export const ApprovalKind = z.enum(["merge", "budget", "egress", "secret", "spawn_widen", "custom", "question"]).describe("question: capability agents.ask, an agent asked and stopped until it is answered");
+export const ApprovalKind = z.enum(["merge", "budget", "egress", "secret", "spawn_widen", "custom", "question", "profile"]).describe("question: capability agents.ask, an agent asked and stopped until it is answered. profile: capability profiles.propose, an agent proposed a profile and stopped until the user creates or declines it");
 export const ApprovalStatus = z.enum(["pending", "approved", "denied", "expired", "withdrawn", "answered"]).describe("answered: capability agents.ask, a question's answer was given");
 export const AgentStatus = z.enum(["pending", "running", "paused", "done", "failed", "cancelled", "handed-off"]);
 
@@ -154,6 +154,8 @@ export const Agent = z.object({
 		holds: UntrustedText.nullable().describe("What waits on the answer; null when it didn't say"),
 		to: z.string().nullable().describe("Who it is asked of: an agent (its parent, or an ancestor it was passed up to), or null for the user"),
 		at: Timestamp.describe("When it asked"),
+		kind: z.literal("profile").optional().describe("Capability profiles.propose: a profile it proposed (questionId prp-…, its approval of kind profile), the user's alone to decide; absent for a question"),
+		proposal: z.object({ name: z.string() }).optional().describe("Capability profiles.propose: the proposed profile's name"),
 	}).nullable().optional().describe("Capability agents.ask (ADR-026 §4). The question it asked and stopped on, until it is answered: it is **asked** (show it so wherever its status shows, as a quiet state when it is asked of an agent, as needing you when asked of the user). Its turn ended (its status is done once its attempt ended, which a client shows as asked, not idle), so it holds no machine; a message to it is its answer and continues it. null when it has no open question. Older daemons don't send it"),
 });
 /** One thread message. Body inline when ≤ 64 KB (UTF-8), else `attachment`. */
@@ -279,6 +281,11 @@ export const Decision = z.looseObject({
 	reason: z.string().meta({ "x-untrusted": true, description: "Agent-written text: render as plain text, never markdown, links or actions. Untrusted because an ancestor agent may decide approvals within its budget cap (decision 7)." }).nullable(),
 	answer: UntrustedText.optional().describe("Capability agents.ask, a question's: the answer given (`reason` is then the answerer's note)"),
 	recommended: z.boolean().optional().describe("Capability agents.ask, a question's: whether the answer was the one the asker recommended"),
+	profile: z.looseObject({
+		name: ProfileName.describe("The profile as created (the user may have renamed it)"),
+		place: z.enum(["project", "user"]).describe("Where it was written: project (the run's project's profiles) or user (All projects)"),
+		edited: z.boolean().describe("The user changed it before creating it"),
+	}).optional().describe("Capability profiles.propose, a proposal created (status approved): the profile. A declined one is status denied, `reason` the user's note"),
 });
 
 const RequestedBy = z.object({ agentId: z.string().nullable(), runId: z.string() }).describe("Who asked; ancestors of agentId may decide within their budget cap");
@@ -289,6 +296,25 @@ const ApprovalFile = z.object({
 	status: FileStatus,
 	added: z.number().int().nonnegative().nullable().describe("Lines added; null for a binary file"),
 	removed: z.number().int().nonnegative().nullable().describe("Lines removed; null for a binary file"),
+});
+/** Capability profiles.propose: one thing a proposed profile could do beyond its proposer. */
+export const ProposalPower = z.object({
+	kind: z.enum(["network", "secret", "place", "spend", "children"]).describe("network: hosts it could reach (or any); secret: an API key or an MCP server its proposer doesn't have; place: where it runs (This Mac, full access there, another sandbox); spend: a bigger or no budget, a pricier model; children: spawning agents, more at once, other profiles. More may be added"),
+	text: z.string().describe("Daemon-written words for it (\"network to any host\", \"the ANTHROPIC_API_KEY secret\", \"This Mac\"): what a client shows in amber"),
+});
+/** Capability profiles.propose: a proposal as its approval's subject carries it. */
+export const ProfileProposal = z.looseObject({
+	name: ProfileName.describe("The profile's name, as proposed"),
+	extends: ProfileName.nullable().describe("The profile it extends (its values are laid over that one's); null: none"),
+	why: UntrustedText.nullable().describe("Why none of the profiles fits, in the proposer's words; null when it didn't say"),
+	holds: UntrustedText.nullable().describe("What waits on it (\"Waiting on this\"); null when it didn't say"),
+	persona: UntrustedText.nullable().describe("Its persona (the SOUL.md it would have), in the proposer's words; null: none of its own"),
+	values: z.record(z.string(), z.string().nullable()).describe("What it sets, as PUT /v1/profiles/{name} takes values (row id → encoded value)"),
+	place: z.enum(["project", "user"]).describe("Where the proposer suggests it goes: project (the run's project) or user (All projects)"),
+	project: z.string().nullable().describe("The run's project's name, where a project profile goes; null: the run's project has no profiles of its own, so only All projects"),
+	profile: z.lazy(() => ProfileSummary).nullable().describe("The would-be profile as GET /v1/profiles lists one (resolved, not written)"),
+	fields: z.array(z.lazy(() => ProfileField)).describe("Its rows as GET /v1/profiles/{name} serves them: what a draft edits before Create"),
+	powers: z.array(ProposalPower).describe("What it could do beyond its proposer (network, secrets, where it runs, spend, children); empty when nothing. Each is shown in amber, and Create is then not the default action"),
 });
 const ApprovalSubject = z.looseObject({
 	target: z.string().nullable().optional().describe("merge: the branch it lands on"),
@@ -306,7 +332,8 @@ const ApprovalSubject = z.looseObject({
 	holds: UntrustedText.nullable().optional().describe("question: what waits on the answer (\"Waiting on this\"); null when it didn't say"),
 	to: z.string().nullable().optional().describe("question: who it is asked of: an agent (its parent, or an ancestor it was passed up to) or null for the user. The user can answer it either way, and a person's answer wins"),
 	passedBy: z.array(z.string()).optional().describe("question: the agents that passed it up because they couldn't decide, in order"),
-}).describe("Kind-specific detail: merge {target, ref, files, filesTotal, added, removed}, budget {add}, egress {host}, secret {name}, spawn_widen {limits}, question {questionId, options, recommend, why, holds, to, passedBy}");
+	proposal: ProfileProposal.optional().describe("profile (capability profiles.propose): the proposed profile; `questionId` is its prp- id"),
+}).describe("Kind-specific detail: merge {target, ref, files, filesTotal, added, removed}, budget {add}, egress {host}, secret {name}, spawn_widen {limits}, question {questionId, options, recommend, why, holds, to, passedBy}, profile {questionId, proposal}");
 
 /** Frames on GET /v1/streams/{scope}/events besides ordinary events (SSE `event:` names). */
 export const StreamFrames = {
@@ -490,10 +517,11 @@ export const EventData = {
 	"profile.changed": z.looseObject({
 		name: ProfileName.describe("The profile"),
 		version: z.number().int().positive().describe("Its version now (an agents.json entry's stays 1)"),
-		previousVersion: z.number().int().positive().describe("Its version before"),
+		previousVersion: z.number().int().nonnegative().describe("Its version before; 0: it was just created (capability profiles.propose: `proposal` says from which proposal)"),
 		layer: z.string().describe("The layer it is found in: project, user (more may be added)"),
 		path: z.string().describe("The file written, on the daemon's machine"),
 		changes: z.array(ProfileChange).describe("Every value that changed, as PUT /v1/profiles/{name} answers them"),
+		proposal: z.object({ approvalId: ApprovalId, runId: z.string(), agentId: z.string(), edited: z.boolean() }).optional().describe("Capability profiles.propose: the user created it from this proposal (Create): its approval, run and proposer, and whether they changed it first. `changes` then lists every value it sets"),
 		clientId: z.string().describe("The API client that changed it (cli-…)"),
 		persona: z.object({
 			file: z.string().describe("The persona's file as the profile names it (SOUL.md)"),
@@ -528,9 +556,15 @@ export const EventData = {
 export type EventType = keyof typeof EventData;
 
 const DecideBody = z.object({
-	decision: z.enum(["approve", "deny", "answer"]).describe("approve or deny a merge (any kind but question). A question (capability agents.ask): answer with `answer`, or approve to take its recommendation; deny is 422"),
-	reason: UntrustedText.optional().describe("Why; for a question, the answerer's note (the asker reads it with the answer)"),
+	decision: z.enum(["approve", "deny", "answer"]).describe("approve or deny a merge (any kind but question). A question (capability agents.ask): answer with `answer`, or approve to take its recommendation; deny is 422. A profile proposal (capability profiles.propose): approve creates it (Create), deny declines it (Decline, `reason` the note its proposer reads); answer is 422"),
+	reason: UntrustedText.optional().describe("Why; for a question, the answerer's note (the asker reads it with the answer); for a declined proposal, the user's note"),
 	answer: UntrustedText.optional().describe("Capability agents.ask. decision answer: the question's answer, one of its options or any other text. 422 `invalid` (field answer) when missing"),
+	place: z.enum(["project", "user"]).optional().describe("Capability profiles.propose, approve: where it is written: project (the run's project's profiles; refused, field place, when it has none) or user (All projects). Default: the proposal's place"),
+	profile: z.object({
+		name: ProfileName.optional().describe("Another name for it"),
+		values: z.record(z.string(), z.string().nullable()).optional().describe("Its values, replacing the proposal's (PUT /v1/profiles/{name}'s encoding; null unsets one)"),
+		persona: z.string().nullable().optional().describe("Its persona's text, replacing the proposal's; null: none"),
+	}).optional().describe("Capability profiles.propose, approve: the user's changes (Edit in Team); absent: as proposed. A value or name that can't be written is 422 invalid with `field` (name, persona, place, or the field id); a name taken meanwhile is 409 conflict"),
 });
 
 /** Capability ops.front_door (plugin API §6.1): how long a front door's operation is waited for before the answer says it
@@ -691,6 +725,7 @@ export const CAPABILITIES = {
 	"profiles.persona": "GET and PUT /v1/profiles/{name}/persona (PUT: the `configure` scope, an Idempotency-Key): a profile's persona (`identity.persona`, its SOUL.md) as text, the one route that serves it, with `hash` (PUT's `rev`), whether it can be edited here and why not. PUT writes it in the profile's own directory (a profile that has none gets a SOUL.md, its single file becoming a <name>/ package), its version bumped; a project's persona then waits for the operator's trust again, as any change does. Each write is a profile.changed event on the daemon stream, which never carries the text",
 	"profiles.avatar": "One face per profile: GET /v1/profiles rows carry `avatarSeed` (`identity.avatar.seed`), and so do Agent and agent.spawned (the seed its profile had at spawn); PUT /v1/profiles/{name} takes the field identity.avatar.seed (text; null removes it)",
 	"runs.planner": "POST /v1/runs takes `planner`: the profile that plans the run (`capcomd run --planner <name>`), one of GET /v1/run-options `planners`; not with `profile` (422)",
+	"profiles.propose": "Profile proposals: an agent can't write a profile; it proposes one (`capcomd profile propose`, `capcomd_profile_propose` in its machine) with the values PUT /v1/profiles/{name} takes, a persona and the profile it extends, and stops until the user decides. Only a person decides it, never an agent (an agent's `capcomd answer` is refused, and a message doesn't answer it). An approval of kind profile per open proposal (subject: questionId prp-…, proposal: name, extends, why, holds, persona, values, place, project, the would-be profile and its rows, powers: what it could do beyond its proposer); Agent.asked with kind profile; agent.asked / agent.answered (answer created or declined, `profile` when created) and approval.decided (status approved with `profile`, or denied with the note as `reason`). POST /v1/approvals/{approvalId}/decision approve creates it where `place` says (the project's profiles, or user: All projects), with the user's `profile` changes, trusts its persona, its skills and its sandbox file, adds it to the profiles its proposer may spawn, and continues the proposer with a message saying so (profile.changed on the daemon stream); deny declines it with `reason` as the note. The thread keeps it as a `question` item of kind profile (`question.proposal`: its name, project, and where it went once created), in the proposer's thread and its run's root's. At most CAPCOMD_PROFILE_PROPOSALS_MAX (3) per run; past it a proposal is refused",
 } as const;
 /** Capability events.wait: GET /v1/events/wait's filters and wait, and the page it answers. */
 const ListParam = z.union([z.string(), z.array(z.string())]).optional();

@@ -20,7 +20,7 @@ import { ProtocolError, type FrameSink } from "../../packages/plugin/src/host/pr
 import { PluginError, type PluginErrorCode } from "../../packages/plugin/src/errors";
 import type { PluginStore } from "../plugins/storage";
 import { bodyHash, resolveDecide, type DecideBody } from "./idempotency";
-import { CreateRunError, entityOf, envelopes, isQuestionApproval, messagesOf, SendRefused, toEnvelope, type CreateRunInput, type HarnessSource } from "./source";
+import { CreateRunError, entityOf, envelopes, isQuestionApproval, isProposalApproval, messagesOf, SendRefused, toEnvelope, type CreateRunInput, type HarnessSource } from "./source";
 import { isoTs, type HarnessEvent } from "./envelope";
 import { agentIds, EVENTS_PAGE_MAX, eventTypes, listParam, matches, reachedStates, type EventFilter } from "./events-wait";
 import { lifecycleEvents } from "./lifecycle";
@@ -58,6 +58,30 @@ export const ACTIVITY_MS = 1000;
 export const THREAD_MS = 250;
 /** A query flag set: `true` or `1`. */
 const asked = (v: string | undefined) => v === "true" || v === "1";
+
+/** Capability profiles.propose: a decision's `place` and `profile` (the user's changes), checked; a string says what's wrong
+ *  (`<field>: …`). */
+function proposalChanges(raw: Record<string, unknown>): Pick<DecideBody, "place" | "profile"> | string {
+	const out: Pick<DecideBody, "place" | "profile"> = {};
+	if (raw.place !== undefined) {
+		if (raw.place !== "project" && raw.place !== "user") return "place: project or user (All projects)";
+		out.place = raw.place;
+	}
+	if (raw.profile !== undefined) {
+		const p = raw.profile as Record<string, unknown> | null;
+		if (!p || typeof p !== "object" || Array.isArray(p)) return "profile: {name?, values?, persona?}";
+		const prof: NonNullable<DecideBody["profile"]> = {};
+		if (p.name !== undefined) { if (typeof p.name !== "string") return "name: a profile name"; prof.name = p.name; }
+		if (p.values !== undefined) {
+			const v = p.values as Record<string, unknown> | null;
+			if (!v || typeof v !== "object" || Array.isArray(v) || Object.values(v).some((x) => x !== null && typeof x !== "string")) return "values: {<field id>: <value> | null}";
+			prof.values = v as Record<string, string | null>;
+		}
+		if (p.persona !== undefined) { if (p.persona !== null && typeof p.persona !== "string") return "persona: its text, or null"; prof.persona = p.persona as string | null; }
+		out.profile = prof;
+	}
+	return out;
+}
 /** GET …/thread: a page stops at about this many bytes of items (`next` says where to go on). */
 export const THREAD_PAGE_MAX_BYTES = 4 * 1024 * 1024;
 /** The daemon's plugin host as the gateway uses it (capabilities plugins and plugins.protocol, plugin API §9, §13.2). */
@@ -460,15 +484,20 @@ export function harnessApp(o: ServerOptions) {
 		const approvalId = c.req.param("approvalId");
 		const key = c.req.header("idempotency-key");
 		if (!key || key.length < 8 || key.length > 200) return err(c, 422, "invalid", "Idempotency-Key header (8-200 chars) is required");
-		const raw = await c.req.json().catch(() => null) as DecideBody | null;
+		const raw = await c.req.json().catch(() => null) as (DecideBody & Record<string, unknown>) | null;
 		if (!raw || (raw.decision !== "approve" && raw.decision !== "deny" && raw.decision !== "answer") || (raw.reason !== undefined && typeof raw.reason !== "string") || (raw.answer !== undefined && typeof raw.answer !== "string")) return err(c, 422, "invalid", "body must be {decision: approve|deny|answer, reason?, answer?}");
 		// Capability agents.ask: a question is answered (decision answer with `answer`, or approve: its recommendation); a
 		// merge is approved or denied.
-		const question = isQuestionApproval(approvalId);
-		if (raw.decision === "answer" && !question) return err(c, 422, "invalid", "only a question takes an answer: approve or deny this approval", { field: "decision" });
+		const question = isQuestionApproval(approvalId), proposal = isProposalApproval(approvalId);
+		if (raw.decision === "answer" && !question) return err(c, 422, "invalid", proposal ? "a profile proposal is created (approve) or declined (deny, with `reason`), not answered" : "only a question takes an answer: approve or deny this approval", { field: "decision" });
+		// Capability profiles.propose: approve (Create) may say where it goes and carry the user's changes.
+		const changes = proposalChanges(raw);
+		if (typeof changes === "string") return err(c, 422, "invalid", changes, { field: changes.split(":")[0]! });
+		if (!proposal && (raw.place !== undefined || raw.profile !== undefined)) return err(c, 422, "invalid", "place and profile are a profile proposal's (kind profile)", { field: raw.place !== undefined ? "place" : "profile" });
 		if (question && raw.decision === "deny") return err(c, 422, "invalid", "a question takes an answer (decision answer with `answer`), or approve to take its recommendation", { field: "decision" });
 		if (raw.decision === "answer" && !raw.answer?.trim()) return err(c, 422, "invalid", "decision answer needs `answer`", { field: "answer" });
-		const body: DecideBody = { decision: raw.decision, ...(raw.reason !== undefined ? { reason: raw.reason } : {}), ...(raw.decision === "answer" ? { answer: raw.answer } : {}) };
+		const body: DecideBody = { decision: raw.decision, ...(raw.reason !== undefined ? { reason: raw.reason } : {}), ...(raw.decision === "answer" ? { answer: raw.answer } : {}),
+			...(proposal && raw.decision === "approve" ? changes : {}) };
 		const client = c.get("client");
 		const kid = `${client.clientId}\u0000${key}`;
 		const hash = bodyHash(approvalId, body);
@@ -490,6 +519,22 @@ export function harnessApp(o: ServerOptions) {
 				const where = await src.approval(approvalId);
 				if (!where) { resolve(null); return err(c, 404, "not_found", `approval ${approvalId} not found`); }
 				if (!where.pending) { resolve(null); return conflict(where.decision ?? { approvalId, status: "approved", decidedBy: null, decidedAt: null, reason: null }); }
+				if (proposal) {
+					// Create writes the profile, then records the decision; a profile that can't be written leaves it open.
+					if (!src.decideProposal) { resolve(null); return err(c, 404, "not_found", `approval ${approvalId} not found`); }
+					const r = await src.decideProposal(approvalId, { create: body.decision === "approve", by: `client:${client.clientId}`, note: body.reason ?? null, ...(body.place ? { place: body.place } : {}), ...(body.profile ? { profile: body.profile } : {}) });
+					if (!r.ok) {
+						resolve(null);
+						if (r.code === "already_decided") return conflict((await src.approval(approvalId))?.decision ?? undefined);
+						return err(c, r.status, r.code, r.message, r.field ? { field: r.field } : {});
+					}
+					if (r.event) state.recordDaemonEvent({ type: "profile.changed", entity: r.event.entity, text: r.event.text, data: { ...r.event.data, clientId: client.clientId } });
+					const decision = { approvalId, status: body.decision === "approve" ? "approved" : "denied", decidedBy: { clientId: client.clientId, principal: client.name }, decidedAt: isoTs(Date.now()), reason: body.reason ?? null,
+						...(r.profile ? { profile: r.profile } : {}) };
+					state.recordDecision(kid, { approvalId, bodyHash: hash, status: 200, result: decision }, decision);
+					resolve(decision);
+					return c.json(decision, 200);
+				}
 				const answered = await src.decide(approvalId, body.decision !== "deny", `client:${client.clientId}`, body.reason, body.decision === "answer" ? body.answer : undefined).catch((e) => {
 					// A question someone answered meanwhile (a person, or it was withdrawn): already decided.
 					if (["already_answered", "conflict"].includes(String((e as { code?: string }).code))) return "taken" as const;

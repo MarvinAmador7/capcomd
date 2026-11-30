@@ -139,6 +139,15 @@ export type FindingT = z.infer<typeof Finding>;
 
 /** A question's state, as its thread item records it (ADR-026 §4). */
 export const QUESTION_STATES = ["open", "answered", "withdrawn"] as const;
+/** What a `question` item is (capability profiles.propose): an ordinary question, or a profile its asker proposed. */
+export const QUESTION_KINDS = ["question", "profile"] as const;
+/** Capability profiles.propose: a profile proposal as its thread item keeps it. */
+export const ThreadProposal = z.object({
+	name: z.string().describe("The profile's name: as proposed while open, as created once created"),
+	project: z.string().nullable().describe("The run's project (where a project profile goes); null: only All projects"),
+	place: z.enum(["project", "user"]).nullable().describe("Created: where it was written (project: the project's profiles; user: All projects); null otherwise"),
+	edited: z.boolean().nullable().describe("Created: whether the user changed it before creating it; null otherwise"),
+});
 /** Someone's words: an agent's, or a person's (an answer, a note). Untrusted either way. */
 const saidText = (what: string) => z.string().meta({ "x-untrusted": true, description: `Agent-written text (or a person's): ${what}. Plain text: never markdown, HTML, or a link to follow` });
 /**
@@ -166,6 +175,8 @@ export const ThreadQuestion = z.object({
 	reason: z.enum(["cancelled"]).nullable().describe("Withdrawn: why (its agent was cancelled); null otherwise"),
 	askedAt: z.string().describe("When it was asked (ISO 8601 UTC, ms precision)"),
 	decidedAt: z.string().nullable().describe("When it was answered or withdrawn (ISO 8601 UTC, ms precision); null while open"),
+	kind: z.enum(QUESTION_KINDS).optional().describe("Capability profiles.propose: profile, a profile the asker proposed (only the user decides it: Create or Decline; `answer` is created or declined, `note` the decline's note); absent or question for a question"),
+	proposal: ThreadProposal.nullable().optional().describe("Capability profiles.propose, kind profile: the proposed profile's name and where it went once created; absent otherwise"),
 });
 export type ThreadQuestionT = z.infer<typeof ThreadQuestion>;
 

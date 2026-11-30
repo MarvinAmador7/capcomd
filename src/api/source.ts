@@ -21,11 +21,12 @@ import { memorySettingsStore, type SettingsStore } from "../providers/settings";
 import { inspectProject, knownProjects, projectBranches, type KnownProject, setUpProject, type BranchLister, type ProjectBranchesQuery, type ProjectBranchesResult, type ProjectDeps, type ProjectInspection, type ProjectSetupInput, type SetupOutcome } from "./projects";
 import { initGit, publishOptions, publishProject, type GitInitOutcome, type OptionsOutcome, type PublishInput, type PublishOutcome } from "./project-git";
 import { applyTitle, normalizeTitle, shownTitle, type TitleState } from "../primitives/agent-title";
+import { servedProposal, type StoredProposal } from "../actors/questions";
 
 export type RawEvent = { seq: number; at: number; type: string; agentId: string | null; data: Record<string, unknown>;
 	/** A plugin's own event (plugin.<name>.<event>) only: the entity it named and its own sentence. */
 	entity?: string; text?: string };
-export type PendingApproval = { approvalId: string; kind: "merge" | "question"; status: "pending"; question: string; requestedBy: { agentId: string | null; runId: string }; subject: Record<string, unknown>; expiresAt: null; requestedAt?: string | null };
+export type PendingApproval = { approvalId: string; kind: "merge" | "question" | "profile"; status: "pending"; question: string; requestedBy: { agentId: string | null; runId: string }; subject: Record<string, unknown>; expiresAt: null; requestedAt?: string | null };
 type O<T extends z.ZodType> = z.infer<T>;
 
 /** runs.create input after validation (goal trimmed). */
@@ -143,6 +144,9 @@ export interface HarnessSource {
 	/** Capability agents.ask: a question's approval is answered (`answer`, or with approve its recommendation; `reason` is the
 	 *  answerer's note), and resolves with the answer as recorded. */
 	decide(approvalId: string, approve: boolean, by: string, reason?: string, answer?: string): Promise<{ answer: string; recommended: boolean } | void>;
+	/** Capability profiles.propose: create (Create, where `place` says, with the user's `profile` changes) or decline
+	 *  (Decline, `note` for its proposer) a profile proposal. Absent: the daemon has no proposals. */
+	decideProposal?(approvalId: string, o: { create: boolean; by: string; note?: string | null; place?: "project" | "user"; profile?: { name?: string; values?: Record<string, string | null>; persona?: string | null } }): Promise<ProposalOutcome>;
 	/** Start a run, detached; resolves once it is started (not finished). Throws CreateRunError for a 422. */
 	createRun(input: CreateRunInput): Promise<O<typeof Run>>;
 	/** The run's repository and target branch (GET /v1/runs/{runId}/files); null when the run has none. */
@@ -236,9 +240,26 @@ export function mergeApprovalText(d: { ref?: unknown; branch?: unknown; agentId?
 	return { question, subject: { target, ref: branch ?? ref, ...files, ...asker, ...(held ? { heldBy: held } : {}) } };
 }
 
+/** What deciding a proposal came to: the profile created (and the profile.changed event to record), or why not. */
+export type ProposalOutcome =
+	| { ok: true; profile: { name: string; place: "project" | "user"; edited: boolean } | null; event: { entity: string; text: string; data: Record<string, unknown> } | null }
+	| { ok: false; status: 404 | 409 | 422; code: string; message: string; field?: string };
+
 export const approvalIdFor = (runId: string, opId: string) => `apr-${Buffer.from(`${runId}\u0000${opId}`).toString("hex")}`;
 /** Capability agents.ask: an approval of kind question (its id names a qst- question, not an op). */
 export const isQuestionApproval = (id: string) => parseApprovalId(id)?.opId.startsWith("qst-") ?? false;
+/** Capability profiles.propose: an approval of kind profile (its id names a prp- proposal). */
+export const isProposalApproval = (id: string) => parseApprovalId(id)?.opId.startsWith("prp-") ?? false;
+/** A profile proposal as an approval of kind profile: the question says it in words, `subject.proposal` carries it. */
+export function proposalApproval(runId: string, q: { questionId: string; agentId: string; question: string; why: string | null; holds: string | null; askedAt: number; proposal: StoredProposal | null }): PendingApproval {
+	return {
+		approvalId: approvalIdFor(runId, q.questionId), kind: "profile", status: "pending", question: q.question,
+		requestedBy: { agentId: q.agentId, runId }, subject: proposalSubject(q), expiresAt: null, requestedAt: new Date(q.askedAt).toISOString(),
+	};
+}
+export function proposalSubject(q: { questionId: string; why: string | null; holds: string | null; proposal: StoredProposal | null }): Record<string, unknown> {
+	return { questionId: q.questionId, ...(q.proposal ? { proposal: servedProposal(q.proposal, q.why, q.holds) } : {}) };
+}
 /**
  * A question as an approval of kind question (ADR-026 §4): the question is the asker's words; `subject` carries the
  * card: the options with the recommended one first, the reason for it, what waits on it, and who it is asked of.

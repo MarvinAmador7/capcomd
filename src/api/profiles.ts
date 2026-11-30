@@ -11,7 +11,8 @@ import type { ProfileDetail, ProfilePersona, ProfilePersonaWritten, Profiles, Pr
 
 type Env = Record<string, string | undefined>;
 
-function summaryOf(set: ProfileSet, p: ResolvedProfile, source: Env): z.infer<typeof ProfileSummary> {
+/** A profile as GET /v1/profiles lists it (also a proposed one's preview: capability profiles.propose). */
+export function profileSummaryOf(set: ProfileSet, p: ResolvedProfile, source: Env = process.env): z.infer<typeof ProfileSummary> {
 	const r = profileRow(p, set.default === p.name);
 	const ready = readiness(r.name, p.spec, source);
 	// What a planner chooses by (capability profiles.facts): capcomd_profiles' facts, and its skills and persona with their trust.
@@ -36,7 +37,7 @@ export function profilesOf(source: Env = process.env): z.infer<typeof Profiles> 
 		if (e instanceof AgentConfigError) return { file, layers, default: null, profiles: [], warnings: [], error: e.message };
 		throw e;
 	}
-	return { file, layers, default: set.default ?? null, profiles: profileRows(set).map((r) => summaryOf(set, set.profiles[r.name]!, source)), warnings: set.warnings, error: null };
+	return { file, layers, default: set.default ?? null, profiles: profileRows(set).map((r) => profileSummaryOf(set, set.profiles[r.name]!, source)), warnings: set.warnings, error: null };
 }
 
 /** The environment of GET /v1/profiles?repo=: a project's, as POST /v1/runs with that `repo` resolves its profiles
@@ -60,7 +61,7 @@ function detailOf(set: ProfileSet, p: ResolvedProfile, source: Env): z.infer<typ
 	const own = p.applied.find((a) => a.as === "profile");
 	// Its own warnings: a block not used yet, an agents.json entry it hides, an override of it that doesn't apply.
 	const mine = (w: string) => w.includes(`profiles.${p.name}:`) || w.includes(`agents.${p.name} is hidden`) || w.includes(` profile ${p.name} (`);
-	return { profile: summaryOf(set, p, source), fields: profileFields(p), rev: profileRev(p), writesTo: own?.path ?? null, warnings: set.warnings.filter(mine) };
+	return { profile: profileSummaryOf(set, p, source), fields: profileFields(p), rev: profileRev(p), writesTo: own?.path ?? null, warnings: set.warnings.filter(mine) };
 }
 
 export type ProfileLookup = { ok: true; detail: z.infer<typeof ProfileDetail> } | ProfileRefusal;
@@ -115,6 +116,12 @@ export interface ProfileChangedEvent { entity: string; text: string; data: Recor
 
 // One write at a time in this process: each reads the files, checks and writes them.
 let writes: Promise<unknown> = Promise.resolve();
+/** Run `fn` as one of this process's profile writes (after the ones before it), as PUT does. */
+export function profileWrite<T>(fn: () => T): Promise<T> {
+	const run = writes.then(fn);
+	writes = run.catch(() => {});
+	return run;
+}
 
 /**
  * PUT /v1/profiles/{name}?repo=: change the rows `values` names in the profile's own file (./write.ts editProfile), from

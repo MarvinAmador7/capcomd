@@ -1,7 +1,9 @@
 // harness.v1 §7.4: POST /v1/approvals/{approvalId}/decision idempotency, as a pure function the server (phase 1) calls
 // inside the same transaction as the decision write. Keys are scoped per client: (clientId, key).
 /** `answer` (capability agents.ask): a question's answer, with decision `answer`; `reason` is then the answerer's note. */
-export type DecideBody = { decision: "approve" | "deny" | "answer"; reason?: string; answer?: string };
+export type DecideBody = { decision: "approve" | "deny" | "answer"; reason?: string; answer?: string;
+	/** Capability profiles.propose: where a created proposal goes, and the user's changes to it. */
+	place?: "project" | "user"; profile?: { name?: string; values?: Record<string, string | null>; persona?: string | null } };
 /** A recorded outcome under (clientId, key): approvals.decide sets approvalId, runs.create sets runId; run controls and
  * messages key by bodyHash alone. */
 export type StoredKey = { approvalId?: string; runId?: string; bodyHash: string; status: number; result: unknown };

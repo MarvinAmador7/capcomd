@@ -59,7 +59,7 @@ import { applyTitle, normalizeTitle, renameRefusal, shownTitle, type TitleBy, ty
 import { blockers, casOk, claimable, DEFAULT_KV_MAX_BYTES, fence, findCycle, pickNext, valueBytes, type BoardTask } from "../primitives/board";
 import { fitJobRecord } from "../jobs/record";
 import { WAKES_SQL, alreadySatisfied, armedData, cancelWake, fireSlot, fireWake, matchWakes, parseFilter, recurring, wakeRow, wokenIn, type AddEvent, type WakeRow } from "./wakes";
-import { QUESTIONS_SQL, answerMessage, askedState, askedData, isPerson, openQuestion, parseAsk, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
+import { ASK_LIMITS, PROPOSAL_OPTIONS, QUESTIONS_SQL, QUESTION_PROPOSAL_COLUMNS, answerMessage, proposalMessage, proposalQuestion, type StoredProposal, askedState, askedData, isPerson, openQuestion, parseAsk, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
 
 function rowToTask(r: any): BoardTask & { key: string | null; createdAt: number; updatedAt: number } {
   return {
@@ -403,7 +403,8 @@ async function sendImpl(c: any, params: SendParams): Promise<{ seq: number; repl
       answered = q.questionId;
     } else {
       const q = await openQuestion(tx, target.agentId);
-      if (q && (isPerson(params.from) || (await isAncestor(tx, params.from, target.agentId)))) {
+      // A profile proposal is answered only by Create or Decline (capability profiles.propose), never by a message.
+      if (q && q.kind !== "profile" && (isPerson(params.from) || (await isAncestor(tx, params.from, target.agentId)))) {
         const { replaces } = await recordAnswer(tx, q, { by: params.from, answer: params.body.replace(/\s+/g, " ").trim(), note: null, seq }, addEvent as QuestionEvent);
         await putQuestionItemTx(tx, q.questionId, { replaces });
         answered = q.questionId;
@@ -722,6 +723,8 @@ export const scopeActor = actor({
       // ADR-026 §4: ask and stop: the questions agents asked, and the open one on its agent (Agent.asked).
       for (const q of QUESTIONS_SQL) await database.execute(q);
       await addColumn(database, "agents_v2", "asked", "TEXT");
+      // Capability profiles.propose: a proposal is a row of the same table (kind profile, its proposal as JSON).
+      for (const [col, type] of QUESTION_PROPOSAL_COLUMNS) await addColumn(database, "questions", col, type);
       // ADR-026 §3 schedules: a recurring check-in's next slot (0 first) and the slots it skipped.
       await addColumn(database, "wakes", "slot", "INTEGER NOT NULL DEFAULT 0");
       await addColumn(database, "wakes", "skipped", "INTEGER NOT NULL DEFAULT 0");
@@ -1486,6 +1489,7 @@ export const scopeActor = actor({
       const r = (await c.db.execute("SELECT * FROM questions WHERE question_id = ?", params.questionId)) as any[];
       if (!r.length) fail("not_found", `question ${params.questionId} not found`);
       const q = questionRow(r[0]);
+      if (q.kind === "profile") fail("forbidden", `${q.questionId} is a profile ${q.agentId} proposed: only the user decides it (Create or Decline in the app)`);
       if (params.key) { const m = (await c.db.execute("SELECT seq FROM messages WHERE idem_key = ?", params.key)) as any[]; if (m.length) return { question: q, seq: Number(m[0]!.seq), replayed: true }; }
       if (q.state === "withdrawn") fail("conflict", `${q.questionId} was withdrawn: ${q.agentId} was cancelled`);
       if (q.state === "answered" && !(isPerson(params.by) && q.answeredBy && !isPerson(q.answeredBy))) fail("already_answered", `${q.questionId} was already answered by ${isPerson(q.answeredBy ?? "") ? "the user" : q.answeredBy}: ${q.answer}`);
@@ -1496,6 +1500,85 @@ export const scopeActor = actor({
       // The answer as capcomd words it is bookkeeping: the asker's question item says it (a plain message that answers stays as written).
       const sent = await sendImpl(c, { to: q.agentId, from: params.by, body, ...(params.key ? { key: params.key } : {}), answers: { questionId: q.questionId, answer, note }, internal: true });
       return { question: questionRow(((await c.db.execute("SELECT * FROM questions WHERE question_id = ?", q.questionId)) as any[])[0]), ...sent };
+    },
+
+    /**
+     * Capability profiles.propose: the agent proposes a profile and stops, as it does when it asks (ADR-026 §4): a row of
+     * the questions table (kind profile, `prp-…`), always the user's (never an agent's, so nothing is told to its parent),
+     * on the agent (Agent.asked) and as agent.asked. Idempotent by `key`; one open question or proposal per agent; at most
+     * `max` proposals per run (the run's whole history: declined and withdrawn ones count).
+     */
+    async proposeProfile(c, params: { agentId: string; proposal: StoredProposal; why?: string | null; holds?: string | null; max: number; key?: string }) {
+      const idem = params.key ? `${params.agentId}:${params.key}` : null;
+      if (idem) {
+        const r = (await c.db.execute("SELECT * FROM questions WHERE idem_key = ?", idem)) as any[];
+        if (r.length) return { question: questionRow(r[0]), replayed: true };
+      }
+      const questionId = stableId("job", `${params.agentId}:propose`, idem ?? undefined).replace(/^job-/, "prp-");
+      const name = params.proposal.name;
+      await txn(c, async (tx: RawAccess) => {
+        const a = ((await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[]).map(rowToAgent)[0];
+        if (!a) fail("not_found", `agent ${params.agentId} not found`);
+        if (TERMINAL_AGENT.has(a!.status) || a!.status === "paused") fail("conflict", `${params.agentId} is ${a!.status}: only a working agent proposes`);
+        const open = await openQuestion(tx, params.agentId);
+        if (open) fail("conflict", `you already ${open.kind === "profile" ? "proposed" : "asked"} ${open.questionId} and it isn't answered yet: end your turn, its answer comes to you as a message`);
+        const made = Number(((await tx.execute("SELECT COUNT(*) AS n FROM questions WHERE kind = 'profile'")) as any[])[0]!.n);
+        if (made >= params.max) fail("limit", `this run has made ${made} profile proposal${made === 1 ? "" : "s"}, the most it may (${params.max}): don't propose another; carry on with the profiles you have, or ask the user`);
+        const now = Date.now();
+        const why = params.why ? String(params.why).replace(/\s+/g, " ").trim().slice(0, ASK_LIMITS.why) || null : null;
+        const holds = params.holds ? String(params.holds).replace(/\s+/g, " ").trim().slice(0, ASK_LIMITS.holds) || null : null;
+        await tx.execute(`INSERT INTO questions (question_id, agent_id, epoch, idem_key, to_agent, question, recommend, options, why, holds, state, asked_at, kind, proposal)
+          VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'open', ?, 'profile', ?)`, questionId, params.agentId, a!.epoch, idem, proposalQuestion(name), PROPOSAL_OPTIONS[0], JSON.stringify(PROPOSAL_OPTIONS), why, holds, now, JSON.stringify(params.proposal));
+        const q = questionRow(((await tx.execute("SELECT * FROM questions WHERE question_id = ?", questionId)) as any[])[0]);
+        await tx.execute("UPDATE agents_v2 SET asked = ?, updated_at = ? WHERE agent_id = ?", JSON.stringify(askedState(q)), now, params.agentId);
+        await addEvent(tx, "AGENT_ASKED", params.agentId, askedData(q), `ask-${questionId}`);
+        await putQuestionItemTx(tx, questionId);
+      }, { name: "scopePropose" });
+      agentsChanged(c);
+      return { question: questionRow(((await c.db.execute("SELECT * FROM questions WHERE question_id = ?", questionId)) as any[])[0]) };
+    },
+
+    /**
+     * Capability profiles.propose: the user's decision on a proposal (the profile, when created, is already written: the
+     * daemon writes it before it records this). The proposer reads it as a message that continues it; a created profile
+     * is added to the profiles it may spawn (when it may spawn at all), so it can spawn it at once. Only a person decides.
+     */
+    async decideProposal(c, params: { questionId: string; by: string; outcome: "created" | "declined"; note?: string | null; created?: { name: string; place: "project" | "user"; edited: boolean } | null; key?: string }) {
+      const r = (await c.db.execute("SELECT * FROM questions WHERE question_id = ?", params.questionId)) as any[];
+      if (!r.length) fail("not_found", `proposal ${params.questionId} not found`);
+      const q = questionRow(r[0]);
+      if (q.kind !== "profile" || !q.proposal) fail("usage", `${q.questionId} is a question, not a profile proposal`);
+      if (!isPerson(params.by)) fail("forbidden", `${q.questionId} is a profile ${q.agentId} proposed: only the user decides it`);
+      if (params.key) { const m = (await c.db.execute("SELECT seq FROM messages WHERE idem_key = ?", params.key)) as any[]; if (m.length) return { question: q, seq: Number(m[0]!.seq), replayed: true }; }
+      if (q.state === "withdrawn") fail("conflict", `${q.questionId} was withdrawn: ${q.agentId} was cancelled`);
+      if (q.state === "answered") fail("already_answered", `${q.questionId} was already decided: ${q.answer}`);
+      if (params.outcome === "created" && !params.created) fail("usage", "a created proposal needs the profile it created");
+      const note = params.note ? String(params.note).trim().slice(0, ASK_LIMITS.note) || null : null;
+      const created = params.outcome === "created" ? params.created! : null;
+      const body = proposalMessage(q, { outcome: params.outcome, note, created });
+      let seq = 0, continued: number | null = null;
+      await txn(c, async (tx: RawAccess) => {
+        const row = ((await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", q.agentId)) as any[])[0];
+        const target = row ? rowToAgent(row) : null;
+        const cur = questionRow(((await tx.execute("SELECT * FROM questions WHERE question_id = ?", q.questionId)) as any[])[0]);
+        if (cur.state !== "open") fail(cur.state === "withdrawn" ? "conflict" : "already_answered", `${q.questionId} is ${cur.state}`);
+        // Bookkeeping: the proposal's item in its thread says what the user decided.
+        seq = await putMessageTx(tx, { to: q.agentId, from: params.by, body, key: params.key ?? null, internal: true });
+        if (created) await tx.execute("UPDATE questions SET proposal = ? WHERE question_id = ?", JSON.stringify({ ...cur.proposal, created }), q.questionId);
+        const after = questionRow(((await tx.execute("SELECT * FROM questions WHERE question_id = ?", q.questionId)) as any[])[0]);
+        await recordAnswer(tx, after, { by: params.by, answer: params.outcome, note, seq, extra: { kind: "profile", ...(created ? { profile: created } : {}) } }, addEvent as QuestionEvent);
+        await putQuestionItemTx(tx, q.questionId);
+        // It can spawn what it proposed: the new name joins the profiles it may spawn.
+        if (created && target?.limits.allowSpawn && !target.limits.allowedChildProfiles.includes(created.name)) {
+          const limits = { ...target.limits, allowedChildProfiles: [...target.limits.allowedChildProfiles, created.name] };
+          await tx.execute("UPDATE agents_v2 SET limits = ? WHERE agent_id = ?", JSON.stringify(limits), q.agentId);
+        }
+        if (target && TERMINAL_AGENT.has(target.status)) continued = await continueTx(tx, target, { by: params.by, seq, next: null });
+      }, { name: "scopeDecideProposal" });
+      messagesChanged(c, [q.agentId]);
+      agentsChanged(c);
+      if (continued !== null) await startDriver(runIdOf(c) ?? "", q.agentId).catch(() => {});
+      return { question: questionRow(((await c.db.execute("SELECT * FROM questions WHERE question_id = ?", q.questionId)) as any[])[0]), seq, ...(continued !== null ? { continued: true } : {}) };
     },
 
     /** ADR-026 §9.1: the question's addressee can't decide: it goes to the addressee's parent, or to the user at the root. */
