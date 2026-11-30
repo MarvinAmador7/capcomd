@@ -1,3 +1,5 @@
+Kind: feature
+
 # CHANGELOG
 
 - Agents can propose a profile when none they may spawn fits the work: `capcomd profile propose <name> --extends <profile>

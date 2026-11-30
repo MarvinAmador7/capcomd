@@ -3274,10 +3274,36 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
                   "description": "How its agents log in: an API key, or a plan login (`capcomd auth login`)"
                 },
                 "model": {
-                  "description": "Its model; null: the provider CLI's default",
+                  "description": "Its model; null: the provider CLI's default (`defaultModel` when capcomd picks it)",
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "defaultModel": {
+                  "description": "The model its agents run when `model` is null and capcomd picks it rather than the provider CLI: fx's on the Vercel AI Gateway. Sent whatever `model` is, so a menu can offer it. null: the CLI picks its own (claude, codex). Older daemons don't send it",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "The model id, as `model` takes it, e.g. \"deepseek/deepseek-v4.1-flash\""
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "What to call it in a menu, e.g. \"DeepSeek V4.1 Flash\""
+                    },
+                    "note": {
+                      "type": "string",
+                      "description": "One short line beside the name, written by the daemon: \"Default\", or when it applies (\"Default on a Vercel login\": a Grok login runs fx's own)"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "note"
                   ]
                 },
                 "effort": {
@@ -6679,10 +6705,36 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                         "description": "How its agents log in: an API key, or a plan login (`capcomd auth login`)"
                       },
                       "model": {
-                        "description": "Its model; null: the provider CLI's default",
+                        "description": "Its model; null: the provider CLI's default (`defaultModel` when capcomd picks it)",
                         "type": [
                           "string",
                           "null"
+                        ]
+                      },
+                      "defaultModel": {
+                        "description": "The model its agents run when `model` is null and capcomd picks it rather than the provider CLI: fx's on the Vercel AI Gateway. Sent whatever `model` is, so a menu can offer it. null: the CLI picks its own (claude, codex). Older daemons don't send it",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "The model id, as `model` takes it, e.g. \"deepseek/deepseek-v4.1-flash\""
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "What to call it in a menu, e.g. \"DeepSeek V4.1 Flash\""
+                          },
+                          "note": {
+                            "type": "string",
+                            "description": "One short line beside the name, written by the daemon: \"Default\", or when it applies (\"Default on a Vercel login\": a Grok login runs fx's own)"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "note"
                         ]
                       },
                       "effort": {
