@@ -156,11 +156,14 @@ extension CapcomdStore {
     // Its questions (agents.ask) as the thread records them: an answered or withdrawn one is one line, placed when it was
     // decided, and it wins over the line built from a live event (after a reconnect that line is gone; the record isn't).
     // An open one is its docked card (from its approval), not a line.
-    let decided = book.shown.compactMap { it in it.question.flatMap { $0.asker != agentId || $0.state == .open ? nil : questionLine(it, $0, agentId: agentId) } }
+    let decided = book.shown.compactMap { it in it.question.flatMap { $0.isProposal || $0.asker != agentId || $0.state == .open ? nil : questionLine(it, $0, agentId: agentId) } }
     // Another agent's question that reached this one (asked of it, passed up by it, answered by it, or the user's at the
     // root): one line where it reached it, at the question's one state, in place of the live answered line.
-    let held = book.shown.compactMap { it in it.question.flatMap { $0.asker == agentId ? nil : heldQuestionLine(it, $0, agentId: agentId) } }
-    let recorded = Set(decided.compactMap(\.questionId)).union(held.compactMap(\.questionId))
+    let held = book.shown.compactMap { it in it.question.flatMap { $0.isProposal || $0.asker == agentId ? nil : heldQuestionLine(it, $0, agentId: agentId) } }
+    // A profile an agent proposed (profiles.propose), in the asker's thread and the root's: its line, the root's card, or
+    // what became of it.
+    let proposals = book.shown.compactMap { it in it.question.flatMap { $0.isProposal ? proposalLine(it, $0, agentId: agentId) : nil } }
+    let recorded = Set(decided.compactMap(\.questionId)).union(held.compactMap(\.questionId)).union(proposals.compactMap(\.questionId))
     // The agent's own output is in the book; keep only messages from someone else (steers, other agents).
     let messages = events.filter {
       // A message capcomd wrote to carry a question or its answer is bookkeeping: shown only with it.
@@ -169,7 +172,7 @@ extension CapcomdStore {
       if case .answered(let r, _) = $0.kind { return !recorded.contains(r.questionId) }   // its question, answered (agents.ask): one line
       if case .withdrawn(let w) = $0.kind { return !recorded.contains(w.questionId) }
       return false
-    } + decided + held + mine
+    } + decided + held + proposals + mine
     // Read newest first, the thread shows from its top down; messages from before its first item wait with it. The
     // agent's bookkeeping (ADR-026 §7) only when asked for.
     let items = book.shown.filter { !$0.isSystemBookkeeping && (internals || !$0.internal) && $0.kind != "question" }

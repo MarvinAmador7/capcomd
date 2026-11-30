@@ -40,7 +40,7 @@ import PerfLoopProbe
     world = w
     thread = FixtureThread(w)
     // The Team fixture's store has a daemon with the profile routes (and only that one: every other fixture has none).
-    teamDaemon = w.spec.team == true ? TeamFixtureDaemon() : nil
+    teamDaemon = w.spec.team == true ? TeamFixtureDaemon(capabilities: w.spec.proposal == true ? TeamFixtureDaemon.all.union([Capability.profilesPropose]) : TeamFixtureDaemon.all) : nil
     store = CapcomdStore(daemonInfo: teamDaemon, thread: thread, clientId: "deskbench")
     w.load(into: store)
     model = DeskModel(store: store)

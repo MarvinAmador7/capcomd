@@ -16,6 +16,8 @@
 //   LIVE_STARTS=1 …   a run started with POST /v1/runs comes alive (the desktop's new project column): run.created, its
 //     planner spawned and started with the goal as its first message, a reply on its thread, then a lead and two workers
 //     a few seconds apart (LIVE_SPAWN_MS, default 2500).
+//   SCENARIO=proposal   profile proposals (proposals.ts): the planner proposed load-checker, its worker deployer (more than
+//     it has, in amber); Create answers with where it went, Decline with the note; a name "taken" is refused.
 //   TITLES=1 …   agent titles (capability agents.title): every agent has one (the scenes' own, else derived from its task or
 //     its key, as the daemon does), agent.spawned carries it, PUT/DELETE …/agents/{agentId}/title rename it (agent.titled on
 //     the run streams a moment later; the person's sticks), and the planner of the first run renames a worker every
@@ -34,6 +36,7 @@ import { settingsCaps, settingsRoute, settingsRunOptions, settingsScene } from "
 import { projectsCaps, projectsRoute, projectsRunOptionsRefusal, projectsScene } from "./projects";
 import { runTitle } from "../../../../src/api/run-title";
 import { applyTitle, derivedTitle, normalizeTitle, shownTitle, type TitleState } from "../../../../src/primitives/agent-title";
+import { proposalCaps, proposalDecision, proposalItem, proposalSubject } from "./proposals";
 import { clampGoal, goalCaps, goalCreateRefusal, goalRoute, goalSummary, ledgerGoal, type GoalSpec } from "./goal";
 
 const sock = process.argv[2] ?? process.env.SOCK ?? "/tmp/capcomd-ui.sock";
@@ -50,6 +53,8 @@ type AgentSpec = { id: string; parent?: string; profile: string; provider?: "cla
   /** Agent.result (cost, a usage limit, an error, verification, merge): what the Active card reads (design/active-card). */
   result?: Record<string, unknown> };
 type ApprovalSpec = { id: string; agentId: string; question: string; ref: string; target: string;
+  /** A proposed profile (kind profile): its subject.proposal, with or without powers beyond its proposer. */
+  proposal?: { questionId: string; powers: boolean };
   /** subject.files / filesTotal / added / removed (a parked merge's diff), and how long ago it was asked. */
   files?: Array<{ path: string; status: string; added: number | null; removed: number | null }>; askedAgo?: number };
 type SpanSpec = { id: string; parent?: string; name: string; from: number; took: number; error?: boolean; attrs?: Record<string, unknown> };   // from/took: seconds after the run started
@@ -60,6 +65,18 @@ type RunSpec = { id: string; projectId: string; goal: string; state: string; sta
   goalSpec?: GoalSpec };
 
 const scenes: Record<string, RunSpec[]> = {
+  // ProfilePropose.dc.html: the planner proposed load-checker (its card in its own thread), its worker deployer.
+  proposal: [
+    { id: "run-pp01", projectId: "prj-capcomd", goal: "Rate limit the public API per key", state: "running", startedAgo: 12 * min, lastAgo: 0.5 * min,
+      agents: [
+        { id: "agt-pp-pl", profile: "planner", status: "done", repo: "capcomd", task: "Rate limit the public API per key", ago: 12 * min },
+        { id: "agt-pp-w1", parent: "agt-pp-pl", profile: "worker", status: "done", repo: "capcomd", key: "task-deploy", task: "Ship the limiter to staging", ago: 8 * min },
+      ],
+      approvals: [
+        { id: "apr-pp1", agentId: "agt-pp-pl", question: "Create profile load-checker?", ref: "", target: "", proposal: { questionId: "prp-1", powers: false }, askedAgo: 3 * min },
+        { id: "apr-pp2", agentId: "agt-pp-w1", question: "Create profile deployer?", ref: "", target: "", proposal: { questionId: "prp-2", powers: true }, askedAgo: 2 * min },
+      ] },
+  ],
   // tree-card-v3.png: approval-tinted card with a nested tree, a quiet running card, one finished project.
   panel: [
     { id: "run-mk32", projectId: "prj-matchkey", goal: "Migrate matchkey to v3.2", state: "running", startedAgo: 6.25 * min, lastAgo: 0.1 * min,
@@ -253,7 +270,7 @@ for (const r of runs) {
   for (const a of r.agents) env(r, "agent.spawned", a.id, a.id, NOW - a.ago, { parent: a.parent ?? null, depth: depthOf(r, a), profile: a.profile,
     budget: {}, limits: {}, agent: specOf(a), task: a.task ?? null, key: a.key ?? null, operator: false, workspace: workspaceOf(a),
     ...(TITLES && titleOf(a).title ? titleOf(a) : {}) });
-  for (const p of r.approvals ?? []) env(r, "approval.requested", p.id, p.agentId, NOW - (p.askedAgo ?? r.lastAgo), { approvalId: p.id, kind: "merge", question: p.question,
+  for (const p of r.approvals ?? []) env(r, "approval.requested", p.id, p.agentId, NOW - (p.askedAgo ?? r.lastAgo), { approvalId: p.id, kind: p.proposal ? "profile" : "merge", question: p.question,
     requestedBy: { agentId: p.agentId, runId: r.id }, subject: subjectOf(p), expiresAt: null });
   env(r, "run.started", r.id, null, NOW - r.lastAgo, { cause: "started" });   // bumps lastEventMs to the run's recency
   const end = { completed: "run.completed", failed: "run.failed", cancelled: "run.cancelled" }[r.state];
@@ -266,7 +283,8 @@ function workspaceOf(a: AgentSpec) {
   return { repo: `/src/${repo}`, path: rest.length ? a.repo : null, label: a.repo };
 }
 /** A merge approval's subject: target and ref, plus the parked merge's diff when the scene has one. */
-function subjectOf(p: ApprovalSpec) {
+function subjectOf(p: ApprovalSpec): Record<string, unknown> {
+  if (p.proposal) return { questionId: p.proposal.questionId, proposal: proposalSubject(p.proposal.powers) };
   if (!p.files) return { ref: p.ref, target: p.target };
   return { ref: p.ref, target: p.target, files: p.files, filesTotal: p.files.length,
     added: p.files.reduce((n, f) => n + (f.added ?? 0), 0), removed: p.files.reduce((n, f) => n + (f.removed ?? 0), 0) };
@@ -280,12 +298,19 @@ const agentBody = (r: RunSpec, a: AgentSpec) => ({ id: a.id, runId: r.id, parent
   text: `Agent ${a.id} is now ${a.status}.`, activity: a.activity ? { text: a.activity, kind: a.kind ?? "read", at: iso(NOW - a.ago) } : null,
   task: a.task ?? null, taskAttachment: null, result: a.result ?? null, workspace: workspaceOf(a), updatedAt: iso(NOW - a.ago),
   provider: providerOf(a), model: specOf(a).model, ...(TITLES ? titleOf(a) : {}) });
-const approvalBody = (r: RunSpec, p: ApprovalSpec) => ({ approvalId: p.id, kind: "merge", status: decided.has(p.id) ? decided.get(p.id).status : "pending",
+const approvalBody = (r: RunSpec, p: ApprovalSpec) => ({ approvalId: p.id, kind: p.proposal ? "profile" : "merge", status: decided.has(p.id) ? decided.get(p.id).status : "pending",
   question: p.question, requestedBy: { agentId: p.agentId, runId: r.id }, subject: subjectOf(p), expiresAt: null, requestedAt: iso(NOW - (p.askedAgo ?? r.lastAgo)) });
 const decided = new Map<string, any>();
 
 // Agent threads: the lead's, plus the steer that opens it (snapshot.threads).
 const threads = new ThreadStore(), leadRun = runs.find(r => r.agents.some(a => a.id === "agt-ld01")), T0 = NOW - 5 * min;
+// Proposals: the item of kind profile in the asker's thread and (a worker's) in the root's.
+for (const r of runs) for (const p of r.approvals ?? []) {
+  if (!p.proposal) continue;
+  const asker = r.agents.find(a => a.id === p.agentId)!, root = r.agents.find(a => !a.parent)!, name = proposalSubject(p.proposal.powers).name, at = NOW - (p.askedAgo ?? r.lastAgo);
+  threads.write(asker.id, proposalItem(asker.id, asker.id, p.proposal.questionId, name, at) as any);
+  if (root.id !== asker.id) threads.write(root.id, proposalItem(root.id, asker.id, p.proposal.questionId, name, at) as any);
+}
 if (leadRun) for (const d of process.env.THREAD === "golden" ? goldenThread() : withDiff(leadThread(T0))) threads.write("agt-ld01", d);
 const steers: Array<{ seq: number; from: string; to: string; at: string; text: string; attachment: null }> = leadRun ? [{ seq: 1, from: "operator", to: "agt-ld01", at: iso(T0), text: "Skip shards above 200 and keep it on the staging bucket.", attachment: null }] : [];
 // A 1×1 png for attachment media.
@@ -403,7 +428,7 @@ Bun.serve({
     const url = new URL(req.url), p = url.pathname;
     // CAPS=steer.skills,agent.pause advertises features the thread input checks for.
     const caps = [...new Set([...(process.env.CAPS?.split(",") ?? []), ...(SETTINGS ? settingsCaps(SETTINGS) : []), ...(PROJECTS ? projectsCaps(PROJECTS) : []),
-      ...(goals.size ? goalCaps : []), ...(TITLES ? ["agents.title"] : [])])];
+      ...(goals.size ? goalCaps : []), ...(TITLES ? ["agents.title"] : []), ...(SCENARIO === "proposal" ? proposalCaps : [])])];
     if (p === "/v1/health") return Response.json({ ok: true, api: "harness.v1", version: SETTINGS ? "0.6.0" : `mock-ui-${SCENARIO}`,
       ...(caps.length ? { capabilities: caps } : {}) });
     if (req.headers.get("authorization") !== `Bearer ${TOKEN}`) return err(401, "unauthorized", "missing or invalid bearer token");
@@ -553,6 +578,12 @@ Bun.serve({
     if (m && req.method === "POST") {
       const body: any = await req.json();
       if (decided.has(m[1])) return Response.json({ code: "already_decided", message: "approval already decided", decision: decided.get(m[1]) }, { status: 409 });
+      const prop = runs.flatMap(r => r.approvals ?? []).find(a => a.id === m[1] && a.proposal);
+      if (prop) {
+        const out = proposalDecision(m[1], body, proposalSubject(prop.proposal!.powers));
+        if (out.status === 200) decided.set(m[1], out.body);
+        return Response.json(out.body, { status: out.status });
+      }
       const res = { approvalId: m[1], status: body?.decision === "deny" ? "denied" : "approved", decidedBy: { clientId: "menubar", principal: "you" },
         decidedAt: iso(Date.now()), reason: null };
       decided.set(m[1], res);

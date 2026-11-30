@@ -76,6 +76,9 @@ package struct ThreadItemView: View {
     case .question(let line):
       // Another agent's question that reached this one: its compact line (the desktop adds Answer and the root's card).
       QuestionLineView(runId: runId, line: line) { EmptyView() }
+    case .proposal(let line):
+      // A proposed profile (profiles.propose): its line in words (the desktop draws the card, Review and Open).
+      Text(verbatim: line.summary).font(Theme.chip).foregroundStyle(.secondary).lineLimit(1)
     case .woke(let s):
       // What woke the agent (agents.wake): quiet, between its turns.
       HStack(alignment: .firstTextBaseline, spacing: 6) {

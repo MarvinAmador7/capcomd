@@ -94,6 +94,18 @@ public struct LiveDecider: ApprovalDeciding {
   }
 }
 
+/// A profile proposal's decision (capability profiles.propose): Create with `place` and the user's changes, or Decline
+/// with the note, as raw JSON on the same route (the generated body has no `place`/`profile` yet).
+extension LiveDecider: ProposalDeciding {
+  public func decideProposal(approvalId: String, _ decision: ProposalDecision, idempotencyKey: String) async throws -> ProposalDecideOutcome {
+    let (status, data) = try await transport.post("/v1/approvals/\(LiveDetail.seg(approvalId))/decision", headers: [("Idempotency-Key", idempotencyKey)],
+                                                  json: try ProposalWire.body(decision))
+    if status == 401 { throw Unauthorized() }
+    guard let out = ProposalWire.outcome(status: status, data: data) else { throw HTTPStatusError(status: status) }
+    return out
+  }
+}
+
 /// The drill-down's REST reads. A 404 from a route the daemon doesn't have yet (files before harness #47) is
 /// `.unsupported`, so the view can say so instead of showing an error.
 public struct LiveDetail: RunDetailFetching {

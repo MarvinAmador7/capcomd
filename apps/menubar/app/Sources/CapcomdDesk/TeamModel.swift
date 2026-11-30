@@ -39,6 +39,8 @@ package final class TeamModel {
   @ObservationIgnored var bots: [String: BotTraits] = [:]
   /// A run started from a launcher, opened once the feed lists it.
   @ObservationIgnored var runToOpen: String?
+  /// Proposals decided from their draft page (profiles.propose): the page then shows the created profile, or goes.
+  @ObservationIgnored var decidedDrafts: Set<String> = []
 
   /// The focused pane's profile: the roster's selected row.
   package var selectedKey: String? { panes.first { $0.id == focused }?.key ?? panes.first?.key }
@@ -199,7 +201,7 @@ extension DeskModel {
       // A profile gone from the roster leaves its pane for the first one there; the first read picks one.
       let keys = Set(team.members.map(\.id))
       if team.isOpen, team.panes.isEmpty, let first = team.members.first { showProfile(first.id) }
-      for p in team.panes where !keys.contains(p.key) && t.rosterLoaded {
+      for p in team.panes where !keys.contains(p.key) && !TeamKey.isDraft(p.key) && t.rosterLoaded {
         if let first = team.members.first, let i = team.panes.firstIndex(of: p) { team.panes[i].key = first.id; loadProfile(first.id) }
       }
       for s in team.slices.values { s.sync(t) }
@@ -218,6 +220,14 @@ extension DeskModel {
   func teamStoreChanged() {
     let a = store.team.available
     if team.available != a { team.available = a }
+    // Proposal drafts (profiles.propose) follow the card's changes; one whose proposal went (decided elsewhere) leaves its
+    // page, unless it was decided there (its own settling opens the created profile).
+    for key in team.slices.keys where TeamKey.isDraft(key) {
+      if !store.team.syncDraft(key), let a = TeamKey.draftApproval(key), !team.decidedDrafts.contains(a),
+         let i = team.panes.firstIndex(where: { $0.key == key }) {
+        if team.panes.count > 1 { closeTeamPane(team.panes[i].id) } else if let first = team.members.first { team.panes[i].key = first.id; loadProfile(first.id) }
+      }
+    }
     if team.runToOpen != nil { openStartedTeamRun() }
   }
 

@@ -964,6 +964,9 @@ struct Column: View {
           if q.docks || inNeeds { QuestionCard(card: q, focused: focused) }
           ColumnComposer(agentId: agentId, name: a.header.name)
         }
+        // A profile it proposed (profiles.propose): its thread has the line with Review (the root's, the card); the
+        // box stays, never a decision bar.
+        else if let ap = a.approval, ap.kind == "profile" { ColumnComposer(agentId: agentId, name: a.header.name) }
         else if let ap = a.approval { DecisionBar(approval: ap, focused: focused) }
         else if let l = a.limit { LimitBar(limit: l, focused: focused) }
         else if let g = a.goal, g.docks || g.outcome != nil { GoalDock(card: g) }
@@ -1238,6 +1241,8 @@ struct EventEntry: View {
   var body: some View {
     if case .question(let line) = item.kind {
       QuestionLineRow(runId: runId, agentId: agentId, line: line, proseWidth: proseWidth)
+    } else if case .proposal(let line) = item.kind {
+      ProposalLineRow(runId: runId, agentId: agentId, line: line, proseWidth: proseWidth)
     } else {
       ThreadItemView(runId: runId, agentId: agentId, item: item).padding(.bottom, Theme.Content.proseBottom).modifier(ProseColumn(proseWidth))
     }

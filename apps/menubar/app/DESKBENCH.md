@@ -128,6 +128,12 @@ its run when the median is over it; the frame budgets are information.
   row opened and closed in place, then Turns + written through PUT; checks `summary`, `rows`, `written`). Ink: the
   sidebar and the pane's place (`team-pane`).
 
+- Profile proposals (ProfilePropose.dc.html), on `proposal` (the `team` fixture, its daemon with `profiles.propose`):
+  `proposal-review` (the open run's planner proposes load-checker, DeskBenchKit/ProposalFixture.swift; Edit in Team
+  opens the draft page and closing Team goes back: the frame with the draft page's header, 50 ms; checks `card` (the
+  planner's thread has the card, Needs you the ask), `draft` (SOUL.md open, the proposal's name), `unsaved` (a row
+  changed on the draft page stays in the draft: no PUT)). Ink: the sidebar and the pane's place.
+
 - Settings (SPEC §4.10, design/desktop/settings), in a window of its own (880 × 660) on the Settings fixture's daemon
   (DeskBenchKit/SettingsFixture.swift: the client mock's `SETTINGS=mixed SANDBOXES=machines`; the run's fixture isn't
   used): `settings-open` (the window made as ⌘, makes it: the frame with General, 100 ms; checks `opened`, `status`,

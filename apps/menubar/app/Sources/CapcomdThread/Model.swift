@@ -65,6 +65,22 @@ public struct Item: Sendable, Hashable, Identifiable, Decodable {
     public var askedAt: String
     /// When it was answered or withdrawn.
     public var decidedAt: String?
+    /// `profile` (capability profiles.propose): a profile its asker proposed, which only the user decides; nil: a question.
+    public var kind: String?
+    /// Kind profile: the proposed profile's name, its project, and (once created) where it went and whether the user
+    /// changed it first.
+    public var proposal: Proposal?
+    public var isProposal: Bool { kind == "profile" }
+    public struct Proposal: Sendable, Hashable, Decodable {
+      public var name: String
+      public var project: String?
+      /// project, user; nil until created.
+      public var place: String?
+      public var edited: Bool?
+      public init(name: String, project: String? = nil, place: String? = nil, edited: Bool? = nil) {
+        self.name = name; self.project = project; self.place = place; self.edited = edited
+      }
+    }
     public struct Option: Sendable, Hashable, Decodable {
       public var label: String
       public var recommended: Bool
@@ -77,12 +93,14 @@ public struct Item: Sendable, Hashable, Identifiable, Decodable {
     }
     public init(questionId: String, asker: String, state: State, question: String, options: [Option] = [], why: String? = nil, holds: String? = nil,
                 to: String? = nil, passedBy: [String] = [], answer: String? = nil, recommended: Bool? = nil,
-                by: String? = nil, note: String? = nil, replaces: String? = nil, askedAt: String, decidedAt: String? = nil) {
+                by: String? = nil, note: String? = nil, replaces: String? = nil, askedAt: String, decidedAt: String? = nil,
+                kind: String? = nil, proposal: Proposal? = nil) {
+      self.kind = kind; self.proposal = proposal
       self.questionId = questionId; self.asker = asker; self.state = state; self.question = question; self.options = options; self.why = why
       self.holds = holds; self.to = to; self.passedBy = passedBy; self.answer = answer
       self.recommended = recommended; self.by = by; self.note = note; self.replaces = replaces; self.askedAt = askedAt; self.decidedAt = decidedAt
     }
-    enum CodingKeys: String, CodingKey { case questionId, asker, state, question, options, why, holds, to, passedBy, answer, recommended, by, note, replaces, askedAt, decidedAt }
+    enum CodingKeys: String, CodingKey { case questionId, asker, state, question, options, why, holds, to, passedBy, answer, recommended, by, note, replaces, askedAt, decidedAt, kind, proposal }
     public init(from d: Decoder) throws {
       let c = try d.container(keyedBy: CodingKeys.self)
       questionId = try c.decode(String.self, forKey: .questionId); asker = try c.decode(String.self, forKey: .asker)
@@ -98,6 +116,8 @@ public struct Item: Sendable, Hashable, Identifiable, Decodable {
       by = try c.decodeIfPresent(String.self, forKey: .by); note = try c.decodeIfPresent(String.self, forKey: .note).map(clean)
       replaces = try c.decodeIfPresent(String.self, forKey: .replaces)
       askedAt = try c.decode(String.self, forKey: .askedAt); decidedAt = try c.decodeIfPresent(String.self, forKey: .decidedAt)
+      kind = try? c.decodeIfPresent(String.self, forKey: .kind)
+      proposal = (try? c.decodeIfPresent(Proposal.self, forKey: .proposal)) ?? nil
     }
     /// `decidedAt` as epoch milliseconds.
     public var decidedAtMs: Int? { decidedAt.flatMap(isoMs) }

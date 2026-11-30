@@ -65,6 +65,8 @@ public final class TeamStore {
     for (_, path, l) in lists { for r in l?.profiles ?? [] where r.layer == "project" { rows[TeamKey.make(repo: path, name: r.name)] = r } }
     for r in mine?.profiles ?? [] where r.layer != "bundled" { rows[TeamKey.make(repo: nil, name: r.name)] = r }
     let roster = TeamRoster.make(projects: lists, own: mine)
+    // Proposal drafts (profiles.propose) aren't in any list: they stay.
+    for (k, r) in self.rows where TeamKey.isDraft(k) { rows[k] = r }
     self.rows = rows
     let first = !rosterLoaded
     rosterLoaded = true
@@ -74,6 +76,7 @@ public final class TeamStore {
 
   /// Everything a profile's pane shows: its rows, its recent work, its persona, each when the daemon has the route.
   public func load(_ key: String) async {
+    if TeamKey.isDraft(key) { syncDraft(key); return }
     guard let port else { return }
     let (repo, name) = TeamKey.split(key)
     enum Part: Sendable { case detail(ProfileDetail?), work([ProfileWorkItem]?), persona(ProfilePersona?) }
@@ -105,6 +108,7 @@ public final class TeamStore {
   /// Writes `values` (field id → value; nil removes it) to the profile's own file. Changes made while one is on its way go
   /// together after it. A 409 (its files changed underneath) reads it again and sends the change once more on the new rev.
   public func set(_ key: String, _ values: [String: String?]) async {
+    if let a = TeamKey.draftApproval(key) { store.setProposalDraft(a) { $0.values.merge(values) { _, b in b } }; syncDraft(key); return }
     guard editable, port != nil else { return }
     queued[key, default: [:]].merge(values) { _, b in b }
     pending[key, default: [:]].merge(values) { _, b in b }
@@ -163,6 +167,7 @@ public final class TeamStore {
 
   /// The persona's new text, written over the one last read (its hash). Edits made while one is on its way go after it.
   public func savePersona(_ key: String, text: String) async {
+    if let a = TeamKey.draftApproval(key) { store.setProposalDraft(a) { $0.persona = text }; syncDraft(key); return }
     guard has(Capability.profilesPersona), let port else { return }
     personaWrites[key] = text
     guard !personaWriting.contains(key) else { return }
@@ -192,7 +197,7 @@ public final class TeamStore {
   /// Whether the launcher can start a run of this profile: a worker always; a planner only where `POST /v1/runs` takes
   /// `planner`.
   public func canStart(_ key: String) -> Bool {
-    guard let r = rows[key] else { return false }
+    guard !TeamKey.isDraft(key), let r = rows[key] else { return false }
     return TeamRole.of(r) == .plans ? has(Capability.runsPlanner) : true
   }
 
@@ -220,5 +225,63 @@ extension CapcomdStore {
     let t = TeamStore(store: self, port: profilesPort ?? (daemonInfo as? ProfilesPort))
     teamStore = t
     return t
+  }
+}
+
+
+// MARK: - a proposal as a draft page (capability profiles.propose)
+
+extension TeamKey {
+  /// The Team page of a proposed profile not created yet: Edit in Team opens it as a draft, keyed by its approval.
+  public static func draft(_ approvalId: String) -> String { "\u{1E}\(approvalId)" }
+  public static func draftApproval(_ key: String) -> String? { key.hasPrefix("\u{1E}") ? String(key.dropFirst()) : nil }
+  public static func isDraft(_ key: String) -> Bool { key.hasPrefix("\u{1E}") }
+}
+
+extension TeamStore {
+  /// A page's rows can be changed: a draft's always (they are the user's, until Create); a profile's where PUT works.
+  public func editable(for key: String) -> Bool { TeamKey.isDraft(key) ? store.proposalCard(approvalId: TeamKey.draftApproval(key)!) != nil : editable }
+
+  /// The draft page's row, rows and SOUL.md, made from the proposal and what the user changed in it. False when the
+  /// proposal is gone (decided, or withdrawn).
+  @discardableResult
+  public func syncDraft(_ key: String) -> Bool {
+    guard let a = TeamKey.draftApproval(key), let card = store.proposalCard(approvalId: a) else { return false }
+    let p = card.proposal, d = card.draft
+    var row = p.profile
+    row.name = d.name
+    if case .some(.some(let seed)) = d.values["identity.avatar.seed"] { row.avatarSeed = seed }
+    if case .some(.some(let t)) = d.values["identity.title"] { row.title = t }
+    let fields = p.fields.map { f -> ProfileField in
+      var g = f
+      let v = d.value(f)
+      if v != f.value { g.value = v; g.display = Self.draftDisplay(f, v); g.source = v == nil ? "unset" : "profile" }
+      g.editable = f.type != "info"
+      return g
+    }
+    let detail = ProfileDetail(profile: row, fields: fields, rev: "")
+    let persona = ProfilePersona(file: "SOUL.md", text: d.persona ?? "", layer: d.place == "project" ? "project" : "user", editable: true, trusted: true)
+    var any = false
+    if rows[key] != row { rows[key] = row; any = true }
+    if details[key] != detail { details[key] = detail; any = true }
+    if personas[key] != persona { personas[key] = persona; any = true }
+    let refusal = card.refusal
+    if refusals[key] != refusal { refusals[key] = refusal; any = true }
+    if any { onChange?(.profile(key)) }
+    return true
+  }
+
+  /// A row's words for a value the user set in the draft (the daemon's words for the proposal's own).
+  static func draftDisplay(_ f: ProfileField, _ v: String?) -> String {
+    guard let v else { return "Not set" }
+    switch f.type {
+    case "number": return TeamFields.display(f, value: v)
+    case "choice": return f.choices?.first { $0.value == v }?.label ?? v
+    case "toggle": return v == "true" ? "Yes" : "No"
+    case "list":
+      let l = ProfileField(id: f.id, type: "list", label: "", value: v, display: "").listValues
+      return l.isEmpty ? "None" : l.joined(separator: ", ")
+    default: return v
+    }
   }
 }
