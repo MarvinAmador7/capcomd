@@ -4,7 +4,7 @@
 // workspace-write sandbox (no bypass flag). Its commit is pushed through the host, verified (checks in a fresh clone),
 // merged; then nothing is left: no worktree, no branch in the checkout, no machine, no process.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
@@ -65,6 +65,8 @@ exec ${JSON.stringify(fake)} "$@"
 afterAll(async () => {
   await engine?.stop();
   for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+  if (scratch) rmSync(scratch, { recursive: true, force: true });
+  if (r?.root) rmSync(r.root, { recursive: true, force: true });
 });
 
 /** The CLI in the project's checkout (the run records it: its agents' worktrees are of it). */
