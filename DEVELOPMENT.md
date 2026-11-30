@@ -382,6 +382,11 @@ and workflow tests use to check that a crashed step resumes. Named killpoints:
 CI builds releases (`.github/workflows/release.yml`); [AGENTS.md](AGENTS.md) has the rules (Semantic Versioning,
 the changelog, what never to do by hand). By hand, before tagging:
 
+0. `bun scripts/release-stage.ts vX.Y.Z` must PASS: it reads the changes since the last release tag by kind (the
+   change notes' `Kind:`) and checks the stage fits (an rc takes only fixes, stable is the last rc with no code change
+   since, a patch is fixes only; the commits-and-releases skill → Release channels). The Release stage workflow runs
+   it on the release PR, where only a maintainer can override it (the `release-stage-override` label and a
+   `Stage override: <reason>` line in the description, `scripts/release-stage-gate.sh`).
 1. In a `release: vX.Y.Z` commit, run `bun scripts/changes.ts fold` (pending change notes in `changes/` go into
    `CHANGELOG.md` and the spec's §18), bump `version` in `package.json`, in both plugin manifests under
    `plugins/capcomd/` and in `packages/plugin/package.json` (`@capcomd/plugin` is released with capcomd); in
@@ -393,8 +398,9 @@ the changelog, what never to do by hand). By hand, before tagging:
    `bun scripts/build-binary.ts && scripts/release-smoke.sh dist/capcomd-<os>-<arch> X.Y.Z` (the install checks CI runs).
 3. Merge to `main`, let CI pass, then tag that commit: `git tag -a vX.Y.Z -m "capcomd X.Y.Z" <sha> && git push origin vX.Y.Z`.
 
-The tag runs the release workflow: it checks the tag is on `main`, matches `package.json` and has a changelog
-section; runs typecheck, `test:fast`, the canvas and TUI tests and `test:scenarios` on Linux and macOS; packs the package and
+The tag runs the release workflow: it checks the tag is on `main`, that its stage fits the changes (the stage check
+again, honouring an override only from the release PR merged into the tagged commit), matches `package.json` and has
+a changelog section; runs typecheck, `test:fast`, the canvas and TUI tests and `test:scenarios` on Linux and macOS; packs the package and
 installs it with a fresh `HOME` on both (`scripts/release-smoke.sh`: `setup demo`, a run
 with fake agents, `setup check`, the service definition, state only in `~/.capcomd`); then publishes that package
 to npm and the GitHub release with `capcomd-X.Y.Z.tgz`, the four binaries, their `.sha256` files and the changelog

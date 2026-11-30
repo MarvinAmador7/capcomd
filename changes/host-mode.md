@@ -1,3 +1,5 @@
+Kind: feature
+
 # CHANGELOG
 
 - New place: **This Mac** (`--sandbox host`). Agents run on your Mac itself, with no VM, so they can build and test
