@@ -34,7 +34,7 @@ export interface ProviderCaps {
 /** Setting rows a provider's details screen can show (GET /v1/sandboxes/{name} `settings`). agentMemory: a place
  *  whose agents share one machine's memory (with agentSlots; src/providers/capacity.ts). parkedRetention: a place that
  *  parks machines (`caps.hibernate`), how long a parked planner's machine is kept (ADR-026 §6). */
-export const SETTING_IDS = ["idleLifetime", "agentMemory", "parkedRetention"] as const;
+export const SETTING_IDS = ["idleLifetime", "agentMemory", "parkedRetention", "agentPermissions"] as const;
 export type SettingId = (typeof SETTING_IDS)[number];
 /** Read-only info rows (GET /v1/sandboxes/{name} `info`). */
 export const INFO_IDS = ["logins", "checkpoints", "agentSlots"] as const;
@@ -86,6 +86,11 @@ export type ListedProvider = { [K in ProviderName]: (typeof PROVIDERS)[K]["liste
 export const DESCRIPTORS: readonly ProviderDescriptor[] = Object.values(PROVIDERS);
 /** The listed providers' names, in the order clients show them (docker, then boxd). */
 export const LISTED_PROVIDERS = DESCRIPTORS.filter((d) => d.listed).map((d) => d.name) as readonly ListedProvider[];
+/** The listed places capcomd keeps agent logins for (an `info` row `logins`): not This Mac, whose agents use the user's
+ *  own CLI logins (ADR-028). */
+export const LOGIN_PROVIDERS = LISTED_PROVIDERS.filter((n) => (PROVIDERS[n].info as readonly string[]).includes("logins"));
+/** The listed places with agent environments (snapshots: `capcomd env build`). */
+export const ENV_PROVIDERS = LISTED_PROVIDERS.filter((n) => PROVIDERS[n].caps.snapshots);
 /** What to call each listed place ("Local", "Cloud"). */
 export const PROVIDER_LABEL = Object.fromEntries(LISTED_PROVIDERS.map((n) => [n, PROVIDERS[n].label])) as Record<ListedProvider, string>;
 
@@ -127,7 +132,16 @@ export function providerStateFile(base: string, source: Record<string, string | 
   return name === "boxd" || name === "fake" || name === "fake-host" ? base : base.replace(/(\.[a-z]+)$/, `-${name}$1`);
 }
 
-/** Real agent CLIs run isolated from this host (a VM or a container), not in a test fake. */
+/** Real agent CLIs run here, not in a test fake: isolated from this host (a VM or a container), or on it as the user
+ *  with their CLI's own sandbox (This Mac, ADR-028: a listed place with host isolation; the fakes aren't listed). */
 export function realSandbox(source: Record<string, string | undefined> = process.env): boolean {
-  return sandboxCaps(source).isolation !== "host";
+  const d = PROVIDERS[sandboxName(source)] as ProviderDescriptor;
+  return d.caps.isolation !== "host" || d.listed;
+}
+
+/** A place whose machines share this host's filesystem (This Mac, the host test fake): each agent's spool and job
+ *  machine get folders of their own instead of a VM's fixed paths. */
+export function sharesHost(name: string | null | undefined): boolean {
+  const d = name ? descriptorOf(name) : null;
+  return d?.caps.isolation === "host" && d.name !== "fake";
 }

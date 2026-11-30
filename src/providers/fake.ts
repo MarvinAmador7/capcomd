@@ -15,7 +15,7 @@ import { dirname, join } from "path";
  * which macOS lacks: on non-Linux hosts, put minimal perl stand-ins (and the host's node directory) first on PATH.
  */
 let shimDir: string | null = null;
-function hostShimDir(): string | null {
+export function hostShimDir(): string | null {
   if (process.platform === "linux") return null;
   if (shimDir) return shimDir;
   const d = mkdtempSync(join(tmpdir(), "capcomd-hostshims-"));

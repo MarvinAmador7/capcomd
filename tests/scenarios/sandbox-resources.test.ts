@@ -73,7 +73,7 @@ test("a live agent's machine is owned (run, agent, role, task's first line); it'
 	const post = async (p: string) => { const res = await app.request(p, { method: "POST", headers: { authorization: `Bearer ${token}`, "idempotency-key": `k-${Math.random()}` } }); return { status: res.status, body: (await res.json()) as any }; };
 	const list = await get("/v1/sandboxes");
 	expect(list.status).toBe(200);
-	expect(list.body.sandboxes.map((s: any) => [s.name, s.available, s.default])).toEqual([["docker", false, false], ["boxd", false, false]]);
+	expect(list.body.sandboxes.map((s: any) => [s.name, s.available, s.default])).toEqual([["docker", false, false], ["boxd", false, false], ["host", process.platform === "darwin", false]]);
 	expect((await get("/v1/sandboxes/boxd")).body.settings[0]).toMatchObject({ id: "idleLifetime", value: "3600", display: "1 hour" });
 	const dock = await get("/v1/sandboxes/docker/resources");
 	expect(dock).toEqual({ status: 200, body: { resources: [{ id: "relay-aaaaaaaaaaaaaaaa", kind: "machine", state: "orphaned", owner: null, createdAt: "2026-10-27T09:12:03.000Z", deleteAfter: null, actions: ["open_terminal", "delete"], destructive: true, confirm: "Delete this machine? No agent is using it." }], asOf: expect.any(String), stale: false, error: null, next: null } });

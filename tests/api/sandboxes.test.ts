@@ -79,13 +79,16 @@ describe("GET /v1/sandboxes (capability sandboxes)", () => {
 			{ name: "boxd", descriptorVersion: 1, label: "Cloud", kind: "cloud", vendor: "boxd", title: "Cloud · boxd", mark: "boxd", listed: true,
 				caps: { isolation: "vm", snapshots: true, hostBoundSecrets: true, egressAllowlist: true, interactive: true, idleLifetime: "platform", shell: true, hibernate: "memory" },
 				settings: ["idleLifetime", "parkedRetention"], info: ["logins", "checkpoints"], resourceKinds: ["machine"], actions: ["open_terminal", "delete"], available: false, reason: "No boxd API key (run capcomd setup)", default: false },
+			{ name: "host", descriptorVersion: 1, label: "This Mac", kind: "local", vendor: "this Mac", title: "This Mac", mark: "host", listed: true,
+				caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
+				settings: ["idleLifetime", "agentMemory", "agentPermissions"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"], available: true, reason: null, default: false },
 		] });
 	});
 	test("availability and the default follow GET /v1/run-options", async () => {
 		const ro = await memorySource().runOptions();
 		ro.sandboxes = ro.sandboxes.map((s) => (s.name === "boxd" ? { ...s, available: true, reason: null, default: true } : s));
 		const { get } = setup({ runOptions: ro });
-		expect((await get("/v1/sandboxes")).body.sandboxes.map((s: any) => [s.name, s.available, s.reason, s.default])).toEqual([["docker", false, "Docker isn't running", false], ["boxd", true, null, true]]);
+		expect((await get("/v1/sandboxes")).body.sandboxes.map((s: any) => [s.name, s.available, s.reason, s.default])).toEqual([["docker", false, "Docker isn't running", false], ["boxd", true, null, true], ["host", true, null, false]]);
 	});
 });
 

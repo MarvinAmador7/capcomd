@@ -83,9 +83,10 @@ export function proposalEdit(p: Pick<ProposalInput, "extends" | "values">): Prof
   const edit: ProfileEdit = {};
   if (p.extends) edit.extends = p.extends;
   for (const [id, raw] of Object.entries(p.values)) {
-    if (raw === null) continue;
     const f = fieldSpec(id);
     if (!f) throw new ProposalError(`values.${id}: not a profile field`, `values.${id}`);
+    // Unset, or the choice that means unset (This Mac's "default"): the file doesn't set it.
+    if (raw === null || (f.unsetChoice !== undefined && raw === f.unsetChoice)) continue;
     const d = decodeFieldValue(f, raw);
     if ("message" in d) throw new ProposalError(d.message, `values.${id}`);
     edit[d.key] = d.value;

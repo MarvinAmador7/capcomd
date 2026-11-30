@@ -26,6 +26,13 @@ export interface SandboxWhere { name: string; label: string }
  * Plan logins are per sandbox (`source`'s CAPCOMD_SANDBOX); `where` names that sandbox in the reason.
  */
 export function credentialReady(provider: Provider, auth: AuthMode, source: Env = process.env, where?: SandboxWhere): { ready: boolean; reason: string | null } {
+  // This Mac (ADR-028): the agent runs the user's own CLI with the user's own login, never one of capcomd's.
+  if (auth !== "apikey" && (envVar("SANDBOX", source) ?? "").toLowerCase() === "host") {
+    const { userPath } = require("../providers/host") as typeof import("../providers/host");
+    const bin = agentSeam(provider)?.describe().bin ?? provider;
+    if (Bun.which(bin, { PATH: userPath(source) })) return { ready: true, reason: null };
+    return { ready: false, reason: `${labelOf(provider)} isn't installed on this Mac (\`${bin}\` isn't on your PATH): install it and log in to it as you normally do` };
+  }
   if (auth === "apikey") {
     const key = agentSeam(provider)?.describe().secretName ?? `${provider.toUpperCase()}_API_KEY`;
     if (source[key]?.trim() || envVar("CREDENTIALS", source)?.toLowerCase() === "secret") return { ready: true, reason: null };

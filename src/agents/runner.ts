@@ -13,7 +13,7 @@ import { lsRemote } from "../merge/host-git";
 import { stateDir } from "../utils/home";
 import { join as joinPath } from "path";
 import { addSpanEvent, agentSpanId, setSpanAttributes, withSpan } from "../utils/tracing-simple";
-import { readFileSync } from "fs";
+import { readFileSync, rmSync } from "fs";
 import { randomUUID } from "crypto";
 import { SessionSync } from "./session-sync";
 import { StuckWatch, type Stuck } from "./stuck";
@@ -24,7 +24,7 @@ import { isTransientSandboxError } from "../providers/boxd-errors";
 import { outageWindowMs, providerLabel, reportOutage, unreachable } from "../providers/resilient";
 import type { SetupState } from "./activity";
 import { PICKED_UP_TEXT, threadPrompt, wakePrompt, type ContinueHooks } from "./continue";
-import { chooseWorkspace, LOCKFILES, parseTemplateMarker, startRef, TEMPLATE_CLAIM, TEMPLATE_LOCKHASH, TEMPLATE_MARKER, type WorkspaceChoice } from "./workspace";
+import { chooseWorkspace, LOCKFILES, parseTemplateMarker, sameRepo, startRef, TEMPLATE_CLAIM, TEMPLATE_LOCKHASH, TEMPLATE_MARKER, type WorkspaceChoice } from "./workspace";
 
 /** Where an agent's checkpoints are pushed (ADR-019 §3); deleted once its work merges. */
 export const checkpointRef = (agentId: string) => `refs/capcomd/checkpoints/${agentId}`;
@@ -699,6 +699,33 @@ exit $rc`]).catch((e) => ({ code: 1, stdout: "", stderr: String((e as Error)?.me
   if (res.code !== 0) throw new AgentError("failed", `couldn't remove the context bundles this agent's brief doesn't cite from ${workdir}/context, so it doesn't start: ${(res.stderr || res.stdout).trim().slice(-300)}`);
 }
 
+/** A provider whose machines run on this host as the user (src/providers/host.ts, This Mac). */
+type HostAware = { hostUser?: () => { home: string; path: string } | Promise<{ home: string; path: string }> };
+
+/** The project's checkout on this Mac that the run was started in, when it is of the run's repository (its origin is
+ *  the run's URL); null otherwise (the agent then gets a fresh clone). */
+async function hostProjectCheckout(task: AgentTask): Promise<string | null> {
+  try {
+    const { recentRuns } = await import("../primitives/ops");
+    const cwd = recentRuns(100_000).find((r) => r.runId === task.runId)?.cwd;
+    if (!cwd) return null;
+    const S = await import("../worktrees/service");
+    const main = await S.mainCheckout(cwd);
+    const url = (await (await import("../merge/host-git")).hostGit(main).run(["remote", "get-url", "origin"])).stdout.trim();
+    return sameRepo(url, task.repoUrl) ? main : null;
+  } catch { return null; }
+}
+
+/** The agent's worktree at `path` (its checkout path, kept across attempts): an earlier attempt's is removed first, as
+ *  a clone would be started over (its branch is kept when it holds unmerged commits). */
+async function hostWorktree(main: string, task: AgentTask, machine: string, path: string) {
+  const S = await import("../worktrees/service");
+  for (const r of S.listRecords().filter((r) => r.path === path || (r.project.path === main && r.name === task.branch))) await S.removeWorktree(`id:${r.id}`, { force: true }).catch(() => {});
+  rmSync(path, { recursive: true, force: true });
+  await (await import("../merge/host-git")).hostGit(main).run(["worktree", "prune"]);
+  return S.createWorktree({ name: task.branch, branch: task.branch, project: main, path, createdBy: "host-sandbox", links: { runId: task.runId, ...(task.agentId ? { agentId: task.agentId } : {}), machine } });
+}
+
 export async function runAgent(adapter: AgentAdapter, provider: SandboxProvider, vmId: VmId, task: AgentTask, cfg: AgentConfig, opts: AgentRunOptions): Promise<AgentResult> {
   const r = new Redactor([opts.apiKey, ...(opts.secrets ?? [])]);
   const now = opts.now ?? Date.now;
@@ -707,14 +734,21 @@ export async function runAgent(adapter: AgentAdapter, provider: SandboxProvider,
   const W = task.agentId ? `${cfg.workdir}/${task.agentId}` : `${cfg.workdir}/${task.taskId}-e${task.epoch}`;
   // The agent's checkout: a fresh clone here, or the env image's warm template used in place (warmWorkspace).
   let repo = `${W}/repo`;
-  const home = agentHome(cfg);
-  const baseEnv = { PATH: agentPath(home), HOME: home };
+  // ADR-028: on This Mac the agent runs as the user (their HOME: their CLI's login and settings; their PATH), and
+  // capcomd's own git commands there run under the host repo policy (src/merge/host-git.ts: no hooks, no fsmonitor, none
+  // of the user's global config), never the agent's.
+  // Awaited: the kernel counts a built-in provider's calls through a proxy that answers each with a promise.
+  const onHost = typeof (provider as HostAware).hostUser === "function" ? await (provider as HostAware).hostUser!() : null;
+  const home = onHost ? onHost.home : agentHome(cfg);
+  const baseEnv = onHost ? { PATH: onHost.path, HOME: home } : { PATH: agentPath(home), HOME: home };
+  const capEnv: Record<string, string> = onHost ? (await import("../merge/host-git")).hostPolicyEnv() : {};
   const name = adapter.kind;
 
-  const sh = async (script: string, env: Record<string, string> = {}, timeoutMs = 120_000): Promise<ExecResult> =>
-    provider.exec(vmId, ["sh", "-c", script], { env: { ...baseEnv, ...env }, timeoutMs });
+  /** `agent`: the agent's own start (none of capcomd's git policy in its environment). */
+  const sh = async (script: string, env: Record<string, string> = {}, timeoutMs = 120_000, agent = false): Promise<ExecResult> =>
+    provider.exec(vmId, ["sh", "-c", script], { env: { ...baseEnv, ...(agent ? {} : capEnv), ...env }, timeoutMs });
   const git = async (args: string[], cwd?: string, timeoutMs = 120_000): Promise<ExecResult> => {
-    const res = await provider.exec(vmId, ["git", ...args], { env: { ...baseEnv }, timeoutMs, ...(cwd ? { cwd } : {}) });
+    const res = await provider.exec(vmId, ["git", ...args], { env: { ...baseEnv, ...capEnv }, timeoutMs, ...(cwd ? { cwd } : {}) });
     return { code: res.code, stdout: r.text(res.stdout), stderr: r.text(res.stderr) };
   };
   const must = (res: ExecResult, what: string, kind: AgentError["kind"] = "git") => {
@@ -725,7 +759,7 @@ export async function runAgent(adapter: AgentAdapter, provider: SandboxProvider,
   // repository's URL, through its mirror; the sandbox only makes and reads bundles.
   const host: HostRemote = { remote: task.repoUrl, workdir: opts.hostGit?.workdir ?? joinPath(stateDir(), "host-git") };
   const box: SandboxGit = {
-    exec: (cmd, o) => provider.exec(vmId, cmd, { env: { ...baseEnv }, ...(o?.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), ...(o?.cwd ? { cwd: o.cwd } : {}) }),
+    exec: (cmd, o) => provider.exec(vmId, cmd, { env: { ...baseEnv, ...capEnv }, ...(o?.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), ...(o?.cwd ? { cwd: o.cwd } : {}) }),
     upload: (path, data) => provider.upload(vmId, path, data),
     download: (path) => provider.download(vmId, path),
   };
@@ -822,12 +856,23 @@ git rev-parse HEAD`);
       return null;
     };
     const kept = opts.parked && !task.review && !task.report && !task.rework ? await keptCheckout() : null;
+    // This Mac: a git worktree of the project's own checkout (src/worktrees), when the run was started in one of this
+    // repository; a review (verify's reviewer) still gets a fresh clone, as does a run with no checkout here.
+    const hostCheckout = onHost && !task.review && !kept ? await hostProjectCheckout(task) : null;
+    let hostWorktreeEnv: Record<string, string> = {};
     if (opts.parked && !task.review) opts.onLog?.([kept ? "[capcomd] workspace: its parked machine's checkout, as it was (no clone, no fetch)" : "[capcomd] workspace: its parked machine's checkout isn't as it was pushed: fetched again"]);
     const workspace: WorkspaceChoice | null = kept ? null : opts.warmTemplate ? await warmWorkspace() : null;
     const inPlace = workspace?.path === "in_place";
     if (kept) repo = kept;
     else if (inPlace) repo = T;
-    else {
+    else if (hostCheckout) {
+      const wt = await hostWorktree(hostCheckout, task, vmId, repo);
+      hostWorktreeEnv = wt.env;
+      opts.onLog?.([`[capcomd] workspace: a git worktree of ${hostCheckout} (${wt.id}, branch ${wt.branch})${wt.setup && !wt.setup.ok ? `; its setup failed (exit ${wt.setup.code})` : ""}`]);
+      // The target (and the agent's branch, when it was pushed) as the remote has them, through the host's mirror: the
+      // checkout's own remote-tracking refs, as a fetch would set them.
+      wsBytes += (await viaHost("git fetch", () => sendToSandbox(host, box, repo, { branches: [task.target, ...(branchExists ? [task.branch] : [])], onProgress: progress("git fetch"), onTick: tick }))).bytes;
+    } else {
       must(await sh(`rm -rf ${sq(repo)}`), "clean");
       // What `git clone --no-tags --branch <target>` made, from the host's mirror: every branch as origin/*, the
       // target checked out tracking origin/<target>, origin's URL without credentials.
@@ -890,7 +935,8 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     }
     // The context bundles its brief cites (ADR-025 §6.2: a brain at the commit its lines name), beside the checkout, and
     // only those: the others an env image carries (another project's brains, one this agent's profile doesn't name) go.
-    await dropUncitedBundles(cfg.workdir, cfg.contextBundles ?? [], box, opts.onLog);
+    // On This Mac the work folder is shared by every agent: only the cited ones are placed, nothing is removed.
+    if (!onHost) await dropUncitedBundles(cfg.workdir, cfg.contextBundles ?? [], box, opts.onLog);
     for (const b of cfg.contextBundles ?? []) await placeBundle(b, { remote: b.remote, workdir: host.workdir }, box, span, r, opts.onLog);
 
     // 2. Detect the CLI (image or snapshot may already have it); install the pin only if absent.
@@ -898,7 +944,9 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     let version = adapter.pinnedVersion(cfg);
     if (!bin) {
       const det = parseDetect((await sh(detectScript(adapter, home))).stdout);
-      if (detectedUsable(adapter, cfg, det)) { bin = det.bin!; version = det.version ?? "unknown"; addSpanEvent(span, "agent.detected", { "agent.bin": det.bin!, "agent.version": version }); }
+      if (detectedUsable(adapter, cfg, det) || (onHost && det.bin)) { bin = det.bin!; version = det.version ?? "unknown"; addSpanEvent(span, "agent.detected", { "agent.bin": det.bin!, "agent.version": version }); }
+      // This Mac: the user's own CLI, whatever its version; capcomd never installs into their HOME.
+      else if (onHost) throw new AgentError("install", `${name} isn't installed on this Mac (not on your PATH): install it and log in to it as you normally do`);
       else {
         setup({ phase: "install" });
         const install = await withSpan("agent.install", { "agent.version": adapter.pinnedVersion(cfg), "agent.node_version": cfg.nodeVersion }, async () =>
@@ -918,7 +966,10 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     let credentialMode: "secret" | "env" | "subscription" = "env";
     let prelude = "";
     let chk = "";
-    if (cfg.credentialMode === "subscription") {
+    if (onHost && cfg.credentialMode !== "env" && cfg.credentialMode !== "secret" && !(cfg.credentialMode === "auto" && opts.apiKey)) {
+      // This Mac: the user's own login (their keychain, ~/.claude, ~/.codex), never one of capcomd's, and nothing written.
+      credentialMode = "subscription";
+    } else if (cfg.credentialMode === "subscription") {
       chk = (await sh(adapter.subscriptionCheck(home, sq))).stdout;
       if (!/secret|file/.test(chk)) throw new AgentError("credentials", agentSubscription(name) ? `no ${name} subscription login in this VM; run \`capcomd auth login ${name === "claude-code" ? "claude" : name}\`` : `${name} has no plan login in capcomd: use auth: "apikey" with ${adapter.secretName}`);
       credentialMode = "subscription";
@@ -1078,7 +1129,7 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     // The credential exists only in this exec's env (inherited by the agent). Never logged. A plugin's variables
     // (agent.preparing) go in it too, never in place of the runner's, the provider's or the credential's.
     must(await sh(`rm -f ${sq(exitFile)} ${sq(jsonl)} ${sq(outbox)} ${sq(inboxFile)} ${sq(`${W}/checkpoint.request`)} ${sq(`${W}/${INPUT_CLOSE}`)}; chmod +x ${sq(`${W}/run.sh`)}; setsid nohup ${sq(`${W}/run.sh`)} > /dev/null 2>&1 < /dev/null & echo started`,
-      { ...(cfg.pluginEnv ?? {}), ...baseEnv, ...adapter.baseEnv(), ...(adapter.kind === "claude-code" && opts.subagents && opts.subagents.maySpawn !== false ? BLOCKING_WAIT_ENV : {}), ...(credential ? adapter.credentialEnv(credential) : {}) }), `start ${name}`, "failed");
+      { ...(cfg.pluginEnv ?? {}), ...hostWorktreeEnv, ...baseEnv, ...adapter.baseEnv(), ...(adapter.kind === "claude-code" && opts.subagents && opts.subagents.maySpawn !== false ? BLOCKING_WAIT_ENV : {}), ...(credential ? adapter.credentialEnv(credential) : {}) }, 120_000, true), `start ${name}`, "failed");
 
     const kill = async () => { await sh(`p=$(cat ${sq(pidFile)} 2>/dev/null) && kill -TERM -"$p" 2>/dev/null; sleep 1; [ -n "$p" ] && kill -KILL -"$p" 2>/dev/null; true`).catch(() => {}); };
     const deadline = cfg.timeoutMs ? now() + cfg.timeoutMs + 30_000 : Infinity;
@@ -1490,6 +1541,9 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     const sha = must(await git(["rev-parse", "HEAD"], repo), "rev-parse").stdout.trim();
     // The host pushes it (from its mirror, leased at where the branch was when the agent started: there, or absent).
     await viaHost("git push", () => pushFromSandbox(host, box, repo, { sha, ref: `refs/heads/${task.branch}`, expect: branchExists ? existing : null, near: [task.target, task.branch], timeoutMs: 300_000, spanRef: `HEAD:refs/heads/${task.branch}`, onProgress: progress("git push") }));
+    // This Mac: the checkout's remote-tracking ref follows, as `git push` sets it, so the worktree's branch reads as
+    // pushed (merged on a remote) and goes with the machine instead of staying in the user's repository.
+    if (hostCheckout) await git(["update-ref", `refs/remotes/origin/${task.branch}`, sha], repo).catch(() => {});
     setSpanAttributes(span, { "git.sha": sha });
     return { sha, already: false, costUsd, turns, stopReason: limit ?? out.stopReason, events: state.events, ...(sleptMs ? { sleptMs } : {}), credentialMode, agentVersion: version, billing, notionalCostUsd, ...(finalWords ? { resultText: finalWords } : {}), ...(limit ? { limit } : {}), ...resetAt };
   } catch (err) {

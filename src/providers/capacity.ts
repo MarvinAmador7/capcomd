@@ -128,6 +128,30 @@ const PLACES: Record<string, () => AgentSlots> = {};
 let docker: AgentSlots | null = null;
 PLACES.docker = () => (docker ??= new AgentSlots({ memTotal: dockerMemTotal, running: dockerAgentsRunning, perAgentMb: () => agentMemory().mb }));
 
+// This Mac (ADR-028 §6): the Mac's memory less what the user keeps for their own apps (HOST_RESERVE_MB), over the
+// per-agent budget (4 GB by default: src/providers/settings.ts). A 16 GB Mac runs 3 agents at once. The user can lower
+// the budget, or turn the cap off: CAPCOMD_HOST_AGENT_CAP=off, or `sandboxes.host.agentCap: false` in the user config.
+export const HOST_RESERVE_MB = 4096;
+export async function hostMemTotal(): Promise<number> {
+  const { totalmem } = await import("os");
+  return Math.max(HOST_RESERVE_MB * MB, totalmem() - HOST_RESERVE_MB * MB);
+}
+/** Whether This Mac's cap is on (the default). */
+export function hostCapOn(env: Env = process.env): boolean {
+  const v = env.CAPCOMD_HOST_AGENT_CAP?.trim().toLowerCase();
+  if (v) return !["off", "0", "false", "no"].includes(v);
+  try {
+    const { readConfig, userConfigPath } = require("../config/store") as typeof import("../config/store");
+    return (readConfig(userConfigPath(env)).sandboxes?.host as { agentCap?: unknown } | undefined)?.agentCap !== false;
+  } catch { return true; }
+}
+let host: AgentSlots | null = null;
+PLACES.host = () => (host ??= new AgentSlots({
+  memTotal: hostMemTotal,
+  running: async () => new (require("./host") as typeof import("./host")).HostProvider().running(),
+  perAgentMb: () => currentAgentMemory("host").mb,
+}));
+
 // Test knob: CAPCOMD_FAKE_MEMORY_MB gives the test fakes a cap of that much memory (none of their machines runs in
 // Docker, so only the agents admitted here hold slots).
 let fakes: { mb: number; slots: AgentSlots } | null = null;
@@ -175,6 +199,7 @@ export async function holdSlot(place: string | null | undefined, name: string, o
 /** The slots of a place, or null when it has no cap (the cloud, the test fakes). */
 export function slotsFor(place: string | null | undefined): AgentSlots | null {
   if (place === "fake" || place === "fake-host") return fakeSlots();
+  if (place === "host" && !hostCapOn()) return null;
   return place && Object.hasOwn(PLACES, place) ? PLACES[place]!() : null;
 }
 
@@ -182,6 +207,7 @@ export function slotsFor(place: string | null | undefined): AgentSlots | null {
  *  when the place has no cap. */
 export async function slotsInfo(place: string): Promise<{ memTotal: number | null } | null> {
   if (!Object.hasOwn(PLACES, place)) return null;
+  if (place === "host") return hostCapOn() ? { memTotal: await hostMemTotal() } : null;
   return { memTotal: await dockerMemTotal().catch(() => null) };
 }
 
@@ -207,6 +233,12 @@ export async function placeCapacity(place: string, env: Env = process.env, memTo
     const mb = Number(env.CAPCOMD_FAKE_MEMORY_MB);
     if (Number.isFinite(mb) && mb > 0) { const n = agentSlots(mb * MB, per); return { sandbox: place, agentsAtOnce: n, detail: `${n} agents at once (${mb} MB ÷ ${per} MB per agent); more wait as pending and start as others finish` }; }
     return { sandbox: place, agentsAtOnce: null, detail: "no local cap (test fakes)" };
+  }
+  if (place === "host") {
+    if (!hostCapOn(env)) return { sandbox: place, agentsAtOnce: null, detail: "no cap on This Mac (turned off: CAPCOMD_HOST_AGENT_CAP or sandboxes.host.agentCap); mind your Mac's memory" };
+    const hmb = currentAgentMemory("host", { env }).mb, mem = await hostMemTotal();
+    const n = agentSlots(mem, hmb);
+    return { sandbox: place, agentsAtOnce: n, detail: `${n} agents at once (this Mac's memory less ${HOST_RESERVE_MB / 1024} GB kept for you, ${gb(mem)} ÷ ${hmb} MB per agent); more wait as pending and start as others finish` };
   }
   if (place === "boxd") return { sandbox: place, agentsAtOnce: null, detail: "no local cap: each agent runs in its own boxd cloud VM (only the fan-out limits of the profiles you spawn apply)" };
   return { sandbox: place, agentsAtOnce: null, detail: "no cap known for this sandbox" };

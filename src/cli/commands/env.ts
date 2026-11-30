@@ -62,6 +62,8 @@ export async function envCommand(command: string, pos: string[], values: Record<
     // Docker: how far the warm template is behind (informational: a stale one only means agents clone).
     const { readLedger } = await import("../../env/resolve");
     const { drift, notes } = await templateNotes(readLedger().current);
+    // This Mac (ADR-028 §4): Codex's sandbox and the iOS Simulator, said once.
+    if ((await import("../../providers/registry")).sandboxName() === "host") { const h = (await import("./setup")).hostSimulatorHint(); if (h) notes.push(h); }
     emit(json, { ok, ...rep, drift, notes }, [formatDoctor(rep), ...(drift ? [`  ${drift.message}`] : []), ...notes.map((n) => `  ${n}`)].join("\n"));
     return ok ? 0 : 1;
   }
