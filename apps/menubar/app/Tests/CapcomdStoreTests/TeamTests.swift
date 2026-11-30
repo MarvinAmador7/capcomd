@@ -97,6 +97,25 @@ final class TeamTests: XCTestCase {
     XCTAssertEqual(TeamSummary.line(teamRow("signal", "project", mode: "orchestrate", skills: 1), detail: nil), "claude-opus-5-5 · high · orchestrates · alone · 1 skill")
   }
 
+  /// fx with no model runs the daemon's default (on the AI Gateway): the row says it by its name, as the chip does.
+  func testAProfileWithNoModelShowsTheDaemonsDefaultWhenItPicksOne() throws {
+    let json = #"{"name":"gw","provider":"fx","model":null,"defaultModel":{"id":"deepseek/deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash","note":"Default"},"effort":null,"canLead":null}"#
+    let fx = try JSONDecoder().decode(ProfileRow.self, from: Data(json.utf8))
+    XCTAssertEqual(fx.defaultModel, ModelInfo(id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", note: "Default"))
+    XCTAssertEqual(fx.runsModel, "deepseek/deepseek-v4.1-flash")
+    XCTAssertEqual(TeamSummary.line(fx, detail: nil), "DeepSeek V4.1 Flash · alone")
+    // Its own model wins; picked as the default's id, it keeps the default's name.
+    var own = fx; own.model = "zai/glm-5.3"
+    XCTAssertEqual(own.runsModel, "zai/glm-5.3")
+    XCTAssertEqual(TeamSummary.line(own, detail: nil), "zai/glm-5.3 · alone")
+    own.model = "deepseek/deepseek-v4.1-flash"
+    XCTAssertEqual(TeamSummary.line(own, detail: nil), "DeepSeek V4.1 Flash · alone")
+    // Claude Code and Codex pick their own (an older daemon sends no default either): the harness's name.
+    let claude = teamRow("atlas", "project", model: nil, effort: nil)
+    XCTAssertNil(claude.defaultModel); XCTAssertNil(claude.runsModel)
+    XCTAssertEqual(TeamSummary.line(claude, detail: nil), "Claude Code · alone")
+  }
+
   /// fx is a harness of its own; a provider the app doesn't know keeps its wire name (a generic mark), never dropped.
   func testProvidersFromTheWire() {
     XCTAssertEqual(Provider(wire: "claude-code"), .claude)
