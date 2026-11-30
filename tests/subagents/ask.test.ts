@@ -275,6 +275,25 @@ test("a blocking await returns on a question; a cancelled agent's question is wi
   expect((await s.answerQuestion({ questionId: qid, by: "client:x", answer: "late" }).catch((e: any) => e)).message).toMatch(/withdrawn/);
 }, 60_000);
 
+test("a parent that passes a question up and ends before its asker's turn has ended doesn't reap the asker; the question stays open", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const { P, L, W } = await tree(run);
+  // W asked L, and L passed it up to P; W's turn is still ending (it isn't done yet) when L ends.
+  const qid = (await rpc(run, W, "ask", ASK)).result.asked;
+  expect(await rpc(run, L, "answer", { question: qid, up: true })).toMatchObject({ ok: true });
+  expect((await s.getAgent({ agentId: W }))!.status).not.toBe("done");
+  const fin = await s.finish({ agentId: L, status: "done", result: { summary: "passed it up" } });
+  // An agent that asked has stopped for its answer: no orphan, as it wouldn't be had its turn ended first.
+  expect(fin).toMatchObject({ changed: true, orphans: { reaped: [], adopted: [] } });
+  expect((await s.getAgent({ agentId: W }))!.status).not.toBe("cancelled");
+  expect((await s.getAgent({ agentId: W }))!.asked).toMatchObject({ questionId: qid, to: P });
+  expect(await s.getQuestion({ questionId: qid })).toMatchObject({ state: "open", to: P, passed: [L] });
+  expect((await events(run, "AGENT_REAPED")).filter((e) => e.agentId === W)).toEqual([]);
+  // P answers it, as the asker's next turn will read.
+  expect(await rpc(run, P, "answer", { question: qid, recommended: true })).toMatchObject({ ok: true, result: { answered: qid } });
+}, 60_000);
+
 test("the thread is the record: a fresh client reads each question and what became of it from GET …/thread alone", async () => {
   const run = await newRun();
   const s = await scope(run);

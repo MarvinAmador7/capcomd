@@ -42,13 +42,19 @@ final class GestureTests: XCTestCase {
 
   #if canImport(SwiftUI) && os(macOS)
   /// The app as it ships: nothing attaches a recorder, so the reel's hook is a nil check per scroll event. A million
-  /// cost nothing next to a frame and write nothing.
+  /// cost nothing next to a frame (under half a microsecond each) and write nothing. Timed in this thread's CPU time,
+  /// the best of five rounds: a loaded machine (a CI runner, other tests in parallel) takes the CPU away between
+  /// events, which the wall clock counts and the hook doesn't cost.
   @MainActor func testTheRecorderIsOffByDefaultAndCostsNothing() throws {
     XCTAssertNil(GestureTap.recorder)
     let ev = try XCTUnwrap(Self.event(dx: -3, phase: 2, momentum: 0, at: 1))
-    let t = Date()
-    for _ in 0..<1_000_000 { GestureTap.scrollWheel(ev) }
-    XCTAssertLessThan(Date().timeIntervalSince(t), 0.5)
+    var bestNs = Double.infinity
+    for _ in 0..<5 {
+      let t = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+      for _ in 0..<200_000 { GestureTap.scrollWheel(ev) }
+      bestNs = min(bestNs, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - t) / 200_000)
+    }
+    XCTAssertLessThan(bestNs, 500, "ns of this thread's CPU per scroll event with no recorder")
     XCTAssertNil(GestureTap.recorder)
     // And the reel's scroll view still hands every event on: the hook sits before its own handling and returns nothing.
     let sv = SnapScrollView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))

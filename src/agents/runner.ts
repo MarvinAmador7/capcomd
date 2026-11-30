@@ -1548,9 +1548,12 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     return { sha, already: false, costUsd, turns, stopReason: limit ?? out.stopReason, events: state.events, ...(sleptMs ? { sleptMs } : {}), credentialMode, agentVersion: version, billing, notionalCostUsd, ...(finalWords ? { resultText: finalWords } : {}), ...(limit ? { limit } : {}), ...resetAt };
   } catch (err) {
     // An agent cancelled mid-step (its machine destroyed under it, so a command failed before the cancel was seen) was
-    // cancelled, not an error: said so in its trace, which the TUI and the apps read.
+    // cancelled, not an error: said so in its trace, which the TUI and the apps read. Whichever step it was in: a
+    // command's failure reaches here raw, or already typed by the step that ran it (a clone or push through the host is
+    // `git`, its CLI's install `install`, its login check `credentials`).
     let e = err;
-    if (!(e instanceof AgentError) && opts.isCancelled && (await opts.isCancelled().catch(() => false))) {
+    const commandFailed = !(e instanceof AgentError) || e.kind === "git" || e.kind === "install" || e.kind === "credentials";
+    if (commandFailed && opts.isCancelled && (await opts.isCancelled().catch(() => false))) {
       addSpanEvent(span, "agent.cancelled");
       e = new AgentError("cancelled", `${name} cancelled for ${key}`);
     }

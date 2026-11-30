@@ -667,6 +667,10 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
     // Fake sandbox reviewer/reporter/consolidator: nothing to run or push (a scripted one declares its result itself).
   } else {
     if (fakeDelay > 0) await new Promise((r) => setTimeout(r, fakeDelay)); // test knob: a slow push
+    // Test knob: a push held until a file exists (at most 2 minutes), so a test sees agents running for as long as it
+    // needs, however slow the machine, instead of for a fixed delay.
+    const gate = process.env.CAPCOMD_FAKE_PUSH_GATE;
+    if (gate) { const { existsSync } = await import("fs"); for (const t = Date.now(); !existsSync(gate) && Date.now() - t < 120_000;) await new Promise((r) => setTimeout(r, 100)); }
     if (process.env.CAPCOMD_FAKE_PUSH_FAIL) throw new Error(process.env.CAPCOMD_FAKE_PUSH_FAIL); // test knob: a push that always fails
     // The fake sandbox's push step: one exec that answers (or doesn't, in an injected outage). No git runs in a
     // sandbox with credentials (plugin API §11.7); the task's commit is made on this host below.
