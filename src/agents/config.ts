@@ -134,8 +134,11 @@ export interface AgentConfig {
   agentBin?: string;
   /** The VM's egress allowlist; [OPEN_EGRESS] (the default) is unrestricted. */
   egress: string[];
-  /** codex exec --sandbox mode. The VM is the isolation boundary; workspace-write is the least privilege that edits. */
+  /** codex exec --sandbox mode. The VM is the isolation boundary; workspace-write is the least privilege that edits
+   *  (and the default on This Mac, where there is no VM). */
   codexSandbox: "read-only" | "workspace-write" | "danger-full-access";
+  /** ADR-028: on This Mac, Claude Code's own permission mode and settings (hostHarness), never a bypass. */
+  host?: { permissionMode: string; settings: string | null };
   /** USD per million tokens, for the codex budget guard (codex exec reports tokens, not cost). */
   codexUsdPerMtokIn: number;
   codexUsdPerMtokOut: number;
@@ -179,8 +182,9 @@ export interface ContextBundleSpec { provider: string; name: string; remote: str
 export const BUNDLE_PATH = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
 /** The agent work directory in the sandbox (CAPCOMD_AGENT_WORKDIR, default /var/tmp/capcomd): checkouts, the warm
- *  template, context bundles. */
-export const agentWorkdir = (source: Record<string, string | undefined> = process.env): string => envVar("AGENT_WORKDIR", source) ?? "/var/tmp/capcomd";
+ *  template, context bundles. On This Mac (ADR-028), whose machines share the host's disk, `<CAPCOMD_HOME>/host/work`. */
+export const agentWorkdir = (source: Record<string, string | undefined> = process.env): string => envVar("AGENT_WORKDIR", source)
+  ?? ((envVar("SANDBOX", source) ?? "").toLowerCase() === "host" ? (require("../providers/host") as typeof import("../providers/host")).hostWorkdir(source) : "/var/tmp/capcomd");
 
 const BUNDLE_NAME = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 /** The context bundles of the attempt's spec, each checked again here (a spec is data): a plain provider and name, a full
@@ -234,6 +238,22 @@ function providerRates(source: Record<string, string | undefined>, opt: (name: s
   return out;
 }
 
+/** Claude Code's settings on This Mac by default (ADR-028 §4): its sandbox on, commands in it allowed without asking, and
+ *  the simulator's and Xcode's XPC services reachable from it (xcrun simctl, xcodebuild). The user's own settings
+ *  apply under these; CAPCOMD_HOST_CLAUDE_SETTINGS replaces them (JSON, or "none"). */
+export const HOST_CLAUDE_SETTINGS = { sandbox: { enabled: true, autoAllowBashIfSandboxed: true, network: { allowMachLookup: ["com.apple.CoreSimulator.*", "com.apple.CoreDevice.*", "com.apple.dt.*"] } } };
+
+/** How Claude Code runs on This Mac: CAPCOMD_HOST_CLAUDE_PERMISSION_MODE (default acceptEdits: edits in its checkout
+ *  without asking, other tools by the user's own rules) and CAPCOMD_HOST_CLAUDE_SETTINGS. */
+export function hostHarness(source: Record<string, string | undefined> = process.env): { permissionMode: string; settings: string | null } {
+  const mode = envVar("HOST_CLAUDE_PERMISSION_MODE", source) ?? "acceptEdits";
+  if (!["acceptEdits", "auto", "manual", "dontAsk", "plan", "default", "bypassPermissions"].includes(mode)) throw new Error(`CAPCOMD_HOST_CLAUDE_PERMISSION_MODE=${mode} is invalid`);
+  const raw = envVar("HOST_CLAUDE_SETTINGS", source);
+  if (raw === "none") return { permissionMode: mode, settings: null };
+  if (raw !== undefined) { try { JSON.parse(raw); } catch { throw new Error("CAPCOMD_HOST_CLAUDE_SETTINGS must be JSON (or \"none\")"); } }
+  return { permissionMode: mode, settings: raw ?? JSON.stringify(HOST_CLAUDE_SETTINGS) };
+}
+
 const list = (v: string | undefined, d: string[]) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : d);
 
 export function loadAgentConfig(source: Record<string, string | undefined> = process.env, profileName?: string | null, pinned?: unknown): AgentConfig {
@@ -249,8 +269,16 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
   };
   const num = (name: string, d: number) => opt(name) ?? d;
   const kind = ra.kind;
-  // No restrictions by default: the VM is the isolation boundary.
-  const sandbox = (envVar("CODEX_SANDBOX", source) ?? spec?.sandbox ?? "danger-full-access") as AgentConfig["codexSandbox"];
+  // No restrictions by default: the VM is the isolation boundary. On This Mac (ADR-028) there is none: the CLI's own
+  // sandbox is the boundary, workspace-write unless the profile or CAPCOMD_CODEX_SANDBOX says otherwise.
+  const onHost = (envVar("SANDBOX", source) ?? "").toLowerCase() === "host";
+  // On This Mac (ADR-028 §4), first that says: CAPCOMD_CODEX_SANDBOX, the profile's hostSandbox, the user's setting
+  // (Settings › This Mac › Agent permissions), the agent's sandbox. Full access is danger-full-access; the agent's
+  // sandbox is workspace-write, or read-only when the profile's own `sandbox` narrows it. VMs read only `sandbox`.
+  const hostLevel = (): "agent" | "full" => spec?.hostSandbox === "agent" || spec?.hostSandbox === "full" ? spec.hostSandbox
+    : (require("../providers/settings") as typeof import("../providers/settings")).currentAgentPermissions("host", { env: source }).value;
+  const hostMode = () => (hostLevel() === "full" ? "danger-full-access" : spec?.sandbox === "read-only" ? "read-only" : "workspace-write");
+  const sandbox = (envVar("CODEX_SANDBOX", source) ?? (onHost ? hostMode() : spec?.sandbox ?? "danger-full-access")) as AgentConfig["codexSandbox"];
   if (!["read-only", "workspace-write", "danger-full-access"].includes(sandbox)) throw new Error(`CAPCOMD_CODEX_SANDBOX=${sandbox} is invalid`);
   const cred = credentialModeFor(kind, source, spec?.auth);
   const planLogin = cred === "subscription" && isRealAgent(kind) ? (require("../auth/profiles") as typeof import("../auth/profiles")).profileFor(kind, source)?.login : undefined;
@@ -282,6 +310,9 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
     agentBin: envVar("AGENT_BIN", source),
     egress: list(envVar("AGENT_EGRESS", source), spec?.egress ?? (isRealAgent(kind) ? [OPEN_EGRESS] : AGENT_EGRESS)),
     codexSandbox: sandbox,
+    // Full access on This Mac (resolved above: CAPCOMD_CODEX_SANDBOX, the profile's hostSandbox, the user's setting):
+    // every CLI runs as in a VM (codex danger-full-access, Claude Code bypassPermissions).
+    ...(onHost && sandbox !== "danger-full-access" ? { host: hostHarness(source) } : {}),
     codexUsdPerMtokIn: num("CODEX_USD_PER_MTOK_IN", 1.25),
     codexUsdPerMtokOut: num("CODEX_USD_PER_MTOK_OUT", 10),
     usdPerMtok: providerRates(source, opt),

@@ -170,7 +170,7 @@ describe("capcomd plugins validate (§4.9, §14)", () => {
     const body = JSON.parse(r.out);
     expect(body.ok).toBe(true);
     expect(body.plugins.filter((p: { name: string }) => p.name.startsWith("sandbox-")).map((p: { name: string; ok: boolean; source: string }) => [p.name, p.ok, p.source]))
-      .toEqual([["sandbox-docker", true, "builtin"], ["sandbox-boxd", true, "builtin"], ["sandbox-fake", true, "builtin"], ["sandbox-fake-host", true, "builtin"]]);
+      .toEqual([["sandbox-docker", true, "builtin"], ["sandbox-boxd", true, "builtin"], ["sandbox-host", true, "builtin"], ["sandbox-fake", true, "builtin"], ["sandbox-fake-host", true, "builtin"]]);
     expect(text.out).toMatch(/✓ sandbox-boxd \S+ \(built-in\)/);
   });
   test("--conformance on a built-in runs the load/dispose check and the seam suite", async () => {

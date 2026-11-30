@@ -342,3 +342,24 @@ describe("ADR-026 §6: how long parked machines are kept (capability agents.park
 		expect((await patch("docker", { values: { parkedRetention: "14400" }, rev: d.rev })).body.message).toBe("Keep parked machines for is set by CAPCOMD_PARKED_RETENTION_SECONDS in capcomd's environment, so it can't be changed here");
 	});
 });
+
+describe("Agent permissions on This Mac (agentPermissions, ADR-028 §4): the user's default, a string setting", () => {
+	test("the row, a change stored as text, a value that isn't a choice refused, and the environment's says so", async () => {
+		const { get, patch, settings } = setup();
+		const d = (await get("/v1/sandboxes/host")).body;
+		expect(d.descriptor.settings).toEqual(["idleLifetime", "agentMemory", "agentPermissions"]);
+		const row = d.settings.find((f: any) => f.id === "agentPermissions");
+		expect(row).toMatchObject({ type: "choice", label: "Agent permissions on This Mac", value: "agent", display: "Agent's sandbox", default: "agent", source: "default", editable: true, appliesTo: "new_agents" });
+		expect(row.choices).toEqual([{ value: "agent", label: "Agent's sandbox" }, { value: "full", label: "Full access" }]);
+		const r = await patch("host", { values: { agentPermissions: "full" }, rev: d.rev });
+		expect(r.status).toBe(200);
+		expect(settings.read("host")).toEqual({ agentPermissions: "full" });
+		const full = r.body.settings.find((f: any) => f.id === "agentPermissions");
+		expect(full).toMatchObject({ value: "full", display: "Full access: agents run as you, no sandbox", source: "config" });
+		expect(full.help).toContain("agents run as you, with no sandbox");
+		expect((await patch("host", { values: { agentPermissions: "yolo" }, rev: r.body.rev })).status).toBe(422);
+		const byEnv = setup({ env: { CAPCOMD_HOST_AGENT_PERMISSIONS: "full" } });
+		const e = (await byEnv.get("/v1/sandboxes/host")).body;
+		expect(e.settings.find((f: any) => f.id === "agentPermissions")).toMatchObject({ value: "full", source: "env", editable: false, display: "Set by CAPCOMD_HOST_AGENT_PERMISSIONS in capcomd's environment" });
+	});
+});

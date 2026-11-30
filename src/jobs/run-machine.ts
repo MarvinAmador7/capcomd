@@ -49,6 +49,11 @@ async function placeOf(sandbox: string | null, source: Env): Promise<string | nu
 /** The machine's paths and the env its commands get: a VM's agent home and PATH; the host test sandbox's own folder. */
 async function layout(place: string | null, runId: string, idemKey: string, source: Env): Promise<{ dir: string; cwd: string; env: Record<string, string> | undefined; context: string | null }> {
   // The test sandbox that runs "VMs" on this host shares one /tmp: each run's job machine gets its own folder there.
+  if (place === "host") {
+    // This Mac (ADR-028): under its own root, removed with the machine (src/providers/host.ts tracks <jobs>/<run>/<key>).
+    const root = join((await import("../providers/host")).hostRoot(source), "jobs", runId, idemKey.slice(-12));
+    return { dir: join(root, "jobs"), cwd: join(root, "work"), env: undefined, context: null };
+  }
   if (place === "fake-host") {
     const root = join(tmpdir(), "capcomd-jobvm", runId, idemKey.slice(-12));
     return { dir: join(root, "jobs"), cwd: join(root, "work"), env: undefined, context: null };

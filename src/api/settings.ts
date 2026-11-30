@@ -9,7 +9,7 @@ import { BUILTIN_AGENTS } from "../plugins/agents";
 import { profileFor } from "../auth/profiles";
 import { env as envVar } from "../utils/env";
 import { withSandbox } from "../providers/run-sandbox";
-import { LISTED_PROVIDERS, type ListedProvider } from "../providers/registry";
+import { ENV_PROVIDERS, LISTED_PROVIDERS, LOGIN_PROVIDERS, type ListedProvider } from "../providers/registry";
 import { buildInProgress, buildMarkerPath, ledgerPath, readBuildMarker, readLedger, resolveEnvSnapshot, type EnvRecord } from "../env/resolve";
 import { LABEL, servicePath, UNIT } from "../cli/commands/service";
 import { isoTs } from "./envelope";
@@ -39,7 +39,7 @@ export interface ServiceState { installed: boolean; loaded: boolean; installComm
  * `provider` to one AI (fx's are listed only when asked for: capability logins.fx).
  */
 export function logins(source: Env = process.env, only?: SettingsSandbox, provider?: LoginProvider): LoginState[] {
-	return (provider ? [provider] : DEFAULT_PROVIDERS).flatMap((provider) => SETTINGS_SANDBOXES.filter((x) => !only || x === only).map((sandbox): LoginState => {
+	return (provider ? [provider] : DEFAULT_PROVIDERS).flatMap((provider) => LOGIN_PROVIDERS.filter((x) => !only || x === only).map((sandbox): LoginState => {
 		const s = withSandbox(source, sandbox);
 		const host = API_HOST(provider);
 		const unbound = { hostBound: false, boundTo: null };
@@ -84,7 +84,7 @@ function versionsOf(r: EnvRecord | undefined): Record<string, string> {
  * versions and builtAt then still describe the environment agents use, if any); else `ready` or `missing`.
  */
 export function environments(source: Env = process.env, now = Date.now(), only?: SettingsSandbox): EnvironmentState[] {
-	return SETTINGS_SANDBOXES.filter((x) => !only || x === only).map((sandbox): EnvironmentState => {
+	return ENV_PROVIDERS.filter((x) => !only || x === only).map((sandbox): EnvironmentState => {
 		const s = withSandbox(source, sandbox);
 		const ledger = ledgerPath(s);
 		const l = readLedger(ledger);

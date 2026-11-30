@@ -35,9 +35,10 @@ export interface CapcomdConfig {
    * Provider settings by place (ADR-021 §2; user config only, written by PATCH /v1/sandboxes/{name}/settings):
    * `idleLifetime`, seconds a machine left behind lives (at least 900; CAPCOMD_SANDBOX_IDLE_SECONDS wins);
    * `agentMemory` (docker), MB of Docker's memory each agent gets, which caps how many run at once (at least 256;
-   * CAPCOMD_DOCKER_AGENT_MEMORY_MB wins).
+   * CAPCOMD_DOCKER_AGENT_MEMORY_MB wins; This Mac's: CAPCOMD_HOST_AGENT_MEMORY_MB); `agentCap` (host), false turns This
+   * Mac's cap on agents at once off (CAPCOMD_HOST_AGENT_CAP wins).
    */
-  sandboxes?: Record<string, { idleLifetime?: number; agentMemory?: number }>;
+  sandboxes?: Record<string, { idleLifetime?: number; agentMemory?: number; agentCap?: boolean }>;
   /**
    * The context layer's project settings (ADR-025 §10; project config): `brains`, the business-knowledge brains a
    * profile's `groundray` provider may name (`brain: <name>`), each a repository pinned to a commit by `capcomd context

@@ -42,7 +42,7 @@ export interface SandboxDescriptor {
   mark: string;
   listed: boolean;
   caps: SandboxCaps;
-  settings: readonly ("idleLifetime" | "agentMemory" | "parkedRetention")[];
+  settings: readonly ("idleLifetime" | "agentMemory" | "parkedRetention" | "agentPermissions")[];
   info: readonly ("logins" | "checkpoints" | "agentSlots")[];
   resourceKinds: readonly "machine"[];
   actions: readonly ("open_terminal" | "delete")[];
@@ -112,6 +112,10 @@ export interface AgentConfig {
   /** USD per million tokens, for a CLI that reports tokens and not cost: the provider's budget guard estimates from
    *  them (codex: CAPCOMD_CODEX_USD_PER_MTOK_IN, _OUT). */
   usdPerMtok?: { in: number; out: number };
+  /** ADR-028 (additive): the agent runs on the user's Mac (This Mac), as the user, with no VM around it. The CLI uses
+   *  its own sandbox and permission mode, never a bypass: `sandbox` is codex's (workspace-write by default there), and
+   *  `permissionMode` and `settings` (a JSON string for `--settings`, null: none) are Claude Code's. */
+  host?: { permissionMode: string; settings: string | null };
 }
 
 /** `src/agents/types.ts` AgentCommandCtx. */
