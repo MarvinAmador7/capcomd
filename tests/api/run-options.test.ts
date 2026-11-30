@@ -45,14 +45,18 @@ function world(o: { profiles?: unknown; logins?: string[]; env?: Record<string, 
 	const ledger: Record<string, unknown> = {};
 	for (const a of o.logins ?? []) ledger[a] = { agent: a, store: "snapshot", snapshot: `capcomd-auth-${a}-x`, method: a === "codex" ? "device-auth" : "setup-token", env: "x", createdAt: "2026-10-01T00:00:00Z" };
 	writeFileSync(join(d, "auths.json"), JSON.stringify(ledger));
-	return { CAPCOMD_AGENTS_FILE: join(d, "agents.json"), CAPCOMD_AUTH_LEDGER: join(d, "auths.json"), CAPCOMD_HOME: d, CAPCOMD_NO_CONFIG: "1", PATH: process.env.PATH ?? "", ...(o.env ?? {}) } as Record<string, string>;
+	return { CAPCOMD_AGENTS_FILE: join(d, "agents.json"), CAPCOMD_AUTH_LEDGER: join(d, "auths.json"), CAPCOMD_HOME: d, CAPCOMD_NO_CONFIG: "1", PATH: process.env.PATH ?? "", ...HOST_KNOBS(d), ...(o.env ?? {}) } as Record<string, string>;
 }
+/** This Mac on any OS, with no agent CLI on its PATH: the same answer on every machine (ADR-028). */
+const HOST_KNOBS = (d: string) => ({ CAPCOMD_HOST_ANY_OS: "1", CAPCOMD_HOST_PATH: join(d, "no-bin") });
+const NOT_ON_MAC = (label: string, bin: string) => ({ available: false, reason: `${label} isn't installed on this Mac (\`${bin}\` isn't on your PATH): install it and log in to it as you normally do` });
+const HOST_OPTION = { name: "host" as const, label: "This Mac", available: true, reason: null, default: false };
 /** Run options where everything can be used (memorySource's default has no planner, so a sandbox would be refused). */
-const FITS = { docker: { available: true, reason: null }, boxd: { available: true, reason: null } };
+const FITS = { docker: { available: true, reason: null }, boxd: { available: true, reason: null }, host: { available: true, reason: null } };
 const READY = { drivers: [
 	{ provider: "claude" as const, label: "Claude Code", model: null, models: [...HARNESS_MODELS.claude], efforts: ["low", "medium", "high", "xhigh", "max"], effort: null, available: true, reason: null, default: false, sandboxes: FITS },
 	{ provider: "codex" as const, label: "Codex", model: null, models: [...HARNESS_MODELS.codex], efforts: ["minimal", "low", "medium", "high"], effort: "medium", available: true, reason: null, default: false, sandboxes: FITS },
-], sandboxes: [{ name: "docker" as const, label: "Local", available: true, reason: null, default: false }, { name: "boxd" as const, label: "Cloud", available: true, reason: null, default: false }] };
+], sandboxes: [{ name: "docker" as const, label: "Local", available: true, reason: null, default: false }, { name: "boxd" as const, label: "Cloud", available: true, reason: null, default: false }, HOST_OPTION] };
 const dockerUp = async () => ({ ok: true, reason: null });
 const dockerDown = async () => ({ ok: false, reason: "Docker isn't running" });
 
@@ -143,7 +147,7 @@ describe("GET /v1/run-options", () => {
 		expect(r.status).toBe(200);
 		const body = RunOptions.parse(await r.json());
 		expect(body.drivers.map((d) => [d.provider, d.label])).toEqual([["claude", "Claude Code"], ["codex", "Codex"]]);
-		expect(body.sandboxes.map((s) => [s.name, s.label])).toEqual([["docker", "Local"], ["boxd", "Cloud"]]);
+		expect(body.sandboxes.map((s) => [s.name, s.label])).toEqual([["docker", "Local"], ["boxd", "Cloud"], ["host", "This Mac"]]);
 		const h = (await (await app.request("/v1/health")).json()) as any;
 		expect(h.capabilities).toContain("runs.options");
 	});
@@ -156,12 +160,13 @@ describe("GET /v1/run-options", () => {
 		const fits = { docker: { available: true, reason: null }, boxd: { available: true, reason: null } };
 		expect(o).toEqual({
 			drivers: [
-				{ provider: "claude", label: "Claude Code", model: "claude-opus-5-5", models: [...HARNESS_MODELS.claude], efforts: ["low", "medium", "high", "xhigh", "max"], effort: null, available: true, reason: null, default: true, sandboxes: fits },
-				{ provider: "codex", label: "Codex", model: "gpt-5-codex", models: [...HARNESS_MODELS.codex, { id: "gpt-5-codex", name: "gpt-5-codex", note: "From the codex-worker profile" }], efforts: ["minimal", "low", "medium", "high"], effort: "medium", available: true, reason: null, default: false, sandboxes: fits },
+				{ provider: "claude", label: "Claude Code", model: "claude-opus-5-5", models: [...HARNESS_MODELS.claude], efforts: ["low", "medium", "high", "xhigh", "max"], effort: null, available: true, reason: null, default: true, sandboxes: { ...fits, host: NOT_ON_MAC("Claude Code", "claude") } },
+				{ provider: "codex", label: "Codex", model: "gpt-5-codex", models: [...HARNESS_MODELS.codex, { id: "gpt-5-codex", name: "gpt-5-codex", note: "From the codex-worker profile" }], efforts: ["minimal", "low", "medium", "high"], effort: "medium", available: true, reason: null, default: false, sandboxes: { ...fits, host: NOT_ON_MAC("Codex", "codex") } },
 			],
 			sandboxes: [
 				{ name: "docker", label: "Local", available: true, reason: null, default: false },
 				{ name: "boxd", label: "Cloud", available: true, reason: null, default: true },
+				HOST_OPTION,
 			],
 			planners: [{ name: "planner", title: null, provider: "claude", model: "claude-opus-5-5", default: true, available: true, reason: null }],
 		});
@@ -173,16 +178,18 @@ describe("GET /v1/run-options", () => {
 		expect(noCodex.drivers[1]).toEqual({ provider: "codex", label: "Codex", model: "gpt-5-codex", models: [...HARNESS_MODELS.codex, { id: "gpt-5-codex", name: "gpt-5-codex", note: "From the codex-worker profile" }], efforts: ["minimal", "low", "medium", "high"], effort: "medium", available: false, reason: "Not logged in to Codex (run capcomd auth login codex)", default: false, sandboxes: {
 			docker: { available: false, reason: "Not logged in to Codex for Local (run `capcomd auth login codex --sandbox docker`)" },
 			boxd: { available: false, reason: "Not logged in to Codex for Cloud (run `capcomd auth login codex --sandbox boxd`)" },
+			host: NOT_ON_MAC("Codex", "codex"),
 		} });
 		expect(noCodex.drivers[0]!.available).toBe(true);
 		expect(noCodex.sandboxes).toEqual([
 			{ name: "docker", label: "Local", available: false, reason: "Docker isn't running", default: false },
 			{ name: "boxd", label: "Cloud", available: false, reason: "No boxd API key (run capcomd setup)", default: false },
+			HOST_OPTION,
 		]);
 		resetDockerCheck();
 		const none = await runOptions(world({ profiles: { schema: "capcomd.agents/v1", agents: { worker: { provider: "claude", auth: "apikey" } } }, env: { CAPCOMD_SANDBOX: "docker" } }), dockerUp);
 		expect(none.drivers.map((d) => [d.available, d.reason, d.default])).toEqual([[false, "No planner profile (run capcomd setup)", false], [false, "No planner profile (run capcomd setup)", false]]);
-		expect(none.sandboxes.map((s) => s.default)).toEqual([true, false]);
+		expect(none.sandboxes.map((s) => s.default)).toEqual([true, false, false]);
 		resetDockerCheck();
 	});
 
@@ -515,7 +522,7 @@ describe("per sandbox: drivers[].sandboxes (capability runs.options.sandbox)", (
 		mkdirSync(join(d, "state"), { recursive: true });
 		for (const [s, agents] of Object.entries(o.logins)) writeFileSync(join(d, "state", s === "boxd" ? "auths.json" : `auths-${s}.json`), JSON.stringify(Object.fromEntries(agents.map((a) => [a, login(a)]))));
 		envs(d, o.envs);
-		return { CAPCOMD_AGENTS_FILE: join(d, "agents.json"), CAPCOMD_HOME: d, CAPCOMD_NO_CONFIG: "1", CAPCOMD_SANDBOX: "boxd", BOXD_API_KEY: "bxd_test", PATH: process.env.PATH ?? "" } as Record<string, string>;
+		return { CAPCOMD_AGENTS_FILE: join(d, "agents.json"), CAPCOMD_HOME: d, CAPCOMD_NO_CONFIG: "1", CAPCOMD_SANDBOX: "boxd", BOXD_API_KEY: "bxd_test", PATH: process.env.PATH ?? "", ...HOST_KNOBS(d) } as Record<string, string>;
 	}
 	test("logged in for boxd only: Claude can drive on VM, not on Local, naming the command; available stays the daemon's sandbox", async () => {
 		resetDockerCheck();
@@ -525,9 +532,10 @@ describe("per sandbox: drivers[].sandboxes (capability runs.options.sandbox)", (
 		expect(claude.sandboxes).toEqual({
 			docker: { available: false, reason: "Not logged in to Claude Code for Local (run `capcomd auth login claude --sandbox docker`)" },
 			boxd: { available: true, reason: null },
+			host: NOT_ON_MAC("Claude Code", "claude"),
 		});
 		// The sandbox itself is up either way.
-		expect(o.sandboxes.map((s) => s.available)).toEqual([true, true]);
+		expect(o.sandboxes.map((s) => s.available)).toEqual([true, true, true]);
 		resetDockerCheck();
 	});
 	test("logged in for both, no agent environment for Docker: unavailable there, with the env build command; the message says containers", async () => {
@@ -537,13 +545,14 @@ describe("per sandbox: drivers[].sandboxes (capability runs.options.sandbox)", (
 		expect(o.drivers[0]!.sandboxes).toEqual({
 			docker: { available: false, reason: "No agent environment for Local yet (run `capcomd env build --sandbox docker`)" },
 			boxd: { available: true, reason: null },
+			host: NOT_ON_MAC("Claude Code", "claude"),
 		});
 		const { envSnapshotProblem } = await import("../../src/primitives/ops");
 		expect(envSnapshotProblem("claude", { ...env, CAPCOMD_SANDBOX: "docker" })).toBe("no capcomd env snapshot for the docker sandbox (the claude CLI would be missing in its containers); run `capcomd env build --sandbox docker` first");
 		expect(envSnapshotProblem("claude", { ...env, CAPCOMD_SANDBOX: "boxd", CAPCOMD_ENV_LEDGER: "/nonexistent/x.json" })).toContain("missing in its VMs); run `capcomd env build --sandbox boxd` first");
 		// An API key is the same for every sandbox; an agent environment is still needed.
 		const keyed = await runOptions({ ...world({ profiles: { schema: "capcomd.agents/v1", agents: { worker: { provider: "claude", auth: "apikey" }, planner: { provider: "claude", auth: "apikey", children: { allowSpawn: true, allowedChildProfiles: ["worker"] } } } }, envs: ["docker"] }), ANTHROPIC_API_KEY: "k" }, dockerUp);
-		expect(keyed.drivers[0]!.sandboxes).toEqual({ docker: { available: true, reason: null }, boxd: { available: false, reason: "No agent environment for Cloud yet (run `capcomd env build --sandbox boxd`)" } });
+		expect(keyed.drivers[0]!.sandboxes).toEqual({ docker: { available: true, reason: null }, boxd: { available: false, reason: "No agent environment for Cloud yet (run `capcomd env build --sandbox boxd`)" }, host: { available: true, reason: null } });
 		resetDockerCheck();
 	});
 	test("POST /v1/runs: a driver (or the default one) that can't run in the chosen sandbox is 422 with the reason, before anything starts", async () => {

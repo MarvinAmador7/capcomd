@@ -15,16 +15,16 @@ import { BoxdProvider, type BoxdLike } from "../../src/providers/boxd";
 import { MACHINE_PREFIX } from "../../src/providers/sandbox";
 
 describe("provider descriptors (registry)", () => {
-	test("docker and boxd are listed, in that order; the fakes aren't", () => {
-		expect(LISTED_PROVIDERS).toEqual(["docker", "boxd"]);
-		expect(DESCRIPTORS.map((d) => [d.name, d.listed])).toEqual([["docker", true], ["boxd", true], ["fake", false], ["fake-host", false]]);
+	test("docker, boxd and This Mac are listed, in that order; the fakes aren't", () => {
+		expect(LISTED_PROVIDERS).toEqual(["docker", "boxd", "host"]);
+		expect(DESCRIPTORS.map((d) => [d.name, d.listed])).toEqual([["docker", true], ["boxd", true], ["fake", false], ["fake-host", false], ["host", true]]);
 		for (const n of ["fake", "fake-host", "nope", "__proto__", "toString"]) expect(isListedProvider(n)).toBe(false);
 		for (const d of DESCRIPTORS) expect(PROVIDERS[d.name as keyof typeof PROVIDERS].name).toBe(d.name as never);
 	});
 	test("every list of places is derived from the listed descriptors", () => {
 		expect([...RUN_SANDBOXES]).toEqual([...LISTED_PROVIDERS]);
 		expect([...SETTINGS_SANDBOXES]).toEqual([...LISTED_PROVIDERS]);
-		expect(SANDBOX_LABEL).toEqual({ docker: "Local", boxd: "Cloud" });
+		expect(SANDBOX_LABEL).toEqual({ docker: "Local", boxd: "Cloud", host: "This Mac" });
 		expect(PROVIDER_LABEL).toEqual(Object.fromEntries(LISTED_PROVIDERS.map((n) => [n, PROVIDERS[n].label])) as never);
 	});
 	test("the API's sandbox names are strings checked against the listed providers (wire-compatible)", () => {
@@ -72,12 +72,15 @@ describe("the registry is derived from the sandbox plugins (plugin API §17.2 st
 			caps: hostCaps, settings: [], info: [], resourceKinds: [], actions: [] },
 		{ name: "fake-host", descriptorVersion: 1, label: "Fake host", kind: "local", vendor: "this host", title: "Fake host · this host", mark: "fake-host", listed: false,
 			caps: hostCaps, settings: [], info: [], resourceKinds: [], actions: [] },
+		{ name: "host", descriptorVersion: 1, label: "This Mac", kind: "local", vendor: "this Mac", title: "This Mac", mark: "host", listed: true,
+			caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
+			settings: ["idleLifetime", "agentMemory", "agentPermissions"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"] },
 	];
 	test("DESCRIPTORS equals today's list, in today's order, and is what the seams describe", async () => {
 		const { describedSandboxes, sandboxSeams } = await import("../../src/plugins/sandboxes");
 		expect(DESCRIPTORS).toEqual(TODAY as never);
 		expect(describedSandboxes()).toEqual(TODAY as never);
-		expect(sandboxSeams().map((s) => [s.plugin, s.name])).toEqual([["sandbox-docker", "docker"], ["sandbox-boxd", "boxd"], ["sandbox-fake", "fake"], ["sandbox-fake-host", "fake-host"]]);
+		expect(sandboxSeams().map((s) => [s.plugin, s.name])).toEqual([["sandbox-docker", "docker"], ["sandbox-boxd", "boxd"], ["sandbox-fake", "fake"], ["sandbox-fake-host", "fake-host"], ["sandbox-host", "host"]]);
 		for (const s of sandboxSeams()) expect(PROVIDERS[s.name as keyof typeof PROVIDERS]).toBe(s.seam.describe() as never);
 	});
 	test("the daemon's host loads the same plugins and its seams describe the same list", async () => {
@@ -89,6 +92,7 @@ describe("the registry is derived from the sandbox plugins (plugin API §17.2 st
 		expect(sandboxes.map((p) => [p.name, p.state, p.seams])).toEqual([
 			["sandbox-docker", "active", [{ kind: "sandbox", name: "docker" }]], ["sandbox-boxd", "active", [{ kind: "sandbox", name: "boxd" }]],
 			["sandbox-fake", "active", [{ kind: "sandbox", name: "fake" }]], ["sandbox-fake-host", "active", [{ kind: "sandbox", name: "fake-host" }]],
+			["sandbox-host", "active", [{ kind: "sandbox", name: "host" }]],
 		]);
 		useSandboxHost(host);
 		try { expect(describedSandboxes()).toEqual(TODAY as never); } finally { useSandboxHost(null); await host.stop(); }

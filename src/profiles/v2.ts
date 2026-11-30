@@ -13,6 +13,7 @@ export type ProfileDoc = Record<string, unknown>;
 /** Where each field of the flat spec is written in v2 (ADR-024 §6); `description` and `children` keep their names. */
 export const V2_PATH: Readonly<Record<keyof AgentSpec, string>> = {
   provider: "harness.provider", auth: "harness.auth", model: "harness.model", effort: "harness.effort",
+  hostSandbox: "harness.hostSandbox",
   description: "description",
   systemPrompt: "prompt.system", appendSystemPrompt: "prompt.append",
   allowedTools: "tools.allowed", disallowedTools: "tools.disallowed", toolMode: "tools.mode",
@@ -48,7 +49,7 @@ const DAYS = /^[1-9][0-9]*d$/;
 /** Each block and its keys. Fields the flat spec has are checked once resolved (./v1.ts validateSpec); the rest here. */
 const BLOCKS: Record<string, Record<string, object>> = {
   identity: { title: text, persona: fileRef, avatar: { type: "object", additionalProperties: false, required: ["seed"], properties: { seed: text } } },
-  harness: { provider: v1.provider, auth: v1.auth, model: v1.model, effort: v1.effort, cliVersion: { ...text, maxLength: CLI_VERSION_MAX, pattern: CLI_VERSION_RANGE.source, description: "A semver range (>=2.1, ^2.1.0) the agent CLI recorded for its environment (capcomd env build) must satisfy; a spawn is refused otherwise" } },
+  harness: { provider: v1.provider, auth: v1.auth, model: v1.model, effort: v1.effort, hostSandbox: v1.hostSandbox, cliVersion: { ...text, maxLength: CLI_VERSION_MAX, pattern: CLI_VERSION_RANGE.source, description: "A semver range (>=2.1, ^2.1.0) the agent CLI recorded for its environment (capcomd env build) must satisfy; a spawn is refused otherwise" } },
   prompt: {
     system: { ...str, description: "Replaces the CLI's system prompt; a file name (prompt.md) in a profile directory is read from it" },
     append: { ...str, description: "Appended to the system prompt; a file name (prompt.md) in a profile directory is read from it" },

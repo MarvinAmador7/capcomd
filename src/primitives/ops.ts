@@ -1536,9 +1536,10 @@ async function vmRpcFor(runId: string, a: ScopeAgent, w: any, agentId: string, p
   const { provider, sandbox } = await (await import("../dependencies")).providerForAgent(runId, pinnedMachine(a.spec).sandbox ?? made);
   const { VM_RPC_DIR, workerSkill } = await import("../subagents/skill");
   const kind = (a.spec as any)?.kind ?? (a.spec as any)?.provider;
-  // The test sandbox that runs "VMs" on this host shares one /tmp: each agent's spool gets its own folder there.
+  // A place whose machines share this host (This Mac, the host test fake) shares one /tmp: each agent's spool gets its own
+  // folder there.
   const place = sandbox ?? (() => { try { return sandboxName(); } catch { return null; } })();
-  const rpcDir = place === "fake-host" ? join(tmpdir(), "capcomd-rpc", runId, agentId) : VM_RPC_DIR;
+  const rpcDir = (await import("../providers/registry")).sharesHost(place) ? join(tmpdir(), "capcomd-rpc", runId, agentId) : VM_RPC_DIR;
   const maySpawn = a.limits.allowSpawn;
   // The job ops: by its profile and the config it runs with (the daemon's tool and sandbox settings narrow it too).
   const effective = await (async () => { try { return (await import("../agents/config")).loadAgentConfig(withSandbox(process.env, sandbox), a.ref, a.spec); } catch { return null; } })();

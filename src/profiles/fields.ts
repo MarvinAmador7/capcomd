@@ -44,6 +44,10 @@ export interface ProfileFieldSpec {
   untrusted?: boolean;
   /** A prompt: its text is never served. */
   prompt?: boolean;
+  /** A choice that means unset: PUT of it removes the value, and an unset row shows that choice's label. */
+  unsetChoice?: string;
+  /** A choice row with no choices for this profile: it doesn't apply, and says so. */
+  noChoices?: string;
 }
 
 const minutes = (ms: number) => (ms % 60_000 === 0 ? `${ms / 60_000} min` : ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`);
@@ -62,6 +66,12 @@ export const PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
   { id: "harness.provider", type: "choice", label: "Agent", unset: "Not set", choices: () => agentSeams().map((p) => ({ value: p.describe().name, label: p.describe().label })) },
   { id: "harness.auth", type: "choice", label: "Login", help: "Exactly one: a plan login (capcomd auth login) or an API key", unset: "Not set", choices: () => [{ value: "subscription", label: "Plan login" }, { value: "apikey", label: "API key" }] },
   { id: "harness.model", type: "text", label: "Model", unset: "The agent's default" },
+  // ADR-028 §4: how its agents run on This Mac only (its own key, harness.hostSandbox: VMs never read it). Unset is the
+  // Default choice: the user's setting (Settings › This Mac › Agent permissions).
+  { id: "harness.hostSandbox", type: "choice", label: "On This Mac", unset: "Default", unsetChoice: "default",
+    help: "Only on This Mac (VMs are unchanged). Agent's sandbox: Codex workspace-write, Claude Code acceptEdits in its sandbox. Full access: the agent runs as you with no sandbox; Codex's sandbox can't use the iOS Simulator, so pick it for Codex agents that must run simulator tests. Default: your setting in Settings › This Mac. fx has no sandbox of its own and always runs with full access",
+    choices: (p) => (p.spec.provider === "fx" ? [] : [{ value: "default", label: `Default (${hostDefaultLabel()})` }, { value: "agent", label: "Agent's sandbox" }, { value: "full", label: "Full access" }]),
+    noChoices: "Doesn't apply: fx always runs with full access" },
   { id: "harness.effort", type: "choice", label: "Effort", unset: "The agent's default", choices: (p) => providerEfforts(p.spec.provider).map((e) => ({ value: e, label: capital(e) })) },
   { id: "tools.mode", type: "choice", label: "Works by", help: "Orchestrating needs it to be allowed to spawn agents", unset: "Executing", choices: () => [{ value: "execute", label: "Executing: edits and runs code" }, { value: "orchestrate", label: "Orchestrating: sees everything, runs nothing" }] },
   { id: "tools.allowed", type: "list", label: "Allowed tools", help: "The agent CLI's tools it may use (Read, \"Bash(git diff:*)\"); unset: the CLI's own", unset: "The agent's own" },
@@ -150,6 +160,19 @@ function shown(v: unknown): string {
   return line.length > 80 ? `${line.slice(0, 79)}…` : line === t ? line : `${line}…`;
 }
 
+/** This Mac's default agent permissions as the profile row's Default choice says them. */
+function hostDefaultLabel(): string {
+  const { currentAgentPermissions } = require("../providers/settings") as typeof import("../providers/settings");
+  return currentAgentPermissions("host").value === "full" ? "Full access" : "Agent's sandbox";
+}
+
+/** A row as `unsetChoice` and `noChoices` say it: unset shows that choice's label; no choices, that it doesn't apply. */
+function shownAs(f: ProfileFieldSpec, r: ProfileField): ProfileField {
+  if (f.noChoices && !r.choices.length) return { ...r, value: null, display: f.noChoices };
+  if (f.unsetChoice && r.value === null) return { ...r, display: r.choices.find((c) => c.value === f.unsetChoice)?.label ?? r.display };
+  return r;
+}
+
 /** Can a write to the profile's own file hold this path? (A v2 file holds every path; an agents.json entry its v1 fields.) */
 function holds(p: ResolvedProfile, id: string): boolean {
   if (p.format === "v2") return true;
@@ -164,10 +187,11 @@ export function profileFields(p: ResolvedProfile): ProfileField[] {
     const from = p.setBy[setByKey(f.id)] ?? null;
     const as = from === null ? null : p.applied[from]?.as;
     const choices = f.choices?.(p) ?? [];
-    let editable = f.type !== "info" && writable && holds(p, f.id) && !(from !== null && from > own);
+    let editable = f.type !== "info" && writable && holds(p, f.id) && !(from !== null && from > own) && !(f.noChoices && !choices.length);
     let help = f.help ?? null;
     if (f.type !== "info" && !editable) {
-      const why = !writable ? "It is bundled with capcomd, which a write doesn't change"
+      const why = f.noChoices && !choices.length ? "It doesn't apply to this agent"
+        : !writable ? "It is bundled with capcomd, which a write doesn't change"
         : !holds(p, f.id) ? "An agents.json entry can't hold it: move the profile to a profile file to set it"
         : `${p.applied[from!]!.path ?? "A later file"} sets it after the profile's own file: change it there`;
       help = help ? `${help}. ${why}` : why;
@@ -178,7 +202,7 @@ export function profileFields(p: ResolvedProfile): ProfileField[] {
       source: as === undefined || as === null ? "unset" : as === "extends" ? "inherited" : as, from, editable, untrusted: !!f.untrusted,
     };
   };
-  const rows = PROFILE_FIELDS.map((f) => row(f, get(p.manifest, f.id)));
+  const rows = PROFILE_FIELDS.map((f) => shownAs(f, row(f, get(p.manifest, f.id))));
   for (const v of profileValues(p)) {
     if (BY_ID.has(v.path) || NOT_A_ROW.has(v.path)) continue;
     const r = row({ id: v.path, type: "info", label: v.path, help: "capcomd shows it as the profile's file has it; change it there", unset: "Not set", untrusted: true }, v.value);
@@ -203,7 +227,7 @@ export function editOf(p: ResolvedProfile, values: Record<string, string | null>
     const r = rows.get(id), f = BY_ID.get(id);
     if (!r || !f) return { field: id, message: `${id}: not a field of this profile (GET /v1/profiles/{name} lists them)` };
     if (!r.editable) return { field: id, message: `${id}: can't be changed here (${r.help ?? "read-only"})` };
-    if (raw === null) { edit[id] = null; continue; }
+    if (raw === null || (f.unsetChoice !== undefined && raw === f.unsetChoice && r.choices.some((c) => c.value === raw))) { edit[id] = null; continue; }
     switch (f.type) {
       case "number": {
         if (!/^-?\d+(\.\d+)?$/.test(raw.trim())) return { field: id, message: `${id}: must be a number` };

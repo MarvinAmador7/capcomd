@@ -7454,7 +7454,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "description": "A listed place's name, today docker or boxd"
+                            "description": "A listed place's name, today docker or boxd or host"
                           },
                           "label": {
                             "type": "string",
@@ -7649,7 +7649,7 @@
                           },
                           "sandbox": {
                             "type": "string",
-                            "description": "Where agents run: a listed place's name, today docker (\"Local\") or boxd (\"Cloud\")"
+                            "description": "Where agents run: a listed place's name, today docker (\"Local\") or boxd (\"Cloud\") or host (\"This Mac\")"
                           },
                           "loggedIn": {
                             "type": "boolean",
@@ -7785,7 +7785,7 @@
                         "properties": {
                           "sandbox": {
                             "type": "string",
-                            "description": "Where agents run: a listed place's name, today docker (\"Local\") or boxd (\"Cloud\")"
+                            "description": "Where agents run: a listed place's name, today docker (\"Local\") or boxd (\"Cloud\") or host (\"This Mac\")"
                           },
                           "status": {
                             "enum": [

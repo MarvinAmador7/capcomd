@@ -14,7 +14,7 @@ import { runTitle } from "./run-title";
 import type { ApprovalDiff, RunRepo } from "./run-files";
 import type { AttachedSkill } from "../agents/skills";
 import type { ListedProvider } from "../providers/registry";
-import { LISTED_PROVIDERS } from "../providers/registry";
+import { ENV_PROVIDERS, LISTED_PROVIDERS, LOGIN_PROVIDERS } from "../providers/registry";
 import { sandboxSurface, type ActionOutcome, type MachineOwner, type RecordedMachine, type ResourceDetail, type ResourcePage, type SandboxDetail, type SandboxSummary, type SettingsOutcome, type SettingsPatch, type SurfaceDeps } from "./sandboxes";
 import type { VmInfo } from "../providers/sandbox";
 import { memorySettingsStore, type SettingsStore } from "../providers/settings";
@@ -340,7 +340,7 @@ export function memorySource(seed: Partial<{
 	// Capability runs.archive (archived runs), and each continued agent's attempt (ADR-026 §1).
 	const archived = new Set<string>();
 	const epochs = new Map<string, number>();
-	const loginsOf = async (only?: O<typeof Login>["provider"]) => (seed.logins ?? (["claude", "codex", "fx"] as const).flatMap((provider) => LISTED_PROVIDERS.map((sandbox) => ({ provider, sandbox, loggedIn: false, how: null, detail: null, hostBound: false, boundTo: null, command: `capcomd auth login ${provider} --sandbox ${sandbox}` }))))
+	const loginsOf = async (only?: O<typeof Login>["provider"]) => (seed.logins ?? (["claude", "codex", "fx"] as const).flatMap((provider) => LOGIN_PROVIDERS.map((sandbox) => ({ provider, sandbox, loggedIn: false, how: null, detail: null, hostBound: false, boundTo: null, command: `capcomd auth login ${provider} --sandbox ${sandbox}` }))))
 		.filter((l) => (only ? l.provider === only : l.provider !== "fx"));
 	const driverLoginsOf = async () => (await loginsOf()).filter((l): l is O<typeof Login> & { provider: "claude" | "codex" } => l.provider !== "fx");
 	const optionsOf = async () => seed.runOptions ?? {
@@ -348,7 +348,7 @@ export function memorySource(seed: Partial<{
 			{ provider: "claude" as const, label: "Claude Code", model: null, models: [...HARNESS_MODELS.claude], efforts: ["low", "medium", "high", "xhigh", "max"], effort: null, available: false, reason: "No planner profile (run capcomd setup)", default: false, sandboxes: noPlanner },
 			{ provider: "codex" as const, label: "Codex", model: null, models: [...HARNESS_MODELS.codex], efforts: ["minimal", "low", "medium", "high"], effort: "medium", available: false, reason: "No planner profile (run capcomd setup)", default: false, sandboxes: noPlanner },
 		],
-		sandboxes: [{ name: "docker", label: "Local", available: false, reason: "Docker isn't running", default: false }, { name: "boxd", label: "Cloud", available: false, reason: "No boxd API key (run capcomd setup)", default: false }],
+		sandboxes: [{ name: "docker", label: "Local", available: false, reason: "Docker isn't running", default: false }, { name: "boxd", label: "Cloud", available: false, reason: "No boxd API key (run capcomd setup)", default: false }, { name: "host", label: "This Mac", available: true, reason: null, default: false }],
 	};
 	const destroyed: Array<{ sandbox: string; vmId: string }> = [];
 	const brainSent: Array<{ runId: string; id: string; actor: string }> = [];
@@ -535,7 +535,7 @@ export function memorySource(seed: Partial<{
 		updatePersona: async (name) => ({ ok: false, status: 404, code: "not_found", message: `profile "${name}" not found` }),
 		logins: loginsOf,
 		...surface,
-		environments: async () => seed.environments ?? LISTED_PROVIDERS.map((sandbox) => ({ sandbox, status: "missing" as const, name: null, versions: {}, builtAt: null, command: `capcomd env build --sandbox ${sandbox}` })),
+		environments: async () => seed.environments ?? ENV_PROVIDERS.map((sandbox) => ({ sandbox, status: "missing" as const, name: null, versions: {}, builtAt: null, command: `capcomd env build --sandbox ${sandbox}` })),
 		service: async () => seed.service ?? { installed: false, loaded: false, installCommand: "capcomd service install", uninstallCommand: "capcomd service uninstall" },
 		skill: async (name) => { const s = seed.skills?.find((x) => x.name === name); return s ? { name: s.name, content: s.content } : null; },
 		approvals: async (r) => (approvals[r] ?? []).filter((a) => !decided.some((d) => d.approvalId === a.approvalId)),

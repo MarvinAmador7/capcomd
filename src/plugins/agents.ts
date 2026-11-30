@@ -64,6 +64,7 @@ export function seamConfig(cfg: AgentConfig, provider = "codex"): SeamConfig {
     ...(cfg.planLogin ? { planLogin: cfg.planLogin } : {}),
     ...(cfg.denyCommands?.length ? { denyCommands: cfg.denyCommands } : {}),
     ...(rates ? { usdPerMtok: rates } : {}),
+    ...(cfg.host ? { host: { ...cfg.host } } : {}),
   };
 }
 
