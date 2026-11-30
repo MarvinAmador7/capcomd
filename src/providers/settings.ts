@@ -64,9 +64,31 @@ export function validRetention(v: unknown): number | null {
 }
 
 /** The values a setting holds in the user config, by id (only valid ones are read back). */
-export interface StoredSettings { idleLifetime?: number; agentMemory?: number; parkedRetention?: number }
+export interface StoredSettings { idleLifetime?: number; agentMemory?: number; parkedRetention?: number; agentPermissions?: AgentPermissions }
 export type StoredSettingId = keyof StoredSettings;
-const VALID: Record<StoredSettingId, (v: unknown) => number | null> = { idleLifetime: (v) => validLifetime(v), agentMemory: validMemoryMb, parkedRetention: validRetention };
+const VALID: Record<StoredSettingId, (v: unknown) => number | string | null> = { idleLifetime: (v) => validLifetime(v), agentMemory: validMemoryMb, parkedRetention: validRetention, agentPermissions: validPermissions };
+
+/** ADR-028 §4: how agents on This Mac run by default, unless a profile says otherwise: in their CLI's own sandbox
+ *  (`agent`, the default) or with full access (`full`: as the user, no sandbox). CAPCOMD_HOST_AGENT_PERMISSIONS wins
+ *  over the user config (`sandboxes.host.agentPermissions`); a profile's own setting wins over both, and
+ *  CAPCOMD_CODEX_SANDBOX over everything. */
+export type AgentPermissions = "agent" | "full";
+export const HOST_PERMISSIONS_ENV = "CAPCOMD_HOST_AGENT_PERMISSIONS";
+export const HOST_PERMISSIONS_DEFAULT: AgentPermissions = "agent";
+export function validPermissions(v: unknown): AgentPermissions | null {
+	const s = typeof v === "string" ? v.trim() : v;
+	return s === "agent" || s === "full" ? s : null;
+}
+export interface HostPermissions { value: AgentPermissions; source: SettingSource }
+/** This Mac's default agent permissions now: the environment, else the user config, else the agent's sandbox. */
+export function currentAgentPermissions(name = "host", o: { env?: Env; store?: SettingsStore } = {}): HostPermissions {
+	const env = o.env ?? process.env;
+	const fromEnv = validPermissions(env[HOST_PERMISSIONS_ENV]);
+	if (fromEnv) return { value: fromEnv, source: "env" };
+	const stored = (o.store ?? fileSettingsStore(settingsPath(env))).read(name).agentPermissions;
+	if (stored) return { value: stored, source: "config" };
+	return { value: HOST_PERMISSIONS_DEFAULT, source: "default" };
+}
 
 /** CAPCOMD_SANDBOX_IDLE_SECONDS as seconds: a positive whole number, raised to the 15-minute minimum; null when unset or
  *  not a number (then the user config and the default apply). */
@@ -96,7 +118,7 @@ export interface SettingsStore {
 	read(name: string): StoredSettings;
 	/** Whether a value can be written at all (false while settings are off). */
 	writable(): boolean;
-	write(name: string, id: StoredSettingId, value: number): void;
+	write(name: string, id: StoredSettingId, value: number | string): void;
 }
 
 export class ConfigFileError extends Error {}
@@ -127,7 +149,7 @@ export function fileSettingsStore(path: string | null): SettingsStore {
 			const out: StoredSettings = {};
 			for (const id of Object.keys(VALID) as StoredSettingId[]) {
 				const v = VALID[id]((mine as Record<string, unknown>)[id]);
-				if (v !== null) out[id] = v;
+				if (v !== null) (out as Record<string, unknown>)[id] = v;
 			}
 			return out;
 		},
@@ -155,7 +177,7 @@ export function memorySettingsStore(initial: Record<string, StoredSettings> = {}
 		values,
 		read: (name) => ({ ...(values[name] ?? {}) }),
 		writable: () => o.writable ?? true,
-		write(name, id, value) { (values[name] ??= {})[id] = value; },
+		write(name, id, value) { ((values[name] ??= {}) as Record<string, unknown>)[id] = value; },
 	};
 }
 

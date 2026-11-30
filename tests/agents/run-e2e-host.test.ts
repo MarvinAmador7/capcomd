@@ -40,7 +40,7 @@ exec ${JSON.stringify(fake)} "$@"
   chmodSync(wrapper, 0o755);
   const home = join(scratch, "home");
   mkdirSync(home);
-  writeFileSync(join(scratch, "agents.json"), JSON.stringify({ schema: "capcomd.agents/v1", agents: { cx: { provider: "codex", auth: "apikey", maxTurns: 10 } } }));
+  writeFileSync(join(scratch, "agents.json"), JSON.stringify({ schema: "capcomd.agents/v1", agents: { cx: { provider: "codex", auth: "apikey", maxTurns: 10 }, "cx-full": { provider: "codex", auth: "apikey", maxTurns: 10, sandbox: "danger-full-access" } } }));
   env = {
     ...r.env,
     CAPCOMD_AGENTS_FILE: join(scratch, "agents.json"),
@@ -127,5 +127,23 @@ describe.skipIf(!mac)("This Mac (host sandbox), end to end with a fake codex", (
     for (let i = 0; i < 60 && existsSync(ledger) && Object.keys(JSON.parse(readFileSync(ledger, "utf8"))).length; i++) await Bun.sleep(500);
     expect(existsSync(ledger) ? Object.keys(JSON.parse(readFileSync(ledger, "utf8"))) : []).toEqual([]);
     expect(readdirSync(join(env.CAPCOMD_HOME!, "host", "work")).filter((d) => d.startsWith("agt-") || d.startsWith("task-"))).toEqual([]);
+  }, 240_000);
+
+  test("a profile set to Full access on This Mac (its \"On This Mac\" setting): codex runs danger-full-access, as in a VM", async () => {
+    rmSync(seen, { recursive: true, force: true });
+    mkdirSync(seen);
+    const runId = `run-host-full-${Date.now()}`;
+    const cenv = { ...env, CAPCOMD_ENDPOINT: `http://127.0.0.1:${PORT}`, CAPCOMD_PLUGIN_RECIPE_HIERARCHICAL_ENABLED: "true" };
+    const running = cli(["run", "--json", "--recipe", "--run-id", runId, "--profile", "cx-full", "make the failing test pass"], cenv);
+    // The first test merged the fix: this run's agent changes nothing more, so it ends without a merge to approve.
+    const res = await running;
+    expect(res.stdout + res.stderr).not.toContain(KEY);
+    const agent = readdirSync(seen).map((f) => readFileSync(join(seen, f), "utf8")).find((n) => n.includes("argv=exec"))!;
+    expect(agent).toBeTruthy();
+    const argv = /^argv=(.*)$/m.exec(agent)![1]!;
+    expect(argv).toContain("--sandbox danger-full-access");
+    expect(argv).not.toContain("workspace-write");
+    // Still a worktree of the checkout, as the user.
+    expect(/^common=(.*)$/m.exec(agent)![1]).toBe(join(realpathSync(r.seed.cwd), ".git"));
   }, 240_000);
 });

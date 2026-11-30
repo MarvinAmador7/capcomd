@@ -11,10 +11,22 @@
   `--sandbox workspace-write`, Claude Code `--permission-mode acceptEdits` with its sandbox on. capcomd never passes a
   bypass flag there. Change the defaults with a profile's `sandbox`, `CAPCOMD_CODEX_SANDBOX`,
   `CAPCOMD_HOST_CLAUDE_PERMISSION_MODE` or `CAPCOMD_HOST_CLAUDE_SETTINGS`.
+- You choose how agents run on This Mac. The default is the agent's own sandbox. **Full access** runs an agent as you
+  with no sandbox (Codex `danger-full-access`, Claude Code `bypassPermissions`). Codex needs it to run iOS Simulator
+  tests, because Codex's sandbox can't use the simulator. Set it:
+  - for everyone, in Settings › This Mac › Agent permissions on This Mac (or `sandboxes.host.agentPermissions` in
+    `~/.capcomd/config.json`);
+  - per profile, with its "On This Mac" setting in the Team screen: Default, Agent's sandbox, or Full access. It is
+    stored as the profile's `sandbox`.
+
+  The order: `CAPCOMD_CODEX_SANDBOX`, then the profile's own setting, then your default
+  (`CAPCOMD_HOST_AGENT_PERMISSIONS`, then the config), then the agent's sandbox. Agents in VMs run as before.
+- `capcomd setup check` and `capcomd doctor` say once when a Codex profile would run in its own sandbox on an Apple
+  project, and where to change it.
 - How many agents run at once on This Mac follows your Mac's memory (4 GB per agent by default, 4 GB kept for you). Set
   it with Memory per agent or `CAPCOMD_HOST_AGENT_MEMORY_MB`, or turn the cap off with `CAPCOMD_HOST_AGENT_CAP=off`.
 - `capcomd setup check` on a This Mac project checks macOS and that each agent CLI you use is on your PATH.
 
 # Spec
 
-With This Mac: the built-in `sandbox-host` provides the `host` sandbox (§17.1; descriptor isolation `host`, listed); the agent seam's `AgentConfig` gains `host` (additive: on This Mac the CLI uses its own sandbox and permission mode, `permissionMode` and `settings` for Claude Code, never a bypass).
+With This Mac: the built-in `sandbox-host` provides the `host` sandbox (§17.1; descriptor isolation `host`, listed, settings `idleLifetime`, `agentMemory` and the new `agentPermissions`, so `SandboxDescriptor.settings` gains `agentPermissions`); the agent seam's `AgentConfig` gains `host` (additive: on This Mac the CLI uses its own sandbox and permission mode, `permissionMode` and `settings` for Claude Code; absent when the agent has full access there, the profile's `sandbox: danger-full-access` or the user's default, and the CLI then runs as in a VM).

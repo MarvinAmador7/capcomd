@@ -34,7 +34,7 @@ export interface ProviderCaps {
 /** Setting rows a provider's details screen can show (GET /v1/sandboxes/{name} `settings`). agentMemory: a place
  *  whose agents share one machine's memory (with agentSlots; src/providers/capacity.ts). parkedRetention: a place that
  *  parks machines (`caps.hibernate`), how long a parked planner's machine is kept (ADR-026 §6). */
-export const SETTING_IDS = ["idleLifetime", "agentMemory", "parkedRetention"] as const;
+export const SETTING_IDS = ["idleLifetime", "agentMemory", "parkedRetention", "agentPermissions"] as const;
 export type SettingId = (typeof SETTING_IDS)[number];
 /** Read-only info rows (GET /v1/sandboxes/{name} `info`). */
 export const INFO_IDS = ["logins", "checkpoints", "agentSlots"] as const;

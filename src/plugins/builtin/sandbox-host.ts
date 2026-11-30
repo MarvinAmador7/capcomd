@@ -19,7 +19,8 @@ export const DESCRIPTOR = {
   // isolation host: commands run on this Mac as the user (listed, so the kernel treats its agents as real ones).
   caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
   // agentMemory: the Mac's memory each agent is counted at, which caps how many run at once (src/providers/capacity.ts).
-  settings: ["idleLifetime", "agentMemory"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"],
+  // agentPermissions: how its agents run unless their profile says otherwise (ADR-028 §4).
+  settings: ["idleLifetime", "agentMemory", "agentPermissions"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"],
 } as const satisfies SandboxDescriptor;
 
 export const manifest = {

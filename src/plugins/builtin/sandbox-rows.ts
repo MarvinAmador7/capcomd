@@ -9,7 +9,7 @@ import type { PluginContext, UiDescriptor, UiRowValue } from "../../../packages/
 import type { SandboxDescriptor } from "../../../packages/plugin/src/seams";
 import { env as envVar } from "../../utils/env";
 import {
-  AGENT_MEMORY_DEFAULT_MB, AGENT_MEMORY_ENV, AGENT_MEMORY_PRESETS, currentAgentMemory, currentIdleLifetime, currentParkedRetention, fileSettingsStore, IDLE_LIFETIME_DEFAULT, IDLE_LIFETIME_ENV,
+  AGENT_MEMORY_DEFAULT_MB, AGENT_MEMORY_ENV, AGENT_MEMORY_PRESETS, currentAgentMemory, currentAgentPermissions, HOST_PERMISSIONS_DEFAULT, HOST_PERMISSIONS_ENV, type HostPermissions, currentIdleLifetime, currentParkedRetention, fileSettingsStore, IDLE_LIFETIME_DEFAULT, IDLE_LIFETIME_ENV,
   IDLE_LIFETIME_PRESETS, memorySettingsStore, PARKED_MAX_DEFAULT, PARKED_RETENTION_DEFAULT, PARKED_RETENTION_ENV, PARKED_RETENTION_PRESETS, settingsPath, type AgentMemory, type IdleLifetime,
   type ParkedRetention, type SettingsStore,
 } from "../../providers/settings";
@@ -37,6 +37,24 @@ export interface Field {
   needsRestart: boolean;
   /** A status row's dot: ok, warn, bad or none; null on every other type. */
   state: "ok" | "warn" | "bad" | "none" | null;
+}
+
+/** ADR-028 §4: the choices of This Mac's default agent permissions, and what each means in one line. */
+export const AGENT_PERMISSIONS_CHOICES: ReadonlyArray<{ value: string; label: string }> = [{ value: "agent", label: "Agent's sandbox" }, { value: "full", label: "Full access" }];
+
+/** "Agent permissions on This Mac": how agents run there unless their profile says otherwise. */
+export function agentPermissionsField(p: HostPermissions, writable = true): Field {
+  const env = p.source === "env";
+  const full = p.value === "full";
+  return {
+    id: "agentPermissions", type: "choice", label: "Agent permissions on This Mac",
+    help: full
+      ? "Full access: agents run as you, with no sandbox (Codex danger-full-access, Claude Code bypassPermissions). A profile's \"On This Mac\" setting overrides it."
+      : "Agent's sandbox: Codex workspace-write, Claude Code acceptEdits in its sandbox. Full access runs agents as you with no sandbox; Codex's sandbox can't use the iOS Simulator. A profile's \"On This Mac\" setting overrides it.",
+    value: p.value, display: env ? `Set by ${HOST_PERMISSIONS_ENV} in capcomd's environment` : full ? "Full access: agents run as you, no sandbox" : "Agent's sandbox",
+    default: HOST_PERMISSIONS_DEFAULT, choices: AGENT_PERMISSIONS_CHOICES.map((c) => ({ ...c })),
+    source: p.source, editable: !env && writable, appliesTo: "new_agents", needsRestart: false, state: null,
+  };
 }
 
 /** What the Logins row reads of GET /v1/logins. */
@@ -210,6 +228,7 @@ const ROWS: Record<string, Row> = {
   idleLifetime: { kind: "settings", build: (_n, d, f) => idleLifetimeField(d, f.idleLifetime, f.writable) },
   // Memory per agent as it is now (read from the store each time): the setting and the Agents at once row agree.
   agentMemory: { kind: "settings", build: (n, _d, f) => agentMemoryField(memoryOf(n, f), f.writable) },
+  agentPermissions: { kind: "settings", build: (n, _d, f) => agentPermissionsField(currentAgentPermissions(n, { env: f.env, store: f.store }), f.writable) },
   parkedRetention: { kind: "settings", build: (n, _d, f) => parkedRetentionField(currentParkedRetention(n, { env: f.env, store: f.store }), f.writable) },
   logins: { kind: "info", build: (n, d, f) => loginsRow(n, f.logins, d.caps.hostBoundSecrets) },
   checkpoints: { kind: "info", build: (_n, _d, f) => checkpointsField(f.env) },

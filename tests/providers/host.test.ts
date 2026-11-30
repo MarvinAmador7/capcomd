@@ -11,8 +11,10 @@ import { claude } from "../../src/plugins/agent-claude";
 import { hostHarness, loadAgentConfig } from "../../src/agents/config";
 import { seamConfig } from "../../src/plugins/agents";
 import { credentialReady } from "../../src/agents/run-driver";
-import { currentAgentMemory } from "../../src/providers/settings";
+import { currentAgentMemory, currentAgentPermissions, fileSettingsStore } from "../../src/providers/settings";
+import { agentPermissionsField } from "../../src/plugins/builtin/sandbox-rows";
 import { hostCapOn, placeCapacity } from "../../src/providers/capacity";
+import { hostSimulatorHint } from "../../src/cli/commands/setup";
 
 const mac = process.platform === "darwin";
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "capcomd-host-provider-")));
@@ -148,6 +150,60 @@ describe("the kernel on This Mac", () => {
     expect(cmd).toContain("com.apple.CoreSimulator.*");
     expect(hostHarness({ CAPCOMD_HOST_CLAUDE_PERMISSION_MODE: "plan", CAPCOMD_HOST_CLAUDE_SETTINGS: "none" })).toEqual({ permissionMode: "plan", settings: null });
     expect(() => hostHarness({ CAPCOMD_HOST_CLAUDE_SETTINGS: "{nope" })).toThrow(/must be JSON/);
+  });
+
+  test("permissions on This Mac: the profile's own, else the user's default, else the agent's sandbox; the env over all; VMs unchanged", () => {
+    const home = join(ROOT, "perm");
+    mkdirSync(home, { recursive: true });
+    const agents = join(home, "agents.json");
+    writeFileSync(agents, JSON.stringify({ schema: "capcomd.agents/v1", agents: {
+      cx: { provider: "codex", auth: "apikey" }, cl: { provider: "claude", auth: "apikey" },
+      "cx-agent": { provider: "codex", auth: "apikey", sandbox: "workspace-write" }, "cl-full": { provider: "claude", auth: "apikey", sandbox: "danger-full-access" },
+    } }));
+    const base = { CAPCOMD_HOME: home, CAPCOMD_AGENTS_FILE: agents, OPENAI_API_KEY: "k", ANTHROPIC_API_KEY: "k" };
+    const q = (x: string) => `'${x}'`;
+    const claudeCmd = (env: Record<string, string>, profile: string) => claude.command({ bin: "claude", repo: "/r", promptFile: "/p", jsonl: "/j", errFile: "/e", dir: "/d", cfg: seamConfig(loadAgentConfig(env, profile), "claude") as never }, q);
+    const codexMode = (env: Record<string, string>, profile: string) => loadAgentConfig(env, profile).codexSandbox;
+    const host = { ...base, CAPCOMD_SANDBOX: "host" };
+    // The default: the agent's own sandbox.
+    expect(currentAgentPermissions("host", { env: host })).toEqual({ value: "agent", source: "default" });
+    expect(codexMode(host, "cx")).toBe("workspace-write");
+    expect(claudeCmd(host, "cl")).toContain("--permission-mode 'acceptEdits'");
+    // The user's default, from Settings (the user config): full access for every profile that doesn't say otherwise.
+    fileSettingsStore(join(home, "config.json")).write("host", "agentPermissions", "full");
+    expect(currentAgentPermissions("host", { env: host })).toEqual({ value: "full", source: "config" });
+    expect(agentPermissionsField(currentAgentPermissions("host", { env: host }))).toMatchObject({ value: "full", display: "Full access: agents run as you, no sandbox", editable: true });
+    expect(codexMode(host, "cx")).toBe("danger-full-access");
+    expect(claudeCmd(host, "cl")).toContain("--permission-mode bypassPermissions");
+    expect(claudeCmd(host, "cl")).not.toContain("--settings");
+    // A profile's own setting wins over the user's default, both ways.
+    expect(codexMode(host, "cx-agent")).toBe("workspace-write");
+    fileSettingsStore(join(home, "config.json")).write("host", "agentPermissions", "agent");
+    expect(claudeCmd(host, "cl-full")).toContain("--permission-mode bypassPermissions");
+    // The environment wins over everything.
+    expect(currentAgentPermissions("host", { env: { ...host, CAPCOMD_HOST_AGENT_PERMISSIONS: "full" } })).toEqual({ value: "full", source: "env" });
+    expect(codexMode({ ...host, CAPCOMD_HOST_AGENT_PERMISSIONS: "full" }, "cx")).toBe("danger-full-access");
+    expect(codexMode({ ...host, CAPCOMD_CODEX_SANDBOX: "workspace-write" }, "cl-full")).toBe("workspace-write");
+    // In a VM nothing changes: codex danger-full-access, Claude Code bypassPermissions, whatever the This Mac default.
+    const vm = { ...base, CAPCOMD_SANDBOX: "docker", CAPCOMD_HOST_AGENT_PERMISSIONS: "agent" };
+    expect(codexMode(vm, "cx")).toBe("danger-full-access");
+    expect(claudeCmd(vm, "cl")).toContain("--permission-mode bypassPermissions");
+  });
+
+  test("a hint, once: a Codex profile in its own sandbox on an Apple project; it names both places to change it", () => {
+    const proj = join(ROOT, "apple");
+    mkdirSync(proj, { recursive: true });
+    const agents = join(proj, "agents.json");
+    const env = { CAPCOMD_HOME: join(proj, "home"), CAPCOMD_NO_CONFIG: "1", CAPCOMD_AGENTS_FILE: agents, OPENAI_API_KEY: "k" };
+    writeFileSync(agents, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "codex", auth: "apikey" }, sim: { provider: "codex", auth: "apikey", sandbox: "danger-full-access" } } }));
+    expect(hostSimulatorHint(proj, env)).toBeNull(); // not an Apple project
+    writeFileSync(join(proj, "Package.swift"), "// swift-tools-version:6.0\n");
+    const hint = hostSimulatorHint(proj, env)!;
+    expect(hint).toStartWith("Codex profile worker runs in Codex's own sandbox on This Mac, which can't use the iOS Simulator");
+    expect(hint).toContain('"On This Mac" to Full access');
+    expect(hint).toContain("Settings › This Mac › Agent permissions");
+    expect(hint).not.toContain("worker, sim");
+    expect(hostSimulatorHint(proj, { ...env, CAPCOMD_HOST_AGENT_PERMISSIONS: "full" })).toBeNull();
   });
 
   test("the agent CLI is ready when it is on the user's PATH (their own login), whatever capcomd's logins say", () => {

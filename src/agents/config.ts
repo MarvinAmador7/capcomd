@@ -272,7 +272,10 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
   // No restrictions by default: the VM is the isolation boundary. On This Mac (ADR-028) there is none: the CLI's own
   // sandbox is the boundary, workspace-write unless the profile or CAPCOMD_CODEX_SANDBOX says otherwise.
   const onHost = (envVar("SANDBOX", source) ?? "").toLowerCase() === "host";
-  const sandbox = (envVar("CODEX_SANDBOX", source) ?? spec?.sandbox ?? (onHost ? "workspace-write" : "danger-full-access")) as AgentConfig["codexSandbox"];
+  // On This Mac: the environment, the profile's own setting, then the user's default (Settings › This Mac), then the
+  // agent's sandbox.
+  const hostDefault = () => ((require("../providers/settings") as typeof import("../providers/settings")).currentAgentPermissions("host", { env: source }).value === "full" ? "danger-full-access" : "workspace-write");
+  const sandbox = (envVar("CODEX_SANDBOX", source) ?? spec?.sandbox ?? (onHost ? hostDefault() : "danger-full-access")) as AgentConfig["codexSandbox"];
   if (!["read-only", "workspace-write", "danger-full-access"].includes(sandbox)) throw new Error(`CAPCOMD_CODEX_SANDBOX=${sandbox} is invalid`);
   const cred = credentialModeFor(kind, source, spec?.auth);
   const planLogin = cred === "subscription" && isRealAgent(kind) ? (require("../auth/profiles") as typeof import("../auth/profiles")).profileFor(kind, source)?.login : undefined;
@@ -304,7 +307,9 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
     agentBin: envVar("AGENT_BIN", source),
     egress: list(envVar("AGENT_EGRESS", source), spec?.egress ?? (isRealAgent(kind) ? [OPEN_EGRESS] : AGENT_EGRESS)),
     codexSandbox: sandbox,
-    ...(onHost ? { host: hostHarness(source) } : {}),
+    // Full access on This Mac (the profile's `sandbox: danger-full-access`, its "On This Mac" setting, or
+    // CAPCOMD_CODEX_SANDBOX): every CLI runs as in a VM (codex danger-full-access, Claude Code bypassPermissions).
+    ...(onHost && sandbox !== "danger-full-access" ? { host: hostHarness(source) } : {}),
     codexUsdPerMtokIn: num("CODEX_USD_PER_MTOK_IN", 1.25),
     codexUsdPerMtokOut: num("CODEX_USD_PER_MTOK_OUT", 10),
     usdPerMtok: providerRates(source, opt),

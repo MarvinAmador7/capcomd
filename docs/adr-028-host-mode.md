@@ -126,6 +126,24 @@ On This Mac capcomd never passes its VM bypass flags. Defaults, and how to chang
   `--permission-prompts none` refuses a prompt nobody can answer; without it a prompt would wait on the runner's
   stream-json stdin. `CAPCOMD_HOST_CLAUDE_PERMISSION_MODE` and `CAPCOMD_HOST_CLAUDE_SETTINGS` (JSON, or `none`) change
   them.
+- **Full access is the user's choice (the owner's decision, 2026-11-30: option 2, a setting; the default stays the
+  agent's sandbox).** It runs the agent as the user with no sandbox: Codex `danger-full-access`, Claude Code
+  `bypassPermissions`, as in a VM. Codex needs it to run simulator tests (§3). It is set in two places, with one stored
+  value each:
+  - per profile, the Team screen's **On This Mac** row (`harness.hostSandbox`): Default (the user's setting), Agent's
+    sandbox, or Full access. It is a view of the profile's `sandbox` key, so there is no second value: unset is Default,
+    `danger-full-access` is Full access, and `workspace-write` (or `read-only`) is the agent's sandbox. A Codex profile
+    set to Agent's sandbox therefore runs `workspace-write` in VMs too. That still works there, just narrower. fx has no
+    sandbox of its own and always runs with full access, so the row says it doesn't apply.
+  - for everyone, **Settings › This Mac › Agent permissions on This Mac** (the place's `agentPermissions` setting;
+    `sandboxes.host.agentPermissions` in the user config): Agent's sandbox (the default) or Full access.
+
+  Resolution, first that says: `CAPCOMD_CODEX_SANDBOX` (scripts, CI) → the profile's own value → the user's setting
+  (`CAPCOMD_HOST_AGENT_PERMISSIONS`, else the user config) → the agent's sandbox. VMs are unaffected: there, an unset
+  profile still means `danger-full-access` and Claude Code still runs `bypassPermissions`.
+
+  When a Codex profile would run in its own sandbox on an Apple project, `capcomd setup check` and `capcomd doctor` say
+  so once, and name both places to change it. They never change it themselves.
 - **Its HOME is the user's:** the CLI uses the user's own login (the Keychain, `~/.claude`, `~/.codex`) and settings.
   capcomd places no credential and installs nothing in HOME. A CLI missing from the user's PATH is a clear error. An
   API key from a profile with `auth: apikey` still reaches the agent's environment, as everywhere.

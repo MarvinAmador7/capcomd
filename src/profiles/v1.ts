@@ -34,7 +34,8 @@ export interface AgentSpec {
   /** Opt-in: an agent that keeps working with no change in its workspace for this long is spinning (a notice; a stop
    *  after twice that). Off by default, since reading and thinking for a long time is normal. Needs the supervisor. */
   noChangeAfterMs?: number;
-  /** codex --sandbox (claude ignores it; the VM is the boundary). */
+  /** codex --sandbox (claude ignores it in a VM, the VM is the boundary). On This Mac (ADR-028) danger-full-access is
+   *  full access for every CLI (Claude Code bypassPermissions too), and the rest the agent's own sandbox. */
   sandbox?: SandboxMode;
   /** Replaces the default egress allowlist (non-empty). */
   egress?: string[];

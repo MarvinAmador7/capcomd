@@ -81,7 +81,7 @@ describe("GET /v1/sandboxes (capability sandboxes)", () => {
 				settings: ["idleLifetime", "parkedRetention"], info: ["logins", "checkpoints"], resourceKinds: ["machine"], actions: ["open_terminal", "delete"], available: false, reason: "No boxd API key (run capcomd setup)", default: false },
 			{ name: "host", descriptorVersion: 1, label: "This Mac", kind: "local", vendor: "this Mac", title: "This Mac", mark: "host", listed: true,
 				caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
-				settings: ["idleLifetime", "agentMemory"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"], available: true, reason: null, default: false },
+				settings: ["idleLifetime", "agentMemory", "agentPermissions"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"], available: true, reason: null, default: false },
 		] });
 	});
 	test("availability and the default follow GET /v1/run-options", async () => {
