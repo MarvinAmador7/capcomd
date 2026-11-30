@@ -42,7 +42,8 @@ if (start < 0) fail(`CHANGELOG.md has no "## ${pkg.version} (date)" section (mov
 const heading = lines[start]!;
 if (!/\(\d{4}-\d{2}-\d{2}\)/.test(heading)) fail(`CHANGELOG.md heading "${heading}" has no (YYYY-MM-DD) date`);
 const end = lines.findIndex((l, i) => i > start && /^## /.test(l));
-const body = lines.slice(start + 1, end < 0 ? undefined : end).join("\n").trim();
+// The `<!-- kinds: … -->` lines are for scripts/release-stage.ts, not readers.
+const body = lines.slice(start + 1, end < 0 ? undefined : end).filter((l) => !/^<!-- kinds: .* -->\s*$/.test(l)).join("\n").trim();
 if (!body) fail(`CHANGELOG.md section ${pkg.version} is empty`);
 
 // Relative links (`[STATUS.md](STATUS.md)`, `docs/…`) would resolve against the releases page: point them at the tag.
