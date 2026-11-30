@@ -82,14 +82,20 @@ function shapeOf(frames: Frame[], roles: Record<string, string>) {
 async function goal(mode: "1" | "0") {
   w = await world(`frames-${mode}`, { CAPCOMD_PROTECTED_BRANCHES: "trunk", CAPCOMD_AGENT_WORKFLOW: mode });
   const worker = w.script("worker", WORKER);
+  const orphanScript = w.script("orphan", `capcomd kv put orphan-up "$($S/json id=$CAPCOMD_AGENT_ID)" >/dev/null
+sleep 30
+`);
   const planner = w.script("planner", `W=${JSON.stringify(worker)}
+O=${JSON.stringify(orphanScript)}
 id=$(capcomd spawn --profile worker --task "write a" --key a --budget turns=10 --children.maxChildren=0 --contract "$($S/json script="FILE=src/a.txt CONTENT=a SPENT=2 $W")" | $S/jget agentId)
 capcomd await $id >/dev/null || exit 1
 v=$(capcomd verify --ref $id --key v-a)
 m=$(capcomd merge --ref $id --require "$(echo "$v" | $S/jget id)" --key m-a)
 capcomd kv put "mrg-a" "$($S/json id=$(echo "$m" | $S/jget id))" >/dev/null
-# A child it leaves running when it finishes: reaped (agent.reaped).
-capcomd spawn --profile worker --task "left running" --key orphan --budget turns=10 --children.maxChildren=0 --contract "$($S/json script="SLEEP=30 $W")" >/dev/null
+# A child it leaves running when it finishes: reaped (agent.reaped). It finishes once the child is running (the child
+# says so in the kv), so the child has started either way, however slow the machine (a race otherwise: started or not).
+capcomd spawn --profile worker --task "left running" --key orphan --budget turns=10 --children.maxChildren=0 --contract "$($S/json script="$O")" >/dev/null
+for i in $(seq 1 300); do t=$(capcomd kv get orphan-up | $S/jget value.id); [ "$t" != null ] && [ "$t" != undefined ] && [ -n "$t" ] && break; sleep 0.2; done
 capcomd result --summary "planned a" >/dev/null`);
   // An agent whose script fails: drive.failed and agent.failed, with the failure's payload.
   const failing = `EXIT=3 ${worker}`;
