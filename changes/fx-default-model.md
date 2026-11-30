@@ -1,3 +1,5 @@
+Kind: feature
+
 # CHANGELOG
 
 - fx agents now run DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash`) by default on the Vercel AI Gateway (an
