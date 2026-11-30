@@ -37,6 +37,13 @@ async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boo
   return { dir, repo, r, run };
 }
 
+/** An agent's shell step: wait (at most a minute) until `n` more heartbeats than now are in the outbox: with "tree", ones
+ *  that carry the workspace's tree or fingerprint. A test then counts on heartbeats, not on how many fit in a sleep. */
+const afterBeats = (what: "heartbeat" | "tree", n: number) => {
+  const count = `c=$(grep -c '${what === "tree" ? '"tree":' : '"type":"heartbeat"'}' "$(dirname "$JSONL")/outbox.jsonl" 2>/dev/null); echo \${c:-0}`;
+  return `k=$(( $(${count}) + ${n} )); for i in $(seq 1 1200); do [ "$(${count})" -ge "$k" ] && break; sleep 0.05; done`;
+};
+
 test("heartbeats while the agent runs, a checkpoint of its changes, and its exit code passed through", async () => {
   const s = await setup(`echo '{"e":1}' >> $JSONL; echo two >> a.txt; echo new > b.txt; sleep 1; echo '{"e":2}' >> $JSONL; exit 3`);
   const { code, reports } = await s.run();
@@ -69,8 +76,11 @@ test("a commit by the agent is checkpointed at once, not at the next interval", 
 }, 30_000);
 
 test("progress (plugin API §16.4): heartbeats carry the workspace's fingerprint, a new one as files change, writing nothing; less often where taking it is slow", async () => {
-  // (treeShare 1: at every heartbeat that isn't still taking the last one, so a loaded machine doesn't skip a change.)
-  const s = await setup(`sleep 0.5; echo two >> a.txt; sleep 1; echo three >> a.txt; sleep 1; echo new > b.txt; sleep 1`, { checkpointEveryMs: 0, reportTree: "progress", treeShare: 1 });
+  // (treeShare 1: at every heartbeat that isn't still taking the last one.) The agent changes its files at heartbeats,
+  // not at times: each change waits for two more heartbeats with a fingerprint (the second taken after the change), so
+  // a loaded machine, slow to take one, sees each state. b.txt appears whole (written next to the repository, then
+  // moved in): `echo new > b.txt` creates it empty, then writes, and a heartbeat between the two would see a fifth state.
+  const s = await setup(`${afterBeats("tree", 2)}; echo two >> a.txt; ${afterBeats("tree", 2)}; echo three >> a.txt; ${afterBeats("tree", 2)}; echo new > ../b.new; mv ../b.new b.txt; ${afterBeats("tree", 2)}`, { checkpointEveryMs: 0, reportTree: "progress", treeShare: 1 });
   // A tracked file whose time changed but not its content: a git status that may write would refresh the index for it.
   writeFileSync(join(s.repo, "c.txt"), "same\n");
   await s.r.ok(["add", "c.txt"]);
@@ -94,12 +104,12 @@ test("progress (plugin API §16.4): heartbeats carry the workspace's fingerprint
   const bin = join(s.dir, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "git"), `#!/bin/sh\nsleep 0.2\nexec ${Bun.which("git")} "$@"\n`, { mode: 0o755 });
-  const slow = await setup(`sleep 2`, { checkpointEveryMs: 0, reportTree: "progress", env: { PATH: `${bin}:${process.env.PATH}` } });
+  const slow = await setup(afterBeats("heartbeat", 3), { checkpointEveryMs: 0, reportTree: "progress", env: { PATH: `${bin}:${process.env.PATH}` } });
   const beats = (await slow.run()).reports.filter((x) => x.type === "heartbeat");
   expect(beats.length).toBeGreaterThanOrEqual(3);
   expect(beats.filter((x) => typeof x.tree === "string")).toHaveLength(1);
   // `reportTree: true` (no change in the workspace, ADR-019 §2) hashes it at every heartbeat, however slow.
-  const every = await setup(`sleep 2`, { checkpointEveryMs: 0, reportTree: true, env: { PATH: `${bin}:${process.env.PATH}` } });
+  const every = await setup(afterBeats("heartbeat", 2), { checkpointEveryMs: 0, reportTree: true, env: { PATH: `${bin}:${process.env.PATH}` } });
   const all = (await every.run()).reports.filter((x) => x.type === "heartbeat");
   expect(all.length).toBeGreaterThanOrEqual(2);
   expect(all.every((x) => typeof x.tree === "string")).toBe(true);
