@@ -42,6 +42,9 @@ jobs:
   prepare:
     name: Check the tag and write the notes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # the release PR's override label and description (the stage check)
     outputs:
       version: ${{ steps.notes.outputs.version }}
       title: ${{ steps.notes.outputs.title }}
@@ -63,6 +66,25 @@ jobs:
           git fetch --quiet origin main
           git merge-base --is-ancestor "$(git rev-parse "$TAG^{commit}")" origin/main \
             || { echo "::error::$TAG is not on main"; exit 1; }
+
+      # scripts/release-stage.ts on the tagged commit: the version fits the changes since the last release tag (an rc
+      # takes only fixes, stable is the last rc with no code change since, …). A REFUSE stops the release here, before
+      # anything is built or published, unless the release PR merged into this commit carried a maintainer's override:
+      # the release-stage-override label and a `Stage override: <reason>` line in its description
+      # (scripts/release-stage-gate.sh). Tags from before the check have no script and skip it.
+      - name: The release stage fits the changes (or the release PR carried a maintainer's override)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f scripts/release-stage.ts ]; then echo "::warning::$TAG predates the stage check"; exit 0; fi
+          sha=$(git rev-parse "$TAG^{commit}")
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" \
+            --jq "[.[] | select(.merged_at != null and (.title == \"release: $TAG\" or (.title | startswith(\"release: $TAG \"))))][0]") || pr=null
+          [ -n "$pr" ] || pr=null
+          echo "release PR: $(jq -r 'if . == null then "none found" else "#\(.number) \(.title)" end' <<< "$pr")"
+          export OVERRIDE_LABEL=$(jq -r '[.labels[]?.name] | index("release-stage-override") != null' <<< "$pr")
+          export PR_BODY=$(jq -r '.body // ""' <<< "$pr")
+          scripts/release-stage-gate.sh "$TAG" --at "$TAG"
 
       - name: Notes from CHANGELOG.md (tag matches package.json, dated section)
         id: notes

@@ -343,12 +343,13 @@ struct TeamModelChip: View {
     let row = slice.row
     let provider = Provider(wire: row?.provider)
     let driver = s.runOptions.drivers.first { $0.provider == row?.provider }
-    let models = driver?.models ?? []
+    // A harness that drives no run (fx) offers the model the daemon runs it on by default, when it picks one.
+    let models = driver?.models ?? row?.defaultModel.map { [$0] } ?? []
     // A harness that drives no run (fx) has no driver: its levels are the profile's own effort row's choices.
     let efforts = driver?.efforts ?? slice.detail?.field("harness.effort")?.choices?.map(\.value) ?? []
-    let current: String? = slice.pending["harness.model"] ?? row?.model
+    let current: String? = slice.pending["harness.model"] ?? row?.runsModel
     let effort: String? = slice.pending["harness.effort"] ?? row?.effort
-    let names = Dictionary(s.runOptions.drivers.flatMap { $0.models ?? [] }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    let names = Dictionary((s.runOptions.drivers.flatMap { $0.models ?? [] } + models).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     let text = current.map { names[$0] ?? $0 } ?? (row?.provider).map(TeamSummary.providerLabel) ?? "Model"
     let level = effort.flatMap { efforts.firstIndex(of: $0) }.map { ($0, efforts.count) }
     let canPick = s.team.editable && (!models.isEmpty || !efforts.isEmpty)

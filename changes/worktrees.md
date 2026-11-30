@@ -1,3 +1,5 @@
+Kind: feature
+
 # CHANGELOG
 
 - `capcomd worktree` gives each agent on your machine its own `git worktree` of a project, outside your checkout:

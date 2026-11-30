@@ -4,14 +4,14 @@
 // `outcome` (§14.2). Plus the pieces around it: the install (a release archive checked by its sha256), the orchestrate
 // rules, the config the bridge gets, the token rates, and profile validation.
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentConfig, AgentRunState } from "../../packages/plugin/src/seams";
 import { testkit } from "../../packages/plugin/src/testkit";
 import { runAgentConformance } from "../../packages/plugin/src/agent-conformance";
-import { FX_BRIDGE_SOURCE, FX_CODEX_LOGIN_REFUSED, FX_DEFAULT_USD_PER_MTOK, FX_LOGINS, FX_RELEASE, FX_VERSION, fx, fxOrchestrateRules } from "../../src/plugins/agent-fx";
+import { FX_BRIDGE_SOURCE, FX_CODEX_LOGIN_REFUSED, FX_DEFAULT_MODEL, FX_DEFAULT_USD_PER_MTOK, FX_LOGINS, FX_RELEASE, FX_VERSION, fx, fxOrchestrateRules } from "../../src/plugins/agent-fx";
 import { ORCHESTRATE_DENIED_COMMANDS, ORCHESTRATE_READ_COMMANDS } from "../../src/plugins/agent-common";
 import { adapterOf, agentProviderNames, seamConfig, useAgentSeams } from "../../src/plugins/agents";
 import { AGENTS_SCHEMA, validateSpec } from "../../src/profiles";
@@ -171,9 +171,7 @@ describe("agent-fx: describe() and registration (§7.3)", () => {
     expect(bridgeConfig(fx.command(ctx({ credentialMode: "subscription" }), q)).provider).toBeUndefined();
     expect(bridgeConfig(fx.command(ctx({ credentialMode: "auto" }), q)).provider).toBe("gateway");
     expect(fx.verifyCommand("/h/bin/fx", q)).toContain('FX_PROVIDER="${CAPCOMD_FX_PROVIDER:-gateway}"');
-    // The check runs on the agent's model when it has one (a Token Pass covers only its featured models), else fx's default.
-    expect(fx.verifyCommand("/h/bin/fx", q)).not.toContain("--model");
-    expect(fx.verifyCommand("/h/bin/fx", q, "zai/glm-5.3")).toContain(`--model ${q("zai/glm-5.3")}`);
+    // Which model the check runs on: "agent-fx: the default model" below.
     const c = { signal: new AbortController().signal, deadline: new Date(Date.now() + 1000).toISOString(), trace: { traceId: "t", spanId: "s" } };
     const ledger = join(h, "auths.json");
     const saved = process.env.CAPCOMD_AUTH_LEDGER;
@@ -314,6 +312,53 @@ describe("agent-fx: parse, guard, outcome", () => {
     expect(end("Agent step limit reached; continue with a follow-up prompt if needed.").stopReason).toBe("max_turns");
     expect(end("AI_GATEWAY_API_KEY authentication failed · HTTP 401").stopReason).toBe("auth");
     expect(end("Content filtered").stopReason).toBe("refusal");
+  });
+});
+
+describe("agent-fx: the default model", () => {
+  test("is DeepSeek V4.1 Flash, an AI Gateway id", () => {
+    expect(FX_DEFAULT_MODEL).toBe("deepseek/deepseek-v4.1-flash");
+  });
+
+  test("no model of its own: the bridge gets the default for the AI Gateway (it picks it only there); a model of its own: only that", () => {
+    for (const credentialMode of ["auto", "subscription"] as const) {
+      const c = bridgeConfig(fx.command(ctx({ credentialMode }), q));
+      expect(c.model).toBeUndefined();
+      expect(c.defaultModels).toEqual({ gateway: FX_DEFAULT_MODEL });
+    }
+    const own = bridgeConfig(fx.command(ctx({ model: "zai/glm-5.3" }), q));
+    expect(own.model).toBe("zai/glm-5.3");
+    expect(own.defaultModels).toBeUndefined();
+    // CAPCOMD_AGENT_MODEL is the agent's model too: it wins over the default the same way.
+    const env = loadAgentConfig({ CAPCOMD_AGENT: "fx", CAPCOMD_AUTH: "apikey", AI_GATEWAY_API_KEY: "k", CAPCOMD_AGENT_MODEL: "openai/gpt-6" });
+    expect(bridgeConfig(fx.command(ctx(seamConfig(env, "fx")), q))).toMatchObject({ model: "openai/gpt-6" });
+    expect(bridgeConfig(fx.command(ctx(seamConfig(env, "fx")), q)).defaultModels).toBeUndefined();
+  });
+
+  test("the login check runs on the agent's model; else on the default on the AI Gateway, on fx's own on a Grok plan", () => {
+    const dir = mkdtempSync(join(tmpdir(), "capcomd-fx-verify-"));
+    try {
+      const bin = join(dir, "fx"), args = join(dir, "args");
+      // A stub fx: records its arguments and answers as `fx ask --json` does.
+      writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > ${q(args)}\necho '{"exit_code":0}'\n`);
+      chmodSync(bin, 0o755);
+      const check = (provider: string | undefined, model?: string) => {
+        const out = Bun.spawnSync(["sh", "-c", fx.verifyCommand(bin, q, model)], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", ...(provider ? { CAPCOMD_FX_PROVIDER: provider } : {}) } }).stdout.toString();
+        const argv = readFileSync(args, "utf8").trim().split("\n");
+        const at = argv.indexOf("--model");
+        return { ok: out.trim() === "ok", model: at >= 0 ? argv[at + 1] : null, prompt: argv.at(-1) };
+      };
+      // An API key (no plan login named a provider) and a Vercel login: the AI Gateway.
+      expect(check(undefined)).toEqual({ ok: true, model: FX_DEFAULT_MODEL, prompt: "Reply with exactly the word ok" });
+      expect(check("gateway")).toEqual({ ok: true, model: FX_DEFAULT_MODEL, prompt: "Reply with exactly the word ok" });
+      // A Grok plan: fx's own default (the AI Gateway's models aren't Grok's).
+      expect(check("grok")).toEqual({ ok: true, model: null, prompt: "Reply with exactly the word ok" });
+      // The agent's model wins on either (a Token Pass covers only its featured models).
+      expect(check("gateway", "zai/glm-5.3").model).toBe("zai/glm-5.3");
+      expect(check("grok", "grok-5").model).toBe("grok-5");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

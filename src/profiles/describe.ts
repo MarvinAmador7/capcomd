@@ -7,6 +7,7 @@
 // present?) is the caller's, which knows the environment it asks for. Read by capcomd_profiles (src/mcp/driver.ts),
 // `capcomd profiles` and GET /v1/profiles.
 import { Redactor, withoutUrlCredentials } from "../agents/redact";
+import { FX_DEFAULT_MODEL, FX_DEFAULT_MODEL_NAME } from "../plugins/agent-fx";
 import { agentSeam } from "../plugins/agents";
 import { abilityText, leadText, readOnlySpec, type AgentSpec, type AuthMode } from "./v1";
 import { PROFILE_JSON_SCHEMA, type ProfileDoc } from "./v2";
@@ -22,6 +23,8 @@ export interface ProfileRow {
   provider: string;
   auth: AuthMode;
   model: string | null;
+  /** What it runs when `model` is unset, when capcomd picks it (defaultModel); null: the CLI's own default. */
+  defaultModel: DefaultModel | null;
   effort: string | null;
   toolMode: "execute" | "orchestrate";
   canSpawn: boolean;
@@ -42,10 +45,26 @@ export function profileRow(p: ResolvedProfile, isDefault: boolean): ProfileRow {
   const s = p.spec, tags = p.manifest.tags;
   return {
     name: p.name, version: p.version, source: p.source, format: p.format, path: p.path, default: isDefault,
-    provider: s.provider, auth: s.auth, model: s.model ?? null, effort: s.effort ?? null, toolMode: s.toolMode ?? "execute",
+    provider: s.provider, auth: s.auth, model: s.model ?? null, defaultModel: defaultModel(s), effort: s.effort ?? null, toolMode: s.toolMode ?? "execute",
     canSpawn: !!s.children?.allowSpawn, canLead: leadText(s), ...(s.description ? { description: s.description } : {}),
     tags: Array.isArray(tags) ? (tags as string[]) : [], does: abilityText(s), applied: p.applied,
   };
+}
+
+/** A model as a menu names it (src/config/models.ts HarnessModel): the id the CLI takes, its name, one short line. */
+export interface DefaultModel { id: string; name: string; note: string }
+
+/** A default model's note inside a sentence: "default on a Vercel login". */
+export const defaultModelNote = (d: DefaultModel) => d.note.charAt(0).toLowerCase() + d.note.slice(1);
+
+/**
+ * The model an agent of a profile on `provider` runs when the profile names none, when capcomd picks it rather than the
+ * CLI: fx's on the AI Gateway (agent-fx FX_DEFAULT_MODEL), always where the login is an API key; on a plan login only
+ * a Vercel one (a Grok plan runs fx's own default). Null for every other provider: Claude Code and Codex pick their own.
+ */
+export function defaultModel(s: Pick<AgentSpec, "provider" | "auth">): DefaultModel | null {
+  if (s.provider !== "fx") return null;
+  return { id: FX_DEFAULT_MODEL, name: FX_DEFAULT_MODEL_NAME, note: s.auth === "subscription" ? "Default on a Vercel login" : "Default" };
 }
 
 /** One resolved value and the file that set it (`from`: one of the profile's `applied`). */
@@ -131,7 +150,8 @@ export function fitText(s: AgentSpec, report: boolean | null = null): string {
   if (report === false) parts.push("never spawned with report");
   const cost = costTier(s.model);
   const label = agentSeam(s.provider)?.describe().label ?? s.provider;
-  const model = s.model === undefined ? "the CLI's default model" : MODEL_ID.test(s.model) ? s.model : "a model id capcomd can't show";
+  const d = defaultModel(s);
+  const model = s.model === undefined ? (d ? `${d.id} (${defaultModelNote(d)})` : "the CLI's default model") : MODEL_ID.test(s.model) ? s.model : "a model id capcomd can't show";
   parts.push([label, model, ...(s.effort ? [`${s.effort} effort`] : []), ...(cost ? [`${cost} cost`] : [])].join(", "));
   const limits = [
     ...(s.maxTurns !== undefined ? [`${s.maxTurns} turns`] : []),

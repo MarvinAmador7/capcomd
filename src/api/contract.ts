@@ -1002,7 +1002,12 @@ export const ProfileSummary = z.object({
 	tags: z.array(z.string()).describe("Its tags as its file says them (lowercase words); empty when it has none"),
 	provider: z.string().describe("The agent provider it runs on, by its plugin's name: claude or codex today (GET /v1/plugins lists the active ones)"),
 	auth: z.enum(["apikey", "subscription"]).describe("How its agents log in: an API key, or a plan login (`capcomd auth login`)"),
-	model: z.string().nullable().describe("Its model; null: the provider CLI's default"),
+	model: z.string().nullable().describe("Its model; null: the provider CLI's default (`defaultModel` when capcomd picks it)"),
+	defaultModel: z.object({
+		id: z.string().describe("The model id, as `model` takes it, e.g. \"deepseek/deepseek-v4.1-flash\""),
+		name: z.string().describe("What to call it in a menu, e.g. \"DeepSeek V4.1 Flash\""),
+		note: z.string().describe("One short line beside the name, written by the daemon: \"Default\", or when it applies (\"Default on a Vercel login\": a Grok login runs fx's own)"),
+	}).nullable().optional().describe("The model its agents run when `model` is null and capcomd picks it rather than the provider CLI: fx's on the Vercel AI Gateway. Sent whatever `model` is, so a menu can offer it. null: the CLI picks its own (claude, codex). Older daemons don't send it"),
 	effort: z.string().nullable().describe("Its reasoning effort (one of its provider's levels, GET /v1/run-options `efforts`); null: the provider CLI's default"),
 	toolMode: z.enum(["execute", "orchestrate"]).describe("orchestrate: it sees everything and runs nothing (no edits, builds or tests); the agents it spawns do the work"),
 	canSpawn: z.boolean().describe("It may spawn agents of its own"),

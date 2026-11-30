@@ -19,7 +19,7 @@ export function profileSummaryOf(set: ProfileSet, p: ResolvedProfile, source: En
 	const facts = profileFacts(p), skills = skillRows(p.skills, source);
 	return {
 		name: r.name, version: r.version, source: r.source, format: r.format, path: r.path, default: r.default, description: r.description ?? null, tags: r.tags,
-		provider: r.provider, auth: r.auth, model: r.model, effort: r.effort, toolMode: r.toolMode, canSpawn: r.canSpawn, canLead: r.canLead, does: r.does,
+		provider: r.provider, auth: r.auth, model: r.model, defaultModel: r.defaultModel, effort: r.effort, toolMode: r.toolMode, canSpawn: r.canSpawn, canLead: r.canLead, does: r.does,
 		ready: ready.ready, readiness: ready.detail, applied: r.applied,
 		title: facts.title, fit: facts.fit, cost: facts.cost, canReport: facts.canReport, skills, untrustedSkills: skills.filter((s) => !s.trusted).map((s) => s.name),
 		untrustedPersona: untrustedPersona(p.persona, source), untrustedSandbox: untrustedSandbox(p.machineFiles, p.runtime.sandboxProvider, source),

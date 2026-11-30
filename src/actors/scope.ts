@@ -575,7 +575,10 @@ function findPath(edges: Map<string, string[]>, from: string, to: string, seen =
  */
 async function reapOrphans(c: any, parent: ScopeAgent): Promise<{ reaped: string[]; adopted: string[] }> {
   const all: ScopeAgent[] = (await c.db.execute("SELECT * FROM agents_v2")).map(rowToAgent);
-  const kids = all.filter((a) => a.parent === parent.agentId && !TERMINAL_AGENT.has(a.status));
+  // A child that asked a question (ADR-026 §4) has stopped, waiting for its answer, even while its runner is still
+  // ending its turn (its status not yet `done`): it's no orphan to reap, as it isn't once its turn has ended. Its
+  // question stays open for whoever it is addressed to now (the user, when it was passed up).
+  const kids = all.filter((a) => a.parent === parent.agentId && !TERMINAL_AGENT.has(a.status) && !a.asked);
   const out = { reaped: [] as string[], adopted: [] as string[] };
   if (!kids.length) return out;
   const policy = parent.contract?.orphans === "adopt" ? "adopt" : "reap";

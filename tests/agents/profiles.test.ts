@@ -182,7 +182,7 @@ describe("children policy + narrowing overrides", () => {
 
 import { mkdirSync, symlinkSync } from "fs";
 import { dirname } from "path";
-import { abilityText, readProfiles, flatOverrides, PERSONA_MAX_BYTES, PROFILE_JSON_SCHEMA, PROFILE_SCHEMA, checkManifest, costTier, fitText, profileFacts, profileValues, setByOver, type ProfileDoc } from "../../src/profiles";
+import { abilityText, readProfiles, flatOverrides, PERSONA_MAX_BYTES, PROFILE_JSON_SCHEMA, PROFILE_SCHEMA, checkManifest, costTier, defaultModel, fitText, profileFacts, profileValues, setByOver, type ProfileDoc } from "../../src/profiles";
 import { defaultAgentsFile } from "../../src/utils/home";
 
 // ADR-024 §7 step 1: v2 profiles (YAML/JSON), `extends`, overrides, layers, resolution to the v1 flat pin.
@@ -765,6 +765,13 @@ describe("profiles v2: loader and resolution", () => {
     expect(fitText({ provider: "claude", auth: "subscription", toolMode: "orchestrate", children: { allowSpawn: true, maxChildren: 3, maxDepth: 1, allowedChildProfiles: ["worker"] } }))
       .toBe("orchestrates: sees everything, runs nothing; Claude Code, the CLI's default model; leads up to 3 worker helpers, one level");
     expect(fitText({ provider: "codex", auth: "apikey", sandbox: "read-only", timeoutMs: 90_000 })).toBe("read-only; Codex, the CLI's default model; up to 90 s; can't spawn");
+    // fx with no model runs capcomd's default on the AI Gateway (an API key's, a Vercel login's); a Grok login runs fx's own.
+    expect(fitText({ provider: "fx", auth: "apikey" })).toBe("edits and runs code; fx, deepseek/deepseek-v4.1-flash (default); can't spawn");
+    expect(fitText({ provider: "fx", auth: "subscription" })).toBe("edits and runs code; fx, deepseek/deepseek-v4.1-flash (default on a Vercel login); can't spawn");
+    expect(fitText({ provider: "fx", auth: "apikey", model: "zai/glm-5.3" })).toBe("edits and runs code; fx, zai/glm-5.3; can't spawn");
+    expect(defaultModel({ provider: "fx", auth: "apikey" })).toEqual({ id: "deepseek/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", note: "Default" });
+    expect(defaultModel({ provider: "claude", auth: "apikey" })).toBeNull();
+    expect(defaultModel({ provider: "codex", auth: "subscription" })).toBeNull();
     expect(fitText({ provider: "claude", auth: "apikey", egress: ["*"] })).not.toContain("network");
     // A shell limited to commands is a reviewer's; a plain Bash can write any file, so it isn't read-only.
     expect(fitText({ provider: "claude", auth: "apikey", allowedTools: ["Read", "Bash(bun test:*)"] })).toStartWith("read-only;");
