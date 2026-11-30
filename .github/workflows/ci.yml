@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    # Every PR, whatever its base: a stacked PR (gh stack) targets the branch below it, not main, and gets the same
+    # checks as one into main.
     # A PR that changes only what no job here reads skips this workflow: the macOS app (menubar.yml tests it), design/,
     # site/ and docs/, except the files a job reads (the app's copy of the contract, the generated contract docs, the
     # context eval's evidence). Pushes to main always run everything.
