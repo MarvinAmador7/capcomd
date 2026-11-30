@@ -230,18 +230,18 @@ function killGroup(pid: number, sig: NodeJS.Signals): void {
  */
 export function machinePids(dirs: string[]): { groups: number[]; pids: number[] } {
   const groups = new Set<number>(), pids = new Set<number>();
+  const run = (cmd: string[]) => { try { return Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore" }).stdout.toString(); } catch { return ""; } };
   for (const d of dirs) {
     if (!existsSync(d)) continue;
-    const f = Bun.spawnSync(["find", d, "-maxdepth", "3", "-name", "*.pid", "-type", "f"], { stdout: "pipe", stderr: "ignore" });
-    for (const file of f.stdout.toString().split("\n").filter(Boolean)) {
-      const pid = Number(readFileSync(file, "utf8").trim());
+    for (const file of run(["find", d, "-maxdepth", "3", "-name", "*.pid", "-type", "f"]).split("\n").filter(Boolean)) {
+      const pid = Number((() => { try { return readFileSync(file, "utf8").trim(); } catch { return ""; } })());
       if (Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid) groups.add(pid);
     }
   }
-  const l = Bun.spawnSync(["lsof", "-a", "-u", String(process.getuid?.() ?? ""), "-d", "cwd", "-F", "pn"], { stdout: "pipe", stderr: "ignore" });
+  const lsof = run(["lsof", "-a", "-u", String(process.getuid?.() ?? ""), "-d", "cwd", "-F", "pn"]);
   let pid = 0;
   const roots = dirs.map((d) => resolve(d));
-  for (const line of l.stdout.toString().split("\n")) {
+  for (const line of lsof.split("\n")) {
     if (line.startsWith("p")) pid = Number(line.slice(1));
     else if (line.startsWith("n") && pid > 1 && pid !== process.pid) {
       const cwd = line.slice(1);
