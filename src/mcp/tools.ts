@@ -120,6 +120,31 @@ const D = new Proxy({} as typeof import("./driver"), {
   get: (_t, k) => async (...a: unknown[]) => ((await import("./driver")) as unknown as Record<string, (...x: unknown[]) => unknown>)[k as string]!(...a),
 });
 
+/** capcomd_worktree: one action on the worktrees of `checkout` (the call's project), src/worktrees/service.ts. */
+async function worktreeTool(a: any, checkout: string | null): Promise<unknown> {
+  const S = await import("../worktrees/service");
+  const sel = (): string => a.sel ?? (() => { throw new RelayError("usage", `${a.action} needs sel`, "Pass sel: id:…, name:…, branch:… or path:… (action list shows them)."); })();
+  const links = Object.fromEntries((["runId", "agentId", "goal", "pr", "issue"] as const).filter((k) => typeof a[k] === "string").map((k) => [k, a[k]]));
+  const needsEngine = async () => (await import("../core/engine-start")).ensureEngine();
+  switch (a.action) {
+    case "create":
+      if (!a.name) throw new RelayError("usage", "create needs name", "Name it from the repository's branch conventions (e.g. fix/login-timeout).");
+      return { worktree: await S.createWorktree({ name: a.name, ...(a.branch ? { branch: a.branch } : {}), ...(a.base ? { base: a.base } : {}), ...(a.parent ? { parent: a.parent } : {}), ...(checkout ? { project: checkout } : {}), links, createdBy: "mcp" }) };
+    case "list": {
+      const main = checkout ? await S.mainCheckout(checkout).catch(() => null) : null;
+      return { worktrees: S.listRecords().filter((r) => a.all || !main || r.project.path === main) };
+    }
+    case "show": return { worktree: await S.describe(S.findWorktree(sel())) };
+    case "set": return { worktree: S.setWorktree(sel(), { ...(a.status ? { status: a.status } : {}), ...(Object.keys(links).length ? { links } : {}), ...(a.ttlHours !== undefined ? { ttlHours: a.ttlHours } : {}) }) };
+    case "note": return { worktree: await S.noteWorktree(sel(), String(a.text ?? ""), { by: "mcp" }) };
+    case "rm": return { removed: await S.removeWorktree(sel(), { force: !!a.force, deleteBranch: !!a.deleteBranch }) };
+    case "sweep": return { swept: await S.sweepWorktrees() };
+    case "verify": await needsEngine(); return S.verifyWorktree(sel(), { ...(a.runId ? { runId: a.runId } : {}), ...(a.check ? { check: a.check } : {}), timeoutMs: a.timeoutMs ?? 0 });
+    case "merge": await needsEngine(); return S.mergeWorktree(sel(), { ...(a.runId ? { runId: a.runId } : {}), ...(a.require ? { require: a.require } : {}), ...(a.id ? { id: a.id } : {}), timeoutMs: a.timeoutMs ?? 0 });
+    default: throw new RelayError("usage", `unknown action ${a.action}`, "One of create, list, show, set, note, rm, sweep, verify, merge.");
+  }
+}
+
 /** capcomd's tools, in the order the server lists them. */
 export function kernelTools(): KernelTool[] {
   const tools: KernelTool[] = [];
@@ -353,6 +378,24 @@ export function kernelTools(): KernelTool[] {
     inputSchema: { runId: run, action: z.enum(["get", "put", "cas", "del", "list"]), k: z.string().optional(), value: z.unknown().optional(), expect: z.number().int().optional(), prefix: z.string().optional(), key, project },
     annotations: WRITE,
   }, routed("capcomd_kv", (a) => D.kv(a)));
+
+  register("capcomd_worktree", {
+    title: "Worktrees",
+    description: "Git worktrees for agents, on this machine, outside the project's checkout: action create|list|show|set|note|rm|sweep|verify|merge. create {name (a branch name from the repository's conventions), base?, parent?, runId?, agentId?, goal?, pr?} makes one with its own ports (PORT) and environment (Apple projects: DerivedData, a simulator set); `cd` to its path and source its env file. note {text} is a checkpoint (the commit it was written at). verify pushes its committed branch through the host and runs the run's checks and reviewer on it; merge lands exactly the commit that verify passed. rm keeps a branch with unmerged commits. Select one with sel: id:…, name:…, branch:…, path:…, or a bare id, name or branch.",
+    inputSchema: {
+      action: z.enum(["create", "list", "show", "set", "note", "rm", "sweep", "verify", "merge"]),
+      sel: z.string().optional().describe("Which worktree (show, set, note, rm, verify, merge): id:<id>, name:<name>, branch:<branch>, path:<path>, or a bare id, name or branch"),
+      name: z.string().optional().describe("create: its name, also its branch unless `branch` says otherwise (e.g. fix/login-timeout)"),
+      branch: z.string().optional(), base: z.string().optional().describe("create: the ref it starts from (default: origin/<target>)"),
+      parent: z.string().optional().describe("create: a worktree it branches from (its branch is the base)"),
+      runId: z.string().optional(), agentId: z.string().optional(), goal: z.string().optional(), pr: z.string().optional(), issue: z.string().optional(),
+      status: z.enum(["active", "blocked", "review", "done"]).optional(), text: z.string().optional().describe("note: the checkpoint's text"),
+      ttlHours: z.number().int().min(0).optional(), force: z.boolean().optional(), deleteBranch: z.boolean().optional(), all: z.boolean().optional(),
+      check: z.string().optional(), require: z.string().optional(), id: z.string().optional().describe("merge: a mrg-… id to poll"),
+      timeoutMs: wait, project,
+    },
+    annotations: DESTRUCTIVE,
+  }, routed("capcomd_worktree", (a, t) => worktreeTool(a, t?.path ?? null), false));
 
   register("capcomd_budget", {
     title: "Budget",

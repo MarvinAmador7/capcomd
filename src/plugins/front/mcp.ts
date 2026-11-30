@@ -30,6 +30,7 @@ export const MCP_TOOLS: ReadonlyArray<{ name: string; summary: string }> = [
   { name: "approve", summary: "Approve or deny a merge parked for approval (a person decides)" },
   { name: "task", summary: "The run's task board" },
   { name: "kv", summary: "The run's shared blackboard" },
+  { name: "worktree", summary: "Git worktrees for agents on this machine, and the bridge to verify and merge" },
   { name: "budget", summary: "A run's or an agent's budget and spend" },
   { name: "events", summary: "A run's lifecycle events" },
   { name: "trace", summary: "A run's span waterfall" },

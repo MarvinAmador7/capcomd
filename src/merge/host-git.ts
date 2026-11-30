@@ -113,6 +113,18 @@ export const HOST_POLICY: GitPolicy = {
   env: (network): Record<string, string> => network ? {} : { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1" },
 };
 
+/** HOST_POLICY's local settings as environment variables, for git a caller runs by argv in a checkout capcomd didn't
+ *  make (src/worktrees/service.ts: the bundle a worktree's commit leaves as): no hooks, no fsmonitor, no submodules, no
+ *  transport, none of the user's system or global config. GIT_CONFIG_COUNT beats every config file. */
+export function hostPolicyEnv(): Record<string, string> {
+  // A bundle is read from a file (`git fetch <bundle>`: the sandbox side of src/merge/transfer.ts), so the file
+  // transport stays allowed; every other one is off, as in a host repo.
+  const cfg: ReadonlyArray<readonly [string, string]> = [...POLICY_CONFIG, ["protocol.file.allow", "always"]];
+  const env: Record<string, string> = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1", GIT_CONFIG_COUNT: String(cfg.length) };
+  cfg.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${i}`] = k; env[`GIT_CONFIG_VALUE_${i}`] = v; });
+  return env;
+}
+
 /** Git in a host repo (or a worktree of one), under HOST_POLICY. */
 export function hostGit(dir: string, extraEnv: Record<string, string> = {}): Git {
   return new Git(dir, extraEnv, HOST_POLICY);
