@@ -1225,6 +1225,9 @@ is a shell line the kernel runs in the login VM after the login (behind `subscri
 `{"loggedIn": <boolean>}`, whether the CLI itself sees the login, and only that boolean leaves the VM; false fails the
 login before anything is saved. `AgentConfig.usdPerMtok` is the provider's own rates
 when the operator set them (`CAPCOMD_<PROVIDER>_USD_PER_MTOK_IN` and `_OUT`, both or neither), else codex's, as before.
+`AgentConfig.host` (additive, ADR-028) is set when the agent runs on the user's Mac (the `host` sandbox, This Mac): the
+CLI then runs in its own sandbox and permission mode and never a bypass (`sandbox` is codex's, `workspace-write` by
+default there; `host.permissionMode` and `host.settings`, a JSON string for `--settings` or null, are Claude Code's).
 ADR-024's `harness.provider` becomes "an active agent seam's name"; `claude`, `codex` and `fx` are the built-ins
 (`agent-claude`, `agent-codex`, `agent-fx`: `src/plugins/agent-claude.ts`, `agent-codex.ts`, `agent-fx.ts`).
 
@@ -2839,6 +2842,7 @@ conformance (`--conformance`, §14.1) already fails it, and a process plugin's c
 | `src/providers/docker.ts`, `registry.ts` descriptor, `serve.ts` sweep | `sandbox-docker` (the sweep on its own timer job) | seam: sandbox | §15.1 |
 | `src/providers/boxd.ts`, `boxd-machine.ts`, `boxd-errors.ts`, `isBoxdAuthError` | `sandbox-boxd` (`apiKey` as `x-secret`; `classifyError`) | seam: sandbox | §7.2 |
 | `src/providers/fake.ts`, `fake-host` | `sandbox-fake`, `sandbox-fake-host` (`listed: false`) | seam: sandbox | |
+| `src/providers/host.ts` (ADR-028) | `sandbox-host`: This Mac (`isolation: host`, listed; its sweep on its own timer job) | seam: sandbox | |
 | `src/agents/adapters.ts` `claudeAdapter`, `codexAdapter`, `claude-code.ts`, the `PROVIDER_*` tables | `agent-claude`, `agent-codex` | seam: agent | §7.3 |
 | `src/merge/github.ts`, `pr.ts`, `gh` in `api/project-git.ts` and `mcp/server.ts` | `forge-github` | seam: forge | §15.2 |
 | `src/merge/direct.ts`'s push | `forge-git` (the CAS push; integration stays kernel) | seam: forge | §7.4 |

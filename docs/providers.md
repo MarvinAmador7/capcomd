@@ -6,7 +6,38 @@ Agents run in sandboxes from a provider, chosen with `CAPCOMD_SANDBOX` (ADR-020)
 |---|---|---|---|---|---|
 | `boxd` | cloud VMs ([boxd](https://boxd.sh)) | ✓ | ✓ | ✓ | a boxd account (`BOXD_API_KEY`) |
 | `docker` | containers on this machine | ✓ (images) | – | – | Docker: Docker Desktop, OrbStack, Colima, or Podman's docker |
+| `host` ("This Mac") | your Mac itself, no VM ([below](#this-mac)) | – | – | – | macOS, and the agent CLIs installed and logged in as you |
 | `fake`, `fake-host` | nothing (tests) | | | | |
+
+## This Mac
+
+For Apple apps (Xcode, `xcodebuild`, the iOS Simulator), which the Linux sandboxes can't build. **Runs on your Mac with
+your agent's own permissions and sandbox; no VM.** Opt-in per project; never the default. Design: ADR-028.
+
+```bash
+capcomd setup project --sandbox host   # in the project's checkout; `capcomd setup check` checks macOS and the CLIs
+```
+
+- **Each agent works in a git worktree** of the checkout the run was started in (`capcomd worktree`, docs/worktrees.md),
+  on its own branch, outside the checkout, with its own ports (`PORT`) and, for Apple projects, its own DerivedData and
+  simulator set. Its work leaves through capcomd's verify and merge, as on the other places; verify's checks run in a
+  fresh clone.
+- **The agent runs as you:** your HOME, so your own Claude Code and Codex logins and settings. capcomd keeps no login
+  for This Mac and installs nothing: the CLI must be on your PATH (`CAPCOMD_HOST_PATH` sets the PATH agents get).
+- **The agent's own sandbox, never a bypass.** Codex runs `--sandbox workspace-write` (change it with a profile's
+  `sandbox` or `CAPCOMD_CODEX_SANDBOX`). Claude Code runs with `--permission-mode acceptEdits`, its sandbox on, and the
+  simulator's services allowed (`CAPCOMD_HOST_CLAUDE_PERMISSION_MODE`, `CAPCOMD_HOST_CLAUDE_SETTINGS` change them). Your
+  own settings in `~/.claude` and `~/.codex` apply under these. Codex's workspace-write sandbox can't reach the
+  simulator: use Claude Code for simulator work, or give that profile `danger-full-access`.
+- **Xcode in a harness sandbox:** pass `OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox'` to xcodebuild
+  (`swift build --disable-sandbox` for SwiftPM). Macros and package manifests otherwise try to start a sandbox inside
+  the harness's, which macOS refuses.
+- **How many at once:** your Mac's memory less 4 GB, at 4 GB per agent (a 16 GB Mac runs 3). Change the budget with
+  Memory per agent (`CAPCOMD_HOST_AGENT_MEMORY_MB`), or turn the cap off with `CAPCOMD_HOST_AGENT_CAP=off` (or
+  `sandboxes.host.agentCap: false` in `~/.capcomd/config.json`).
+- **Cleanup:** when an agent ends, capcomd stops what it left running (its session, anything running in its folders),
+  removes its worktree (its simulators too, and its branch once pushed) and its folders. The engine removes machines
+  past their idle lifetime every 5 minutes.
 
 ## Docker
 

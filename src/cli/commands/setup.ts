@@ -584,7 +584,7 @@ export async function checkSetup(cwd = process.cwd(), o: { mcpClient?: boolean }
   const sb = configuredSandbox(cwd);
   const sandbox = sb.name;
   out.push({ step: "sandbox", ok: !!sandbox, detail: describeSandbox(sb), sandbox: { name: sandbox, source: sb.source, path: sb.path },
-    ...(sandbox ? {} : { hint: sb.invalid ? `Set CAPCOMD_SANDBOX to docker or boxd in ${sb.path ?? "the environment"}.` : "Pick where this project's agents run: `capcomd setup project --sandbox docker` (or boxd) in its checkout." }) });
+    ...(sandbox ? {} : { hint: sb.invalid ? `Set CAPCOMD_SANDBOX to docker, boxd or host in ${sb.path ?? "the environment"}.` : "Pick where this project's agents run: `capcomd setup project --sandbox docker` (or boxd, or host for This Mac) in its checkout." }) });
   if (sandbox === "docker") {
     const d = await (await import("../../api/run-options")).dockerReachable();
     out.push({ step: "docker", ok: d.ok, detail: d.ok ? "Docker answers" : d.reason ?? "Docker isn't running", ...(d.ok ? {} : { hint: "Start Docker (Docker Desktop, OrbStack or Colima)." }) });
@@ -595,8 +595,20 @@ export async function checkSetup(cwd = process.cwd(), o: { mcpClient?: boolean }
     if (machine?.credentials) out.push({ step: "boxd key", ok: true, detail: `none needed: ${machine.detail}` });
     else out.push({ step: "boxd key", ok: !!keyFrom && (await validBoxdKey(process.env.BOXD_API_KEY!)), detail: keyFrom ? `from the ${keyFrom}` : machine?.inside ? `none (${machine.detail})` : "none", ...(keyFrom ? {} : { hint: "Run `capcomd setup accounts`." }) });
   }
-  // Logins are per sandbox: the ones agents of this project's runs will use.
-  const auth = sandbox && !sandbox.startsWith("fake") ? json(self(["auth", "status", "--json"], { cwd, env: { CAPCOMD_SANDBOX: sandbox, RELAY_SANDBOX: undefined } }).stdout)?.profiles ?? [] : [];
+  // This Mac (ADR-028): macOS, and the agent CLIs installed for the user (their own logins; capcomd keeps none for it).
+  if (sandbox === "host") {
+    const { HOST_CAVEAT, hostUnavailable } = await import("../../plugins/builtin/sandbox-host");
+    const no = hostUnavailable();
+    out.push({ step: "this mac", ok: !no, detail: no ? no.reason : HOST_CAVEAT, ...(no?.fix ? { hint: no.fix } : {}) });
+    const { userPath } = await import("../../providers/host");
+    for (const a of loginsNeeded(cwd) ?? ["claude-code"]) {
+      const bin = a === "claude-code" ? "claude" : a;
+      const at = Bun.which(bin, { PATH: userPath() });
+      out.push({ step: `${bin} on this Mac`, ok: !!at, detail: at ? `${at} (your own login and settings)` : `\`${bin}\` isn't on your PATH`, ...(at ? {} : { hint: `Install ${bin} and log in to it as you normally do.` }) });
+    }
+  }
+  // Logins are per sandbox: the ones agents of this project's runs will use (none on This Mac: the user's own).
+  const auth = sandbox && !sandbox.startsWith("fake") && sandbox !== "host" ? json(self(["auth", "status", "--json"], { cwd, env: { CAPCOMD_SANDBOX: sandbox, RELAY_SANDBOX: undefined } }).stdout)?.profiles ?? [] : [];
   const needed = auth.length ? loginsNeeded(cwd) : null;
   // `auth status` lists fx only once it has a login: a profile here that needs one it hasn't is a missing login too.
   for (const a of needed ?? []) if (a === "fx" && !auth.some((x: { agent: string }) => x.agent === a)) auth.push({ agent: a, present: false });

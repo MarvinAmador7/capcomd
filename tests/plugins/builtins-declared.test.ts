@@ -73,7 +73,7 @@ describe("built-ins ask only for the job changes they use (§6.6.19)", () => {
     try {
       await host.start(BUILTINS.map((b) => ({ ...candidateOf(b), enabled: true })));
       const listeners = BUILTINS.map((b) => b.manifest as { name: string; contributes?: { hooks?: Record<string, { changes?: string[] }> } }).filter((m) => m.contributes?.hooks?.["job.changed"]);
-      expect(listeners.map((m) => m.name).sort()).toEqual(["forge-github", "sandbox-boxd", "sandbox-docker", "source-schedule", "watchdog"]);
+      expect(listeners.map((m) => m.name).sort()).toEqual(["forge-github", "sandbox-boxd", "sandbox-docker", "sandbox-host", "source-schedule", "watchdog"]);
       for (const m of listeners) expect(m.contributes!.hooks!["job.changed"]!.changes).not.toContain("output");
       expect(host.hooks.listening("job.changed", "fired")).toBe(true);
       expect(host.hooks.listening("job.changed", "ended")).toBe(true);

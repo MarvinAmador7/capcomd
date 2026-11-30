@@ -110,6 +110,7 @@ hosted XCTest tests (now `tests/fixtures/ios-app`).
    | `node_modules` (303 MB) into it | APFS clone 3.65 s, no extra disk; plain copy 10.1 s |
    | Simulator, private set | create < 1 s; cold boot 48–57 s; install 9.0 s; launch 1.1 s; screenshot 0.9 s; shutdown 3.3 s; delete 0.2 s; 564 MB per booted device |
    | TinyApp `build-for-testing`, fresh DerivedData | 16.1 s; 16.0 s under Codex's sandbox; 16.6 s under Claude Code's |
+   | The same through the This Mac provider (`tests/scenarios/host-apple-app.test.ts`) | build 14.9 s (under Codex's sandbox); its tests, macOS destination, 18.7 s; a private-set device: create 0.3 s, boot 44.5 s, install 68 s right after boot, launch 24 s, screenshot 2.9 s |
 
 ### 4. The harness's sandbox, not capcomd's
 

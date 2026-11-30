@@ -31,6 +31,10 @@ export interface IdleLifetime { seconds: number; source: SettingSource }
 
 export const AGENT_MEMORY_ENV = "CAPCOMD_DOCKER_AGENT_MEMORY_MB";
 export const AGENT_MEMORY_DEFAULT_MB = 1024;
+/** This Mac (ADR-028 §6): its own variable and a bigger default, since an Xcode build (xcodebuild, swift-frontend jobs,
+ *  the simulator) takes 2-4 GB besides the agent CLI's 0.3-0.6 GB. */
+export const HOST_AGENT_MEMORY_ENV = "CAPCOMD_HOST_AGENT_MEMORY_MB";
+export const HOST_AGENT_MEMORY_DEFAULT_MB = 4096;
 /** Less than this can't run an agent CLI at all (an environment variable may go this low; the app offers the presets). */
 export const AGENT_MEMORY_MIN_MB = 256;
 /** The presets the app offers (decided 2026-11-03), in MB. */
@@ -171,11 +175,11 @@ export function currentIdleLifetime(name: string, o: { env?: Env; store?: Settin
  */
 export function currentAgentMemory(name = "docker", o: { env?: Env; store?: SettingsStore } = {}): AgentMemory {
 	const env = o.env ?? process.env;
-	const fromEnv = validMemoryMb(env[AGENT_MEMORY_ENV]);
+	const fromEnv = validMemoryMb(env[name === "host" ? HOST_AGENT_MEMORY_ENV : AGENT_MEMORY_ENV]);
 	if (fromEnv !== null) return { mb: fromEnv, source: "env" };
 	const stored = (o.store ?? fileSettingsStore(settingsPath(env))).read(name).agentMemory;
 	if (stored !== undefined) return { mb: stored, source: "config" };
-	return { mb: AGENT_MEMORY_DEFAULT_MB, source: "default" };
+	return { mb: name === "host" ? HOST_AGENT_MEMORY_DEFAULT_MB : AGENT_MEMORY_DEFAULT_MB, source: "default" };
 }
 
 /** How long a parked machine on `name` is kept now: CAPCOMD_PARKED_RETENTION_SECONDS, else the user config, else 24 h. */
