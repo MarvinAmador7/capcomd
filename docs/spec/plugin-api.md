@@ -212,7 +212,7 @@ under some settings is registered anyway and does nothing without them, as the b
 
 A command group `capcomd <name> …`. `name` MUST NOT be one of the kernel's commands (`KERNEL_COMMANDS` in
 `packages/plugin/src/load.ts`: the ones the dispatcher answers itself, `serve`, `plugins`, `help`, `version`, `tui`, and
-the ones the kernel's own front doors register, `run`, `spawn`, `verify`, `merge`, `profiles`, `agents`, `sandbox`, `setup`, `mcp`,
+the ones the kernel's own front doors register, `run`, `spawn`, `verify`, `merge`, `worktree`, `profiles`, `agents`, `sandbox`, `setup`, `mcp`,
 `hermes`, …, §4.2); the host keeps the list and refuses a collision at validation. The handler receives the words after
 the command name, the parsed flags, whether `--json` was given, the caller's principal (the operator, on the host's CLI)
 and an `AbortSignal` (SIGINT; a second SIGINT, or 5 s without an answer, ends the process), and MUST return a `relay.v1`

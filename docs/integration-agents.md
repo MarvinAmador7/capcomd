@@ -52,6 +52,7 @@ it running: runs outlive the session that started them. `CAPCOMD_NO_ENGINE_AUTOS
 | `capcomd_approve` | `runId`, `merge`, `deny?`, `reason?` | the merge record, a `forbidden` error (below), or, under `elicit`, "No decision" |
 | `capcomd_task` | `runId`, `action`, … | the task board (`add\|list\|show\|claim\|renew\|release\|done`) |
 | `capcomd_kv` | `runId`, `action`, `k?`, `value?`, `expect?`, `prefix?`, `key?` | the blackboard (`get\|put\|cas\|del\|list`) |
+| `capcomd_worktree` | `action`, `sel?`, `name?`, `base?`, `parent?`, `runId?`, … | git worktrees for agents on this machine (`create\|list\|show\|set\|note\|rm\|sweep\|verify\|merge`): [worktrees.md](worktrees.md) |
 | `capcomd_budget` | `runId`, `agent?` | budget, spend, what is left, rollups |
 | `capcomd_tree` | `runId`, `root?` | the agent tree with rollups, stuck flags, `pendingApprovals` |
 | `capcomd_inspect` | `runId`, `agent`, `tail?` | one agent: record, children, VM, logs, events |

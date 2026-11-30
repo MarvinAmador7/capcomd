@@ -144,4 +144,13 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   tail: { type: "string" },
   root: { type: "string" },
   from: { type: "string" },
+  // capcomd worktree (ADR-028 §2)
+  branch: { type: "string" },
+  checkout: { type: "string" },
+  pr: { type: "string" },
+  issue: { type: "string" },
+  note: { type: "string" },
+  "ttl-hours": { type: "string" },
+  "delete-branch": { type: "boolean" },
+  "no-setup": { type: "boolean" },
 };

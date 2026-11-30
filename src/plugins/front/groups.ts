@@ -28,7 +28,7 @@ export const FRONT_RUN = kernelGroup({
 
 export const FRONT_PRIMITIVES = kernelGroup({
   name: "front-primitives",
-  description: "The CLI's primitives (ADR-016): spawn agents and wait for them, verify, check and merge their work, budgets, messages, titles, the task board and kv.",
+  description: "The CLI's primitives (ADR-016): spawn agents and wait for them, verify, check and merge their work, budgets, messages, titles, the task board and kv, and worktrees.",
   load: async () => (await import("../../cli/groups/primitives")).COMMANDS,
   commands: [
     { name: "spawn", summary: "Start an agent on a task in its own sandbox and branch" },
@@ -46,6 +46,7 @@ export const FRONT_PRIMITIVES = kernelGroup({
     { name: "merge", summary: "Land exactly the commit a passing verify tested" },
     { name: "task", summary: "The run's task board: leases with epochs" },
     { name: "kv", summary: "The run's versioned key-value blackboard" },
+    { name: "worktree", summary: "Worktrees for agents: create, list, show, set, note, rm, sweep, and verify and merge one's branch" },
   ],
 });
 

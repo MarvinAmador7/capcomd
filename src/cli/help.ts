@@ -120,6 +120,11 @@ Usage:
   capcomd task claim <runId> [tsk] --holder H [--lease-ms N] [--key K]   → {taskId, epoch, leaseUntil}; no id = next free (expired leases are taken over)
   capcomd task renew|release|done <runId> <tsk> --holder H --epoch E [--lease-ms N] [--result JSON] [--key K]   (fenced: a stale epoch is rejected)
   capcomd kv get <runId> <k>  ·  kv put <runId> <k> <json> [--key K]  ·  kv cas <runId> <k> <json> --expect V [--key K]  ·  kv del <runId> <k> [--expect V]  ·  kv list <runId> [--prefix P] [--all]   (values ≤ 64KB; _ keys are run settings, listed with --prefix _)
+  capcomd worktree create <name> [--branch B] [--base REF] [--parent SEL] [--run-id R] [--agent A] [--goal G] [--pr URL]   a git worktree for an agent, outside the
+                                       checkout, with its own ports and env (Apple: DerivedData, a simulator set); list · show [SEL] · current · env [SEL]
+  capcomd worktree set <SEL> [--status S] [--run-id R] [--pr URL] [--ttl-hours N]  ·  note <SEL> <text>  ·  rm <SEL> [--force] [--delete-branch]  ·  sweep
+  capcomd worktree verify <SEL> [--run-id R]  ·  merge <SEL>   push its branch through the host, verify it, land exactly the verified commit
+                                       (SEL: id:… name:… branch:… path:… current)
   capcomd inspect <runId> [--json] [--follow [--since-seq N] [--until TYPE]]   run bundle: status + tree + trace + events
   capcomd events <runId> --follow [--until TYPE] [--timeout-ms N] [--from-start | --since-seq N]   (with --json: one JSON line per event; resume with --since-seq <last seq>)
   capcomd triggers log [--source S] [--limit N]   what the daemon did with each trigger a source sent (a schedule, a GitHub

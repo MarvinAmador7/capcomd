@@ -267,4 +267,5 @@ export const COMMANDS: Record<string, KernelCommand> = {
   "skills": skillsCommand,
   "task": taskCommand,
   "kv": kvCommand,
+  "worktree": async (c) => (await import("../commands/worktree")).worktreeCommand(c),
 };
