@@ -158,7 +158,8 @@ describe("the kernel on This Mac", () => {
     const agents = join(home, "agents.json");
     writeFileSync(agents, JSON.stringify({ schema: "capcomd.agents/v1", agents: {
       cx: { provider: "codex", auth: "apikey" }, cl: { provider: "claude", auth: "apikey" },
-      "cx-agent": { provider: "codex", auth: "apikey", sandbox: "workspace-write" }, "cl-full": { provider: "claude", auth: "apikey", sandbox: "danger-full-access" },
+      "cx-agent": { provider: "codex", auth: "apikey", hostSandbox: "agent" }, "cl-full": { provider: "claude", auth: "apikey", hostSandbox: "full" },
+      "cx-ro": { provider: "codex", auth: "apikey", sandbox: "read-only" }, "cx-full": { provider: "codex", auth: "apikey", hostSandbox: "full" },
     } }));
     const base = { CAPCOMD_HOME: home, CAPCOMD_AGENTS_FILE: agents, OPENAI_API_KEY: "k", ANTHROPIC_API_KEY: "k" };
     const q = (x: string) => `'${x}'`;
@@ -176,18 +177,51 @@ describe("the kernel on This Mac", () => {
     expect(codexMode(host, "cx")).toBe("danger-full-access");
     expect(claudeCmd(host, "cl")).toContain("--permission-mode bypassPermissions");
     expect(claudeCmd(host, "cl")).not.toContain("--settings");
-    // A profile's own setting wins over the user's default, both ways.
+    // A profile's own setting wins over the user's default, both ways; its `sandbox` doesn't decide it.
     expect(codexMode(host, "cx-agent")).toBe("workspace-write");
+    expect(codexMode(host, "cx-ro")).toBe("danger-full-access");
     fileSettingsStore(join(home, "config.json")).write("host", "agentPermissions", "agent");
     expect(claudeCmd(host, "cl-full")).toContain("--permission-mode bypassPermissions");
+    expect(codexMode(host, "cx-full")).toBe("danger-full-access");
+    // An explicit read-only still narrows the agent's sandbox on This Mac.
+    expect(codexMode(host, "cx-ro")).toBe("read-only");
     // The environment wins over everything.
     expect(currentAgentPermissions("host", { env: { ...host, CAPCOMD_HOST_AGENT_PERMISSIONS: "full" } })).toEqual({ value: "full", source: "env" });
     expect(codexMode({ ...host, CAPCOMD_HOST_AGENT_PERMISSIONS: "full" }, "cx")).toBe("danger-full-access");
     expect(codexMode({ ...host, CAPCOMD_CODEX_SANDBOX: "workspace-write" }, "cl-full")).toBe("workspace-write");
-    // In a VM nothing changes: codex danger-full-access, Claude Code bypassPermissions, whatever the This Mac default.
+    // In a VM nothing changes, whatever the This Mac setting or a profile's hostSandbox: codex reads only `sandbox`.
     const vm = { ...base, CAPCOMD_SANDBOX: "docker", CAPCOMD_HOST_AGENT_PERMISSIONS: "agent" };
-    expect(codexMode(vm, "cx")).toBe("danger-full-access");
-    expect(claudeCmd(vm, "cl")).toContain("--permission-mode bypassPermissions");
+    for (const n of ["cx", "cx-agent", "cx-full"]) expect(codexMode(vm, n)).toBe("danger-full-access");
+    expect(codexMode(vm, "cx-ro")).toBe("read-only");
+    for (const n of ["cl", "cl-full"]) expect(claudeCmd(vm, n)).toContain("--permission-mode bypassPermissions");
+  });
+
+  test("editing a profile's \"On This Mac\" row leaves its VM flags as they were", async () => {
+    const { editOf, editProfile, readProfiles } = await import("../../src/profiles");
+    const dir = join(ROOT, "vm-flags");
+    mkdirSync(join(dir, ".capcomd", "profiles"), { recursive: true });
+    writeFileSync(join(dir, ".capcomd", "profiles", "cxp.yaml"), "name: cxp\nharness: { provider: codex, auth: apikey }\n");
+    writeFileSync(join(dir, ".capcomd", "profiles", "clp.yaml"), "name: clp\nharness: { provider: claude, auth: apikey }\n");
+    const agents = join(dir, ".capcomd", "agents.json");
+    const env = { CAPCOMD_HOME: join(dir, "home"), CAPCOMD_NO_CONFIG: "1", CAPCOMD_AGENTS_FILE: agents, OPENAI_API_KEY: "k", ANTHROPIC_API_KEY: "k" };
+    const q = (x: string) => `'${x}'`;
+    const flags = (sandbox: string) => {
+      const e = { ...env, CAPCOMD_SANDBOX: sandbox };
+      const cl = claude.command({ bin: "claude", repo: "/r", promptFile: "/p", jsonl: "/j", errFile: "/e", dir: "/d", cfg: seamConfig(loadAgentConfig(e, "clp"), "claude") as never }, q);
+      return { cx: loadAgentConfig(e, "cxp").codexSandbox, clBypass: cl.includes("--permission-mode bypassPermissions") };
+    };
+    const before = flags("docker");
+    expect(before).toEqual({ cx: "danger-full-access", clBypass: true });
+    for (const choice of ["agent", "full", "default"]) {
+      for (const n of ["cxp", "clp"]) {
+        const r = editOf(readProfiles(agents, env).profiles[n]!, { "harness.hostSandbox": choice });
+        if (!("edit" in r)) throw new Error(JSON.stringify(r));
+        editProfile(n, r.edit as never, { path: agents, source: env });
+      }
+      expect(flags("docker")).toEqual(before);
+      // On This Mac it does change: that's the row's whole point.
+      expect(flags("host").cx).toBe(choice === "full" ? "danger-full-access" : "workspace-write");
+    }
   });
 
   test("a hint, once: a Codex profile in its own sandbox on an Apple project; it names both places to change it", () => {
@@ -195,7 +229,7 @@ describe("the kernel on This Mac", () => {
     mkdirSync(proj, { recursive: true });
     const agents = join(proj, "agents.json");
     const env = { CAPCOMD_HOME: join(proj, "home"), CAPCOMD_NO_CONFIG: "1", CAPCOMD_AGENTS_FILE: agents, OPENAI_API_KEY: "k" };
-    writeFileSync(agents, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "codex", auth: "apikey" }, sim: { provider: "codex", auth: "apikey", sandbox: "danger-full-access" } } }));
+    writeFileSync(agents, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "codex", auth: "apikey" }, sim: { provider: "codex", auth: "apikey", hostSandbox: "full" } } }));
     expect(hostSimulatorHint(proj, env)).toBeNull(); // not an Apple project
     writeFileSync(join(proj, "Package.swift"), "// swift-tools-version:6.0\n");
     const hint = hostSimulatorHint(proj, env)!;

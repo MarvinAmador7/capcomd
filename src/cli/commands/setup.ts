@@ -568,7 +568,7 @@ export function hostSimulatorHint(cwd = process.cwd(), env: Record<string, strin
     try { return loadAgentConfig({ ...env, CAPCOMD_SANDBOX: "host" }, name).codexSandbox !== "danger-full-access"; } catch { return false; }
   }).map(([n]) => n);
   if (!sandboxed.length) return null;
-  return `Codex ${sandboxed.length === 1 ? "profile" : "profiles"} ${sandboxed.join(", ")} ${sandboxed.length === 1 ? "runs" : "run"} in Codex's own sandbox on This Mac, which can't use the iOS Simulator: simulator tests will fail there. To let a Codex agent run them, set its profile's "On This Mac" to Full access (Team › the profile, or \`sandbox: danger-full-access\` in its file), or make Full access the default in Settings › This Mac › Agent permissions (\`sandboxes.host.agentPermissions: "full"\`). Full access runs the agent as you, with no sandbox.`;
+  return `Codex ${sandboxed.length === 1 ? "profile" : "profiles"} ${sandboxed.join(", ")} ${sandboxed.length === 1 ? "runs" : "run"} in Codex's own sandbox on This Mac, which can't use the iOS Simulator: simulator tests will fail there. To let a Codex agent run them, set its profile's "On This Mac" to Full access (Team › the profile, or \`hostSandbox: full\` in its file), or make Full access the default in Settings › This Mac › Agent permissions (\`sandboxes.host.agentPermissions: "full"\`). Full access runs the agent as you, with no sandbox.`;
 }
 
 /**

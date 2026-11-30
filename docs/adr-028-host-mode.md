@@ -130,17 +130,18 @@ On This Mac capcomd never passes its VM bypass flags. Defaults, and how to chang
   agent's sandbox).** It runs the agent as the user with no sandbox: Codex `danger-full-access`, Claude Code
   `bypassPermissions`, as in a VM. Codex needs it to run simulator tests (§3). It is set in two places, with one stored
   value each:
-  - per profile, the Team screen's **On This Mac** row (`harness.hostSandbox`): Default (the user's setting), Agent's
-    sandbox, or Full access. It is a view of the profile's `sandbox` key, so there is no second value: unset is Default,
-    `danger-full-access` is Full access, and `workspace-write` (or `read-only`) is the agent's sandbox. A Codex profile
-    set to Agent's sandbox therefore runs `workspace-write` in VMs too. That still works there, just narrower. fx has no
-    sandbox of its own and always runs with full access, so the row says it doesn't apply.
+  - per profile, the Team screen's **On This Mac** row: Default (the user's setting), Agent's sandbox, or Full
+    access. It is the profile's own key, `hostSandbox` (`harness.hostSandbox` in a profile file; unset or `default` is
+    Default). No VM ever reads it, so editing it never changes how the profile runs in a VM. The profile's `sandbox`
+    keeps its meaning: Codex's mode in VMs, and on This Mac only an explicit `read-only` counts, narrowing the agent's
+    sandbox. fx has no sandbox of its own and always runs with full access, so the row says it doesn't apply.
   - for everyone, **Settings › This Mac › Agent permissions on This Mac** (the place's `agentPermissions` setting;
     `sandboxes.host.agentPermissions` in the user config): Agent's sandbox (the default) or Full access.
 
-  Resolution, first that says: `CAPCOMD_CODEX_SANDBOX` (scripts, CI) → the profile's own value → the user's setting
-  (`CAPCOMD_HOST_AGENT_PERMISSIONS`, else the user config) → the agent's sandbox. VMs are unaffected: there, an unset
-  profile still means `danger-full-access` and Claude Code still runs `bypassPermissions`.
+  Resolution on This Mac, first that says: `CAPCOMD_CODEX_SANDBOX` (scripts, CI) → the profile's `hostSandbox` → the
+  user's setting (`CAPCOMD_HOST_AGENT_PERMISSIONS`, else the user config) → the agent's sandbox (Codex
+  `workspace-write`, or `read-only` when the profile's `sandbox` says so). VMs are unaffected: they read only
+  `sandbox` (unset: `danger-full-access`), and Claude Code still runs `bypassPermissions` there.
 
   When a Codex profile would run in its own sandbox on an Apple project, `capcomd setup check` and `capcomd doctor` say
   so once, and name both places to change it. They never change it themselves.

@@ -32,7 +32,8 @@ capcomd setup project --sandbox host   # in the project's checkout; `capcomd set
 - **Full access, when you choose it:** Settings › This Mac › Agent permissions on This Mac sets the default for every
   agent, and a profile's "On This Mac" setting in the Team screen overrides it (Default, Agent's sandbox, Full access).
   Full access runs the agent as you with no sandbox, as in a VM. Codex needs it for iOS Simulator tests. Order:
-  `CAPCOMD_CODEX_SANDBOX`, the profile, `CAPCOMD_HOST_AGENT_PERMISSIONS` or the setting, then the agent's sandbox.
+  `CAPCOMD_CODEX_SANDBOX`, the profile's `hostSandbox`, `CAPCOMD_HOST_AGENT_PERMISSIONS` or the setting, then the
+  agent's sandbox (a profile's `sandbox: read-only` narrows it). None of it changes how a profile runs in a VM.
 - **Xcode in a harness sandbox:** pass `OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox'` to xcodebuild
   (`swift build --disable-sandbox` for SwiftPM). Macros and package manifests otherwise try to start a sandbox inside
   the harness's, which macOS refuses.

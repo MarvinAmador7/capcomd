@@ -272,10 +272,13 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
   // No restrictions by default: the VM is the isolation boundary. On This Mac (ADR-028) there is none: the CLI's own
   // sandbox is the boundary, workspace-write unless the profile or CAPCOMD_CODEX_SANDBOX says otherwise.
   const onHost = (envVar("SANDBOX", source) ?? "").toLowerCase() === "host";
-  // On This Mac: the environment, the profile's own setting, then the user's default (Settings › This Mac), then the
-  // agent's sandbox.
-  const hostDefault = () => ((require("../providers/settings") as typeof import("../providers/settings")).currentAgentPermissions("host", { env: source }).value === "full" ? "danger-full-access" : "workspace-write");
-  const sandbox = (envVar("CODEX_SANDBOX", source) ?? spec?.sandbox ?? (onHost ? hostDefault() : "danger-full-access")) as AgentConfig["codexSandbox"];
+  // On This Mac (ADR-028 §4), first that says: CAPCOMD_CODEX_SANDBOX, the profile's hostSandbox, the user's setting
+  // (Settings › This Mac › Agent permissions), the agent's sandbox. Full access is danger-full-access; the agent's
+  // sandbox is workspace-write, or read-only when the profile's own `sandbox` narrows it. VMs read only `sandbox`.
+  const hostLevel = (): "agent" | "full" => spec?.hostSandbox === "agent" || spec?.hostSandbox === "full" ? spec.hostSandbox
+    : (require("../providers/settings") as typeof import("../providers/settings")).currentAgentPermissions("host", { env: source }).value;
+  const hostMode = () => (hostLevel() === "full" ? "danger-full-access" : spec?.sandbox === "read-only" ? "read-only" : "workspace-write");
+  const sandbox = (envVar("CODEX_SANDBOX", source) ?? (onHost ? hostMode() : spec?.sandbox ?? "danger-full-access")) as AgentConfig["codexSandbox"];
   if (!["read-only", "workspace-write", "danger-full-access"].includes(sandbox)) throw new Error(`CAPCOMD_CODEX_SANDBOX=${sandbox} is invalid`);
   const cred = credentialModeFor(kind, source, spec?.auth);
   const planLogin = cred === "subscription" && isRealAgent(kind) ? (require("../auth/profiles") as typeof import("../auth/profiles")).profileFor(kind, source)?.login : undefined;
@@ -307,8 +310,8 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
     agentBin: envVar("AGENT_BIN", source),
     egress: list(envVar("AGENT_EGRESS", source), spec?.egress ?? (isRealAgent(kind) ? [OPEN_EGRESS] : AGENT_EGRESS)),
     codexSandbox: sandbox,
-    // Full access on This Mac (the profile's `sandbox: danger-full-access`, its "On This Mac" setting, or
-    // CAPCOMD_CODEX_SANDBOX): every CLI runs as in a VM (codex danger-full-access, Claude Code bypassPermissions).
+    // Full access on This Mac (resolved above: CAPCOMD_CODEX_SANDBOX, the profile's hostSandbox, the user's setting):
+    // every CLI runs as in a VM (codex danger-full-access, Claude Code bypassPermissions).
     ...(onHost && sandbox !== "danger-full-access" ? { host: hostHarness(source) } : {}),
     codexUsdPerMtokIn: num("CODEX_USD_PER_MTOK_IN", 1.25),
     codexUsdPerMtokOut: num("CODEX_USD_PER_MTOK_OUT", 10),

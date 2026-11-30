@@ -40,7 +40,7 @@ exec ${JSON.stringify(fake)} "$@"
   chmodSync(wrapper, 0o755);
   const home = join(scratch, "home");
   mkdirSync(home);
-  writeFileSync(join(scratch, "agents.json"), JSON.stringify({ schema: "capcomd.agents/v1", agents: { cx: { provider: "codex", auth: "apikey", maxTurns: 10 }, "cx-full": { provider: "codex", auth: "apikey", maxTurns: 10, sandbox: "danger-full-access" } } }));
+  writeFileSync(join(scratch, "agents.json"), JSON.stringify({ schema: "capcomd.agents/v1", agents: { cx: { provider: "codex", auth: "apikey", maxTurns: 10 }, "cx-full": { provider: "codex", auth: "apikey", maxTurns: 10, hostSandbox: "full" } } }));
   env = {
     ...r.env,
     CAPCOMD_AGENTS_FILE: join(scratch, "agents.json"),

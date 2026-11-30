@@ -17,10 +17,11 @@
   - for everyone, in Settings › This Mac › Agent permissions on This Mac (or `sandboxes.host.agentPermissions` in
     `~/.capcomd/config.json`);
   - per profile, with its "On This Mac" setting in the Team screen: Default, Agent's sandbox, or Full access. It is
-    stored as the profile's `sandbox`.
+    the profile's own `hostSandbox` (`harness.hostSandbox`), which only This Mac reads.
 
-  The order: `CAPCOMD_CODEX_SANDBOX`, then the profile's own setting, then your default
-  (`CAPCOMD_HOST_AGENT_PERMISSIONS`, then the config), then the agent's sandbox. Agents in VMs run as before.
+  The order: `CAPCOMD_CODEX_SANDBOX`, then the profile's `hostSandbox`, then your default
+  (`CAPCOMD_HOST_AGENT_PERMISSIONS`, then the config), then the agent's sandbox. A profile's `sandbox: read-only` still
+  narrows Codex's own sandbox on This Mac. Agents in VMs run exactly as before, whatever these say.
 - `capcomd setup check` and `capcomd doctor` say once when a Codex profile would run in its own sandbox on an Apple
   project, and where to change it.
 - How many agents run at once on This Mac follows your Mac's memory (4 GB per agent by default, 4 GB kept for you). Set
@@ -29,4 +30,4 @@
 
 # Spec
 
-With This Mac: the built-in `sandbox-host` provides the `host` sandbox (§17.1; descriptor isolation `host`, listed, settings `idleLifetime`, `agentMemory` and the new `agentPermissions`, so `SandboxDescriptor.settings` gains `agentPermissions`); the agent seam's `AgentConfig` gains `host` (additive: on This Mac the CLI uses its own sandbox and permission mode, `permissionMode` and `settings` for Claude Code; absent when the agent has full access there, the profile's `sandbox: danger-full-access` or the user's default, and the CLI then runs as in a VM).
+With This Mac: the built-in `sandbox-host` provides the `host` sandbox (§17.1; descriptor isolation `host`, listed, settings `idleLifetime`, `agentMemory` and the new `agentPermissions`, so `SandboxDescriptor.settings` gains `agentPermissions`); the agent seam's `AgentConfig` gains `host` (additive: on This Mac the CLI uses its own sandbox and permission mode, `permissionMode` and `settings` for Claude Code; absent when the agent has full access there, and the CLI then runs as in a VM); profiles gain `hostSandbox` (`harness.hostSandbox`: default, agent or full; read only on This Mac; an override can't widen it to full).

@@ -238,10 +238,10 @@ describe("a write naming a provider no daemon is running to confirm", () => {
 });
 
 describe("profileFields: the rows a client edits", () => {
-  test("On This Mac (ADR-028): a row over the profile's `sandbox`; Default (the user's setting), the agent's sandbox or full access; not for fx", () => {
+  test("On This Mac (ADR-028): its own key (harness.hostSandbox); Default (the user's setting), the agent's sandbox or full access; not for fx", () => {
     const w = world({
       "P/mac.yaml": "name: mac\nharness: { provider: codex, auth: subscription }\n",
-      "P/full.yaml": "name: full\nharness: { provider: claude, auth: subscription }\nsandbox: { codex: danger-full-access }\n",
+      "P/full.yaml": "name: full\nharness: { provider: claude, auth: subscription, hostSandbox: full }\n",
       "P/ro.yaml": "name: ro\nharness: { provider: codex, auth: subscription }\nsandbox: { codex: read-only }\n",
       "P/fxp.yaml": "name: fxp\nharness: { provider: fx, auth: subscription }\n",
     });
@@ -251,16 +251,14 @@ describe("profileFields: the rows a client edits", () => {
     expect(row("mac").choices).toEqual([{ value: "default", label: "Default (Agent's sandbox)" }, { value: "agent", label: "Agent's sandbox" }, { value: "full", label: "Full access" }]);
     expect(row("mac").help).toContain("Codex's sandbox can't use the iOS Simulator");
     expect(row("full")).toMatchObject({ value: "full", display: "Full access", source: "profile" });
-    expect(row("ro")).toMatchObject({ value: "agent", display: "Agent's sandbox" });
-    // One stored value: the row writes the profile's `sandbox` (sandbox.codex), never a value of its own.
-    expect(editOf(ps.mac!, { "harness.hostSandbox": "full" })).toEqual({ edit: { "sandbox.codex": "danger-full-access" } });
-    expect(editOf(ps.mac!, { "harness.hostSandbox": "agent" })).toEqual({ edit: { "sandbox.codex": "workspace-write" } });
-    expect(editOf(ps.mac!, { "harness.hostSandbox": "default" })).toEqual({ edit: {} });
-    expect(editOf(ps.full!, { "harness.hostSandbox": "agent" })).toEqual({ edit: { "sandbox.codex": "workspace-write" } });
-    expect(editOf(ps.full!, { "harness.hostSandbox": "default" })).toEqual({ edit: { "sandbox.codex": null } });
-    expect(editOf(ps.full!, { "harness.hostSandbox": null })).toEqual({ edit: { "sandbox.codex": null } });
-    // The agent's sandbox keeps a narrower one (read-only) as it is.
-    expect(editOf(ps.ro!, { "harness.hostSandbox": "agent" })).toEqual({ edit: {} });
+    // `sandbox` is its own value: a read-only Codex profile is still at the user's default on This Mac.
+    expect(row("ro")).toMatchObject({ value: null, display: "Default (Agent's sandbox)" });
+    // Its own key: the row never writes `sandbox`.
+    expect(editOf(ps.mac!, { "harness.hostSandbox": "full" })).toEqual({ edit: { "harness.hostSandbox": "full" } });
+    expect(editOf(ps.mac!, { "harness.hostSandbox": "agent" })).toEqual({ edit: { "harness.hostSandbox": "agent" } });
+    expect(editOf(ps.full!, { "harness.hostSandbox": "default" })).toEqual({ edit: { "harness.hostSandbox": null } });
+    expect(editOf(ps.full!, { "harness.hostSandbox": null })).toEqual({ edit: { "harness.hostSandbox": null } });
+    expect(editOf(ps.ro!, { "harness.hostSandbox": "agent" })).toEqual({ edit: { "harness.hostSandbox": "agent" } });
     expect(editOf(ps.mac!, { "harness.hostSandbox": "yolo" })).toEqual({ field: "harness.hostSandbox", message: "harness.hostSandbox: must be one of default, agent, full" });
     expect(row("fxp")).toMatchObject({ editable: false, value: null, display: "Doesn't apply: fx always runs with full access", choices: [] });
     expect(editOf(ps.fxp!, { "harness.hostSandbox": "full" })).toMatchObject({ field: "harness.hostSandbox" });
