@@ -6,7 +6,7 @@
 // the project's profiles, trusts its persona, and continues the lead, which spawns it at once. Decline sends the user's
 // note back. Then, on the RPC directly: an agent can't answer it and a message doesn't, the run's cap, and the powers.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
@@ -77,6 +77,7 @@ afterAll(async () => {
   for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   await engine?.stop();
   for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+  if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
 const cj = async (args: string[]) => {
