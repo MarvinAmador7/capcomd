@@ -117,8 +117,11 @@ export const claude: AgentProvider = {
     `${q(ctx.bin)} -p ${ctx.stdinPrompt ? "--input-format stream-json" : `"$(cat ${q(ctx.promptFile)})"`} --output-format stream-json --verbose` +
     (ctx.cfg.maxTurns ? ` --max-turns ${ctx.cfg.maxTurns}` : "") +
     (ctx.cfg.maxBudgetUsd ? ` --max-budget-usd ${ctx.cfg.maxBudgetUsd}` : "") +
-    // No allowlist: every tool, with no permission prompts (nobody is there to answer them headless).
-    (ctx.cfg.allowedTools ? ` --allowedTools ${q(ctx.cfg.allowedTools.join(","))}` : " --permission-mode bypassPermissions") +
+    // No allowlist: every tool, with no permission prompts (nobody is there to answer them headless). On This Mac
+    // (ADR-028) never a bypass: its own permission mode and sandbox settings, and a prompt nobody can answer is refused
+    // (--permission-prompts none) instead of waiting on the stream's host.
+    (ctx.cfg.host ? ` --permission-mode ${q(ctx.cfg.host.permissionMode)} --permission-prompts none${ctx.cfg.host.settings ? ` --settings ${q(ctx.cfg.host.settings)}` : ""}` : "") +
+    (ctx.cfg.allowedTools ? ` --allowedTools ${q(ctx.cfg.allowedTools.join(","))}` : ctx.cfg.host ? "" : " --permission-mode bypassPermissions") +
     (ctx.cfg.disallowedTools?.length ? ` --disallowedTools ${q(ctx.cfg.disallowedTools.join(","))}` : "") +
     (ctx.cfg.model ? ` --model ${q(ctx.cfg.model)}` : "") +
     (ctx.cfg.effort ? ` --effort ${q(ctx.cfg.effort)}` : "") +

@@ -110,6 +110,7 @@ hosted XCTest tests (now `tests/fixtures/ios-app`).
    | `node_modules` (303 MB) into it | APFS clone 3.65 s, no extra disk; plain copy 10.1 s |
    | Simulator, private set | create < 1 s; cold boot 48–57 s; install 9.0 s; launch 1.1 s; screenshot 0.9 s; shutdown 3.3 s; delete 0.2 s; 564 MB per booted device |
    | TinyApp `build-for-testing`, fresh DerivedData | 16.1 s; 16.0 s under Codex's sandbox; 16.6 s under Claude Code's |
+   | The same through the This Mac provider (`tests/scenarios/host-apple-app.test.ts`) | build 14.9 s (under Codex's sandbox); its tests, macOS destination, 18.7 s; a private-set device: create 0.3 s, boot 44.5 s, install 68 s right after boot, launch 24 s, screenshot 2.9 s |
 
 ### 4. The harness's sandbox, not capcomd's
 
@@ -125,6 +126,25 @@ On This Mac capcomd never passes its VM bypass flags. Defaults, and how to chang
   `--permission-prompts none` refuses a prompt nobody can answer; without it a prompt would wait on the runner's
   stream-json stdin. `CAPCOMD_HOST_CLAUDE_PERMISSION_MODE` and `CAPCOMD_HOST_CLAUDE_SETTINGS` (JSON, or `none`) change
   them.
+- **Full access is the user's choice (the owner's decision, 2026-11-30: option 2, a setting; the default stays the
+  agent's sandbox).** It runs the agent as the user with no sandbox: Codex `danger-full-access`, Claude Code
+  `bypassPermissions`, as in a VM. Codex needs it to run simulator tests (§3). It is set in two places, with one stored
+  value each:
+  - per profile, the Team screen's **On This Mac** row: Default (the user's setting), Agent's sandbox, or Full
+    access. It is the profile's own key, `hostSandbox` (`harness.hostSandbox` in a profile file; unset or `default` is
+    Default). No VM ever reads it, so editing it never changes how the profile runs in a VM. The profile's `sandbox`
+    keeps its meaning: Codex's mode in VMs, and on This Mac only an explicit `read-only` counts, narrowing the agent's
+    sandbox. fx has no sandbox of its own and always runs with full access, so the row says it doesn't apply.
+  - for everyone, **Settings › This Mac › Agent permissions on This Mac** (the place's `agentPermissions` setting;
+    `sandboxes.host.agentPermissions` in the user config): Agent's sandbox (the default) or Full access.
+
+  Resolution on This Mac, first that says: `CAPCOMD_CODEX_SANDBOX` (scripts, CI) → the profile's `hostSandbox` → the
+  user's setting (`CAPCOMD_HOST_AGENT_PERMISSIONS`, else the user config) → the agent's sandbox (Codex
+  `workspace-write`, or `read-only` when the profile's `sandbox` says so). VMs are unaffected: they read only
+  `sandbox` (unset: `danger-full-access`), and Claude Code still runs `bypassPermissions` there.
+
+  When a Codex profile would run in its own sandbox on an Apple project, `capcomd setup check` and `capcomd doctor` say
+  so once, and name both places to change it. They never change it themselves.
 - **Its HOME is the user's:** the CLI uses the user's own login (the Keychain, `~/.claude`, `~/.codex`) and settings.
   capcomd places no credential and installs nothing in HOME. A CLI missing from the user's PATH is a clear error. An
   API key from a profile with `auth: apikey` still reaches the agent's environment, as everywhere.

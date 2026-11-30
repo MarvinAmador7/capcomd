@@ -546,6 +546,32 @@ export async function serviceStep(p: Prompter, v: Values): Promise<Step> {
 }
 
 /**
+ * ADR-028 §4: on This Mac, Codex's own sandbox (workspace-write) can't reach the iOS Simulator. When the project looks
+ * like an Apple app (an .xcodeproj, .xcworkspace or Package.swift at its root) and a Codex profile would run in that
+ * sandbox there, say once how to switch, in both places it can be set. A hint only: nothing is changed.
+ */
+export function hostSimulatorHint(cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string | null {
+  const { existsSync, readdirSync } = require("fs") as typeof import("fs");
+  const { projectDirOf } = require("../../config/projects") as typeof import("../../config/projects");
+  const root = projectDirOf(cwd, env) ?? cwd;
+  let apple = false;
+  try { apple = existsSync(root) && readdirSync(root).some((f) => /\.(xcodeproj|xcworkspace)$/.test(f) || f === "Package.swift"); } catch { apple = false; }
+  if (!apple) return null;
+  const P = require("../../profiles") as typeof import("../../profiles");
+  const { env: envVar } = require("../../utils/env") as typeof import("../../utils/env");
+  const { defaultAgentsFile } = require("../../utils/home") as typeof import("../../utils/home");
+  const { loadAgentConfig } = require("../../agents/config") as typeof import("../../agents/config");
+  let agents: Record<string, { provider?: string }>;
+  try { agents = P.readProfiles(envVar("AGENTS_FILE", env) ?? defaultAgentsFile(env, cwd), env).agents as any; } catch { return null; }
+  const sandboxed = Object.entries(agents ?? {}).filter(([name, s]) => {
+    if (s?.provider !== "codex") return false;
+    try { return loadAgentConfig({ ...env, CAPCOMD_SANDBOX: "host" }, name).codexSandbox !== "danger-full-access"; } catch { return false; }
+  }).map(([n]) => n);
+  if (!sandboxed.length) return null;
+  return `Codex ${sandboxed.length === 1 ? "profile" : "profiles"} ${sandboxed.join(", ")} ${sandboxed.length === 1 ? "runs" : "run"} in Codex's own sandbox on This Mac, which can't use the iOS Simulator: simulator tests will fail there. To let a Codex agent run them, set its profile's "On This Mac" to Full access (Team › the profile, or \`hostSandbox: full\` in its file), or make Full access the default in Settings › This Mac › Agent permissions (\`sandboxes.host.agentPermissions: "full"\`). Full access runs the agent as you, with no sandbox.`;
+}
+
+/**
  * The plan logins the agent profiles a project's runs use need: one per provider with a subscription profile
  * ("claude-code" for claude). Null when there are no profiles to tell (none yet, or the file doesn't read): then every
  * login counts.
@@ -584,7 +610,7 @@ export async function checkSetup(cwd = process.cwd(), o: { mcpClient?: boolean }
   const sb = configuredSandbox(cwd);
   const sandbox = sb.name;
   out.push({ step: "sandbox", ok: !!sandbox, detail: describeSandbox(sb), sandbox: { name: sandbox, source: sb.source, path: sb.path },
-    ...(sandbox ? {} : { hint: sb.invalid ? `Set CAPCOMD_SANDBOX to docker or boxd in ${sb.path ?? "the environment"}.` : "Pick where this project's agents run: `capcomd setup project --sandbox docker` (or boxd) in its checkout." }) });
+    ...(sandbox ? {} : { hint: sb.invalid ? `Set CAPCOMD_SANDBOX to docker, boxd or host in ${sb.path ?? "the environment"}.` : "Pick where this project's agents run: `capcomd setup project --sandbox docker` (or boxd, or host for This Mac) in its checkout." }) });
   if (sandbox === "docker") {
     const d = await (await import("../../api/run-options")).dockerReachable();
     out.push({ step: "docker", ok: d.ok, detail: d.ok ? "Docker answers" : d.reason ?? "Docker isn't running", ...(d.ok ? {} : { hint: "Start Docker (Docker Desktop, OrbStack or Colima)." }) });
@@ -595,8 +621,24 @@ export async function checkSetup(cwd = process.cwd(), o: { mcpClient?: boolean }
     if (machine?.credentials) out.push({ step: "boxd key", ok: true, detail: `none needed: ${machine.detail}` });
     else out.push({ step: "boxd key", ok: !!keyFrom && (await validBoxdKey(process.env.BOXD_API_KEY!)), detail: keyFrom ? `from the ${keyFrom}` : machine?.inside ? `none (${machine.detail})` : "none", ...(keyFrom ? {} : { hint: "Run `capcomd setup accounts`." }) });
   }
-  // Logins are per sandbox: the ones agents of this project's runs will use.
-  const auth = sandbox && !sandbox.startsWith("fake") ? json(self(["auth", "status", "--json"], { cwd, env: { CAPCOMD_SANDBOX: sandbox, RELAY_SANDBOX: undefined } }).stdout)?.profiles ?? [] : [];
+  // This Mac (ADR-028): macOS, and the agent CLIs installed for the user (their own logins; capcomd keeps none for it).
+  if (sandbox === "host") {
+    const { HOST_CAVEAT, hostUnavailable } = await import("../../plugins/builtin/sandbox-host");
+    const no = hostUnavailable();
+    out.push({ step: "this mac", ok: !no, detail: no ? no.reason : HOST_CAVEAT, ...(no?.fix ? { hint: no.fix } : {}) });
+    const { userPath } = await import("../../providers/host");
+    for (const a of loginsNeeded(cwd) ?? ["claude-code"]) {
+      const bin = a === "claude-code" ? "claude" : a;
+      const at = Bun.which(bin, { PATH: userPath() });
+      out.push({ step: `${bin} on this Mac`, ok: !!at, detail: at ? `${at} (your own login and settings)` : `\`${bin}\` isn't on your PATH`, ...(at ? {} : { hint: `Install ${bin} and log in to it as you normally do.` }) });
+    }
+  }
+  if (sandbox === "host") {
+    const hint = hostSimulatorHint(cwd);
+    if (hint) out.push({ step: "codex and the simulator", ok: true, advice: true, detail: "Codex's sandbox on This Mac can't use the iOS Simulator", hint });
+  }
+  // Logins are per sandbox: the ones agents of this project's runs will use (none on This Mac: the user's own).
+  const auth = sandbox && !sandbox.startsWith("fake") && sandbox !== "host" ? json(self(["auth", "status", "--json"], { cwd, env: { CAPCOMD_SANDBOX: sandbox, RELAY_SANDBOX: undefined } }).stdout)?.profiles ?? [] : [];
   const needed = auth.length ? loginsNeeded(cwd) : null;
   // `auth status` lists fx only once it has a login: a profile here that needs one it hasn't is a missing login too.
   for (const a of needed ?? []) if (a === "fx" && !auth.some((x: { agent: string }) => x.agent === a)) auth.push({ agent: a, present: false });

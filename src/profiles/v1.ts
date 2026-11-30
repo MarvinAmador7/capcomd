@@ -13,6 +13,8 @@ export type Provider = string;
 export type ToolMode = "execute" | "orchestrate";
 export type AuthMode = "apikey" | "subscription";
 export type SandboxMode = "read-only" | "workspace-write" | "danger-full-access";
+/** ADR-028 §4: a profile's setting for This Mac. */
+export type HostSandbox = "default" | "agent" | "full";
 
 export interface AgentSpec {
   provider: Provider;
@@ -34,8 +36,13 @@ export interface AgentSpec {
   /** Opt-in: an agent that keeps working with no change in its workspace for this long is spinning (a notice; a stop
    *  after twice that). Off by default, since reading and thinking for a long time is normal. Needs the supervisor. */
   noChangeAfterMs?: number;
-  /** codex --sandbox (claude ignores it; the VM is the boundary). */
+  /** codex --sandbox (claude ignores it; the VM is the boundary). On This Mac (ADR-028) only `read-only` counts: it
+   *  narrows Codex's own sandbox there. */
   sandbox?: SandboxMode;
+  /** ADR-028 §4: how its agents run on This Mac only (never in a VM): `agent` (the CLI's own sandbox), `full` (as the
+   *  user, no sandbox: Codex danger-full-access, Claude Code bypassPermissions), or `default` / unset (the user's
+   *  setting, Settings › This Mac › Agent permissions). */
+  hostSandbox?: HostSandbox;
   /** Replaces the default egress allowlist (non-empty). */
   egress?: string[];
   /** claude: --system-prompt; codex: prepended to the prompt. */
@@ -123,6 +130,7 @@ export const AGENTS_JSON_SCHEMA = {
         stuckRepeats: { type: "integer", minimum: 2 },
         noChangeAfterMs: { type: "integer", minimum: 1000 },
         sandbox: { enum: ["read-only", "workspace-write", "danger-full-access"] },
+        hostSandbox: { enum: ["default", "agent", "full"], description: "On This Mac only: the agent's own sandbox (agent), full access as you (full), or your default (default)" },
         egress: { type: "array", minItems: 1, items: { type: "string", pattern: "^[A-Za-z0-9.*-]+$" } },
         systemPrompt: { type: "string" },
         appendSystemPrompt: { type: "string" },
@@ -219,6 +227,7 @@ export function validateSpec(name: string, raw: unknown, labels: SpecLabels = { 
   posInt("maxTurns"); posInt("timeoutMs", 1000); posInt("idleAfterMs", 1000); posInt("checkpointEveryMs", 1000); posInt("stuckRepeats", 2); posInt("noChangeAfterMs", 1000);
   if (s.maxBudgetUsd !== undefined && !(typeof s.maxBudgetUsd === "number" && Number.isFinite(s.maxBudgetUsd) && s.maxBudgetUsd > 0)) at(`${k$("maxBudgetUsd")} must be > 0`);
   if (s.sandbox !== undefined && !["read-only", "workspace-write", "danger-full-access"].includes(s.sandbox as string)) at(`${k$("sandbox")} is invalid`);
+  if (s.hostSandbox !== undefined && !["default", "agent", "full"].includes(s.hostSandbox as string)) at(`${k$("hostSandbox")} must be default, agent or full`);
   if (s.model !== undefined && (typeof s.model !== "string" || !s.model)) at(`${k$("model")} must be a non-empty string`);
   if (s.effort !== undefined) {
     const levels = typeof s.provider === "string" ? agentSeam(s.provider)?.describe().efforts : undefined;
@@ -372,6 +381,8 @@ export function widenings(base: AgentSpec, next: AgentSpec): string[] {
   if (base.toolMode === "orchestrate" && next.toolMode !== "orchestrate") w.push(`toolMode orchestrate → ${next.toolMode ?? "execute"}`);
   if (next.auth !== base.auth) w.push(`auth ${base.auth} → ${next.auth}`);
   if (SANDBOX_RANK[next.sandbox ?? DEFAULT_SANDBOX]! > SANDBOX_RANK[base.sandbox ?? DEFAULT_SANDBOX]!) w.push(`sandbox ${base.sandbox ?? DEFAULT_SANDBOX} → ${next.sandbox}`);
+  // Full access on This Mac is wider than the agent's sandbox or the user's default; an override can't grant it.
+  if (next.hostSandbox === "full" && base.hostSandbox !== "full") w.push(`hostSandbox ${base.hostSandbox ?? "default"} → full`);
   const subset = (k: "egress" | "allowedTools") => {
     if (base[k] === undefined) return; // default list; a custom list is checked at runtime against the default
     if (next[k] === undefined) { w.push(`${k} unset (would restore the default list)`); return; }

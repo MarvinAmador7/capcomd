@@ -96,6 +96,12 @@ const AVAILABLE: Record<RunSandbox, (source: Env, ask?: Parameters<typeof docker
 		return boxdKeyConfigured(source) ? { available: true, reason: null } : { available: false, reason: "No boxd API key (run capcomd setup)" };
 	},
 	docker: async (source, ask) => { const d = await dockerReachable(source, ask); return { available: d.ok, reason: d.reason }; },
+	// This Mac (ADR-028): macOS only.
+	host: async (source) => {
+		const { hostUnavailable } = await import("../plugins/builtin/sandbox-host");
+		const no = hostUnavailable(process.platform, source);
+		return no ? { available: false, reason: no.reason } : { available: true, reason: null };
+	},
 };
 export async function sandboxAvailable(name: RunSandbox, source: Env = process.env, ask?: Parameters<typeof dockerReachable>[1]): Promise<Availability> {
 	return AVAILABLE[name](source, ask);
