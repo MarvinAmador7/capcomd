@@ -21,6 +21,9 @@ public enum LocalMode: String, CaseIterable, Sendable, Hashable, Identifiable {
 
 public struct PlaceSwitch: Equatable, Sendable {
   public static let host = "host", docker = "docker", boxd = "boxd"
+  /// The host place's setting that says how Local runs ("Local runs use": `worktree` or `isolated`), as the daemon
+  /// serves it in `GET /v1/sandboxes/host` `settings` and takes it in `PATCH /v1/sandboxes/host/settings`.
+  public static let localModeId = "localMode"
   /// Why Isolated can't hold an Apple project: a Linux guest has no Xcode and no simulator.
   public static let appleReason = "Linux only: no Xcode or simulator"
 
@@ -73,7 +76,8 @@ public struct PlaceSwitch: Equatable, Sendable {
   public var cloud: Segment
   /// The menu the picked Local opens; empty when there is nothing to choose between (a daemon with one local place).
   public var menu: [Item]
-  /// The place a run would start on now; nil when the place that is picked can't be used.
+  /// The place a run would start on now: Cloud, or the place Local maps to even when it can't run right now (Isolated
+  /// with Docker stopped): that run is refused with the reason, never started somewhere else. nil with no local place listed.
   public var place: String?
   /// The place Local maps to (listed or not); nil when the daemon lists none.
   public var localPlace: String?
@@ -81,8 +85,9 @@ public struct PlaceSwitch: Equatable, Sendable {
 
   /// What the switch shows. `places` are the daemon's (`GET /v1/run-options`, the same list as `GET /v1/sandboxes`),
   /// `current` the place picked now (the last pick, else the daemon's default), `mode` is `local.mode`, `apple` says
-  /// the project the run goes to is an Apple one.
-  public static func make(places: [SandboxInfo], current: String?, mode: LocalMode, apple: Bool) -> PlaceSwitch {
+  /// the project the run goes to is an Apple one. `modeLock` says why `mode` can't be changed from here (the daemon's
+  /// environment sets it), and the menu then keeps the one it is.
+  public static func make(places: [SandboxInfo], current: String?, mode: LocalMode, apple: Bool, modeLock: String? = nil) -> PlaceSwitch {
     func listed(_ n: String) -> SandboxInfo? { places.first { $0.name == n } }
     let host = listed(Self.host), docker = listed(Self.docker), boxd = listed(Self.boxd)
     // An Apple project always runs on this Mac: Isolated is Linux.
@@ -108,6 +113,7 @@ public struct PlaceSwitch: Equatable, Sendable {
       items.append(Item(mode: .isolated, checked: local?.name == Self.docker, enabled: iso,
                         tag: apple ? appleReason : docker?.available == true ? LocalMode.isolated.tag : (docker?.reason ?? "Unavailable")))
     }
+    if let modeLock { items = items.map { var i = $0; if !i.checked { i.enabled = false; i.tag = modeLock }; return i } }
     let how: String
     switch local?.name {
     case Self.host?: how = "agents run in a worktree on this Mac, in the agent's own sandbox"
@@ -117,8 +123,9 @@ public struct PlaceSwitch: Equatable, Sendable {
     var localHelp = localUsable ? "\(name): \(how)" : "\(name): \(local?.reason ?? "unavailable")"
     var localValue = local?.name == Self.docker ? "Isolated" : local?.name == Self.host ? "Worktree" : "Unavailable"
     if apple, local?.name == Self.host { localValue += ", Apple project" }
-    if localPicked, localUsable, items.count > 1 { localHelp += "\nClick to change how it runs" }
-    let localAction: Action? = !localUsable ? nil : localPicked ? (items.count > 1 ? .pickLocal : nil) : .pickLocal
+    if localPicked, items.count > 1 { localHelp += "\nClick to change how it runs" }
+    // The picked Local opens its menu even while it can't run (so Isolated with Docker stopped can go back to Worktree).
+    let localAction: Action? = localPicked ? (items.count > 1 ? .pickLocal : nil) : localUsable ? .pickLocal : nil
     let localSegment = Segment(side: .local, name: name, symbol: "laptopcomputer", badge: badge, picked: localPicked, dimmed: !localUsable,
                                action: localAction, help: localHelp, value: localValue)
 
@@ -144,7 +151,7 @@ public struct PlaceSwitch: Equatable, Sendable {
     let cloudSegment = Segment(side: .cloud, name: "Cloud", symbol: "cloud", badge: nil, picked: cloudPicked, dimmed: cloudDimmed,
                                action: cloudAction, help: cloudHelp, value: cloudValue)
 
-    let place: String? = cloudPicked ? Self.boxd : localUsable ? local?.name : nil
+    let place: String? = cloudPicked ? Self.boxd : local?.name
     return PlaceSwitch(local: localSegment, cloud: cloudSegment, menu: items, place: place, localPlace: local?.name)
   }
 }

@@ -138,6 +138,7 @@ extension CapcomdStore {
     guard repo == (capabilities.contains(Capability.runsOptionsRepo) ? prefs.startRepo : nil) else { return }
     runOptions = options
     if capabilities.contains(Capability.projectsKnown), let lister = daemonInfo as? KnownProjectsListing, let known = try? await lister.knownProjects() { knownProjectList = known }
+    await refreshLocalMode()
     settleCloudSetup()
     changed()
   }

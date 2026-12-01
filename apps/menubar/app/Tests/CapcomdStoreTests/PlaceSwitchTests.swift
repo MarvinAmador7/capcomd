@@ -79,10 +79,19 @@ final class PlaceSwitchTests: XCTestCase {
   func testALocalPlaceThatCantRunIsDimmedNotSwapped() {
     let down = [place("host", "Local"), place("docker", "Isolated", available: false, reason: "Docker isn't running"), place("boxd", "Cloud")]
     let s = make(down, current: "host", mode: .isolated)
-    XCTAssertTrue(s.local.dimmed); XCTAssertNil(s.local.action); XCTAssertNil(s.place)    // never quietly falls back to the worktree
+    XCTAssertTrue(s.local.dimmed); XCTAssertEqual(s.place, "docker")                       // never quietly falls back to the worktree
+    XCTAssertNotNil(s.local.action)                                                         // the picked Local still opens its menu: back to Worktree
     XCTAssertTrue(s.local.help.contains("Docker isn't running"))
+    XCTAssertNil(make(down, current: "boxd", mode: .isolated).local.action)                 // not picked and can't run: nothing to click
     XCTAssertEqual(make(down).menu.map(\.enabled), [true, false])                          // the menu shows why Isolated can't be picked
     XCTAssertEqual(make(down).menu.last?.tag, "Docker isn't running")
+  }
+
+  func testALockedModeKeepsTheMenuOnTheCurrentOne() {
+    let s = make(mode: .isolated)
+    XCTAssertEqual(s.menu.map(\.enabled), [true, true])
+    let locked = PlaceSwitch.make(places: all, current: "host", mode: .isolated, apple: false, modeLock: "Set by CAPCOMD_LOCAL_MODE in capcomd's environment")
+    XCTAssertEqual(locked.menu.map(\.enabled), [false, true]); XCTAssertEqual(locked.menu.first?.tag, "Set by CAPCOMD_LOCAL_MODE in capcomd's environment")
   }
 
   func testAnOlderDaemonWithOnlyDockerPutsLocalThere() {
@@ -94,13 +103,29 @@ final class PlaceSwitchTests: XCTestCase {
 
 private final class FakePlaces: DaemonInfoFetching, KnownProjectsListing, @unchecked Sendable {
   var boxd = false
+  var dockerUp = true
+  /// The host place's `localMode` setting as the daemon serves it; nil: a daemon without it.
+  var mode: String? = "worktree"
+  var modeSource = "default"
+  var patched: [[String: String]] = []
+  private func detail() -> SandboxDetail {
+    let f = SandboxField(id: "localMode", type: "choice", label: "Local runs use", value: .string(mode ?? "worktree"), display: nil, defaultValue: .string("worktree"),
+                         choices: [.init(value: "worktree", label: "Worktree on this Mac"), .init(value: "isolated", label: "Isolated (Docker)")],
+                         source: modeSource, editable: modeSource != "env", appliesTo: "new_runs")
+    return SandboxDetail(descriptor: SandboxDescriptor(name: "host", label: "Local"), settings: mode == nil ? [] : [f], rev: "r1")
+  }
+  func sandbox(_ name: String) async throws -> SandboxDetail { detail() }
+  func updateSandboxSettings(_ name: String, values: [String: String], rev: String) async throws -> SandboxDetail {
+    patched.append(values); mode = values["localMode"] ?? mode; modeSource = "config"; return detail()
+  }
   var projects = [KnownProject(name: "app", path: "/p/app", isDefault: true, apple: true), KnownProject(name: "web", path: "/p/web", isDefault: false)]
-  func capabilities() async throws -> Set<String> { [Capability.runsOptions, Capability.projectsKnown] }
+  func capabilities() async throws -> Set<String> { [Capability.runsOptions, Capability.projectsKnown, Capability.sandboxes, Capability.sandboxesSettings] }
   func skills() async throws -> [SkillInfo] { [] }
   func knownProjects() async throws -> [KnownProject] { projects }
   func runOptions(repo: String?) async throws -> RunOptions {
     RunOptions(drivers: [], sandboxes: [
-      SandboxInfo(name: "host", label: "Local"), SandboxInfo(name: "docker", label: "Isolated"),
+      SandboxInfo(name: "host", label: "Local"),
+      SandboxInfo(name: "docker", label: "Isolated", available: dockerUp, reason: dockerUp ? nil : "Docker isn't running"),
       SandboxInfo(name: "boxd", label: "Cloud", available: boxd, reason: boxd ? nil : "No boxd API key (run capcomd setup)"),
     ])
   }
@@ -108,20 +133,48 @@ private final class FakePlaces: DaemonInfoFetching, KnownProjectsListing, @unche
 
 @MainActor
 final class PlaceSwitchStoreTests: XCTestCase {
-  func testLocalFollowsTheModeAndIsolatedIsSetFromTheMenuAndSettings() async {
+  func testLocalFollowsTheDaemonsLocalModeAndTheMenuWritesIt() async {
     let info = FakePlaces(); info.projects[0].apple = false
     let s = CapcomdStore(daemonInfo: info)
     await s.refreshDaemonInfo()
-    XCTAssertEqual(s.startSandbox?.name, "host")                                           // the default: a worktree
+    XCTAssertEqual(s.localMode, .worktree); XCTAssertEqual(s.startSandbox?.name, "host")   // the default: a worktree
     XCTAssertFalse(s.placeSwitchAction(.pickMode(.isolated), from: .panel))
+    for _ in 0..<100 where s.localMode != .isolated || s.startSandbox?.name != "docker" { try? await Task.sleep(nanoseconds: 10_000_000) }
+    XCTAssertEqual(info.patched, [["localMode": "isolated"]])                              // PATCH /v1/sandboxes/host/settings
     XCTAssertEqual(s.localMode, .isolated); XCTAssertEqual(s.startSandbox?.name, "docker")
     XCTAssertEqual(s.defaultPlace?.name, "docker")                                         // Settings › Runs › Runs on reads the same pick
-    s.setLocalMode(.worktree)
-    XCTAssertEqual(s.startSandbox?.name, "host")
+    XCTAssertEqual(s.prefs.localMode, .worktree)                                           // the daemon's value, not the app's own
   }
 
-  func testAnAppleProjectIsRecognisedFromTheKnownProjectsAndTheInspectedFolder() async {
-    let s = CapcomdStore(daemonInfo: FakePlaces())
+  func testADaemonWithoutTheSettingKeepsTheModeInTheApp() async {
+    let info = FakePlaces(); info.projects[0].apple = false; info.mode = nil
+    let s = CapcomdStore(daemonInfo: info)
+    await s.refreshDaemonInfo()
+    s.setLocalMode(.isolated)
+    XCTAssertEqual(s.localMode, .isolated); XCTAssertEqual(s.startSandbox?.name, "docker"); XCTAssertTrue(info.patched.isEmpty)
+  }
+
+  func testAModeSetByTheEnvironmentCantBeChangedFromTheComposer() async {
+    let info = FakePlaces(); info.projects[0].apple = false; info.mode = "isolated"; info.modeSource = "env"
+    let s = CapcomdStore(daemonInfo: info)
+    await s.refreshDaemonInfo()
+    XCTAssertNotNil(s.localModeLock); XCTAssertEqual(s.placeSwitch.menu.map(\.enabled), [false, true])
+    s.setLocalMode(.worktree)
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    XCTAssertTrue(info.patched.isEmpty); XCTAssertEqual(s.localMode, .isolated)
+  }
+
+  func testIsolatedWithDockerStoppedStaysTheRunsPlaceSoItIsRefusedNotMoved() async {
+    let info = FakePlaces(); info.projects[0].apple = false; info.mode = "isolated"; info.dockerUp = false
+    let s = CapcomdStore(daemonInfo: info)
+    await s.refreshDaemonInfo()
+    XCTAssertEqual(s.startSandbox?.name, "docker"); XCTAssertEqual(s.startSandbox?.available, false)
+    XCTAssertEqual(s.startSandbox?.reason, "Docker isn't running"); XCTAssertTrue(s.placeSwitch.local.dimmed)
+  }
+
+  func testAnAppleProjectIsRecognisedFromTheKnownProjects() async {
+    let info = FakePlaces(); info.mode = nil
+    let s = CapcomdStore(daemonInfo: info)
     await s.refreshDaemonInfo()
     XCTAssertTrue(s.startProjectApple)                                                     // no checkout picked: the default project
     s.setLocalMode(.isolated)
@@ -164,14 +217,8 @@ final class PlaceSwitchStoreTests: XCTestCase {
     XCTAssertEqual(returned, 0); XCTAssertEqual(s.startSandbox?.name, "host"); XCTAssertFalse(s.placeSwitch.cloud.picked)
   }
 
-  func testTheAppleFlagDecodesAndIsFalseFromOlderDaemons() throws {
-    let with = try JSONDecoder().decode(ProjectInspection.self, from: Data(#"{"path":"/p/app","apple":true}"#.utf8))
-    let without = try JSONDecoder().decode(ProjectInspection.self, from: Data(#"{"path":"/p/app"}"#.utf8))
-    XCTAssertTrue(with.apple); XCTAssertFalse(without.apple)
-  }
-
   func testLocalRunsIsInSettingsSearch() {
     let hits = SettingsSearch.results("worktree", in: SettingsSearch.entries(providers: [], places: [], boxd: false))
-    XCTAssertEqual(hits.first?.entry.title, "Local runs"); XCTAssertEqual(hits.first?.entry.route, .page(.runs))
+    XCTAssertEqual(hits.first?.entry.title, "Local runs use"); XCTAssertEqual(hits.first?.entry.route, .page(.runs))
   }
 }

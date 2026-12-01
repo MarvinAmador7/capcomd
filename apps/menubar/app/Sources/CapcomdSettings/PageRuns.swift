@@ -114,15 +114,17 @@ struct RunsPage: View {
   /// How Local runs (`local.mode`): the composer's Local menu sets the same default. Isolated waits for Docker.
   private var localModeRow: some View {
     let isolated = model.sandboxes.first { $0.name == PlaceSwitch.docker }
-    return SRow("Local runs") {
-      Picker("Local runs", selection: Binding(get: { model.localMode }, set: { model.localMode = $0 })) {
+    let lock = model.localModeLock
+    return SRow("Local runs use") {
+      Picker("Local runs use", selection: Binding(get: { model.localMode }, set: { model.localMode = $0 })) {
         ForEach(LocalMode.allCases) { m in
           Label { Text(verbatim: m.title) } icon: { Image(systemName: m == .worktree ? "laptopcomputer" : "shield") }
             .tag(m).disabled(m == .isolated && isolated == nil)
         }
       }
       .labelsHidden().pickerStyle(.menu).fixedSize()
-      .help(isolated == nil ? "Isolated needs a place that runs agents in Docker." : "")
+      .disabled(lock != nil)
+      .help(lock ?? (isolated == nil ? "Isolated needs a place that runs agents in Docker." : ""))
     }
   }
 

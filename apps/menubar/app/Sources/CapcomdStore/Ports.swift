@@ -92,7 +92,7 @@ public final class UIPreferences {
     get { store.string(forKey: "startSandbox") }
     set { store.set(newValue, forKey: "startSandbox") }
   }
-  /// How Local runs (`local.mode`: "worktree" or "isolated"); worktree until Settings › Runs or the composer's menu says else.
+  /// How Local runs when the daemon has no `localMode` setting (older capcomd): "worktree" or "isolated"; worktree until picked.
   public var localMode: LocalMode {
     get { LocalMode(stored: store.string(forKey: "localMode")) }
     set { store.set(newValue == .worktree ? nil : newValue.rawValue, forKey: "localMode") }
@@ -418,17 +418,15 @@ public protocol ProjectSettingUp: Sendable {
   func publishProject(path: String, owner: String, name: String, visibility: String) async throws -> ProjectInspection
 }
 
-/// One of capcomd's projects (`GET /v1/projects/known`, capability `projects.known`): its name and checkout folder.
+/// One of capcomd's projects (`GET /v1/projects/known`, capability `projects.known`): its name and checkout folder, and
+/// whether it is an Apple project (`apple`: it needs a Mac, so Local is its place and Isolated is dimmed).
 public struct KnownProject: Equatable, Sendable {
   public var name: String
   public var path: String
   public var isDefault: Bool
-  /// An Apple project (an Xcode project, workspace or Swift package at its root; the daemon says, `apple`): Local runs on
-  /// this Mac. False from daemons that don't say.
+  /// Daemons from before the field don't send it: false.
   public var apple: Bool
-  public init(name: String, path: String, isDefault: Bool, apple: Bool = false) {
-    self.name = name; self.path = path; self.isDefault = isDefault; self.apple = apple
-  }
+  public init(name: String, path: String, isDefault: Bool, apple: Bool = false) { self.name = name; self.path = path; self.isDefault = isDefault; self.apple = apple }
 }
 
 /// `GET /v1/projects/known` (capability `projects.known`): capcomd's projects and their checkouts, for the onboarding's

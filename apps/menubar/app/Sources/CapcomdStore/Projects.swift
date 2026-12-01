@@ -75,8 +75,6 @@ public struct ProjectInspection: Decodable, Sendable, Hashable {
   /// Its name in capcomd's projects.
   public var name: String?
   public var configured: Bool
-  /// An Apple project (`apple`): the composer's Local runs on this Mac. False from daemons that don't say.
-  public var apple: Bool
   /// When configured: what it has now, to prefill the form.
   public var values: ProjectSettings?
   /// origin as an https URL: the repository setup uses (never typed in the app).
@@ -105,19 +103,17 @@ public struct ProjectInspection: Decodable, Sendable, Hashable {
 
   public init(path: String, root: String? = nil, name: String? = nil, configured: Bool = false, values: ProjectSettings? = nil, repo: String? = nil,
               github: String? = nil, ghReady: Bool = false, defaultBranch: String? = nil, branches: [String] = [], suggestedCheck: String = "",
-              suggestedMode: String = "direct", suggestedAgents: [String] = ["claude"], agents: [ProjectAgent] = [], budgetAsked: Bool = false, problems: [ProjectProblem] = [],
-              apple: Bool = false) {
-    self.apple = apple
+              suggestedMode: String = "direct", suggestedAgents: [String] = ["claude"], agents: [ProjectAgent] = [], budgetAsked: Bool = false, problems: [ProjectProblem] = []) {
     self.path = path; self.root = root; self.name = name; self.configured = configured; self.values = values; self.repo = repo; self.github = github
     self.ghReady = ghReady; self.defaultBranch = defaultBranch; self.branches = branches; self.suggestedCheck = suggestedCheck; self.suggestedMode = suggestedMode
     self.suggestedAgents = suggestedAgents; self.agents = agents; self.budgetAsked = budgetAsked; self.problems = problems
   }
-  enum CodingKeys: String, CodingKey { case path, root, name, configured, apple, values, repo, github, ghReady, defaultBranch, branches, suggestedCheck, suggestedMode, suggestedAgents, agents, budgetAsked, problems }
+  enum CodingKeys: String, CodingKey { case path, root, name, configured, values, repo, github, ghReady, defaultBranch, branches, suggestedCheck, suggestedMode, suggestedAgents, agents, budgetAsked, problems }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     path = try c.decode(String.self, forKey: .path)
     root = try c.decodeIfPresent(String.self, forKey: .root); name = try c.decodeIfPresent(String.self, forKey: .name)
-    configured = try c.decodeIfPresent(Bool.self, forKey: .configured) ?? false; apple = try c.decodeIfPresent(Bool.self, forKey: .apple) ?? false; values = try c.decodeIfPresent(ProjectSettings.self, forKey: .values)
+    configured = try c.decodeIfPresent(Bool.self, forKey: .configured) ?? false; values = try c.decodeIfPresent(ProjectSettings.self, forKey: .values)
     repo = try c.decodeIfPresent(String.self, forKey: .repo); github = try c.decodeIfPresent(String.self, forKey: .github)
     ghReady = try c.decodeIfPresent(Bool.self, forKey: .ghReady) ?? false; defaultBranch = try c.decodeIfPresent(String.self, forKey: .defaultBranch)
     branches = try c.decodeIfPresent([String].self, forKey: .branches) ?? []; suggestedCheck = try c.decodeIfPresent(String.self, forKey: .suggestedCheck) ?? ""

@@ -444,7 +444,7 @@ extension LiveDaemonInfo: GoalBranchActing {
   }
 }
 
-/// `GET /v1/projects/known` (capability `projects.known`): `{projects: [{name, path, default}]}`.
+/// `GET /v1/projects/known` (capability `projects.known`): `{projects: [{name, path, default, apple}]}`.
 extension LiveDaemonInfo: KnownProjectsListing {
   public func knownProjects() async throws -> [KnownProject] {
     let (status, data) = try await transport.get("/v1/projects/known")

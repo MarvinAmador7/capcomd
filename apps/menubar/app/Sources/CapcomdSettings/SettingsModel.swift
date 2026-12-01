@@ -250,6 +250,8 @@ package final class SettingsModel {
     get { _ = revision; return store.localMode }
     set { store.setLocalMode(newValue); bump() }
   }
+  /// Why Local runs use can't be changed here (capcomd's environment sets it); nil when it can.
+  package var localModeLock: String? { _ = revision; return store.localModeLock }
   package var startRepo: String? {
     get { _ = revision; return store.prefs.startRepo }
     set { store.prefs.startRepo = newValue; bump(); let s = store; Task { await s.refreshRunOptions() } }

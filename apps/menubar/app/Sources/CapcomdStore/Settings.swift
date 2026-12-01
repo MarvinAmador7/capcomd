@@ -126,38 +126,58 @@ extension CapcomdStore {
   /// Where the composer starts a run: the default place while it can be used, else the daemon's default, else any.
   public var startSandbox: SandboxInfo? {
     let ss = runOptions.sandboxes
-    // Local is one segment: the place `local.mode` maps to (an Apple project's is always This Mac), whichever of the two
-    // was picked last. Cloud when it was picked.
-    if let name = placeSwitch.place, let p = ss.first(where: { $0.name == name }) { return p }
-    return pickedPlace
-  }
-  /// The place picked last, else the daemon's default, else any that can be used (before `local.mode` maps Local).
-  var pickedPlace: SandboxInfo? {
-    let ss = runOptions.sandboxes
+    // Local is one segment: the place `localMode` maps to (an Apple project's is always This Mac), whichever of the two
+    // was picked last; Cloud when it was picked. A Local that can't run now (Isolated with Docker stopped) stays the
+    // place: the run is refused with the daemon's reason, never started somewhere else.
+    // A daemon without the `localMode` setting keeps the older rule: a default that can't run falls back to one that can.
+    if let name = placeSwitch.place, let p = ss.first(where: { $0.name == name }), p.available || localModeField != nil { return p }
     if let d = defaultPlace, d.available { return d }
     return ss.first { $0.isDefault == true && $0.available } ?? ss.first(where: \.available)
   }
 
   // MARK: the composer's place switch (PlaceSwitch.swift)
 
-  /// How Local runs: Worktree (the default) or Isolated (Settings › Runs, or the composer's Local menu).
-  public var localMode: LocalMode { prefs.localMode }
-  /// The project a run would go to is an Apple one: a folder being set up (as the daemon inspected it), else the
-  /// remembered checkout, else the daemon's default project.
+  /// The host place's `localMode` setting ("Local runs use", `GET /v1/sandboxes/host` `settings`), when the daemon has it.
+  var localModeField: SandboxField? { sandboxDetails[PlaceSwitch.host]?.value?.settings.first { $0.id == PlaceSwitch.localModeId } }
+  /// How Local runs: Worktree (the default) or Isolated, as the daemon has it (a change on its way counts). A daemon
+  /// without the setting: the app's own pick (`prefs.localMode`).
+  public var localMode: LocalMode {
+    guard let f = localModeField else { return prefs.localMode }
+    return LocalMode(stored: settingEdits[SettingEdit.key(PlaceSwitch.host, f.id)]?.pending ?? f.value.text)
+  }
+  /// Why the mode can't be changed from here (capcomd's environment sets it, or this token may not configure); nil when
+  /// it can, or when the daemon has no such setting (the app's own pick then).
+  public var localModeLock: String? {
+    guard let f = localModeField else { return nil }
+    if f.fromEnvironment { return f.display ?? "Set in capcomd's environment" }
+    if configureDenied { return Self.needsConfigureScope }
+    return changeable(f) ? nil : "Can't be changed from here"
+  }
+  /// The project a run would go to is an Apple project (`projects.known` `apple`): the remembered checkout, else the
+  /// daemon's default project. A folder not set up yet isn't known: not Apple.
   public var startProjectApple: Bool {
-    if case .loaded(let i) = projectInspect { return i.apple }
     let repo = prefs.startRepo
     return knownProjectList.first { repo == nil ? $0.isDefault : $0.path == repo }?.apple ?? false
   }
   /// What the composer's Local / Cloud switch shows now.
   public var placeSwitch: PlaceSwitch {
-    PlaceSwitch.make(places: runOptions.sandboxes, current: pickedPlace?.name, mode: localMode, apple: startProjectApple)
+    PlaceSwitch.make(places: runOptions.sandboxes, current: defaultPlace?.name, mode: localMode, apple: startProjectApple, modeLock: localModeLock)
   }
-  /// Sets how Local runs (the default) and picks Local to run that way.
+  /// Sets how Local runs (the default) and picks Local to run that way: written to the daemon (`PATCH
+  /// /v1/sandboxes/host/settings` `localMode`) when it has the setting, else kept here.
   public func setLocalMode(_ mode: LocalMode) {
-    prefs.localMode = mode
     prefs.startSandbox = mode.place
+    if localModeField != nil {
+      if localModeLock == nil { Task { await changeSetting(sandbox: PlaceSwitch.host, id: PlaceSwitch.localModeId, to: mode.rawValue); await refreshRunOptions() } }
+    } else {
+      prefs.localMode = mode
+    }
     changed()
+  }
+  /// Reads the host place's settings (where `localMode` is) with the places; a daemon without them keeps the app's pick.
+  func refreshLocalMode() async {
+    guard let daemonInfo, capabilities.contains(Capability.sandboxes), runOptions.sandboxes.contains(where: { $0.name == PlaceSwitch.host }) else { return }
+    if let v = try? await daemonInfo.sandbox(PlaceSwitch.host) { sandboxDetails[PlaceSwitch.host] = .loaded(v) }
   }
   /// A click on the switch. True when Settings should open on the boxd card (Cloud isn't set up): the composer opens
   /// it, and the key's arrival picks Cloud and returns to `origin`.
