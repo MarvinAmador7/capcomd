@@ -12,6 +12,7 @@ struct StatusPage: View {
   @Environment(SettingsModel.self) private var model
   @State private var confirmStop = false
   @State private var confirmReset = false
+  @State private var confirmSwitch = false
   @State private var sheet: TokenSheet.Kind?
 
   var body: some View {
@@ -19,8 +20,12 @@ struct StatusPage: View {
     SPage {
       hero(c)
       if !model.serviceUnsupported || c == .unreachable {
-        SGroup("Service", id: "status.service") { serviceRow(c) } foot: {
+        SGroup("Service", id: "status.service") {
+          serviceRow(c)
+          if let cl = model.commandLine, cl.engine == .app || cl.engineNotice != nil { SSep(); engineRow(cl) }
+        } foot: {
           if let w = model.handOffs.waiting(HandOffKey.start) ?? model.handOffs.waiting(HandOffKey.service) { OpenedFoot(command: w.command) }
+          else if case .failed(let why) = model.engineSwitch { SFoot(verbatim: why) }
         }
       } else if c.live {
         SFoot(Text("To keep capcomd running after you close Terminal, run ") + Text(verbatim: SettingsRows.serviceInstall).font(ST.footMono) + Text("."))
@@ -34,6 +39,12 @@ struct StatusPage: View {
       Button("Cancel", role: .cancel) {}
     } message: {
       Text("capcomd stops now, and so does any run in progress. It won't start at login until you turn this on again.")
+    }
+    .alert("Run capcomd from this app?", isPresented: $confirmSwitch) {
+      Button("Use the app's capcomd") { model.useAppEngine() }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(verbatim: "capcomd restarts as \(model.commandLine?.appVersion ?? "this app's version"), from the app. The other capcomd stays installed, and ~/.capcomd is shared.")
     }
     .alert("Reset the app token?", isPresented: $confirmReset) {
       Button("Reset", role: .destructive) { if model.resetToken() { sheet = .afterReset } }
@@ -125,6 +136,26 @@ struct StatusPage: View {
         }))
         .disabled(state == .unknown || !c.live)
       }
+    }
+  }
+
+  /// Which capcomd runs the engine (BundledCLI.swift's rule): this app's, or one line naming the other with Use the
+  /// app's capcomd (never for a development checkout, or an engine newer than the app).
+  @ViewBuilder private func engineRow(_ cl: CommandLineStatus) -> some View {
+    if let notice = cl.engineNotice {
+      SRow {
+        VStack(alignment: .leading, spacing: 1) {
+          Text("Engine").font(ST.label).foregroundStyle(ST.t1)
+          Text(verbatim: notice).font(ST.sub).foregroundStyle(ST.t3).lineLimit(1).truncationMode(.middle).help(notice).textSelection(.enabled)
+        }
+      } value: {
+        if model.engineSwitch == .working { WaitingValue(text: "Restarting…") }
+        else if model.offersEngineSwitch { Button("Use the app's capcomd") { confirmSwitch = true } }
+      }
+      .accessibilityIdentifier("settings-engine")
+    } else {
+      SRow("Engine") { StatusValue(nil, "This app's capcomd \(cl.appVersion)") }
+        .accessibilityIdentifier("settings-engine")
     }
   }
 

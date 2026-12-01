@@ -117,7 +117,33 @@ change, and merged all three.
 **Requirements:** macOS or Linux, a sandbox provider account ([boxd](https://boxd.sh) today), a GitHub repository,
 and a Claude and/or ChatGPT plan (or Anthropic/OpenAI API keys).
 
-**Install** (one self-contained executable, no runtime to install first):
+**On a Mac, the app is enough** (macOS 14 or later): one download gives the app (a window with each run's agents side
+by side, and a menu bar item with approvals), the engine and the `capcomd` command, always on the same version.
+
+```bash
+brew install --cask MarvinAmador7/tap/capcomd-app
+```
+
+If Homebrew refuses to load something "from untrusted tap" (Homebrew 7 and later), trust the tap once with
+`brew trust MarvinAmador7/tap` and run the install again. Without Homebrew, download `capcomd-app-X.Y.Z-arm64.zip`
+(Apple silicon) or `-x64.zip` (Intel) from the [release](https://github.com/MarvinAmador7/capcomd/releases) and move
+`capcomd.app` to Applications. The app isn't notarized by Apple yet, so macOS blocks its first open: click **Done**,
+then in **System Settings › Privacy & Security** click **Open Anyway** next to "capcomd" and confirm. After that it
+opens like any app.
+
+Open capcomd from Applications: it starts its engine as a login service and connects by itself; no terminal is needed.
+To use `capcomd` in Terminal too, **Settings › General › Command Line Tool › Install** links it in `~/.local/bin` (or
+`/usr/local/bin`, with your password); it tells you first if another `capcomd` is already on your PATH. The app updates
+its engine with itself: after an update it restarts the engine on the new version.
+
+Already have the CLI (install.sh, Homebrew, Bun or npm) running capcomd as a service? The app leaves that engine alone
+and uses it; **Settings › capcomd** says which capcomd runs (`capcomd 0.14.2 from ~/.bun/bin/capcomd is running; this
+app is 0.15.0`) and offers **Use the app's capcomd**, which reinstalls the service from the app. Your data in
+`~/.capcomd` is shared either way. The whole rule is in
+[apps/menubar/README.md](apps/menubar/README.md#which-capcomd-runs-the-engine).
+
+**The CLI alone** (Linux, servers, or a Mac without the app; one self-contained executable, no runtime to install
+first):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MarvinAmador7/capcomd/main/install.sh | sh
@@ -126,26 +152,7 @@ curl -fsSL https://raw.githubusercontent.com/MarvinAmador7/capcomd/main/install.
 ```
 
 `capcomd update` updates it later, however you installed it, and restarts the engine if it runs as a
-background service (`capcomd upgrade` does the same).
-
-**The Mac app** (optional; macOS 14 or later): a window with each run's agents side by side and a menu bar item with
-approvals, in one app. It uses the CLI you installed above, however you installed it (install.sh, Homebrew, Bun or
-npm), and doesn't install a second one:
-
-```bash
-brew install --cask MarvinAmador7/tap/capcomd-app
-```
-
-If Homebrew refuses to load something "from untrusted tap" (Homebrew 7 and later), trust the tap once with
-`brew trust MarvinAmador7/tap` and run the install again.
-
-Open capcomd from Applications. It finds your CLI and connects by itself; if capcomd already runs as a service
-(`capcomd service install`), it uses that one and the CLI that runs it, and asks nothing. Otherwise it starts capcomd
-for you (as a login service). No terminal is needed after this. Without a CLI yet, the app shows the command to
-install it. The app isn't notarized by Apple yet, so macOS blocks its first open: click **Done**, then in **System
-Settings › Privacy & Security** click **Open Anyway** next to "capcomd" and confirm. After that it opens like any app.
-Without Homebrew, download `capcomd-app-X.Y.Z.zip` from the [release](https://github.com/MarvinAmador7/capcomd/releases)
-and move `capcomd.app` to Applications.
+background service (`capcomd upgrade` does the same). The app's own `capcomd` updates with the app.
 
 **1. Add capcomd to your agent.** The capcomd plugin gives your agent the MCP tools and two skills
 (orchestration, and setup):
@@ -183,7 +190,8 @@ Your agent reports back as agents finish and merges land. Merges into protected 
 runId, the latest run).
 
 Each [release](https://github.com/MarvinAmador7/capcomd/releases) has the binaries for macOS and Linux (arm64 and
-x64), the npm package and the Mac app (universal, signed ad hoc until it's notarized), each with its SHA-256 (the installer and `capcomd update` check it); the npm package is
+x64), the npm package and the Mac app (one zip per architecture, each with its capcomd; signed ad hoc until it's
+notarized), each with its SHA-256 (the installer and `capcomd update` check it); the npm package is
 published by CI with [provenance](https://docs.npmjs.com/generating-provenance-statements).
 
 ### Connecting your agent

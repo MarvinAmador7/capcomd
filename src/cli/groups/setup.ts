@@ -64,6 +64,7 @@ async function updateCommand({ values, json }: Cmd): Promise<number> {
   const say = (s: string) => console.log(s);
   if (r.how) {
     if (r.kind === "checkout") say(`capcomd ${r.current} runs from a development checkout; update it with: ${r.how}`);
+    else if (r.kind === "app") say(`capcomd ${r.current} is the capcomd app's own copy, which updates with the app: ${r.how}`);
     else say(`capcomd ${r.latest} is available (this is ${r.current}), but ${r.reason}; update it with: ${r.how}`);
     return EXIT.ok;
   }
@@ -94,13 +95,22 @@ async function serviceCommand({ positionals, values, json }: Cmd): Promise<numbe
     else console.log(`✓ engine service installed (${r.path}${r.atLogin ? "" : ", not started at login"}); ${r.running ? `running on :${r.port}` : `not answering on :${r.port} yet; see ${r.log}`}`);
     return r.dryRun || r.running ? EXIT.ok : EXIT.run_failed;
   }
+  if (sub === "restart") {
+    const U = await import("../commands/upgrade");
+    const r = await U.serviceRestart();
+    if (json) out({ ...r });
+    else if (r.restarted) console.log(r.running ? `✓ engine service restarted${r.version ? `; ${r.version} is running` : ""}` : `✗ engine service restarted, but it isn't answering on :${r.port}`);
+    else console.log(`✗ ${r.detail ? `couldn't restart the engine service: ${r.detail}` : "the engine service wasn't restarted"}`);
+    if (!json && r.hint) console.log(`  ${r.hint}`);
+    return r.restarted && r.running ? EXIT.ok : EXIT.run_failed;
+  }
   if (sub === "uninstall") { const r = S.serviceUninstall(); if (json) out(r); else console.log(r.uninstalled ? `✓ removed ${r.path}` : "no engine service was installed"); return EXIT.ok; }
   if (sub === "status") {
     const r = await S.serviceStatus({ port });
     if (json) out(r); else console.log(`service: ${r.installed ? (r.loaded ? "installed, loaded" : "installed, not loaded") : "not installed"}; engine on :${r.port}: ${r.running ? "running" : "not running"}  (log: ${r.log})`);
     return EXIT.ok;
   }
-  usage("usage: capcomd service install|uninstall|status [--port N] [--dry-run] [--no-login]");
+  usage("usage: capcomd service install|uninstall|restart|status [--port N] [--dry-run] [--no-login]");
   return EXIT.usage;
 }
 

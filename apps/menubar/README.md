@@ -13,12 +13,53 @@ open.
 
 ## Install
 
-`brew install --cask MarvinAmador7/tap/capcomd-app`, or the `capcomd-app-X.Y.Z.zip` on each
-[release](https://github.com/MarvinAmador7/capcomd/releases). The cask installs the app only: it runs the `capcomd` CLI
-you already have (install.sh, Homebrew, Bun or npm), and a second CLI could split the app from the daemon the first one
-runs. Without one, install it first (`brew install MarvinAmador7/tap/capcomd`, as the cask's caveats and the app's
-first run say). It isn't notarized by Apple yet (it's signed ad hoc), so the first open is blocked: click **Done**,
-then **System Settings › Privacy & Security › Open Anyway** next to "capcomd", and confirm.
+`brew install --cask MarvinAmador7/tap/capcomd-app`, or the `capcomd-app-X.Y.Z-arm64.zip` (Apple silicon) or `-x64.zip`
+(Intel) on each [release](https://github.com/MarvinAmador7/capcomd/releases). The app carries its own capcomd, the
+single executable for its architecture at `capcomd.app/Contents/Resources/bin/capcomd`, so the app, its engine and
+the `capcomd` command are one download and one version; nothing else needs installing. It isn't notarized by Apple yet
+(it's signed ad hoc), so the first open is blocked: click **Done**, then **System Settings › Privacy & Security › Open
+Anyway** next to "capcomd", and confirm.
+
+The cask doesn't link `capcomd` into Homebrew's bin (the `capcomd` formula links the same name there, so the two would
+clash): the app offers the command itself (below). The formula and the cask can be installed together.
+
+### Which capcomd runs the engine
+
+`~/.capcomd` (projects, runs, the app's token) is shared by every capcomd on the Mac, whichever one runs the engine.
+The login service (`capcomd service install`, launchd `dev.capcomd.engine`) decides which one does
+(`CapcomdStore/BundledCLI.swift`):
+
+1. `CAPCOMD_CLI`, when set, is used for everything (development).
+2. The service runs **this app's capcomd**, or one inside an app that's gone (the app was moved): the engine is the
+   app's. The app reinstalls a moved one from its own copy, and when the engine's version isn't the app's (after an
+   update) restarts it (`capcomd service restart`, once per launch), as `capcomd update` restarts the service.
+3. The service runs **another capcomd** (npm, Bun, Homebrew, install.sh, another copy of the app): the app uses that one
+   and changes nothing. Settings › capcomd › Service shows one line, `capcomd 0.14.2 from ~/.bun/bin/capcomd is running;
+   this app is 0.15.0`, and **Use the app's capcomd**, which reinstalls the service from the app's copy with the same
+   port and login choice (not offered when that engine is newer than the app).
+4. The service runs a **development checkout** (`bun <checkout>/src/cli/index.ts serve`, outside `node_modules`): never
+   restarted, reinstalled or offered to switch.
+5. **No service**: the app's capcomd starts one when asked (onboarding, Start capcomd). An engine someone runs in a
+   terminal (`capcomd serve`) is left alone.
+
+An app that runs translocated (opened from Downloads without moving it) doesn't offer its capcomd to the service or
+PATH: its path changes every launch.
+
+### The command line tool
+
+Settings › General › **Command Line Tool**: **Install** links `capcomd` to the app's copy in `~/.local/bin` (no admin);
+its menu has **Install in /usr/local/bin…**, which asks for an administrator when the folder needs it. Before linking:
+
+- another `capcomd` on your PATH (npm or Bun global, Homebrew, install.sh) is named with its version under the row, and
+  Install asks before linking; it stays installed. A file or link that isn't the app's in the place itself is moved to
+  `capcomd.previous` only when you say so, never deleted.
+- after linking, when another capcomd comes earlier on PATH, or the folder isn't on PATH, the row says so and **Fix
+  PATH…** asks before adding `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` (`~/.bash_profile` for bash; other
+  shells get the line to copy).
+- a link of ours that points into an app that moved is repaired without asking.
+
+**Uninstall** removes only that link. The onboarding's Boot offers Install too, when nothing needs asking. `capcomd
+update` run through the link says to update the app instead of replacing a file inside it.
 
 ## First run
 
@@ -27,7 +68,8 @@ The app connects by itself (`CapcomdUI/AppSession.swift`, the pure parts in `Cap
 1. The token: `CAPCOMD_TOKEN`, else the login Keychain (generic password, service `capcomd`, account your user name:
    the same item the separate menu bar and desktop apps used, so they don't paste again), else it pairs.
 2. Pairing: it finds the `capcomd` CLI and runs `capcomd clients pair --app mac-app --json` as you. It looks in
-   `CAPCOMD_CLI`, then the CLI the login service runs (read from its LaunchAgent,
+   `CAPCOMD_CLI`, then its own capcomd unless another capcomd runs the login service (above), then the CLI the login
+   service runs (read from its LaunchAgent,
    `~/Library/LaunchAgents/dev.capcomd.engine.plist`: the program before `serve`, or for a Bun or npm install the
    package entry bun runs, matched to its bin link such as `~/.bun/bin/capcomd`), then Homebrew's bins,
    `~/.capcomd/bin`, Bun's and npm's global bins, `~/.local/bin`, and a login shell's PATH (GUI apps don't get the
@@ -83,33 +125,29 @@ mock's answers against `openapi/capcomd.json`; CI runs it when the client or the
 ## Build the app
 
 Prerequisites: macOS 14 or later, Xcode or the Command Line Tools (`swift`, `codesign`, `iconutil`, `lipo`, `ditto`),
-and [Bun](https://bun.sh) (it draws the icon).
+and [Bun](https://bun.sh) (it draws the icon and builds the capcomd the app carries).
 
 ```sh
-apps/menubar/scripts/build-app.sh                     # release build for this Mac
+apps/menubar/scripts/build-app.sh                     # release build for this Mac, with its capcomd
 apps/menubar/scripts/build-app.sh --debug             # debug build (a debugger can attach)
-apps/menubar/scripts/build-app.sh --universal --zip   # what a release ships (the release workflow runs this)
+apps/menubar/scripts/build-app.sh --no-cli            # the app alone (it then finds an installed capcomd)
+apps/menubar/scripts/build-app.sh --arch arm64 --arch x64 --cli-dir dist --zip   # what a release ships
 ```
 
-The app lands in `apps/menubar/build/capcomd.app` (gitignored), replacing the previous build; `--zip` adds
-`build/capcomd-app-<version>.zip` (made with `ditto -c -k --keepParent`) and its `.sha256`. Its version is the
-repository's (`package.json`) and its build number the commit count. `--universal` builds arm64 and x86_64 and joins
-them with `lipo`.
+The app lands in `apps/menubar/build/capcomd.app` (gitignored), replacing the previous build; with two architectures,
+in `build/arm64/` and `build/x64/`. It carries the single executable for its architecture at
+`Contents/Resources/bin/capcomd`: from `--cli-dir` (the release passes the binaries it already built and checked), else
+built here with `scripts/build-binary.ts` into `build/cli/`. Signing is inside out (the executable, then the app), and
+the script checks that the app and its capcomd report the same version when this Mac can run it.
+`--zip` adds `build/capcomd-app-<version>-<arm64|x64>.zip` (made with `ditto -c -k --keepParent`) and its `.sha256`;
+`apps/menubar/scripts/check-app-zip.sh ZIP VERSION`, on a Mac of the zip's architecture, unpacks it and checks the
+signature, the architectures and `capcomd --version` against the app's (the release runs it on arm64 and Intel). The
+app's version is the repository's (`package.json`) and its build number the commit count. The Swift build is one
+universal build when another architecture than this Mac's is asked for, thinned per app. `--no-cli --universal` still
+makes the old universal app without a capcomd.
 
-Run it with `open apps/menubar/build/capcomd.app`, or copy it to `~/Applications` first if you want it to stay put
-(Open at login opens the app from where it was when you turned it on). For development, the binary inside still
-takes the environment and arguments above:
-
-```sh
-CAPCOMD_TOKEN=… apps/menubar/build/capcomd.app/Contents/MacOS/CapcomdApp -capcomd.socketPath /path/to/harness.sock
-```
-
-Inside the bundle the app is `dev.capcomd.app`: Open at login and notifications work, and About shows the bundle's
-version. Its preferences live under that identifier; on its first launch it copies those of the two apps it replaces
-(`dev.capcomd.menubar`, `dev.capcomd.desktop`).
-
-The icon is drawn at build time by `scripts/gen-icon.ts`: the menu bar mark from `packages/bot-avatar` in white on a
-rounded square in the brand orange, whole pixels per cell at every size, packed with `iconutil`.
+Sizes (arm64, measured on 0.14.0-beta.2): the app is about 232 MB unpacked, of which its capcomd is about 170 MB, and
+its zip about 86 MB (about 18 MB without a capcomd).
 
 ### Signing and the Keychain
 

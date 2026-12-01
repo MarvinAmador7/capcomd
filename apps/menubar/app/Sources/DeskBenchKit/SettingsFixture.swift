@@ -106,3 +106,30 @@ public final class SettingsFixtureDaemon: DaemonInfoFetching, @unchecked Sendabl
     return "{\"resources\":[" + list.joined(separator: ",") + "],\"asOf\":\"\(iso(0))\",\"stale\":false,\"error\":null,\"next\":null}"
   }
 }
+
+/// The app's capcomd as Settings shows it, for the bench's pictures (`settings-switch-page --set cli=NAME`): General ›
+/// Command Line Tool and capcomd › Service › Engine, without a session. The paths are under `home`.
+public enum CommandLineFixture {
+  public static let names = ["install", "other", "linked", "behind", "checkout"]
+  public static let appVersion = "0.15.0"
+  public static func status(_ name: String, home: String) -> CommandLineStatus? {
+    let dir = CLILink.defaultDir(home: home)
+    switch name {
+    case "install":
+      return CommandLineStatus(available: true, linkDir: dir, precedence: .first, engine: .app, appVersion: appVersion)
+    case "other":
+      return CommandLineStatus(available: true, linkDir: dir, precedence: .behind("\(home)/.bun/bin/capcomd"), other: "~/.bun/bin/capcomd", otherVersion: "0.14.2",
+                               engine: .other("\(home)/.bun/install/global/node_modules/capcomd/src/cli/index.ts"), engineVersion: "0.14.2",
+                               enginePath: "~/.bun/bin/capcomd", appVersion: appVersion)
+    case "linked":
+      return CommandLineStatus(available: true, linkDir: dir, link: .ours, precedence: .first, engine: .app, engineVersion: appVersion, appVersion: appVersion)
+    case "behind":
+      return CommandLineStatus(available: true, linkDir: dir, link: .ours, precedence: .behind("\(home)/.bun/bin/capcomd"), other: "~/.bun/bin/capcomd",
+                               otherVersion: "0.14.2", engine: .app, engineVersion: appVersion, appVersion: appVersion)
+    case "checkout":
+      return CommandLineStatus(available: true, linkDir: dir, link: .ours, precedence: .first, engine: .checkout("\(home)/Developer/capcomd/src/cli/index.ts"),
+                               engineVersion: "0.15.0-beta.1", enginePath: "~/Developer/capcomd", appVersion: appVersion)
+    default: return nil
+    }
+  }
+}

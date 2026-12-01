@@ -47,7 +47,7 @@ final class AppModel {
       self.settings.bump()
       DockBadge.update(s)   // Settings › Notifications › Badge app icon
       if s.unauthorized { self.session.storeRejected(s) }
-      if !s.daemonUnreachable && s.daemonLoaded { self.session.reachable() }
+      if !s.daemonUnreachable && s.daemonLoaded { self.session.reachable(); self.session.syncEngine(daemon: s.daemonVersion) }
     }
     setup = ProjectSetupFlow(store: s)
     setup.onChange = { [weak self] in self?.revision &+= 1 }

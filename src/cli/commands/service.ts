@@ -1,4 +1,4 @@
-// `capcomd service install|uninstall|status [--port N] [--dry-run] [--no-login]`: the engine as a background service, so
+// `capcomd service install|uninstall|restart|status [--port N] [--dry-run] [--no-login]`: the engine as a background service, so
 // nobody keeps a terminal open. macOS: a launchd agent (~/Library/LaunchAgents); Linux: a systemd user unit.
 // `install --no-login` starts it now without starting it at the next login (the app's "Start capcomd when I log in", off).
 // It starts in the home directory, so only the user config applies (sandbox, the keychain's boxd key);

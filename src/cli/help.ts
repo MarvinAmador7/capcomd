@@ -154,13 +154,15 @@ Usage:
                                        checkout added to them; who approves merges into protected branches: elicit,
                                        capcomd asks you in Hermes (recommended), or human, capcomd approve)
   capcomd setup check                    What's configured and working (changes nothing)
-  capcomd service install|uninstall|status [--port N] [--dry-run] [--no-login]
+  capcomd service install|uninstall|restart|status [--port N] [--dry-run] [--no-login]
                                        The engine as a background service (launchd / systemd user unit);
-                                       install --no-login starts it now but not at the next login
+                                       install --no-login starts it now but not at the next login; restart
+                                       restarts it and waits for this version to answer
   capcomd update [--to X.Y.Z] [--dry-run] [--no-restart]
                                        Update capcomd to the latest release (or X.Y.Z), however it was installed:
                                        the binary replaces itself; Bun and npm installs run bun add -g or
-                                       npm install -g; Homebrew runs brew upgrade capcomd. Then restarts the
+                                       npm install -g; Homebrew runs brew upgrade capcomd; the capcomd app's own
+                                       copy says to update the app. Then restarts the
                                        engine service when the version changed (--no-restart: don't).
                                        --dry-run says what it would run (alias: upgrade)
   capcomd sandbox shell <runId> <agentId>   A shell in the machine an agent runs on (its sandbox: what you change

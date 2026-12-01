@@ -146,6 +146,9 @@ private struct BootScreen: View {
               .disabled(!b.switchEnabled)
               .padding(.top, 14).enter(3)
           }
+          // The first-run hint: the app's capcomd in Terminal too, when nothing needs asking (Settings › General has
+          // the rest: another capcomd on PATH, /usr/local/bin, Uninstall).
+          if b.done { TerminalHint(session: model.session).padding(.top, 14).enter(3) }
         }
       }
       .frame(width: 568, alignment: .leading)
@@ -156,6 +159,27 @@ private struct BootScreen: View {
       .frame(width: 320).padding(.top, 20)
     }
     .offset(x: 120, y: 120)
+  }
+}
+
+/// "capcomd in Terminal": Install links ~/.local/bin/capcomd to the app's copy; then where it is.
+private struct TerminalHint: View {
+  let session: AppSession
+  @State private var installed = false
+  var body: some View {
+    if let c = session.commandLine, c.available {
+      if installed || c.installed {
+        Text(verbatim: "capcomd is in Terminal too: \(CLILink.tilde(c.linkPath, home: NSHomeDirectory()))")
+          .font(OnboardType.text(13)).foregroundStyle(OnboardColor.secondary).textSelection(.enabled)
+      } else if c.offersQuickInstall {
+        HStack(spacing: 12) {
+          Text("Use capcomd in Terminal too").font(OnboardType.text(13)).foregroundStyle(OnboardColor.secondary)
+          Button("Install") { Task { installed = await session.installCommandLine(system: false, replace: false) == .done } }
+            .buttonStyle(OnboardGhostStyle(height: 32, padding: 12, size: 13)).onboardFocusRing()
+            .accessibilityLabel("Install the capcomd command in \(CLILink.tilde(c.linkDir, home: NSHomeDirectory()))")
+        }
+      }
+    }
   }
 }
 

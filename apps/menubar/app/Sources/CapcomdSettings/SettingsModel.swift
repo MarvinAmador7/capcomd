@@ -108,6 +108,44 @@ package final class SettingsModel {
   package var cliFound: Bool { session?.cli != nil }
   package func submitToken(_ raw: String) -> Bool { session?.submit(pasted: raw) ?? false }
 
+  // MARK: The app's capcomd
+
+  /// The bench's: Settings without a session shows this (DriveSettings, `--set cli=…`).
+  package var fixedCommandLine: CommandLineStatus?
+  /// General › Command Line Tool and capcomd › Service › Engine: the session's (the engine's version is the daemon's).
+  package var commandLine: CommandLineStatus? {
+    _ = revision
+    guard var c = session?.commandLine ?? fixedCommandLine else { return nil }
+    if c.engineVersion == nil { c.engineVersion = store.daemonVersion }
+    return c
+  }
+  package var engineSwitch: AppSession.Switch { session?.engineSwitch ?? .idle }
+  /// "Use the app's capcomd" is offered: another capcomd runs the engine, and it isn't newer than the app's (the
+  /// engine's data refuses an older engine).
+  package var offersEngineSwitch: Bool {
+    guard let c = commandLine, c.available, c.engine.offersSwitch else { return false }
+    guard let e = c.engineVersion.flatMap(SemVer.init), let a = SemVer(c.appVersion) else { return true }
+    return !(a < e)
+  }
+  package func useAppEngine() { session?.useAppEngine() }
+  package func installCommandLine(system: Bool, replace: Bool) async -> AppSession.LinkOutcome {
+    guard let session else { return .done }
+    let r = await session.installCommandLine(system: system, replace: replace)
+    bump(); return r
+  }
+  package func uninstallCommandLine() async -> AppSession.LinkOutcome {
+    guard let session else { return .done }
+    let r = await session.uninstallCommandLine()
+    bump(); return r
+  }
+  package var pathFix: (line: String, rc: String?)? {
+    if let session { return session.pathFix }
+    guard let c = fixedCommandLine else { return nil }
+    return (CLILink.pathLine(dir: c.linkDir, home: NSHomeDirectory()), CLILink.rcFile(shell: "/bin/zsh", home: NSHomeDirectory()))
+  }
+  package func addPathLine() async -> String? { await session?.addPathLine() }
+  package func refreshCommandLine() async { await session?.refreshCommandLine(); bump() }
+
   // MARK: General
 
   package var serviceInfo: ServiceInfo? { _ = revision; return store.service?.value }
