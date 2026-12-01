@@ -38,17 +38,16 @@ extension Theme.Desk {
     static let rowsTop: CGFloat = 4, rowsBottom: CGFloat = 10
     static let fieldRow: CGFloat = 40, fieldPadding = EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12), fieldGap: CGFloat = 10
     static let label = Font.system(size: 13), caption = Font.system(size: 12)
-    // Its controls: a pop-up (`.cs-pop`) and a stepper (`.cs-num`): 24 pt, 5 pt corners, the segment fill, 12 pt.
-    static let control: CGFloat = 24, controlRadius: CGFloat = 5, seg = hex(0x2C2C2F), controlFont = Font.system(size: 12)
-    static let controlPadding = EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 6), stepWidth: CGFloat = 20
-    static let stepRule = Color.white.opacity(0.10), fieldWidth: CGFloat = 260
+    // Its controls are the system's (pop-up, stepper, text field, bordered button), small, at 12 pt; the tags and a
+    // proposal's For choice are drawn here: 5 pt corners, the segment fill.
+    static let controlRadius: CGFloat = 5, seg = hex(0x2C2C2F), controlFont = Font.system(size: 12)
+    static let fieldWidth: CGFloat = 260
     static let tag = Color.white.opacity(0.06), tagHeight: CGFloat = 22
     // Recent work (`.cw-s`): 28 pt above, an 11 pt header (medium, 0.04 em), its rows' card 8 pt under.
     static let sectionTop: CGFloat = 28, sectionGap: CGFloat = 8, sectionFont = Font.system(size: 11, weight: .medium), sectionTracking: CGFloat = 0.44
     static let workFont = Font.system(size: 13), workMeta = Font.system(size: 12)
-    // The foot (`.cw-foot`): 24 pt above, 12 pt t3, its ghost buttons (`.btn.sm.ghost`).
+    // The foot (`.cw-foot`): 24 pt above, 12 pt t3, its buttons the system's bordered ones.
     static let footTop: CGFloat = 24, footFont = Font.system(size: 12), footMono = Font.system(size: 12, design: .monospaced)
-    static let ghostFont = Font.system(size: 12, weight: .medium), ghostPadding: CGFloat = 8, ghostHover = Color.white.opacity(0.06)
     /// The settings row opening and SOUL.md opening: ease-out, under 300 ms, transform and opacity.
     static let open = Animation.easeOut(duration: 0.2)
   }

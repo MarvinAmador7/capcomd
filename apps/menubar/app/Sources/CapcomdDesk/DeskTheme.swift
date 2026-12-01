@@ -74,7 +74,6 @@ extension Theme {
       static let focusRing = hex(0x0A84FF, 0.22), focusWidth: CGFloat = 3
       static let goalFont = Font.system(size: 15), goalTracking: CGFloat = -0.005 * 15
       static let chipFont = Font.system(size: 11.5)
-      static let segmentOn = hex(0x3A3A3F)
       // The tool row's height (its pieces are the menu bar composer's: Theme.Composer2). Then the model menu.
       static let toolRow: CGFloat = 32
       static let menuFill = hex(0x1F1F23), menuRing = Color.white.opacity(0.14), menuRadius: CGFloat = 10, menuPadding: CGFloat = 5

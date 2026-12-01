@@ -253,17 +253,12 @@ struct TeamFieldRow: View, Equatable {
     } else {
       switch field.type {
       case "choice":
-        Menu {
-          ForEach(field.choices ?? [], id: \.value) { c in
-            Toggle(isOn: Binding(get: { c.value == value }, set: { _ in set(c.value) })) { Text(verbatim: c.label) }
-          }
-        } label: { TeamPop(text: shown) }
-          .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        TeamChoice(label: field.label, choices: field.choices ?? [], value: value, shown: shown) { set($0) }
       case "toggle":
         Toggle("", isOn: Binding(get: { value == "true" }, set: { set($0 ? "true" : "false") }))
           .toggleStyle(.switch).controlSize(.mini).labelsHidden()
       case "number":
-        TeamStepper(text: shown, less: { TeamFields.stepped(field, by: -1).map { set($0) } }, more: { TeamFields.stepped(field, by: 1).map { set($0) } })
+        TeamStepper(label: field.label, text: shown, less: { TeamFields.stepped(field, by: -1).map { set($0) } }, more: { TeamFields.stepped(field, by: 1).map { set($0) } })
       case "text":
         TeamTextField(value: value ?? "", placeholder: field.display) { set($0.isEmpty ? nil : $0) }
       case "list":
@@ -277,45 +272,40 @@ struct TeamFieldRow: View, Equatable {
   }
 }
 
-/// A pop-up's face (`.cs-pop`): 24 pt, 5 pt corners, the segment fill, the value and a small chevron.
-struct TeamPop: View {
-  let text: String
+/// A choice's pop-up (`.cs-pop`): the system's pop-up button. A value that isn't one of the choices (a default the
+/// profile doesn't set itself) is listed as its own entry, which does nothing when picked.
+struct TeamChoice: View {
+  let label: String
+  let choices: [ProfileField.Choice]
+  let value: String?
+  let shown: String
+  let pick: (String) -> Void
+  private static let other = "\u{0}other"
   var body: some View {
-    let t = Theme.Desk.Team.self
-    HStack(spacing: 6) {
-      Text(verbatim: text).font(t.controlFont).foregroundStyle(Theme.Affect.t1).lineLimit(1)
-      Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.Affect.t3)
+    let known = choices.contains { $0.value == value }
+    Picker(label, selection: Binding(get: { known ? (value ?? Self.other) : Self.other }, set: { if $0 != Self.other { pick($0) } })) {
+      if !known { Text(verbatim: shown).tag(Self.other) }
+      ForEach(choices, id: \.value) { c in Text(verbatim: c.label).tag(c.value) }
     }
-    .padding(t.controlPadding)
-    .frame(height: t.control)
-    .background(RoundedRectangle(cornerRadius: t.controlRadius, style: .continuous).fill(t.seg))
-    .contentShape(Rectangle())
+    .pickerStyle(.menu).labelsHidden().fixedSize()
+    .accessibilityLabel(label)
   }
 }
 
-/// A number's value with − and + (`.cs-num`).
+/// A number's value beside the system's stepper (`.cs-num`). Its steps are the same, and stop where the value would go
+/// below zero.
 struct TeamStepper: View {
+  let label: String
   let text: String
   let less: () -> Void
   let more: () -> Void
   var body: some View {
     let t = Theme.Desk.Team.self
-    HStack(spacing: 0) {
-      Text(verbatim: text).font(t.controlFont).monospacedDigit().foregroundStyle(Theme.Affect.t1).padding(.horizontal, 10)
-      ForEach([("−", "Less", less), ("+", "More", more)], id: \.0) { glyph, label, act in
-        Button(action: act) {
-          Text(verbatim: glyph).font(t.controlFont).foregroundStyle(Theme.Affect.t3)
-            .frame(width: t.stepWidth, height: t.control).contentShape(Rectangle())
-            .overlay(alignment: .leading) { t.stepRule.frame(width: 0.5) }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-      }
+    Stepper(onIncrement: more, onDecrement: less) {
+      Text(verbatim: text).font(t.controlFont).monospacedDigit().foregroundStyle(Theme.Affect.t1)
     }
-    .frame(height: t.control)
-    .background(RoundedRectangle(cornerRadius: t.controlRadius, style: .continuous).fill(t.seg))
-    .clipShape(RoundedRectangle(cornerRadius: t.controlRadius, style: .continuous))
     .fixedSize()
+    .accessibilityLabel(label).accessibilityValue(text)
   }
 }
 
@@ -326,20 +316,14 @@ struct TeamTextField: View {
   let commit: (String) -> Void
   @State private var text = ""
   @FocusState private var editing: Bool
-  @State private var hover = false
   var body: some View {
     let t = Theme.Desk.Team.self
-    // A long value (a description) wraps onto up to four lines instead of being cut; its text lines up with the
-    // pop-ups' right edge, the ring showing 8 pt past it on hover.
-    TextField("", text: $text, prompt: Text(verbatim: placeholder).foregroundStyle(Theme.Affect.t3), axis: .vertical)
-      .textFieldStyle(.plain).font(t.controlFont).foregroundStyle(Theme.Affect.t1)
-      .multilineTextAlignment(.trailing).lineLimit(1...4)
-      .padding(.horizontal, 8).padding(.vertical, 4)
-      .frame(maxWidth: t.fieldWidth, minHeight: t.control, alignment: .trailing)
-      .background(RoundedRectangle(cornerRadius: t.controlRadius, style: .continuous).strokeBorder(hover || editing ? t.titleRing : .clear, lineWidth: 0.5))
-      .padding(.trailing, -8)
+    // A long value (a description) wraps onto up to four lines instead of being cut.
+    TextField("", text: $text, prompt: Text(verbatim: placeholder), axis: .vertical)
+      .textFieldStyle(.roundedBorder).controlSize(.small).font(t.controlFont)
+      .lineLimit(1...4)
+      .frame(maxWidth: t.fieldWidth, alignment: .trailing)
       .focused($editing)
-      .onHover { hover = $0 }
       .onSubmit { send() }
       .onChange(of: editing) { _, on in if !on { send() } }
       .onAppear { text = value }
@@ -363,14 +347,13 @@ struct TeamList: View {
     FlowRow(spacing: 6, trailing: true) {
       ForEach(values, id: \.self) { v in TeamTag(text: v) { commit(values.filter { $0 != v }) } }
       if adding {
-        TextField("", text: $draft).textFieldStyle(.plain).font(t.controlFont).frame(width: 120, height: t.tagHeight)
+        TextField("", text: $draft).textFieldStyle(.roundedBorder).controlSize(.small).font(t.controlFont).frame(width: 120)
           .focused($focused)
           .onSubmit { add() }
           .onChange(of: focused) { _, on in if !on { add() } }
           .onAppear { focused = true }
       } else {
-        Button("Add") { adding = true }.buttonStyle(.plain).font(t.controlFont).foregroundStyle(Theme.Affect.t3)
-          .frame(height: t.tagHeight)
+        Button("Add") { adding = true }.buttonStyle(.bordered).controlSize(.small)
       }
     }
   }
@@ -478,17 +461,12 @@ struct TeamFoot: View {
   }
 }
 
-/// `.btn.sm.ghost`: 24 pt, no fill until hovered, 12 pt secondary.
+/// `.btn.sm`: the system's bordered button, small.
 struct TeamGhostButton: View {
   let title: String
   let action: () -> Void
   var body: some View {
-    let t = Theme.Desk.Team.self
-    Button(action: action) {
-      Text(verbatim: title).font(t.ghostFont).foregroundStyle(Theme.Affect.t2)
-        .padding(.horizontal, t.ghostPadding).frame(height: t.smallButton).contentShape(Rectangle())
-    }
-    .buttonStyle(SideButtonStyle(radius: t.smallButtonRadius))
+    Button(title, action: action).buttonStyle(.bordered).controlSize(.small)
   }
 }
 #endif
