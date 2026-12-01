@@ -26,6 +26,7 @@ struct CapcomdApp: App {
     // "capcomd" in the menu bar and its About/Hide/Quit items, also when run without a bundle (whose name would be the
     // executable's).
     ProcessInfo.processInfo.processName = "capcomd"
+    SpikeGuard.check()   // SPIKE: test copies never reach the owner's engine
     Preferences.migrate()
     let s = AppSession()
     let d = DeskModel(session: s)
@@ -57,6 +58,7 @@ struct CapcomdApp: App {
       DeskWindowContent(model: desk)
         .modifier(CaptureOpener())   // also without the menu bar item (Keep in Dock, menu bar off)
         .background(MainWindowHold())   // waits while the first onboarding is up
+        .overlay(alignment: .topTrailing) { UpdatePill(updater: AppUpdater.shared) }   // SPIKE: Restart to update
         #if DEBUG || DESK_PROBE
         .task { DeskDebug.start(desk) }
         #endif
@@ -64,6 +66,7 @@ struct CapcomdApp: App {
     .defaultSize(width: DeskWindowContent.defaultSize.width, height: DeskWindowContent.defaultSize.height)
     .windowStyle(.hiddenTitleBar)
     .commands { DeskCommands(model: desk) }
+    .commands { UpdateCommands(updater: AppUpdater.shared) }   // SPIKE: Check for Updates…, Get Beta Updates
 
     MenuBarExtra(isInserted: menuBarInserted) {
       PanelView().environment(model)
@@ -107,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // Settings › General › App Icon › Dock: the look chosen last time.
       OnboardingController.shared.map { DockIcon.applyStored($0.app.store.prefs) }
       OnboardingController.shared?.launched()
+      AppUpdater.shared.start()   // SPIKE: Sparkle, only in a bundle with SUFeedURL
+      SpikeGuard.listen(AppUpdater.shared)
     }
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false }

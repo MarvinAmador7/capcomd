@@ -37,7 +37,7 @@ app="$out/capcomd.app"
 # One app. Its bundle id is new (the menu bar app was dev.capcomd.menubar, the desktop app dev.capcomd.desktop): the
 # Keychain token is found by service and account, not by app, so it stays readable, and the app copies the old apps'
 # preferences once (Preferences.migrate in CapcomdApp/App.swift).
-bundle_id=dev.capcomd.app
+bundle_id=${CAPCOMD_BUNDLE_ID:-dev.capcomd.app}   # SPIKE: test copies use dev.capcomd.app.sparkle-spike
 product=CapcomdApp
 archs=$(uname -m)
 if [ -n "$universal" ]; then archs="arm64 x86_64"; fi
@@ -49,6 +49,9 @@ bun=${BUN_BIN:-$(command -v bun || true)}
 # The app's version is the repo's (package.json); the build number counts commits, so every commit's build is higher.
 version=$(plutil -extract version raw -o - "$repo/package.json")
 build=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 1)
+# SPIKE: two builds from one commit need different versions for Sparkle to see an update.
+version=${CAPCOMD_APP_VERSION:-$version}
+build=${CAPCOMD_APP_BUILD:-$build}
 
 # Release builds turn off cross-module optimization: with it, Swift 6.4's optimizer crashes deserializing a
 # CapcomdStore function into the app target (PerformanceSILLinker, CapcomdStore.WindowFit.fitted). Speed doesn't need it.
@@ -101,6 +104,26 @@ if [ -d "$stage/Contents/Frameworks" ]; then
   install_name_tool -add_rpath @executable_path/../Frameworks "$exe" 2>/dev/null
 fi
 
+# SPIKE: Sparkle.framework (SwiftPM puts the XCFramework's slice next to the binary) goes in Contents/Frameworks.
+# The XPC services are only for sandboxed apps (SUEnableInstallerLauncherService / SUEnableDownloaderService opt in);
+# this app isn't sandboxed, so they're dropped.
+if [ -d "$bin/Sparkle.framework" ]; then
+  mkdir -p "$stage/Contents/Frameworks"
+  ditto "$bin/Sparkle.framework" "$stage/Contents/Frameworks/Sparkle.framework"
+  rm -rf "$stage/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$stage/Contents/Frameworks/Sparkle.framework/XPCServices"
+  otool -l "$exe" | grep -q "@executable_path/../Frameworks" || install_name_tool -add_rpath @executable_path/../Frameworks "$exe"
+fi
+# SPIKE: lockstep engine: CAPCOMD_BUNDLE_ENGINE=<capcomd-darwin-*> puts the single executable in Contents/Resources.
+if [ -n "${CAPCOMD_BUNDLE_ENGINE:-}" ]; then
+  cp "$CAPCOMD_BUNDLE_ENGINE" "$stage/Contents/Resources/capcomd"
+  chmod 755 "$stage/Contents/Resources/capcomd"
+fi
+# SPIKE: a stand-in engine (a heartbeat Mach-O) that launchd runs from inside the bundle, to see what an update does to it.
+if [ -n "${CAPCOMD_SPIKE_ENGINE_STUB:-}" ]; then
+  cp "$CAPCOMD_SPIKE_ENGINE_STUB" "$stage/Contents/Resources/capcomd-engine-stub"
+  chmod 755 "$stage/Contents/Resources/capcomd-engine-stub"
+fi
+
 echo "==> icon"
 "$bun" "$menubar/scripts/gen-icon.ts" "$out/AppIcon.iconset"
 iconutil -c icns "$out/AppIcon.iconset" -o "$stage/Contents/Resources/AppIcon.icns"
@@ -139,7 +162,30 @@ cat > "$stage/Contents/Info.plist" <<PLIST
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Marvin Amador Campos. MIT License.</string>
-</dict>
+${CAPCOMD_SPARKLE_FEED:+	<key>SUFeedURL</key>
+	<string>$CAPCOMD_SPARKLE_FEED</string>
+	<key>SUPublicEDKey</key>
+	<string>${CAPCOMD_SPARKLE_PUBKEY:?CAPCOMD_SPARKLE_PUBKEY is needed with CAPCOMD_SPARKLE_FEED}</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+}${CAPCOMD_SPIKE_HOME:+	<key>LSEnvironment</key>
+	<dict>
+		<key>CAPCOMD_HOME</key>
+		<string>$CAPCOMD_SPIKE_HOME</string>
+		<key>CAPCOMD_CLI</key>
+		<string>$CAPCOMD_SPIKE_HOME/bin/capcomd</string>
+		<key>CAPCOMD_TOKEN</key>
+		<string>sparkle-spike</string>
+	</dict>
+}</dict>
 </plist>
 PLIST
 plutil -lint -s "$stage/Contents/Info.plist"
@@ -172,6 +218,16 @@ else
   identity=-
   signed="ad hoc"
 fi
+# SPIKE: nested code inside out: Sparkle's helpers, then the framework, the bundled engine, the app last.
+sp="$stage/Contents/Frameworks/Sparkle.framework"
+if [ -d "$sp" ]; then
+  # shellcheck disable=SC2086
+  for n in "$sp/Versions/B/Autoupdate" "$sp/Versions/B/Updater.app" "$sp"; do codesign --force $sign_flags --sign "$identity" "$n"; done
+fi
+for nested in "$stage/Contents/Resources/capcomd" "$stage/Contents/Resources/capcomd-engine-stub"; do
+  # shellcheck disable=SC2086
+  if [ -f "$nested" ]; then codesign --force $sign_flags --sign "$identity" "$nested"; fi
+done
 for lib in "$stage"/Contents/Frameworks/*.dylib; do
   # shellcheck disable=SC2086 # sign_flags is a list
   if [ -e "$lib" ]; then codesign --force $sign_flags --sign "$identity" "$lib"; fi
