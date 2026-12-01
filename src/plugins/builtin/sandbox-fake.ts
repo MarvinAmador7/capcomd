@@ -2,7 +2,8 @@
 // listed to clients (`listed: false`). `fake` keeps machines in memory and makes task commits locally (tests, `capcomd
 // setup`'s demo); `fake-host` runs commands on this host (agent adapter tests with fake agent CLIs). Both are
 // src/providers/fake.ts FakeProvider, with the test knobs the kernel read before: CAPCOMD_FAKE_OUTAGE_FILE (an
-// injected outage, read at every call) and, for `fake`, CAPCOMD_FAKE_ENSURE_ERROR=auth (ensure fails like boxd's bad key).
+// injected outage, read at every call), CAPCOMD_FAKE_ENSURE_GATE (a file: making a machine waits until it exists) and,
+// for `fake`, CAPCOMD_FAKE_ENSURE_ERROR=auth (ensure fails like boxd's bad key).
 import { definePlugin } from "../../../packages/plugin/src/context";
 import type { ErrorClass, SandboxDescriptor } from "../../../packages/plugin/src/seams";
 import { FakeProvider } from "../../providers/fake";
@@ -33,6 +34,9 @@ const faultFile = (env: Record<string, string | undefined>) => (env.CAPCOMD_FAKE
 /** CAPCOMD_FAKE_HIBERNATE=1: the fake parks machines (ADR-026 §6), as boxd and Docker do. Off by default: the fakes'
  *  descriptors say `hibernate: "none"`, and an agent's machine is destroyed when it ends, as the tests expect. */
 const parks = (env: Record<string, string | undefined>) => (env.CAPCOMD_FAKE_HIBERNATE === "1" ? { hibernate: true } : {});
+/** CAPCOMD_FAKE_ENSURE_GATE=<file>: a machine is made only once the file exists (at most 2 minutes), so a test sees an
+ *  agent's first setup phase ("machine") for as long as it needs instead of racing it. */
+const ensureGate = (env: Record<string, string | undefined>) => (env.CAPCOMD_FAKE_ENSURE_GATE ? { ensureGate: env.CAPCOMD_FAKE_ENSURE_GATE } : {});
 
 function fakePlugin(o: { name: "sandbox-fake" | "sandbox-fake-host"; descriptor: SandboxDescriptor; description: string; native: NativeSandbox }) {
   const manifest = {
@@ -52,12 +56,12 @@ function fakePlugin(o: { name: "sandbox-fake" | "sandbox-fake-host"; descriptor:
 const fake = fakePlugin({
   name: "sandbox-fake", descriptor: FAKE_DESCRIPTOR,
   description: "The in-memory test sandbox: nothing runs, task commits are made locally (tests, the setup demo). Never shown to clients.",
-  native: { create: (env) => new FakeProvider({ ...(env.CAPCOMD_FAKE_ENSURE_ERROR === "auth" ? { failEnsure: "auth" as const } : {}), ...faultFile(env), ...parks(env) }) },
+  native: { create: (env) => new FakeProvider({ ...(env.CAPCOMD_FAKE_ENSURE_ERROR === "auth" ? { failEnsure: "auth" as const } : {}), ...faultFile(env), ...parks(env), ...ensureGate(env) }) },
 });
 const fakeHost = fakePlugin({
   name: "sandbox-fake-host", descriptor: FAKE_HOST_DESCRIPTOR,
   description: "The host test sandbox: commands run on this machine (agent adapter tests with fake agent CLIs). Never shown to clients.",
-  native: { create: (env) => new FakeProvider({ hostExec: true, ...faultFile(env), ...parks(env) }) },
+  native: { create: (env) => new FakeProvider({ hostExec: true, ...faultFile(env), ...parks(env), ...ensureGate(env) }) },
 });
 
 /** The in-memory fake runs no commands: the conformance suite's exec cases don't apply to it (§14.2). */
