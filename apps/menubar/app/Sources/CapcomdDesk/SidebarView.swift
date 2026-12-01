@@ -352,7 +352,7 @@ struct SectionHeading: View {
   }
 }
 
-/// The project: a quiet label with its place icon (This Mac / boxd), once per project. Folded, one 28 pt line with a
+/// The project: a quiet label with its place icon (Local / boxd), once per project. Folded, one 28 pt line with a
 /// chevron and its crew's heads; a click unfolds it.
 struct ProjectLabel: View {
   @Environment(DeskModel.self) private var model
@@ -368,7 +368,7 @@ struct ProjectLabel: View {
       if folded { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.Desk.tertiary) }
       if let place {
         Image(systemName: place.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.Desk.tertiary)
-          .frame(width: 13).accessibilityLabel(place == .local ? "This Mac" : "boxd")
+          .frame(width: 13).accessibilityLabel(place == .local ? TeamSummary.placeWord(group.sandbox ?? "docker", places: model.store.runOptions.sandboxes) : "boxd")
       }
       Text(verbatim: group.title).font(Theme.Desk.Side.labelFont).foregroundStyle(hover ? Theme.Desk.secondary : Theme.Desk.tertiary)
         .lineLimit(1).truncationMode(.tail)

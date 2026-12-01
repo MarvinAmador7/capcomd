@@ -87,7 +87,7 @@ public final class TeamFixtureDaemon: ProfilesPort, DaemonInfoFetching, KnownPro
                    choices: (r.provider == "fx" ? ["none", "minimal", "low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high", "xhigh"]).map { .init(value: $0, label: $0.capitalized) },
                    source: r.effort == nil ? "unset" : harness, from: at, editable: true),
       ProfileField(id: "sandbox.provider", type: "choice", label: "Runs on", value: "boxd", display: "Cloud · boxd",
-                   choices: [.init(value: "docker", label: "This Mac · Docker"), .init(value: "boxd", label: "Cloud · boxd")], source: "inherited", from: 0, editable: true),
+                   choices: [.init(value: "docker", label: "Local · Docker"), .init(value: "boxd", label: "Cloud · boxd")], source: "inherited", from: 0, editable: true),
       ProfileField(id: "tools.mode", type: "choice", label: "Works by", value: r.toolMode, display: r.orchestrates ? "Orchestrating: sees everything, runs nothing" : "Executing: edits and runs code",
                    choices: [.init(value: "execute", label: "Executing: edits and runs code"), .init(value: "orchestrate", label: "Orchestrating: sees everything, runs nothing")],
                    source: r.orchestrates ? own : inherits ? "inherited" : "unset", from: at, editable: true),
@@ -113,7 +113,7 @@ public final class TeamFixtureDaemon: ProfilesPort, DaemonInfoFetching, KnownPro
     return RunOptions(drivers: [DriverInfo(provider: "claude", label: "Claude Code", model: "claude-opus-5-5", isDefault: true, efforts: ["low", "medium", "high", "xhigh"], effort: "high", models: claude),
                                 DriverInfo(provider: "codex", label: "Codex", model: "gpt-5-codex", efforts: ["low", "medium", "high"], effort: "medium",
                                            models: [ModelInfo(id: "gpt-5-codex", name: "GPT-5 Codex", note: "Codex")])],
-                      sandboxes: [SandboxInfo(name: "docker", label: "This Mac"), SandboxInfo(name: "boxd", label: "Cloud", isDefault: true)])
+                      sandboxes: [SandboxInfo(name: "docker", label: "Local"), SandboxInfo(name: "boxd", label: "Cloud", isDefault: true)])
   }
   public func knownProjects() async throws -> [KnownProject] {
     guard capabilities.contains(Capability.projectsKnown) else { throw DetailUnavailable.unsupported }

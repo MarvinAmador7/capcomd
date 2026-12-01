@@ -97,6 +97,24 @@ final class TeamTests: XCTestCase {
     XCTAssertEqual(TeamSummary.line(teamRow("signal", "project", mode: "orchestrate", skills: 1), detail: nil), "claude-opus-5-5 · high · orchestrates · alone · 1 skill")
   }
 
+  /// A place reads as the daemon labels it (GET /v1/run-options): Docker is Local, never This Mac, which is only the host
+  /// place (`--sandbox host`). Without the daemon's list, the same words.
+  func testAPlaceIsTheDaemonsLabelAndOnlyTheHostIsThisMac() {
+    XCTAssertEqual(TeamSummary.placeWord("docker"), "Local")
+    XCTAssertEqual(TeamSummary.placeWord("fake-host"), "Local")
+    XCTAssertEqual(TeamSummary.placeWord("host"), "This Mac")
+    XCTAssertEqual(TeamSummary.placeWord("boxd"), "Cloud")
+    XCTAssertEqual(TeamSummary.placeWord("acme"), "acme")
+    let places = [SandboxInfo(name: "docker", label: "Local container"), SandboxInfo(name: "boxd", label: "Cloud"), SandboxInfo(name: "host", label: "This Mac")]
+    XCTAssertEqual(TeamSummary.placeWord("docker", places: places), "Local container")
+    XCTAssertEqual(TeamSummary.placeWord("host", places: places), "This Mac")
+    let r = teamRow("security-critic", "user", fit: "read-only; answers with a report", skills: 2)
+    var d = teamDetail(r)
+    if let i = d.fields.firstIndex(where: { $0.id == "sandbox.provider" }) { d.fields[i].value = "docker" }
+    XCTAssertEqual(TeamSummary.line(r, detail: d, models: ["claude-opus-5-5": "Opus 5.5"]), "Opus 5.5 · high · Local · read-only · alone · 40 turns · 30 min · 2 skills")
+    XCTAssertEqual(TeamSummary.line(r, detail: d, models: ["claude-opus-5-5": "Opus 5.5"], places: places), "Opus 5.5 · high · Local container · read-only · alone · 40 turns · 30 min · 2 skills")
+  }
+
   /// fx with no model runs the daemon's default (on the AI Gateway): the row says it by its name, as the chip does.
   func testAProfileWithNoModelShowsTheDaemonsDefaultWhenItPicksOne() throws {
     let json = #"{"name":"gw","provider":"fx","model":null,"defaultModel":{"id":"deepseek/deepseek-v4.1-flash","name":"DeepSeek V4.1 Flash","note":"Default"},"effort":null,"canLead":null}"#

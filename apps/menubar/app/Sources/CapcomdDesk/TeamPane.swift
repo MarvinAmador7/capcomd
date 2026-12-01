@@ -242,7 +242,7 @@ struct TeamIdentity: View {
 // MARK: the launcher
 
 /// Home's composer card and tool row for a run of this profile: its project as the chip (the user's own run where the
-/// composer's project is), the goal ("Give <name> a task…"), +, This Mac / Cloud, its model, the mic, send. A planner
+/// composer's project is), the goal ("Give <name> a task…"), +, Local / Cloud, its model, the mic, send. A planner
 /// starts only where the daemon takes `planner`; otherwise there is no send.
 struct TeamLauncher: View {
   @Environment(DeskModel.self) private var model

@@ -37,6 +37,14 @@ package struct ComposerPlaceSwitch: View {
   }
   /// A place's glyph: the cloud for boxd, the laptop for anything on this Mac.
   package static func symbol(_ name: String) -> String { name == "boxd" ? "cloud" : "laptopcomputer" }
+  /// Where a place's agents run, for its tooltip: Docker is the local container, the host place (This Mac) no VM at all.
+  package static func `where`(_ name: String) -> String {
+    switch name {
+    case "boxd": return "agents run on boxd machines"
+    case "host": return "agents run on this Mac itself, with no VM or container"
+    default: return "agents run in Docker on this Mac"
+    }
+  }
 
   package var body: some View {
     if let current, places.count > 1 {
@@ -57,8 +65,7 @@ package struct ComposerPlaceSwitch: View {
               .contentShape(Capsule())
           }
           .buttonStyle(PressableStyle()).disabled(!s.available).opacity(s.available ? 1 : Theme.Composer2.segmentOffOpacity)
-          .help(s.available ? (s.name == "boxd" ? "\(s.label): agents run on boxd machines" : "\(s.label): agents run in Docker on this Mac")
-                            : "\(s.label): \(s.reason ?? "unavailable")")
+          .help(s.available ? "\(s.label): \(Self.where(s.name))" : "\(s.label): \(s.reason ?? "unavailable")")
           .accessibilityLabel(s.label).accessibilityAddTraits(on ? .isSelected : [])
         }
       }

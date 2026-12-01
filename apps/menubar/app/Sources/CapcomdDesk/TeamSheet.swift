@@ -115,7 +115,7 @@ struct TeamSettingsRow: View {
     let s = model.store
     let names = Dictionary(s.runOptions.drivers.flatMap { $0.models ?? [] }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     let row = slice.row ?? ProfileRow(name: TeamKey.split(slice.key).name)
-    let summary = TeamSummary.line(row, detail: slice.detail, models: names)
+    let summary = TeamSummary.line(row, detail: slice.detail, models: names, places: s.runOptions.sandboxes)
     let tiles = Self.tiles(row, detail: slice.detail)
     let open = slice.settingsOpen
     let canOpen = slice.detail != nil

@@ -350,13 +350,13 @@ public enum TeamRoster {
 /// The settings row's one line (the thread's tool group, "Used 3 tools"): model · effort · place · how it works · who it
 /// leads · turns · time · skills. Only what the profile says; a part it doesn't set is left out.
 public enum TeamSummary {
-  public static func line(_ p: ProfileRow, detail: ProfileDetail?, models: [String: String] = [:]) -> String {
+  public static func line(_ p: ProfileRow, detail: ProfileDetail?, models: [String: String] = [:], places: [SandboxInfo] = []) -> String {
     var parts: [String] = []
     if let m = p.model { parts.append(models[m] ?? (m == p.defaultModel?.id ? p.defaultModel!.name : m)) }
     else if let d = p.defaultModel { parts.append(models[d.id] ?? d.name) }
     else if let pr = p.provider { parts.append(providerLabel(pr)) }
     if let e = p.effort { parts.append(e.lowercased()) }
-    if let place = detail?.field("sandbox.provider")?.value { parts.append(placeWord(place)) }
+    if let place = detail?.field("sandbox.provider")?.value { parts.append(placeWord(place, places: places)) }
     if p.orchestrates { parts.append("orchestrates") } else if p.readOnly { parts.append("read-only") }
     parts.append(p.canLead == nil ? "alone" : "leads")
     if let f = detail?.field("limits.maxTurns"), f.value != nil { parts.append(f.display) }
@@ -368,8 +368,12 @@ public enum TeamSummary {
   public static func providerLabel(_ p: String) -> String {
     Provider(wire: p)?.harnessName ?? p
   }
-  /// A place as the composer's pills name it: boxd is Cloud, Docker and the fake host are This Mac.
-  public static func placeWord(_ name: String) -> String { name == "boxd" ? "Cloud" : name == "docker" || name == "fake-host" ? "This Mac" : name }
+  /// A place by the daemon's own label for it (`GET /v1/run-options`: Docker is Local, the host This Mac, boxd Cloud),
+  /// else by those same words (the fake host reads as Docker does). Only the host place is This Mac.
+  public static func placeWord(_ name: String, places: [SandboxInfo] = []) -> String {
+    if let label = places.first(where: { $0.name == name })?.label, !label.isEmpty { return label }
+    switch name { case "boxd": return "Cloud"; case "docker", "fake-host": return "Local"; case "host": return "This Mac"; default: return name }
+  }
 }
 
 /// The settings rows (GET /v1/profiles/{name} `fields`, less the ones the page shows elsewhere) and how each says where its

@@ -80,7 +80,7 @@ public struct ProfileProposal: Sendable, Hashable {
   }
   /// The settings toggle's one line ("Sonnet 5.5 · medium · Cloud · read-only · alone · 20 turns"), without the allowed
   /// tools (the card adds them in mono).
-  public func summary(models: [String: String] = [:]) -> String { TeamSummary.line(profile, detail: detail, models: models) }
+  public func summary(models: [String: String] = [:], places: [SandboxInfo] = []) -> String { TeamSummary.line(profile, detail: detail, models: models, places: places) }
 }
 
 /// What the user made of a proposal before deciding: its name, its rows' values, its persona, where it goes. Starts as
