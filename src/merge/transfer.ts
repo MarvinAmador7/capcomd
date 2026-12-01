@@ -309,6 +309,11 @@ async function send(h: HostRemote, s: SandboxGit, dir: string, req: SendRequest,
   }
   const files: string[] = [];
   let got: Awaited<ReturnType<typeof fetchedMirror>> | null = null;
+  // The bundle is in the sandbox's /tmp from its upload until the apply below removes it, on every exit of its script.
+  // A transfer that breaks between the two (the upload or the apply throws: a timeout, the machine went away) removes
+  // it too, as far as the sandbox still answers: on This Mac the sandbox's /tmp is the Mac's own.
+  const into = `/tmp/capcomd-in-${id}.bundle`;
+  let inSandbox = false;
   try {
     got = await fetchedMirror(h, req.branches, { ...(req.ref ? { ref: req.ref } : {}), tmpRef, ...(req.timeoutMs ? { timeoutMs: req.timeoutMs } : {}), report: reporter("fetch", null, span, req.onProgress, req.onTick) });
     const m = got.m;
@@ -327,7 +332,6 @@ async function send(h: HostRemote, s: SandboxGit, dir: string, req: SendRequest,
       }
       return file;
     };
-    const into = `/tmp/capcomd-in-${id}.bundle`;
     if (req.checkout && !got.heads[req.checkout]) throw new TransferError(`no branch ${req.checkout} on ${h.remote}`);
     const heads = got.heads, ref = got.ref;
     // In the sandbox: read the bundle into temporary refs, set the refs the host names (its branch names, quoted), drop
@@ -339,11 +343,15 @@ async function send(h: HostRemote, s: SandboxGit, dir: string, req: SendRequest,
       if (ref) lines.push(`update refs/capcomd/fetched ${ref}`);
       const fetch = file ? `git fetch -q --no-tags --no-write-fetch-head ${sq(into)} ${sq(`refs/capcomd/xfer/${id}/*:refs/capcomd/in/${id}/*`)} && ` : "";
       const checkout = req.checkout ? ` && git symbolic-ref refs/remotes/origin/HEAD ${sq(`refs/remotes/origin/${req.checkout}`)} && git checkout -q -B ${sq(req.checkout)} --track ${sq(`origin/${req.checkout}`)}` : "";
-      return sx(`cd ${sq(dir)} || exit 1
+      const r = await sx(`trap ${sq(`rm -f ${into}`)} EXIT
+cd ${sq(dir)} || exit 1
 ${fetch}printf '%s\\n' ${lines.map(sq).join(" ")} | git update-ref --stdin${checkout}; rc=$?
-[ -z ${sq(file ?? "")} ] || git for-each-ref --format='delete %(refname)' ${sq(`refs/capcomd/in/${id}/`)} | git update-ref --stdin; rm -f ${sq(into)}; exit $rc`, applyMs(bytes));
+[ -z ${sq(file ?? "")} ] || git for-each-ref --format='delete %(refname)' ${sq(`refs/capcomd/in/${id}/`)} | git update-ref --stdin; exit $rc`, applyMs(bytes));
+      // Its script removed it on its way out (a timeout's kill may not let it: the finally below then does).
+      if (r.code === 0) inSandbox = false;
+      return r;
     };
-    const upload = (file: string) => uploadFile(s, file, into, reporter("upload", statSync(file).size, span, req.onProgress, req.onTick));
+    const upload = (file: string) => { inSandbox = true; return uploadFile(s, file, into, reporter("upload", statSync(file).size, span, req.onProgress, req.onTick)); };
     let file = missing.length ? await bundleTo([...known]) : null;
     if (file) bytes = await upload(file);
     let r = await apply(file, bytes);
@@ -356,6 +364,7 @@ ${fetch}printf '%s\\n' ${lines.map(sq).join(" ")} | git update-ref --stdin${chec
     if (r.code !== 0) throw new TransferError(`reading the fetched branches into ${dir} in the sandbox failed: ${tail(r)}`, "sandbox");
     return { heads, ...(ref ? { ref } : {}), bytes };
   } finally {
+    if (inSandbox) await s.exec(["rm", "-f", into], { timeoutMs: 30_000 }).catch(() => {});
     for (const f of files) rmSync(f, { force: true });
     if (got?.pins.length) await got.m.run(["update-ref", "--stdin"], { input: got.pins.map((p) => `delete ${p}`).join("\n") + "\n" }).catch(() => {});
   }

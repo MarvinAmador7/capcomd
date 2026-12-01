@@ -298,6 +298,9 @@ export class Engine {
   /** Pids a kill was refused for in this stop(), each said once. */
   private refused = new Set<number>();
   sawKill = false;
+  /** Bumped by every stop(): a start() still under way (a beforeAll that timed out runs on beside its afterAll) sees it
+   *  changed and gives up, stopping what it started, instead of a cold restart that would outlive the file. */
+  private generation = 0;
 
   constructor(label: string, opts: EngineOpts = {}) {
     this.opts = opts;
@@ -370,6 +373,18 @@ export class Engine {
     }
   }
 
+  /** Live processes whose command line names this engine's storage in its data dir (rivet-engine's `--config
+   *  <data>/.rivetkit/…`, its wrapper's too; opts.dataDir is private, so they are this engine's), never this process. */
+  private namingDataDir(): number[] {
+    const roots = [...new Set([this.opts.dataDir!, realOrResolved(this.opts.dataDir!)].map((d) => d.replace(/\/$/, "")))];
+    return sh("ps", ["-A", "-o", "pid=,command="]).split("\n").flatMap((l) => {
+      const m = /^\s*(\d+)\s+(.*)$/.exec(l);
+      if (!m) return [];
+      const pid = Number(m[1]), cmd = m[2]!;
+      return pid !== process.pid && cmd.includes("/.rivetkit/") && roots.some((r) => cmd.includes(`${r}/`)) ? [pid] : [];
+    });
+  }
+
   /** SIGKILL pid if it is still running and this engine's; a gone or zombie one has nothing left to kill. */
   private kill(pid: number): void {
     if (!liveProcess(pid)) return;
@@ -390,8 +405,15 @@ export class Engine {
   async start(killpoint: string | null): Promise<void> {
     this.stopping = false;
     this.sawKill = false;
-    await this.spawnUntilReady(killpoint);
+    await this.spawnUntilReady(killpoint, this.generation);
     this.wasReady = true;
+  }
+
+  /** A stop() came while this start was under way: stop what it started too, and fail the start. */
+  private async abandoned(gen: number): Promise<void> {
+    if (gen === this.generation) return;
+    await this.halt();
+    throw new Error(`engine :${this.port}: stopped while it was starting`);
   }
 
   private env(killpoint: string | null): NodeJS.ProcessEnv {
@@ -418,18 +440,19 @@ export class Engine {
    * never answered (a first start: no data to keep) and is opts.movable moves to a fresh private port and data dir;
    * any other fails here, saying what holds its port.
    */
-  private async spawnUntilReady(killpoint: string | null): Promise<void> {
+  private async spawnUntilReady(killpoint: string | null, gen: number): Promise<void> {
     for (let attempt = 1; ; attempt++) {
+      await this.abandoned(gen);
       try {
         await this.spawnOnce(this.env(killpoint));
-        return;
       } catch (error) {
+        await this.abandoned(gen);
         if (attempt >= 3) throw error;
         const msg = error instanceof Error ? error.message : String(error);
         console.log(`    engine-not-ready attempt=${attempt}, cold restart: ${msg.replace(/\s+/g, " ").slice(0, 160)}`);
         let taken: PortTakenError | null = null;
         try {
-          await this.stop();
+          await this.halt();
         } catch (e) {
           if (!(e instanceof PortTakenError)) throw e; // its own processes outlived the stop: never leave them behind
           taken = e;
@@ -441,7 +464,10 @@ export class Engine {
         if (!taken) continue;
         if (!this.opts.movable || this.wasReady) throw taken;
         await this.move(taken.message);
+        continue;
       }
+      await this.abandoned(gen);
+      return;
     }
   }
 
@@ -561,7 +587,13 @@ export class Engine {
     await this.stop();
   }
 
+  /** Stop the engine and everything it started, and any start() of it still under way. */
   async stop(): Promise<void> {
+    this.generation++;
+    await this.halt();
+  }
+
+  private async halt(): Promise<void> {
     this.stopping = true;
     this.refused.clear();
     await this.killing?.catch(() => {});
@@ -587,6 +619,9 @@ export class Engine {
     for (const straggler of await serveRunnerPids(this.port)) {
       this.kill(straggler);
     }
+    // Nor a rivet-engine of this engine's data dir that isn't serve's child any more: e.g. one serve's watchdog started
+    // again after a test killed the first by its command line, a moment before serve itself went.
+    for (const pid of this.namingDataDir()) if (liveProcess(pid)) try { process.kill(pid, "SIGKILL"); } catch {}
 
     const deadline = Date.now() + 8_000;
     let othersOnlySince: number | null = null;

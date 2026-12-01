@@ -4,7 +4,7 @@
 // lines in its instructions: `capcomd job start` is no way around the daemon's tool policy. It keeps the rest of its
 // capcomd (its tab, notes, result).
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
@@ -52,10 +52,14 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => (dir && l.includes(dir)) || runs.some((r) => l.includes(`/${r}/`))).map((l) => Number(l.trim().split(/\s+/)[0]));
-  for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
-  await engine?.stop();
-  for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+  // The engine first, whatever failed: the kills below name this file's dir, the engine's data dir with it, and a
+  // rivet-engine killed under a running serve is started again by serve's watchdog.
+  try { await engine?.stop(); } finally {
+    const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => (dir && l.includes(dir)) || runs.some((r) => l.includes(`/${r}/`))).map((l) => Number(l.trim().split(/\s+/)[0]));
+    for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    for (const d of [dir, repo?.root]) if (d) rmSync(d, { recursive: true, force: true });
+  }
 });
 
 const cj = async (args: string[]) => {
