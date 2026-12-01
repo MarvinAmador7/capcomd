@@ -14,7 +14,9 @@ let package = Package(
   // PerfLoop (github.com/MarvinAmador7/perfloop): the performance loop's probe library (runtime knobs), linked by the
   // desktop window itself, and PerfLoopHost, the in-app bench library deskbench is built on. Pinned to a commit until
   // PerfLoop tags releases.
-  dependencies: [.package(path: "../client"), .package(url: "https://github.com/MarvinAmador7/perfloop", revision: "305bd63660d5378909fff9e55f3888a5bf2884f1")],
+  // Sparkle (spike/sparkle-updater, not for merge): the in-app updater, a binary XCFramework, macOS only.
+  dependencies: [.package(path: "../client"), .package(url: "https://github.com/MarvinAmador7/perfloop", revision: "305bd63660d5378909fff9e55f3888a5bf2884f1"),
+                 .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")],
   targets: [
     // Thread items (format blocks/1): decoding, merge by id/rev, link and code presentation. Foundation only.
     .target(name: "CapcomdThread"),
@@ -42,7 +44,8 @@ let package = Package(
     // The app: the window (CapcomdDesk) with the menu bar item and its panel, and Settings, in one Dock app. Every view
     // is behind `#if canImport(SwiftUI)`; on Linux this builds to a stub.
     // Fonts/: the onboarding's League Spartan, Figtree and Geist Mono (SIL OFL 1.1, each with its license).
-    .executableTarget(name: "CapcomdApp", dependencies: ["CapcomdDesk", "CapcomdSettings", "CapcomdStore", "CapcomdLive", "CapcomdThread", "CapcomdBot", "CapcomdUI", "CapcomdOnboarding"],
+    .executableTarget(name: "CapcomdApp", dependencies: ["CapcomdDesk", "CapcomdSettings", "CapcomdStore", "CapcomdLive", "CapcomdThread", "CapcomdBot", "CapcomdUI", "CapcomdOnboarding",
+                                                         .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS]))],
                       resources: [.copy("Fonts")]),
     // The bench's parts that need no window: fixtures (generated and captured), the scenarios, guards and probes as
     // PerfLoopHost registers them (BenchCatalog), tested without a window. PerfLoopKit: the trace environment's
