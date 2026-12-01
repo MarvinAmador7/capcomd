@@ -9,7 +9,7 @@ import type { PluginContext, UiDescriptor, UiRowValue } from "../../../packages/
 import type { SandboxDescriptor } from "../../../packages/plugin/src/seams";
 import { env as envVar } from "../../utils/env";
 import {
-  AGENT_MEMORY_DEFAULT_MB, AGENT_MEMORY_ENV, AGENT_MEMORY_PRESETS, currentAgentMemory, currentAgentPermissions, HOST_PERMISSIONS_DEFAULT, HOST_PERMISSIONS_ENV, type HostPermissions, currentIdleLifetime, currentParkedRetention, fileSettingsStore, IDLE_LIFETIME_DEFAULT, IDLE_LIFETIME_ENV,
+  AGENT_MEMORY_DEFAULT_MB, AGENT_MEMORY_ENV, AGENT_MEMORY_PRESETS, currentAgentMemory, currentAgentPermissions, HOST_PERMISSIONS_DEFAULT, HOST_PERMISSIONS_ENV, type HostPermissions, currentLocalMode, LOCAL_MODE_DEFAULT, LOCAL_MODE_ENV, type CurrentLocalMode, currentIdleLifetime, currentParkedRetention, fileSettingsStore, IDLE_LIFETIME_DEFAULT, IDLE_LIFETIME_ENV,
   IDLE_LIFETIME_PRESETS, memorySettingsStore, PARKED_MAX_DEFAULT, PARKED_RETENTION_DEFAULT, PARKED_RETENTION_ENV, PARKED_RETENTION_PRESETS, settingsPath, type AgentMemory, type IdleLifetime,
   type ParkedRetention, type SettingsStore,
 } from "../../providers/settings";
@@ -54,6 +54,24 @@ export function agentPermissionsField(p: HostPermissions, writable = true): Fiel
     value: p.value, display: env ? `Set by ${HOST_PERMISSIONS_ENV} in capcomd's environment` : full ? "Full access: agents run as you, no sandbox" : "Agent's sandbox",
     default: HOST_PERMISSIONS_DEFAULT, choices: AGENT_PERMISSIONS_CHOICES.map((c) => ({ ...c })),
     source: p.source, editable: !env && writable, appliesTo: "new_agents", needsRestart: false, state: null,
+  };
+}
+
+/** The choices of Local mode: what "Local" means for a run that names no place (ADR-028, amended 2026-12-01). */
+export const LOCAL_MODE_CHOICES: ReadonlyArray<{ value: string; label: string }> = [{ value: "worktree", label: "Worktree on this Mac" }, { value: "isolated", label: "Isolated (Docker)" }];
+
+/** "Local runs use": a worktree of the project on this Mac (the default), or an isolated container. */
+export function localModeField(m: CurrentLocalMode, writable = true): Field {
+  const env = m.source === "env";
+  const isolated = m.value === "isolated";
+  return {
+    id: "localMode", type: "choice", label: "Local runs use",
+    help: isolated
+      ? "Isolated: agents run in a Docker container with a copy of the project, apart from your Mac. A Linux container can't run Xcode or the iOS Simulator, so Apple projects can't use it."
+      : "Worktree on this Mac: agents run on your Mac in a git worktree of the project, under their own CLI's sandbox, with your logins. Isolated runs them in a Docker container instead.",
+    value: m.value, display: env ? `Set by ${LOCAL_MODE_ENV} in capcomd's environment` : isolated ? "Isolated (Docker)" : "Worktree on this Mac",
+    default: LOCAL_MODE_DEFAULT, choices: LOCAL_MODE_CHOICES.map((c) => ({ ...c })),
+    source: m.source, editable: !env && writable, appliesTo: "new_runs", needsRestart: false, state: null,
   };
 }
 
@@ -229,6 +247,7 @@ const ROWS: Record<string, Row> = {
   // Memory per agent as it is now (read from the store each time): the setting and the Agents at once row agree.
   agentMemory: { kind: "settings", build: (n, _d, f) => agentMemoryField(memoryOf(n, f), f.writable) },
   agentPermissions: { kind: "settings", build: (n, _d, f) => agentPermissionsField(currentAgentPermissions(n, { env: f.env, store: f.store }), f.writable) },
+  localMode: { kind: "settings", build: (_n, _d, f) => localModeField(currentLocalMode({ env: f.env, store: f.store }), f.writable) },
   parkedRetention: { kind: "settings", build: (n, _d, f) => parkedRetentionField(currentParkedRetention(n, { env: f.env, store: f.store }), f.writable) },
   logins: { kind: "info", build: (n, d, f) => loginsRow(n, f.logins, d.caps.hostBoundSecrets) },
   checkpoints: { kind: "info", build: (_n, _d, f) => checkpointsField(f.env) },

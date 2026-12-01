@@ -19,7 +19,7 @@ test("a worker's drain is recorded with its cause, for places clients see; witho
 		["sandbox.resource_deleted", "sandbox:boxd", { sandbox: "boxd", resourceId: ID, cause: "run_ended" }],
 		["sandbox.resource_deleted", "sandbox:docker", { sandbox: "docker", resourceId: "relay-0a0b0c0d0e0f1011", cause: "idle_lifetime" }],
 	]);
-	expect(seen.map((e) => e.text)).toEqual([`Cloud: machine ${ID} was deleted when its agent ended.`, "Local: machine relay-0a0b0c0d0e0f1011 was deleted after its idle lifetime ran out."]);
+	expect(seen.map((e) => e.text)).toEqual([`Cloud: machine ${ID} was deleted when its agent ended.`, "Isolated: machine relay-0a0b0c0d0e0f1011 was deleted after its idle lifetime ran out."]);
 });
 
 test("while a client's Delete is in flight, and for a while after, the worker's report is the API's to make", () => {
@@ -59,5 +59,5 @@ test("event texts are daemon-written; the action's owner keeps ids and the role,
 	const e = resourceActionEvent("boxd", ID, "delete", { kind: "agent", runId: "run-8kq2", agentId: "agt-41", role: "worker", task: "Add sk-ant-oat01-SECRET" }, "cli-1");
 	expect(e).toEqual({ type: "sandbox.resource_action", entity: "sandbox:boxd", text: `Cloud: Delete on machine ${ID}: cancelled worker agt-41 of run-8kq2.`,
 		data: { sandbox: "boxd", resourceId: ID, action: "delete", owner: { kind: "agent", runId: "run-8kq2", agentId: "agt-41", role: "worker" }, clientId: "cli-1" } });
-	expect(resourceActionEvent("docker", ID, "delete", null, "cli-1").text).toBe(`Local: Delete on machine ${ID}: no agent was using it.`);
+	expect(resourceActionEvent("docker", ID, "delete", null, "cli-1").text).toBe(`Isolated: Delete on machine ${ID}: no agent was using it.`);
 });

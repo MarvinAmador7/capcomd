@@ -6,6 +6,35 @@ first-class primitive of the CLI and MCP, as in Orca, and better at what Orca la
 ADR-020/021 (sandbox providers and their descriptors), ADR-026 (durable agents) and the host git hardening of PR #300
 (`src/merge/host-git.ts`). Shipped in two stacked pull requests: the worktree primitive, then the This Mac provider on it.
 
+## Amendment (2026-12-01): This Mac is the default Local
+
+The owner approved the place switch (the composer's place picker is two segments, Local and Cloud). This reverses §1's
+"opt-in, never the default": a run that names no place now starts in **Local**, and Local is a worktree on This Mac.
+What changes, and what doesn't:
+
+- **Local has two modes**, the setting `localMode` (the user config's `sandboxes.host.localMode`; CAPCOMD_LOCAL_MODE
+  wins; shown as "Local runs use" on the host place's settings, `GET /v1/sandboxes/host`). `worktree` (the default) is
+  the place `host`: agents run on this Mac in a capcomd worktree of the project's checkout, each under its harness's
+  own sandbox, as this ADR decided. `isolated` is the place `docker`: a container, which is as far as isolation goes
+  until Moonpool ships; it is not a place yet, so Docker stands for it. Cloud (`boxd`) is a choice, never what a run
+  defaults to because of this setting.
+- **The default place** (`defaultPlace`, `src/config/sandbox.ts`) is used only when nothing names one: not
+  `--sandbox` or a request's `sandbox`, not CAPCOMD_SANDBOX, not the project's or the user's config. In `worktree` mode it
+  is `host` where it can run agents (macOS with git), else Docker if it answers, else boxd if a key is set; in `isolated`
+  mode it is Docker, and a Docker that isn't running is an error the run says, not another place. A profile's own
+  `sandbox.provider` still applies. A project or user that already names a place keeps it.
+- **Labels** are now Local (`host`), Isolated (`docker`) and Cloud (`boxd`) in `GET /v1/sandboxes` and the run options.
+  "This Mac" is no longer a place label: an app says it itself, next to Local, for an Apple project.
+- **Apple projects** (`GET /v1/projects/known` `apple`, from the one detector in `src/config/apple-project.ts`) default
+  to Local and the app dims Isolated for them: a Linux guest, Docker's or a VM's, can't run Xcode or the simulator.
+  The detector counts an .xcodeproj, .xcworkspace, Package.swift (alone, on purpose), Tuist Project.swift, XcodeGen
+  project.yml or Podfile at the root or in `ios/` or `macos/` (React Native, Expo, Flutter, Capacitor).
+- **What stands:** §4 whole. capcomd adds no sandbox of its own on This Mac, the harness's own sandbox and permission
+  mode apply, and Settings › Agent permissions on This Mac stays on "Agent's sandbox" unless the user changes it. The
+  worktree layout (§2), the provider (§5) and the memory cap (§6) are unchanged. The consequence that agents on This Mac
+  can read what the user can read now applies to every unconfigured run on a Mac, so the app says where a run goes
+  before it starts.
+
 ## Context
 
 capcomd's places (Docker, boxd, the coming Moonpool) are Linux. Apple apps need macOS: Xcode, `xcodebuild`, the iOS
@@ -32,7 +61,8 @@ verifies what merges back. capcomd does both.
    project's checkout, outside it, carrying what an agent needs (§2). Any driver uses it with no capcomd run.
 2. **This Mac** (`sandbox-host`, place `host`, label "This Mac"): a sandbox provider whose machine is folders and
    processes on the user's Mac. Each agent works in a worktree of the project's checkout. It runs its CLI as the user,
-   in the CLI's own sandbox and permission mode (§4). macOS only, opt-in, never the default.
+   in the CLI's own sandbox and permission mode (§4). macOS only. (Opt-in when decided; the default Local since the
+   2026-12-01 amendment above.)
 
 ### 2. Worktrees
 

@@ -65,7 +65,7 @@ test("the engine's sweep audits each container it removes: sandbox.resource_dele
 	setMachineAuditSink((e) => { seen.push(e); });
 	try {
 		expect(await sweepIdle(p, t0 + 16 * 60_000)).toEqual([short]);
-		expect(seen).toEqual([{ type: "sandbox.resource_deleted", entity: "sandbox:docker", text: `Local: machine ${short} was deleted after its idle lifetime ran out.`, data: { sandbox: "docker", resourceId: short, cause: "idle_lifetime" } } as any]);
+		expect(seen).toEqual([{ type: "sandbox.resource_deleted", entity: "sandbox:docker", text: `Isolated: machine ${short} was deleted after its idle lifetime ran out.`, data: { sandbox: "docker", resourceId: short, cause: "idle_lifetime" } } as any]);
 		// Nothing more to remove: nothing more to report.
 		expect(await sweepIdle(p, t0 + 17 * 60_000)).toEqual([]);
 		expect(seen).toHaveLength(1);

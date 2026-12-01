@@ -34,7 +34,7 @@ export interface ProviderCaps {
 /** Setting rows a provider's details screen can show (GET /v1/sandboxes/{name} `settings`). agentMemory: a place
  *  whose agents share one machine's memory (with agentSlots; src/providers/capacity.ts). parkedRetention: a place that
  *  parks machines (`caps.hibernate`), how long a parked planner's machine is kept (ADR-026 §6). */
-export const SETTING_IDS = ["idleLifetime", "agentMemory", "parkedRetention", "agentPermissions"] as const;
+export const SETTING_IDS = ["idleLifetime", "agentMemory", "parkedRetention", "agentPermissions", "localMode"] as const;
 export type SettingId = (typeof SETTING_IDS)[number];
 /** Read-only info rows (GET /v1/sandboxes/{name} `info`). */
 export const INFO_IDS = ["logins", "checkpoints", "agentSlots"] as const;
@@ -52,7 +52,7 @@ export interface ProviderDescriptor {
   name: string;
   /** Bumped only by a breaking change to the descriptor's shape (additions never bump it). */
   descriptorVersion: 1;
-  /** What to call the place: "Local", "Cloud". */
+  /** What to call the place: "Local" (This Mac), "Isolated" (Docker), "Cloud" (boxd). */
   label: string;
   /** How the app groups it and which glyph it falls back to. */
   kind: "local" | "cloud";
@@ -91,7 +91,7 @@ export const LISTED_PROVIDERS = DESCRIPTORS.filter((d) => d.listed).map((d) => d
 export const LOGIN_PROVIDERS = LISTED_PROVIDERS.filter((n) => (PROVIDERS[n].info as readonly string[]).includes("logins"));
 /** The listed places with agent environments (snapshots: `capcomd env build`). */
 export const ENV_PROVIDERS = LISTED_PROVIDERS.filter((n) => PROVIDERS[n].caps.snapshots);
-/** What to call each listed place ("Local", "Cloud"). */
+/** What to call each listed place ("Local", "Isolated", "Cloud"). */
 export const PROVIDER_LABEL = Object.fromEntries(LISTED_PROVIDERS.map((n) => [n, PROVIDERS[n].label])) as Record<ListedProvider, string>;
 
 export function isProviderName(name: string): name is ProviderName {

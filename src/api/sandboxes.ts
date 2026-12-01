@@ -23,7 +23,7 @@ import { descriptorOf, isListedProvider, LISTED_PROVIDERS, POSTED_ACTIONS, PROVI
 import { SandboxNotFoundError } from "../providers/boxd-errors";
 import { beginMachineAction } from "../providers/machine-audit";
 import { MACHINE_PREFIX, type VmInfo } from "../providers/sandbox";
-import { AGENT_MEMORY_ENV, HOST_PERMISSIONS_ENV, ConfigFileError, currentIdleLifetime, fileSettingsStore, IDLE_LIFETIME_ENV, IDLE_LIFETIME_MIN, PARKED_RETENTION_ENV, settingsPath, type IdleLifetime, type SettingsStore, type StoredSettingId } from "../providers/settings";
+import { AGENT_MEMORY_ENV, HOST_PERMISSIONS_ENV, LOCAL_MODE_ENV, ConfigFileError, currentIdleLifetime, fileSettingsStore, IDLE_LIFETIME_ENV, IDLE_LIFETIME_MIN, PARKED_RETENTION_ENV, settingsPath, type IdleLifetime, type SettingsStore, type StoredSettingId } from "../providers/settings";
 import type { UiDescriptor, UiRowValue } from "../../packages/plugin/src/context";
 import { sandboxUi } from "../plugins/sandboxes";
 import { durationLabel, fieldOf, loginsRow, type Field, type LoginLike, type RowFacts, type SlotsLike } from "../plugins/builtin/sandbox-rows";
@@ -49,7 +49,7 @@ export function servedDescriptor(d: ProviderDescriptor): Descriptor {
 }
 
 /** The environment variable that sets each setting (and makes it read-only). */
-const SETTING_ENV: Record<string, string> = { idleLifetime: IDLE_LIFETIME_ENV, agentMemory: AGENT_MEMORY_ENV, parkedRetention: PARKED_RETENTION_ENV, agentPermissions: HOST_PERMISSIONS_ENV };
+const SETTING_ENV: Record<string, string> = { idleLifetime: IDLE_LIFETIME_ENV, agentMemory: AGENT_MEMORY_ENV, parkedRetention: PARKED_RETENTION_ENV, agentPermissions: HOST_PERMISSIONS_ENV, localMode: LOCAL_MODE_ENV };
 
 /** The Logins row: a summary of GET /v1/logins?sandbox=name. "Bound" only when every logged-in login is bound to its
  *  AI's API host; otherwise it names the ones that aren't. */
@@ -595,7 +595,7 @@ export function sandboxSurface(deps: SurfaceDeps) {
 		for (const w of checked.writes) {
 			// A value stored as the field shows it now (from the default or the config) is still written, so the
 			// choice is the user's from now on; it's a change only when the value differs.
-			try { deps.settings.write(name, w.field.id as StoredSettingId, w.field.id === "agentPermissions" ? w.value : Number(w.value)); } catch (e) {
+			try { deps.settings.write(name, w.field.id as StoredSettingId, w.field.id === "agentPermissions" || w.field.id === "localMode" ? w.value : Number(w.value)); } catch (e) {
 				if (e instanceof ConfigFileError) return { ok: false, status: 422, code: "invalid", message: e.message };
 				throw e;
 			}

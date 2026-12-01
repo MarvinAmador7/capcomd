@@ -98,7 +98,7 @@ describe("capcomd sandbox shell: the shell", () => {
 		expect(await sandboxShell({ positionals: [], sandbox: "docker", machine: "relay-aaaaaaaaaaaaaaaa" }, tty.d)).toBe(0);
 		expect(tty.spawned).toEqual([["/stub/docker", "exec", "-i", "-t", "relay-aaaaaaaaaaaaaaaa", ...SHELL_ARGV]]);
 		expect(tty.streamed).toEqual([]);
-		expect(tty.lines).toEqual(["Warning: this is a shell inside an agent's sandbox (Local · Docker, machine relay-aaaaaaaaaaaaaaaa, no agent): what you change there can change its work."]);
+		expect(tty.lines).toEqual(["Warning: this is a shell inside an agent's sandbox (Isolated · Docker, machine relay-aaaaaaaaaaaaaaaa, no agent): what you change there can change its work."]);
 		const piped = deps({ isTTY: false });
 		await sandboxShell({ positionals: [], sandbox: "docker", machine: "relay-aaaaaaaaaaaaaaaa" }, piped.d);
 		expect(piped.spawned[0]).toEqual(["/stub/docker", "exec", "-i", "relay-aaaaaaaaaaaaaaaa", ...SHELL_ARGV]);
