@@ -33,6 +33,9 @@ this file in the same PR).
 - Anything a user would notice gets a change note in `changes/` in the same PR (below).
 - Merge only with green CI. If another PR merged since your last green run, merge `main` into yours and re-run CI
   first: PRs that pass alone have broken `main` together.
+- Stack PRs (`gh stack`) only when each builds on the one below (a primitive, then the feature on it). Independent PRs
+  stay separate PRs into `main`, merged one at a time as above. CI runs on every PR whatever its base, so each level of
+  a stack is tested; `gh stack merge` lands the stack in one all-or-nothing merge.
 - Don't touch `version` in `package.json` or the plugin manifests outside a release PR.
 
 ## Change notes (what becomes the changelog)
