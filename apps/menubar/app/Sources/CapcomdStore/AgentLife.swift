@@ -33,7 +33,8 @@ extension Agent {
   /// What a person sees of it now (`nowMs`: the clock, for the waking delay); `archived`: its run is.
   public func life(archived: Bool, nowMs: Int) -> AgentLife {
     if archived { return .archived }
-    if asked != nil { return .asked }
+    // A proposed profile (profiles.propose) isn't answered by a message: its card decides it, so the box reads as idle.
+    if let a = asked, !a.isProposal { return .asked }
     switch status {
     case .done, .failed, .cancelled, .handedOff: return .idle
     default: break

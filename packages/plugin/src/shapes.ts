@@ -104,8 +104,9 @@ export interface PinnedSpec {
   cliVersion?: string;
 }
 
-/** `question`: an agent asked and stopped until it is answered (capability agents.ask); its status becomes `answered`. */
-export type ApprovalKind = "merge" | "budget" | "egress" | "secret" | "spawn_widen" | "custom" | "question";
+/** `question`: an agent asked and stopped until it is answered (capability agents.ask); its status becomes `answered`.
+ *  `profile`: an agent proposed a profile (capability profiles.propose); approved is created, denied declined. */
+export type ApprovalKind = "merge" | "budget" | "egress" | "secret" | "spawn_widen" | "custom" | "question" | "profile";
 export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "withdrawn" | "answered";
 
 export interface Approval {
@@ -130,6 +131,8 @@ export interface Decision {
   /** A question's (capability agents.ask): the answer given, and whether it was the one the asker recommended. */
   answer?: string;
   recommended?: boolean;
+  /** A created profile proposal's (capability profiles.propose): the profile, where it was written, whether the user changed it. */
+  profile?: { name: string; place: "project" | "user"; edited: boolean };
 }
 
 /** A verification record (`vfy-…`; `src/primitives/ops.ts` VerifyOpts, finishedVerify). */

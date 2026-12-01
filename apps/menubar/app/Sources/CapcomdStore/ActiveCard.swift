@@ -109,7 +109,9 @@ extension CapcomdStore {
     var body = ActiveCard.Body.working, reason: String?
     if let (_, a) = asks {
       let asker = a.agentId.flatMap { run.agents[$0] != nil ? member($0) : nil }
-      let question = a.kind == "merge" && asker != nil && a.target != nil ? "Merge work from \(asker!.name) into \(a.target!)?" : a.question.plain
+      let question = a.kind == "merge" && asker != nil && a.target != nil ? "Merge work from \(asker!.name) into \(a.target!)?"
+        // A proposed profile (profiles.propose): the one line, decided in the window (Review).
+        : a.kind == "profile" && a.proposal != nil ? "\(asker?.name ?? "An agent") proposed a profile: \(a.proposal!.name)" : a.question.plain
       body = .ask(ActiveCard.Ask(approval: a, asker: asker, question: question, waiters: waiters(run, asker: a.agentId).map(member)))
       reason = "ask:\(a.id)"
     } else if let (_, ag) = failed {

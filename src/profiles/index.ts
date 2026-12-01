@@ -16,3 +16,4 @@ export * from "./write";
 export * from "./persona-edit";
 export * from "./migrate";
 export * from "./trust";
+export * from "./propose";

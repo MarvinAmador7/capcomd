@@ -217,6 +217,42 @@ export function profileFields(p: ResolvedProfile): ProfileField[] {
 }
 
 /**
+ * One row's value in PUT's encoding as the value a profile's file holds (`key`: the path it is written at), or why it
+ * can't be: a number, a toggle "true"/"false", a list as a JSON array of strings, the avatar's seed as its block. A
+ * choice is taken as written (its choices depend on the profile: the caller checks them, or the profile's resolution).
+ */
+export function decodeFieldValue(f: ProfileFieldSpec, raw: string): { key: string; value: unknown } | { message: string } {
+  const id = f.id;
+  switch (f.type) {
+    case "number": {
+      if (!/^-?\d+(\.\d+)?$/.test(raw.trim())) return { message: `${id}: must be a number` };
+      // Past 2^53 a number isn't the one sent (it would be written as 1e+23).
+      if (Math.abs(Number(raw)) > Number.MAX_SAFE_INTEGER) return { message: `${id}: must be at most ${Number.MAX_SAFE_INTEGER}` };
+      return { key: id, value: Number(raw) };
+    }
+    case "toggle":
+      if (raw !== "true" && raw !== "false") return { message: `${id}: must be "true" or "false"` };
+      return { key: id, value: raw === "true" };
+    case "list": {
+      let v: unknown;
+      try { v = JSON.parse(raw); } catch { v = undefined; }
+      if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) return { message: `${id}: must be a JSON array of strings` };
+      return { key: id, value: v };
+    }
+    default:
+      // The avatar block is `{ seed }` (ADR-024 §2.2): the row sets or removes it whole.
+      if (id === AVATAR_SEED) {
+        if (!raw.trim()) return { message: `${id}: must not be blank (null removes it)` };
+        return { key: "identity.avatar", value: { seed: raw } };
+      }
+      return { key: id, value: raw };
+  }
+}
+
+/** A catalog row by its id (PROFILE_FIELDS), or undefined. */
+export const fieldSpec = (id: string): ProfileFieldSpec | undefined => BY_ID.get(id);
+
+/**
  * PUT's `values` (row id → its encoded value, or null to unset) as an edit (./write.ts ProfileEdit): each must be an
  * editable row of this profile with a value of its type. The rest (ranges, a provider's efforts, narrowing) is checked
  * on the profiles the write would leave. Returns the problem, or the edit.
@@ -229,38 +265,10 @@ export function editOf(p: ResolvedProfile, values: Record<string, string | null>
     if (!r || !f) return { field: id, message: `${id}: not a field of this profile (GET /v1/profiles/{name} lists them)` };
     if (!r.editable) return { field: id, message: `${id}: can't be changed here (${r.help ?? "read-only"})` };
     if (raw === null || (f.unsetChoice !== undefined && raw === f.unsetChoice && r.choices.some((c) => c.value === raw))) { edit[id] = null; continue; }
-    switch (f.type) {
-      case "number": {
-        if (!/^-?\d+(\.\d+)?$/.test(raw.trim())) return { field: id, message: `${id}: must be a number` };
-        // Past 2^53 a number isn't the one sent (it would be written as 1e+23).
-        if (Math.abs(Number(raw)) > Number.MAX_SAFE_INTEGER) return { field: id, message: `${id}: must be at most ${Number.MAX_SAFE_INTEGER}` };
-        edit[id] = Number(raw);
-        break;
-      }
-      case "toggle":
-        if (raw !== "true" && raw !== "false") return { field: id, message: `${id}: must be "true" or "false"` };
-        edit[id] = raw === "true";
-        break;
-      case "choice":
-        if (!r.choices.some((c) => c.value === raw)) return { field: id, message: `${id}: must be one of ${r.choices.map((c) => c.value).join(", ") || "its choices"}` };
-        edit[id] = raw;
-        break;
-      case "list": {
-        let v: unknown;
-        try { v = JSON.parse(raw); } catch { v = undefined; }
-        if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) return { field: id, message: `${id}: must be a JSON array of strings` };
-        edit[id] = v;
-        break;
-      }
-      default:
-        // The avatar block is `{ seed }` (ADR-024 §2.2): the row sets or removes it whole.
-        if (id === AVATAR_SEED) {
-          if (!raw.trim()) return { field: id, message: `${id}: must not be blank (null removes it)` };
-          edit["identity.avatar"] = { seed: raw };
-          continue;
-        }
-        edit[id] = raw;
-    }
+    if (f.type === "choice" && !r.choices.some((c) => c.value === raw)) return { field: id, message: `${id}: must be one of ${r.choices.map((c) => c.value).join(", ") || "its choices"}` };
+    const v = decodeFieldValue(f, raw);
+    if ("message" in v) return { field: id, message: v.message };
+    edit[v.key] = v.value;
   }
   if (Object.hasOwn(edit, AVATAR_SEED)) { edit["identity.avatar"] = edit[AVATAR_SEED]; delete edit[AVATAR_SEED]; }
   return { edit };

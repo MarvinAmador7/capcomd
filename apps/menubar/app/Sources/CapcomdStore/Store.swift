@@ -140,6 +140,13 @@ public final class CapcomdStore {
   var approvalSeq: [String: Int] = [:]
   /// Questions answered from their card whose agent.answered hasn't come yet (capability agents.ask; Asked.swift).
   var answering: Set<String> = []
+  /// Profile proposals (Proposals.swift): the user's drafts and decisions on their way, by approval; what became of each,
+  /// by its question; one Idempotency-Key per (approval, decision); the decision port (the live decider has it).
+  public internal(set) var proposalDrafts: [String: ProposalDraft] = [:]
+  public internal(set) var proposalSends: [String: ProposalSend] = [:]
+  public internal(set) var proposalOutcomes: [String: ProposalOutcome] = [:]
+  var proposalKeys: [String: String] = [:]
+  public var proposalDecider: ProposalDeciding?
   var keyCounter = 0
   let makeKey: () -> String
 
@@ -164,6 +171,7 @@ public final class CapcomdStore {
     self.goalActor = goals ?? (daemonInfo as? GoalBranchActing)
     self.titler = titles ?? (messenger as? AgentTitling)
     self.profilesPort = profiles
+    self.proposalDecider = decider as? ProposalDeciding
     self.makeKey = makeKey ?? { "\(clientId)-\(UUID().uuidString.lowercased())" }
   }
 
@@ -602,6 +610,7 @@ public final class CapcomdStore {
     case "approval.decided":
       guard let id = d["approvalId"]?.string else { return }
       let rid = approvals[id]?.runId ?? runId
+      if let a = approvals[id] { noteProposalDecided(a, d, atMs: e.epochMs) }
       approvals.removeValue(forKey: id)
       let status = d["status"]?.string ?? (d["decision"]?.string == "deny" ? "denied" : "approved")
       if let rid, let i = runs[rid]?.steps.firstIndex(where: { $0.id == "approval:\(id)" }) {

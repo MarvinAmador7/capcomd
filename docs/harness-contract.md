@@ -147,6 +147,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
 | `profiles.persona` | GET and PUT /v1/profiles/{name}/persona (PUT: the `configure` scope, an Idempotency-Key): a profile's persona (`identity.persona`, its SOUL.md) as text, the one route that serves it, with `hash` (PUT's `rev`), whether it can be edited here and why not. PUT writes it in the profile's own directory (a profile that has none gets a SOUL.md, its single file becoming a <name>/ package), its version bumped; a project's persona then waits for the operator's trust again, as any change does. Each write is a profile.changed event on the daemon stream, which never carries the text |
 | `profiles.avatar` | One face per profile: GET /v1/profiles rows carry `avatarSeed` (`identity.avatar.seed`), and so do Agent and agent.spawned (the seed its profile had at spawn); PUT /v1/profiles/{name} takes the field identity.avatar.seed (text; null removes it) |
 | `runs.planner` | POST /v1/runs takes `planner`: the profile that plans the run (`capcomd run --planner <name>`), one of GET /v1/run-options `planners`; not with `profile` (422) |
+| `profiles.propose` | Profile proposals: an agent can't write a profile; it proposes one (`capcomd profile propose`, `capcomd_profile_propose` in its machine) with the values PUT /v1/profiles/{name} takes, a persona and the profile it extends, and stops until the user decides. Only a person decides it, never an agent (an agent's `capcomd answer` is refused, and a message doesn't answer it). An approval of kind profile per open proposal (subject: questionId prp-…, proposal: name, extends, why, holds, persona, values, place, project, the would-be profile and its rows, powers: what it could do beyond its proposer); Agent.asked with kind profile; agent.asked / agent.answered (answer created or declined, `profile` when created) and approval.decided (status approved with `profile`, or denied with the note as `reason`). POST /v1/approvals/{approvalId}/decision approve creates it where `place` says (the project's profiles, or user: All projects), with the user's `profile` changes, trusts its persona, its skills and its sandbox file, adds it to the profiles its proposer may spawn, and continues the proposer with a message saying so (profile.changed on the daemon stream); deny declines it with `reason` as the note. The thread keeps it as a `question` item of kind profile (`question.proposal`: its name, project, and where it went once created), in the proposer's thread and its run's root's. At most CAPCOMD_PROFILE_PROPOSALS_MAX (3) per run; past it a proposal is refused |
 
 ## Event envelope
 
@@ -969,6 +970,59 @@ Also exported by packages/agent-thread (`threadItemJsonSchema()`); golden sessio
           "type": [
             "string",
             "null"
+          ]
+        },
+        "kind": {
+          "description": "Capability profiles.propose: profile, a profile the asker proposed (only the user decides it: Create or Decline; `answer` is created or declined, `note` the decline's note); absent or question for a question",
+          "type": "string",
+          "enum": [
+            "question",
+            "profile"
+          ]
+        },
+        "proposal": {
+          "description": "Capability profiles.propose, kind profile: the proposed profile's name and where it went once created; absent otherwise",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The profile's name: as proposed while open, as created once created"
+            },
+            "project": {
+              "description": "The run's project (where a project profile goes); null: only All projects",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "place": {
+              "description": "Created: where it was written (project: the project's profiles; user: All projects); null otherwise",
+              "type": [
+                "string",
+                "null"
+              ],
+              "enum": [
+                "project",
+                "user",
+                null
+              ]
+            },
+            "edited": {
+              "description": "Created: whether the user changed it before creating it; null otherwise",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "project",
+            "place",
+            "edited"
           ]
         }
       },

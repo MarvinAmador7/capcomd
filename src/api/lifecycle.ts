@@ -115,6 +115,17 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 				env.id = `evt_${runId}_${e.seq}_${type}`;
 				out.push(env);
 			};
+			// Capability profiles.propose: a proposal is an approval of kind profile, decided approved (created) or denied.
+			if (d.kind === "profile") {
+				if (t === "AGENT_ASKED") also("approval.requested", { approvalId, kind: "profile", question: String(d.question ?? ""), requestedBy: { agentId: e.agentId, runId },
+					subject: { questionId: String(d.questionId), ...(d.proposal && typeof d.proposal === "object" ? { proposal: d.proposal } : {}) }, expiresAt: null, cause: "approval_needed" });
+				else if (t === "AGENT_ANSWERED") {
+					const created = d.answer === "created";
+					also("approval.decided", { approvalId, status: created ? "approved" : "denied", decidedBy: { clientId: String(d.by), principal: String(d.by) }, decidedAt: new Date(e.at).toISOString(),
+						reason: typeof d.note === "string" ? d.note : null, ...(created && d.profile ? { profile: d.profile } : {}), cause: created ? "approved" : "denied" });
+				} else if (t === "AGENT_QUESTION_WITHDRAWN") also("approval.decided", { approvalId, status: "withdrawn", decidedBy: null, decidedAt: new Date(e.at).toISOString(), reason: null, cause: "withdrawn" });
+				continue;
+			}
 			if (t === "AGENT_ASKED") also("approval.requested", { approvalId, kind: "question", question: String(d.question ?? ""), requestedBy: { agentId: e.agentId, runId },
 				subject: questionSubject({ questionId: String(d.questionId), to: d.to ?? null, recommend: String(d.recommend ?? ""), options: Array.isArray(d.options) ? d.options : [], why: d.why ?? null, holds: d.holds ?? null }), expiresAt: null, cause: "approval_needed" });
 			else if (t === "AGENT_ANSWERED") also("approval.decided", { approvalId, status: "answered", decidedBy: { clientId: String(d.by), principal: String(d.by) }, decidedAt: new Date(e.at).toISOString(),

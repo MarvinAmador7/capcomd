@@ -571,6 +571,9 @@ struct ColumnBody: View {
           if q.docks || inNeeds { QuestionCard(card: q, focused: a.focused) }
           ColumnComposer(agentId: agentId, name: a.header.name)
         }
+        // A profile it proposed (profiles.propose): its thread has the line with Review (the root's, the card); the
+        // box stays, never a decision bar.
+        else if let ap = a.approval, ap.kind == "profile" { ColumnComposer(agentId: agentId, name: a.header.name) }
         else if let ap = a.approval { DecisionBar(approval: ap, focused: a.focused) }
         else if let l = a.limit { LimitBar(limit: l, focused: a.focused) }
         else { ColumnComposer(agentId: agentId, name: a.header.name) }

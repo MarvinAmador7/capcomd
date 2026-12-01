@@ -23,6 +23,9 @@ public struct FixtureSpec: Sendable, Codable, Hashable {
   public var needs: Bool? = nil
   /// The Team screen's fixture: its store has a daemon with the profile routes (TeamFixture.swift). Nil elsewhere.
   public var team: Bool? = nil
+  /// Profile proposals (profiles.propose): the team fixture, whose daemon also has proposals; the scenario brings the
+  /// proposal itself (ProposalFixture). Nil elsewhere.
+  public var proposal: Bool? = nil
 }
 
 /// What one fixture generates: lifecycle events per run scope, thread items per agent, media bytes by attachment id.
@@ -88,6 +91,8 @@ public enum Fixtures {
     FixtureSpec(name: "needs20", summary: "Needs you: twenty asks across eight projects of 9 agents (merges with their files, questions, usage limits), at shuffled times.", openAgents: 9, itemsPerThread: 40...80, projects: 8, asks: 20, needs: true),
     FixtureSpec(name: "team", summary: "Team: two projects with profiles of their own (capcomd: plans, leads, builds, reviews; capcomd-site: three) and the user's two, served as the daemon's profile routes; two small runs.",
                 openAgents: 6, itemsPerThread: 20...40, projects: 2, asks: 0, team: true),
+    FixtureSpec(name: "proposal", summary: "Profile proposals: the team fixture, its daemon with profiles.propose; the run's planner proposes load-checker (ProposalFixture) once the window is up.",
+                openAgents: 6, itemsPerThread: 20...40, projects: 2, asks: 0, team: true, proposal: true),
     FixtureSpec(name: "crew", summary: "The family the sweeps vary: crew17's shape (3 projects, one ask, 60–120 items a thread) for `crew@agents=N,items=M` (M ± 20 % a thread; also projects, asks, seed).", openAgents: 17, itemsPerThread: 60...120, projects: 3, asks: 1),
   ].map { var s = $0; s.parametric = Fixtures.parameterRanges; return s }
 

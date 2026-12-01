@@ -21,13 +21,39 @@ export interface QuestionRow {
   answer: string | null; answeredBy: string | null; note: string | null; answeredAt: number | null; messageSeq: number | null;
   /** The agents it was passed up from, in order (each one that couldn't decide). */
   passed: string[];
+  /** Capability profiles.propose: `profile`, a profile its asker proposed (always the user's: only a person decides it). */
+  kind: "question" | "profile";
+  /** The proposal (kind profile), as recorded; null for a question. */
+  proposal: StoredProposal | null;
 }
 
-/** What agents_v2.asked keeps while a question is open (harness.v1 Agent.asked). */
-export type AskedState = { questionId: string; question: string; recommend: string; options: string[]; why: string | null; holds: string | null; to: string | null; at: number };
+/** Capability profiles.propose: a proposal's id (`prp-…`), kept in the questions table beside the questions (`qst-…`). */
+export const isProposalId = (id: string) => id.startsWith("prp-");
 
-/** agents_v2.asked for an open question. */
-export const askedState = (q: QuestionRow): AskedState => ({ questionId: q.questionId, question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds, to: q.to, at: q.askedAt });
+/**
+ * A profile proposal as the scope keeps it (src/profiles/propose.ts makes it): what the agent proposed, the profile it
+ * would be (`profile`, `fields`: as GET /v1/profiles and GET /v1/profiles/{name} show one), what it could do beyond its
+ * proposer (`powers`), and where it would go. `agentsFile` is the host path its profiles resolve from: never served.
+ * `created`: once the user created it, under which name, where, and whether they changed it.
+ */
+export interface StoredProposal {
+  name: string; extends: string | null; persona: string | null; values: Record<string, string | null>;
+  place: "project" | "user"; project: string | null; agentsFile: string;
+  profile: Record<string, unknown> | null; fields: unknown[]; powers: Array<{ kind: string; text: string }>;
+  created?: { name: string; place: "project" | "user"; edited: boolean } | null;
+}
+/** A proposal as clients see it (its approval's subject.proposal): everything but the host path. */
+export const servedProposal = (p: StoredProposal, why: string | null, holds: string | null) => ({
+  name: p.name, extends: p.extends, why, holds, persona: p.persona, values: p.values, place: p.place, project: p.project,
+  profile: p.profile, fields: p.fields, powers: p.powers,
+});
+
+/** What agents_v2.asked keeps while a question is open (harness.v1 Agent.asked). */
+export type AskedState = { questionId: string; question: string; recommend: string; options: string[]; why: string | null; holds: string | null; to: string | null; at: number; kind?: "profile"; proposal?: { name: string } };
+
+/** agents_v2.asked for an open question (a proposal also says its kind and the profile's name). */
+export const askedState = (q: QuestionRow): AskedState => ({ questionId: q.questionId, question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds, to: q.to, at: q.askedAt,
+  ...(q.kind === "profile" && q.proposal ? { kind: "profile" as const, proposal: { name: q.proposal.name } } : {}) });
 
 export const QUESTIONS_SQL = [
   `CREATE TABLE IF NOT EXISTS questions (
@@ -36,12 +62,15 @@ export const QUESTIONS_SQL = [
     asked_at INTEGER NOT NULL, answer TEXT, answered_by TEXT, note TEXT, answered_at INTEGER, message_seq INTEGER, passed TEXT)`,
   "CREATE INDEX IF NOT EXISTS questions_agent ON questions (agent_id, state)",
 ];
+/** Capability profiles.propose: the columns a proposal adds (added to an existing table on migration). */
+export const QUESTION_PROPOSAL_COLUMNS: Array<[string, string]> = [["kind", "TEXT"], ["proposal", "TEXT"]];
 
 export const questionRow = (r: any): QuestionRow => ({
   questionId: r.question_id, agentId: r.agent_id, epoch: Number(r.epoch), to: r.to_agent ?? null, question: r.question, recommend: r.recommend,
   options: JSON.parse(r.options), why: r.why ?? null, holds: r.holds ?? null, state: r.state, askedAt: Number(r.asked_at),
   answer: r.answer ?? null, answeredBy: r.answered_by ?? null, note: r.note ?? null, answeredAt: r.answered_at == null ? null : Number(r.answered_at),
   messageSeq: r.message_seq == null ? null : Number(r.message_seq), passed: r.passed ? JSON.parse(r.passed) : [],
+  kind: r.kind === "profile" ? "profile" : "question", proposal: r.proposal ? (JSON.parse(r.proposal) as StoredProposal) : null,
 });
 
 /** Most a question, an option, a reason and "what waits on it" may be (characters), and how many options besides the
@@ -117,7 +146,9 @@ export function questionHint(q: QuestionRow, up: string | null): string {
 
 /** agent.asked's data: the question as the contract carries it (agent-written parts are untrusted text). */
 export function askedData(q: QuestionRow): Record<string, unknown> {
-  return { questionId: q.questionId, to: q.to, question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds };
+  return { questionId: q.questionId, to: q.to, question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds,
+    // A proposal's event carries it whole (as its approval's subject does), so approval.requested can.
+    ...(q.kind === "profile" && q.proposal ? { kind: "profile", proposal: servedProposal(q.proposal, q.why, q.holds) } : {}) };
 }
 
 export type AddEvent = (tx: RawAccess, type: "AGENT_ANSWERED" | "AGENT_QUESTION_WITHDRAWN", agentId: string, data: Record<string, unknown>, key: string) => Promise<void>;
@@ -146,6 +177,10 @@ export function questionItem(q: QuestionRow, o: { rev: number; replaces?: string
       answer: answered ? q.answer : null, recommended: answered && q.answer != null ? isRecommended(q, q.answer) : null,
       by: answered ? q.answeredBy : null, note: answered ? q.note : null, replaces: answered ? o.replaces ?? null : null,
       reason: q.state === "withdrawn" ? "cancelled" : null, askedAt: iso(q.askedAt)!, decidedAt: q.state === "open" ? null : iso(q.answeredAt),
+      ...(q.kind === "profile" && q.proposal ? { kind: "profile" as const, proposal: {
+        name: q.proposal.created?.name ?? q.proposal.name, project: q.proposal.project,
+        place: q.proposal.created?.place ?? null, edited: q.proposal.created ? q.proposal.created.edited : null,
+      } } : {}),
     },
     holder: !!o.holder,
   });
@@ -156,7 +191,7 @@ export function questionItem(q: QuestionRow, o: { rev: number; replaces?: string
  * question is answered (a person's answer may replace an agent's), the asker no longer shows a question, and
  * agent.answered says by whom and whether it was the recommendation. Returns whose answer it replaced (or null).
  */
-export async function recordAnswer(tx: RawAccess, q: QuestionRow, o: { by: string; answer: string; note: string | null; seq: number }, addEvent: AddEvent): Promise<{ replaces: string | null }> {
+export async function recordAnswer(tx: RawAccess, q: QuestionRow, o: { by: string; answer: string; note: string | null; seq: number; extra?: Record<string, unknown> }, addEvent: AddEvent): Promise<{ replaces: string | null }> {
   const now = Date.now();
   const replaces = q.state === "answered" ? q.answeredBy : null;
   const answer = o.answer.slice(0, ASK_LIMITS.note), note = o.note ? o.note.slice(0, ASK_LIMITS.note) : null;
@@ -164,7 +199,7 @@ export async function recordAnswer(tx: RawAccess, q: QuestionRow, o: { by: strin
     answer, o.by, note, now, o.seq, q.questionId);
   await tx.execute("UPDATE agents_v2 SET asked = NULL WHERE agent_id = ?", q.agentId);
   await addEvent(tx, "AGENT_ANSWERED", q.agentId, {
-    questionId: q.questionId, by: o.by, answer, recommended: isRecommended(q, answer), note, messageSeq: o.seq, replaces,
+    questionId: q.questionId, by: o.by, answer, recommended: isRecommended(q, answer), note, messageSeq: o.seq, replaces, ...(o.extra ?? {}),
   }, replaces ? `answer-${q.questionId}-${o.seq}` : `answer-${q.questionId}`);
   return { replaces };
 }
@@ -176,6 +211,28 @@ export async function withdrawQuestions(tx: RawAccess, agentId: string, reason: 
   if (!q) return null;
   await tx.execute("UPDATE questions SET state = 'withdrawn', answered_at = ? WHERE question_id = ? AND state = 'open'", Date.now(), q.questionId);
   await tx.execute("UPDATE agents_v2 SET asked = NULL WHERE agent_id = ?", agentId);
-  await addEvent(tx, "AGENT_QUESTION_WITHDRAWN", agentId, { questionId: q.questionId, reason }, `withdraw-${q.questionId}`);
+  await addEvent(tx, "AGENT_QUESTION_WITHDRAWN", agentId, { questionId: q.questionId, reason, ...(q.kind === "profile" ? { kind: "profile" } : {}) }, `withdraw-${q.questionId}`);
   return q.questionId;
+}
+
+/** Capability profiles.propose: the most proposals a run takes (CAPCOMD_PROFILE_PROPOSALS_MAX, in a project's
+ *  .capcomd/config.json `env` too); past it a proposal is refused with a message saying so. */
+export const PROPOSALS_PER_RUN = 3;
+
+/** The question a proposal is, in words (what its approval's `question` says, for a client that knows no proposal). */
+export const proposalQuestion = (name: string) => `Create profile ${name}?`;
+/** A proposal's options, as a question's: what an older client shows. */
+export const PROPOSAL_OPTIONS = ["Create", "Decline"];
+
+/** The message that tells the proposer what the user decided (bookkeeping: its thread item says it). */
+export function proposalMessage(q: QuestionRow, o: { outcome: "created" | "declined"; note: string | null; created?: { name: string; place: "project" | "user"; edited: boolean } | null }): string {
+  const proposed = q.proposal?.name ?? "the profile";
+  if (o.outcome === "declined") return [`The user declined your proposed profile ${proposed} (${q.questionId}).`, o.note ? `Their note: ${o.note}` : "", "Carry on without it: pick one of the profiles you have (capcomd profiles list shows them), or ask them."].filter(Boolean).join("\n");
+  const c = o.created!;
+  const where = c.place === "user" ? "for all projects" : `in the project${q.proposal?.project ? ` ${q.proposal.project}` : ""}`;
+  return [
+    `The user created the profile ${c.name} ${where}${c.edited ? " with their changes" : " as you proposed it"} (${q.questionId}). Its persona and skills are trusted.`,
+    c.name !== proposed ? `They named it ${c.name}, not ${proposed}.` : "",
+    `Spawn it now: capcomd spawn --profile ${c.name} --task "…"${c.edited ? ` (capcomd profiles show ${c.name} shows what they changed)` : ""}.`,
+  ].filter(Boolean).join("\n");
 }

@@ -211,6 +211,9 @@ public struct PendingApproval: Sendable, Hashable, Identifiable {
   public var askedBy: String? = nil
   /// A question's card (kind question, capability agents.ask): its options, reason, what waits on it, who it's asked of.
   public var ask: QuestionAsk? = nil
+  /// A profile an agent proposed (kind profile, capability profiles.propose): the would-be profile, its powers beyond its
+  /// proposer's, where it would go.
+  public var proposal: ProfileProposal? = nil
 
   public init(id: String, runId: String?, agentId: String?, kind: String, question: UntrustedText, branchLine: String?,
               target: String? = nil, diff: ApprovalDiff? = nil, requestedAtMs: Int? = nil) {
@@ -224,6 +227,7 @@ public struct PendingApproval: Sendable, Hashable, Identifiable {
               diff: kind == "merge" ? ApprovalDiff(subject: subject) : nil, requestedAtMs: requestedAtMs)
     askedBy = kind == "merge" ? subject["askedBy"]?.string : nil
     ask = kind == "question" ? QuestionAsk(subject: subject) : nil
+    proposal = kind == "profile" ? ProfileProposal(subject: subject) : nil
   }
 }
 
