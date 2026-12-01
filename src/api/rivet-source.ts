@@ -12,7 +12,7 @@ import { isoTs } from "./envelope";
 import { agentActivity, describeEvent, waitActivity } from "./describe";
 import { armedData } from "../actors/wakes";
 import { inlineOrAttach, INLINE_TEXT_MAX_BYTES } from "./inline-cap";
-import { approvalIdFor, isQuestionApproval, questionApproval, brainSendOutcome, CreateRunError, mergeApprovalText, parseApprovalId, projectIdOf, SendRefused, type ArchiveOutcome, type CreateRunInput, type GoalOutcome, type HarnessSource, type PendingApproval } from "./source";
+import { approvalIdFor, isProposalApproval, isQuestionApproval, proposalApproval, questionApproval, type ProposalOutcome, brainSendOutcome, CreateRunError, mergeApprovalText, parseApprovalId, projectIdOf, SendRefused, type ArchiveOutcome, type CreateRunInput, type GoalOutcome, type HarnessSource, type PendingApproval } from "./source";
 import { applyRunPatch, hooks, principalOf, untrusted } from "../plugins/hooks";
 import { PluginError } from "../../packages/plugin/src/errors";
 import type { Principal } from "../../packages/plugin/src/shapes";
@@ -403,7 +403,9 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 					...(a.continued ? { continued: { at: isoTs(a.continued.at), by: String(a.continued.by), from: a.continued.from } } : {}),
 					// Capability agents.ask: the question it asked and stopped on, until it is answered.
 					asked: a.asked ? { questionId: a.asked.questionId, approvalId: approvalIdFor(runId, a.asked.questionId), question: a.asked.question, recommend: a.asked.recommend,
-						options: a.asked.options, why: a.asked.why ?? null, holds: a.asked.holds ?? null, to: a.asked.to ?? null, at: isoTs(a.asked.at) } : null,
+						options: a.asked.options, why: a.asked.why ?? null, holds: a.asked.holds ?? null, to: a.asked.to ?? null, at: isoTs(a.asked.at),
+						// Capability profiles.propose: a profile it proposed (its approval is of kind profile).
+						...(a.asked.kind === "profile" && a.asked.proposal ? { kind: "profile" as const, proposal: { name: a.asked.proposal.name } } : {}) } : null,
 				};
 			});
 		},
@@ -499,11 +501,20 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 			});
 			// Capability agents.ask: every open question, whoever it is asked of (the user can always answer), oldest first.
 			const qs = (await (s?.listQuestions({ state: "open" }) ?? Promise.resolve([])).catch(() => [])) as any[];
-			return [...merges, ...qs.reverse().map((q) => questionApproval(runId, q))];
+			return [...merges, ...qs.reverse().map((q) => (q.kind === "profile" ? proposalApproval(runId, q) : questionApproval(runId, q)))];
 		},
 		approval: async (approvalId) => {
 			const id = parseApprovalId(approvalId);
 			if (!id) return null;
+			// Capability profiles.propose: open until the user creates or declines it.
+			if (isProposalApproval(approvalId)) {
+				const q = (await existingScope(id.runId).then((s) => s?.getQuestion({ questionId: id.opId }) ?? null).catch(() => null)) as any;
+				if (!q) return null;
+				const pending = q.state === "open", created = q.answer === "created";
+				const by = q.answeredBy as string | null;
+				return { runId: id.runId, pending, decision: pending ? null : { approvalId, status: q.state === "withdrawn" ? "withdrawn" : created ? "approved" : "denied", decidedBy: by ? { clientId: by, principal: by } : null,
+					decidedAt: q.answeredAt ? isoTs(q.answeredAt) : null, reason: q.note ?? null, ...(created && q.proposal?.created ? { profile: q.proposal.created } : {}) } };
+			}
 			if (isQuestionApproval(approvalId)) {
 				const q = (await existingScope(id.runId).then((s) => s?.getQuestion({ questionId: id.opId }) ?? null).catch(() => null)) as any;
 				if (!q) return null;
@@ -529,6 +540,7 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 			}
 			await decideMerge(id.runId, id.opId, { approve, by, ...(reason ? { reason } : {}) });
 		},
+		decideProposal: (approvalId, o) => decideProposal(approvalId, o),
 		createRun: (input) => createRunAs(input),
 		// The repository verify and merge use for this run (its recorded settings, else the daemon's), and its target.
 		repo: async (runId) => {
@@ -633,4 +645,52 @@ async function goalAction<T>(f: () => Promise<T>): Promise<GoalOutcome<T>> {
 async function projectDeps(): Promise<import("./projects").ProjectDeps> {
 	const P = await import("./projects");
 	return { env: process.env, logins: async () => (await import("./settings")).driverLogins(), ghReady: () => P.publishLogin() };
+}
+
+/**
+ * Capability profiles.propose: the user's decision on a proposal. Create writes the profile (src/profiles/propose.ts,
+ * one of this process's profile writes) where they picked, with their changes, trusts its persona and skills, then
+ * records the decision (the proposer continues); Decline records it with their note. A profile that can't be written is
+ * a 422 (409 when its name is taken now), and nothing is recorded: the proposal stays open.
+ */
+async function decideProposal(approvalId: string, o: { create: boolean; by: string; note?: string | null; place?: "project" | "user"; profile?: { name?: string; values?: Record<string, string | null>; persona?: string | null } }): Promise<ProposalOutcome> {
+	const id = parseApprovalId(approvalId);
+	const no = (status: 404 | 409 | 422, code: string, message: string, field?: string): ProposalOutcome => ({ ok: false, status, code, message, ...(field ? { field } : {}) });
+	if (!id) return no(404, "not_found", `approval ${approvalId} not found`);
+	const s = await existingScope(id.runId);
+	const q = (s ? await s.getQuestion({ questionId: id.opId }).catch(() => null) : null) as import("../actors/questions").QuestionRow | null;
+	if (!s || !q || q.kind !== "profile" || !q.proposal) return no(404, "not_found", `approval ${approvalId} not found`);
+	if (q.state !== "open") return no(409, "already_decided", `the proposal is ${q.state === "withdrawn" ? "withdrawn" : "already decided"}`);
+	const decided = (e: unknown): ProposalOutcome | null => {
+		const code = String((e as { code?: string }).code ?? "");
+		return ["already_answered", "conflict"].includes(code) ? no(409, "already_decided", (e as Error).message) : null;
+	};
+	if (!o.create) {
+		try { await s.decideProposal({ questionId: q.questionId, by: o.by, outcome: "declined", note: o.note ?? null }); } catch (e) { const r = decided(e); if (r) return r; throw e; }
+		return { ok: true, profile: null, event: null };
+	}
+	const P = await import("../profiles/propose");
+	const { ProfileWriteError } = await import("../profiles/write");
+	const { profileWrite, changesOf } = await import("./profiles");
+	const p = q.proposal, place = o.place ?? p.place;
+	let made: { c: import("../profiles/propose").CreatedProfile; edited: boolean };
+	try {
+		made = await profileWrite(() => {
+			const { input, edited } = P.asCreated({ name: p.name, extends: p.extends, values: p.values, persona: p.persona, place: p.place }, o.profile);
+			return { c: P.createProposedProfile(input, { place, agentsFile: p.agentsFile, source: process.env, by: o.by }), edited };
+		});
+	} catch (e) {
+		if (e instanceof P.ProposalError) return no(422, "invalid", e.message, e.field?.replace(/^values\./, ""));
+		if (e instanceof ProfileWriteError) return no(e.code === "conflict" ? 409 : e.code === "not_found" ? 404 : 422, e.code === "read_only" ? "invalid" : e.code, e.message, e.field);
+		throw e;
+	}
+	const created = { name: made.c.name, place, edited: made.edited };
+	try { await s.decideProposal({ questionId: q.questionId, by: o.by, outcome: "created", created }); } catch (e) { const r = decided(e); if (r) return r; throw e; }
+	const { profileChanges } = await import("../profiles/write");
+	const changes = changesOf(profileChanges(undefined, made.c.after.profiles[made.c.name]));
+	const where = place === "user" ? "for all projects" : `in ${p.project ?? "the project"}`;
+	return { ok: true, profile: created, event: {
+		entity: `profile:${created.name}`, text: `Profile ${created.name} was created ${where}${made.edited ? " with your changes" : ""}, as ${q.agentId} proposed.`,
+		data: { name: created.name, version: made.c.version, previousVersion: 0, layer: made.c.layer, path: made.c.file, changes, proposal: { approvalId, runId: id.runId, agentId: q.agentId, edited: made.edited } },
+	} };
 }

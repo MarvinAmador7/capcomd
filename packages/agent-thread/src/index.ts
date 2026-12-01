@@ -104,6 +104,17 @@ export function questionDraft(o: { id: string; rev: number; at: number; question
 		why: c(q.why, 600), holds: c(q.holds, 300), answer: c(q.answer, 2000), note: c(q.note, 2000),
 	};
 	const rec = question.options.find((x) => x.recommended)?.label;
+	// Capability profiles.propose: a profile its asker proposed, said as what became of it.
+	if (question.kind === "profile") {
+		const p = question.proposal ?? null, name = oneLine(p?.name ?? "", 64);
+		const where = p?.place === "user" ? "All projects" : p?.project ? oneLine(p.project, 64) : "the project";
+		const outcome = question.state === "withdrawn" ? "withdrawn: its agent was cancelled"
+			: question.state === "answered" ? (question.answer === "created" ? `created${p?.edited ? " with your changes" : ""} · ${where}` : `declined${question.note ? ` · note: ${question.note}` : ""}`)
+			: "waiting on you";
+		const text = oneLine(`${o.holder ? `${question.asker} proposed` : "Proposed"} a profile: ${name} · ${outcome}`, 4000);
+		return { id: o.id, rev: o.rev, kind: "question", status: "done", at: new Date(o.at).toISOString(), durationMs: null, text, blocks: plainBlocks(text), format: THREAD_FORMAT,
+			redacted: false, tool: null, error: null, truncated: null, child: null, question };
+	}
 	const outcome = question.state === "answered"
 		? `answered: ${question.answer ?? ""}${question.recommended === false ? " (not the recommendation)" : ""}${question.note ? ` · note: ${question.note}` : ""}`
 		: question.state === "withdrawn" ? "withdrawn: its agent was cancelled" : rec ? `recommended: ${rec}` : "";

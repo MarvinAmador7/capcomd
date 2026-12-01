@@ -67,6 +67,8 @@ struct ActiveCardView: View {
     .focusEffectDisabled(!asking)
     .onKeyPress(.return) {
       guard asking, case .ask(let ask) = card.body, ask.approval.decision == .idle || ask.approval.isRetryable else { return .ignored }
+      // A proposal is reviewed in the window (Review), never created from the menu bar's Return.
+      if ask.approval.kind == "profile" { model.open(run: card.runId, agent: ask.approval.agentId); return .handled }
       model.decide(ask.approval.id, .approve)   // keyboard: no haptic, no press animation
       return .handled
     }
@@ -169,6 +171,11 @@ struct ActiveCardView: View {
   @ViewBuilder private func bar(_ c: ActiveCard) -> some View {
     HStack(spacing: Theme.Ask.barGap) {
       switch c.body {
+      case .ask(let a) where a.approval.kind == "profile":
+        // A proposed profile (profiles.propose): one line, and Review opens its card in the window.
+        Spacer(minLength: 0)
+        Button("Review") { model.open(run: c.runId, agent: a.approval.agentId) }
+          .buttonStyle(CardButtonStyle(kind: .primary))
       case .ask(let a):
         Button("View diff") { model.viewDiff(runId: c.runId) }.buttonStyle(CardTextButtonStyle())
         Spacer(minLength: 0)
@@ -236,7 +243,9 @@ private struct AskActions: ViewModifier {
   let card: ActiveCard
   let asking: Bool
   func body(content: Content) -> some View {
-    if asking, case .ask(let a) = card.body {
+    if asking, case .ask(let a) = card.body, a.approval.kind == "profile" {
+      content.accessibilityAction(named: "Review") { model.open(run: card.runId, agent: a.approval.agentId) }
+    } else if asking, case .ask(let a) = card.body {
       content
         .accessibilityAction(named: "Approve") { model.decide(a.approval.id, .approve) }
         .accessibilityAction(named: "Deny") { model.decide(a.approval.id, .deny) }

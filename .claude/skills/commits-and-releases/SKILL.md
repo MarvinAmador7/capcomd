@@ -1,6 +1,6 @@
 ---
 name: commits-and-releases
-description: capcomd's standard for commits, pull requests, change notes and the release cycle (alpha, beta, rc, stable; tagging, watching and verifying a release). Use when committing, opening or merging a PR, writing a change note, or when a maintainer asks to cut, tag, promote or ship a release.
+description: capcomd's standard for commits, pull requests, change notes (with their kind) and the release cycle (alpha, beta, rc, stable; tagging, watching and verifying a release). Use when committing, opening or merging a PR, writing a change note, or when anyone asks to ship, release, cut, tag or promote a version or a new rc: it checks the stage with scripts/release-stage.ts and pushes back when the requested stage doesn't fit the changes.
 ---
 # Commits, PRs and releases in capcomd
 
@@ -40,12 +40,15 @@ this file in the same PR).
 
 ## Change notes (what becomes the changelog)
 
-- Don't edit `CHANGELOG.md` in a PR. Add one file per change, `changes/<slug>.md`, with a `# CHANGELOG` list (and a
-  `# Spec` section when the plugin spec changes): [changes/README.md](../../../changes/README.md). Parallel PRs then
+- Don't edit `CHANGELOG.md` in a PR. Add one file per change, `changes/<slug>.md`, starting with its kind
+  (`Kind: feature`, `Kind: fix` or `Kind: breaking`), then a `# CHANGELOG` list (and a `# Spec` section when the
+  plugin spec changes): [changes/README.md](../../../changes/README.md). Parallel PRs then
   never conflict over the changelog. `bun scripts/changes.ts --check` validates them (CI runs it).
 - One bullet per user-visible change (command, flag, output, behavior, fix, removal), written for the user: what
   changed and how to use it, not how it's built. Lead with the command or surface.
-- Breaking changes start with **Breaking:** and say what to do instead.
+- Breaking changes start with **Breaking:**, say what to do instead, and make the note `Kind: breaking`.
+- Give the honest kind: it decides which release can ship the note (an rc or a patch takes only fixes). A feature
+  called a fix to squeeze into an rc is the mistake the stage check exists to stop.
 - Internal refactors, tests and CI-only changes get no note.
 - At a release, `bun scripts/changes.ts fold` moves every note into `CHANGELOG.md` under `## Unreleased` (and the
   spec's §18) and deletes the files; `scripts/release-notes.ts` refuses a release while `changes/` still has notes.
@@ -119,13 +122,27 @@ without one of them; don't claim an artifact is attested or an app is released i
 
 ## Cutting a release
 
+### Before any release: pick the stage, push back
+
+- "Ship it", "cut a release" or "new rc" never decides the stage. The changes since the last tag do.
+- Step 0, before any branch, fold or version edit: `bun scripts/release-stage.ts vX.Y.Z[-stage.N]`. It lists the
+  changes since the last release tag by kind and says PASS, or REFUSE with the version to use instead.
+- If it refuses, or the request doesn't fit the table above, stop and tell the maintainer plainly what doesn't fit
+  ("3 features landed since rc.4; an rc takes only fixes") and propose the version it gives. Do nothing else first.
+- Proceed with a stage that doesn't fit only on the maintainer's explicit override. They record it themselves on the
+  release PR: the `release-stage-override` label and a `Stage override: <reason>` line in the description (CI and the
+  release workflow honour nothing else). Never add either yourself.
+- Features still landing during an rc means the rc was early: say so, and propose the next minor (`X.(Y+1).0-alpha.1`,
+  `beta.1` or `rc.1`) instead of `rc.N+1`.
+
 Only when a maintainer asks. Open the release PR with
 `gh pr create --template release.md` (`.github/PULL_REQUEST_TEMPLATE/release.md`) so the gates show on the PR. Built only by CI from a tag; never create or edit GitHub releases, `npm publish`, or
 move/delete a published tag by hand. Fix forward with a patch.
 
 1. **Pick the version.** Start from up-to-date `main` with green CI (`gh run list --branch main -L 3`). Read
    `## Unreleased` and the pending notes (`bun scripts/changes.ts`). While 0.x: breaking change or notable feature → minor bump; fixes only → patch. Release
-   candidate: `X.Y.Z-rc.N` (publishes as a prerelease, npm `next`). Confirm the number with the maintainer.
+   candidate: `X.Y.Z-rc.N` (publishes as a prerelease, npm `next`). `bun scripts/release-stage.ts vX.Y.Z` must PASS
+   (above). Confirm the number with the maintainer.
 2. **Release PR** titled `release: vX.Y.Z`. First `bun scripts/changes.ts fold` (the notes into `CHANGELOG.md`), then
    change only:
    - `version` in `package.json`, `plugins/capcomd/.claude-plugin/plugin.json`,
@@ -135,8 +152,9 @@ move/delete a published tag by hand. Fix forward with a patch.
      bullets into release notes a user reads top to bottom: lead with what changes in their day, group related
      notes, and list behavior changes to watch for;
    - docs that pin a version.
-3. **Check locally:** `bun scripts/release-notes.ts --check` and `bun scripts/release-notes.ts vX.Y.Z` (must print
-   the notes). Optional: `bun pm pack && scripts/release-smoke.sh capcomd-X.Y.Z.tgz X.Y.Z`.
+3. **Check locally:** `bun scripts/release-notes.ts --check`, `bun scripts/release-notes.ts vX.Y.Z` (must print
+   the notes) and `bun scripts/release-stage.ts vX.Y.Z` again on the release commit (paste its output in the PR; the
+   Release stage check runs it on the PR and the release workflow on the tag). Optional: `bun pm pack && scripts/release-smoke.sh capcomd-X.Y.Z.tgz X.Y.Z`.
 4. **Live e2e** (`scripts/mac-subagents-e2e.sh`, `E2E PASS`) needs the maintainer's boxd, GitHub and agent logins:
    ask them to run it or waive it, and say which happened in the PR body. Delete the e2e repos afterwards.
 5. **Merge** the release PR once CI is green. Wait for CI on the merge commit on `main`.
@@ -159,7 +177,8 @@ move/delete a published tag by hand. Fix forward with a patch.
 When the last rc found nothing blocking (its live e2e passed, no blocker reported): a release PR `release: vX.Y.Z`
 from `main` with **no code change since that rc**, only the version (`X.Y.Z-rc.N` → `X.Y.Z`) and a `CHANGELOG.md`
 section `## X.Y.Z (date)` whose summary says "Stable release of X.Y.Z-rc.N, no code changes since" (keep the rc's
-bullets under it, or point to them). Any code change at all means another rc (`-rc.N+1`) first. Then tag and verify as
+bullets under it, or point to them). Any code change at all means another rc (`-rc.N+1`) first;
+`bun scripts/release-stage.ts vX.Y.Z` refuses it otherwise. Then tag and verify as
 above; stable is the one that updates `latest` on npm and the Homebrew formula.
 
 ## Never

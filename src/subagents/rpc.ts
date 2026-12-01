@@ -21,6 +21,7 @@ import { checkPayload, HANDBACK, handbackMarkdown, type Typed } from "../schemas
 import type { JobMachine } from "../jobs/machine";
 import { WAKE_MAX_MS } from "../actors/wakes";
 import { noteOpWake } from "../primitives/wake-sweep";
+import { env } from "../utils/env";
 
 /** `holdMs`: how long the caller still waits for this answer, less a margin for the spool's round trip (the CLI sends it;
  *  a verify or check is held no longer than that, so a retry with little time left isn't answered after it gave up). */
@@ -133,7 +134,7 @@ function ids(args: Record<string, any>, key = "agents"): string[] {
 async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: string, ctx: RpcContext): Promise<unknown> {
   const run = c.run;
   // Writes are idempotent per request: the CLI retries a transient failure with the same id.
-  if (args.key === undefined && ["spawn", "send", "verify", "merge", "task", "grant", "title", "job.start", "wake", "ask", "answer"].includes(op)) args = { ...args, key: `r:${reqId}` };
+  if (args.key === undefined && ["spawn", "send", "verify", "merge", "task", "grant", "title", "job.start", "wake", "ask", "answer", "profile.propose"].includes(op)) args = { ...args, key: `r:${reqId}` };
   const s = client().scope.getOrCreate([run]);
   switch (op) {
     case "spawn": {
@@ -415,6 +416,7 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
           : `Already answered: ${q.answer}`,
       };
     }
+    case "profile.propose": return proposeOp(c, args);
     case "answer": {
       // ADR-026 §4, §9.1: answer a question one of your descendants asked (`capcomd answer <qst|agt> "<answer>" [--note …]`,
       // `--recommended`), or pass it up when you can't decide (`--up`): to your parent, or the user at the root.
@@ -526,16 +528,68 @@ async function assertOpVisible(c: Claims, op: { id: string; data: Record<string,
 
 /** A question an agent asked, as its waiter reads it: the asker's words fenced (they are another agent's). */
 function askedView(a: ScopeAgent) {
+  // Capability profiles.propose: a proposal is the user's alone; the asker continues once they decide.
+  if (a.asked!.kind === "profile") return { agentId: a.agentId, questionId: a.asked!.questionId, question: fence(a.agentId, a.asked!.question), at: a.asked!.at, kind: "profile",
+    hint: `${a.agentId} proposed a profile to the user and stopped until they decide (only they can): wait on it again, or carry on meanwhile.` };
   return { agentId: a.agentId, questionId: a.asked!.questionId, question: fence(a.agentId, a.asked!.question), at: a.asked!.at,
     hint: `capcomd answer ${a.asked!.questionId} "<answer>" (or --recommended, or --up to pass it up); \`capcomd status ${a.agentId}\` shows it.` };
 }
+
+/**
+ * Capability profiles.propose: `capcomd profile propose <name> [--extends P] [--set id=value]… [--persona-file F]`. The
+ * profile is resolved as the run sees its profiles (nothing is written), compared with the caller's own powers, and
+ * recorded as a proposal owed to the user; the caller ends its turn and the user's decision continues it. Refused with
+ * what to fix when it wouldn't resolve, when its name is taken, or past the run's CAPCOMD_PROFILE_PROPOSALS_MAX (3).
+ */
+async function proposeOp(c: Claims, args: Record<string, any>) {
+  const P = await import("../profiles/propose");
+  const { agentsFilePath } = await import("../profiles/load");
+  const { PROPOSALS_PER_RUN } = await import("../actors/questions");
+  let input: import("../profiles/propose").ProposalInput;
+  try { input = P.parseProposal(args); } catch (e) {
+    if (e instanceof P.ProposalError) throw new RelayError("usage", e.message, PROPOSE_HINT, { code: "invalid" });
+    throw e;
+  }
+  const agentsFile = agentsFilePath();
+  const project = P.proposalProject(agentsFile);
+  const place = input.place ?? (project ? "project" : "user");
+  if (place === "project" && !project) throw new RelayError("usage", "this run's project has no profiles of its own: propose it for all projects (place user)", PROPOSE_HINT, { code: "invalid" });
+  let preview: ReturnType<typeof P.previewProposal>;
+  try { preview = P.previewProposal(input, { agentsFile, place }); } catch (e) {
+    if (e instanceof P.ProposalError) throw new RelayError("usage", e.message, PROPOSE_HINT, { code: "invalid" });
+    throw e;
+  }
+  const me = await O.getAgentOrThrow(c.run, c.sub);
+  const powers = P.proposalPowers({ spec: me.spec, limits: me.limits, budget: me.budget as { usd?: number } }, preview.profile);
+  const { profileSummaryOf } = await import("../api/profiles");
+  const { profileFields } = await import("../profiles/fields");
+  const raw = Number(env("PROFILE_PROPOSALS_MAX") ?? PROPOSALS_PER_RUN);
+  const max = Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : PROPOSALS_PER_RUN;
+  const s = client().scope.getOrCreate([c.run]);
+  const r: any = await s.proposeProfile({
+    agentId: c.sub, max, key: `propose:${args.key}`,
+    why: args.why !== undefined ? String(args.why) : null, holds: args.holds !== undefined ? String(args.holds) : null,
+    proposal: {
+      name: input.name, extends: input.extends, persona: input.persona, values: input.values, place, project, agentsFile,
+      profile: profileSummaryOf(preview.set, preview.profile) as unknown as Record<string, unknown>, fields: profileFields(preview.profile), powers,
+    },
+  }).catch(O.asRelay);
+  const q = r.question;
+  return {
+    proposed: q.questionId, name: input.name, to: "user", state: q.state, ...(powers.length ? { beyondYou: powers.map((x: { text: string }) => x.text) } : {}),
+    hint: q.state === "open"
+      ? "Proposed to the user (only they decide it). End your turn now (don't wait, poll or sleep): your work is saved as your turn ends, and their decision comes to you as a message that starts your next turn: created (spawn it then) or declined, with their note."
+      : `Already decided: ${q.answer}`,
+  };
+}
+const PROPOSE_HINT = "capcomd profile propose <name> [--extends <profile>] [--set <field>=<value>]… [--persona-file SOUL.md] [--why \"…\"] [--holds \"…\"]: fields as GET /v1/profiles/{name} names them (harness.model, limits.maxTurns, tools.allowed as a JSON list).";
 
 /** The question `capcomd answer` names (a qst- id, or the agent that asked it), which must be one a descendant asked. */
 async function questionFor(c: Claims, args: Record<string, any>) {
   const s = client().scope.getOrCreate([c.run]);
   const ref = String(args.question ?? args.agent ?? "").trim();
   if (!ref) throw new RelayError("usage", "answer needs the question (qst-…) or the agent that asked it", "capcomd answer <qst|agt> \"<your answer>\"");
-  const q: any = ref.startsWith("qst-") ? await s.getQuestion({ questionId: ref })
+  const q: any = ref.startsWith("qst-") || ref.startsWith("prp-") ? await s.getQuestion({ questionId: ref })
     : ((await s.listQuestions({ agentId: ref })) as any[]).find((x) => x.state === "open") ?? ((await s.listQuestions({ agentId: ref })) as any[])[0] ?? null;
   if (!q) throw new RelayError("not_found", `no question ${ref.slice(0, 80)} in this run`, "capcomd status <agt> shows what an agent asked (its asked field).");
   await assertWritable(c, q.agentId, true);

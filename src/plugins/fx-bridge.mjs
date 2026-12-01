@@ -3,9 +3,10 @@
 // newline-delimited JSON-RPC 2.0 on stdio) for one capcomd agent and prints what happens as JSON lines on stdout, which
 // the agent-fx provider's `parse` reads. Dependency-free, like supervisor.mjs; the provider's `command` writes it next
 // to the run. Config (JSON file, argv[2]):
-//   { bin, cwd, prompt, stdin?, mcpConfig?, mcpServers?, model?, effort?, provider?, permission, logFile?, addDirs?,
-//     maxSteps?, quotaAfterMs? }
+//   { bin, cwd, prompt, stdin?, mcpConfig?, mcpServers?, model?, defaultModels?, effort?, provider?, permission, logFile?,
+//     addDirs?, maxSteps?, quotaAfterMs? }
 // No `provider` (a plan login): the fx provider the login signed in to, CAPCOMD_FX_PROVIDER, else the AI Gateway's.
+// No `model`: `defaultModels[<that fx provider>]` when it names one ({gateway: <id>}), else fx's own default.
 // `permission` is {mode: "full-access"} (the sandbox is the boundary) or {mode: "ask", rules} (an orchestrate agent:
 // fx's own rules allow and deny, and every action they leave to a person is refused here).
 // With `stdin`, the prompt and the messages capcomd sends while the agent works arrive on stdin as the supervisor writes
@@ -102,8 +103,10 @@ const env = { ...process.env, CAPCOMD_PATH: process.env.PATH ?? "", FX_AUTO_UPGR
 if (env.AI_GATEWAY_API_KEY) delete env.VERCEL_OIDC_TOKEN;
 if (cfg.effort) env.FX_EFFORT = String(cfg.effort);
 if (Number(cfg.maxSteps) > 0) env.FX_MAX_AGENT_STEPS = String(cfg.maxSteps);
+// The agent's model, else capcomd's default for the fx provider it runs on (none: fx's own).
+const model = cfg.model || cfg.defaultModels?.[env.FX_PROVIDER];
 // Directories outside the checkout it reads (the context bundles), when they are there.
-const args = [...(cfg.addDirs ?? []).filter((d) => existsSync(String(d))).flatMap((d) => ["--add-dir", String(d)]), "acp", ...(cfg.model ? ["--model", String(cfg.model)] : []), ...(cfg.logFile ? ["--log-file", String(cfg.logFile)] : [])];
+const args = [...(cfg.addDirs ?? []).filter((d) => existsSync(String(d))).flatMap((d) => ["--add-dir", String(d)]), "acp", ...(model ? ["--model", String(model)] : []), ...(cfg.logFile ? ["--log-file", String(cfg.logFile)] : [])];
 // In the bridge's own process group: the runner stopping the agent's group stops fx too, even if it kills the bridge
 // before the bridge could stop fx.
 const fx = spawn(cfg.bin, args, { cwd: cfg.cwd, env, stdio: ["pipe", "pipe", "inherit"] });

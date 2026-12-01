@@ -25,6 +25,9 @@ public struct ThreadItem: Sendable, Hashable, Identifiable {
     /// A question item in the thread of an agent that didn't ask it (capability agents.ask): its compact line, or (the
     /// root's thread, the user's to answer) its full card.
     case question(QuestionLine)
+    /// A profile an agent proposed (capability profiles.propose): its line with Review, the root's card, or what became
+    /// of it ("load-checker created · capcomd", "Declined · …").
+    case proposal(ProposalLine)
     /// Child handed back: `agent.done.result` (ChildResult {summary, artifacts[{name,ref}]}).
     case handoff(childId: String, childName: String, summary: UntrustedText?, artifacts: [UntrustedText])
   }
@@ -40,7 +43,10 @@ public struct ThreadItem: Sendable, Hashable, Identifiable {
   }
   /// The question an answered, withdrawn or question line is about (agents.ask); nil for other kinds.
   public var questionId: String? {
-    switch kind { case .answered(let r, _): r.questionId; case .withdrawn(let w): w.questionId; case .question(let l): l.questionId; default: nil }
+    switch kind {
+    case .answered(let r, _): r.questionId; case .withdrawn(let w): w.questionId; case .question(let l): l.questionId; case .proposal(let p): p.questionId
+    default: nil
+    }
   }
 }
 
@@ -75,6 +81,8 @@ extension CapcomdStore {
         appendThread(runId, to, item); if from != to { appendThread(runId, from, item) }
       }
     case "agent.answered":
+      // A proposal's outcome (profiles.propose) is its line's, never an answered line.
+      if d["kind"]?.string == "profile" { noteProposalAnswered(d, atMs: e.epochMs); return }
       guard let qid = d["questionId"]?.string, let by = d["by"]?.string else { return }
       let rec = AnsweredQuestion(questionId: qid, answer: d["answer"]?.string ?? "", recommended: d["recommended"]?.bool ?? false, by: by,
                                  note: d["note"]?.string, atMs: e.epochMs)

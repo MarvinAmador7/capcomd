@@ -240,6 +240,8 @@ export const LegacyEventShapes = {
 		options: z.array(T).describe("Agent-written text: render as plain text. The answers it offers, the recommended one first"),
 		why: nT.describe("Agent-written text: render as plain text. Why it recommends that answer, in one or two lines; null when it gave no reason"),
 		holds: nT.describe("Agent-written text: render as plain text. What waits on the answer (what it can't do until then); null when it didn't say"),
+		kind: z.literal("profile").optional().describe("Capability profiles.propose: a profile it proposed (questionId prp-…), the user's alone; absent for a question"),
+		proposal: z.looseObject({ name: S }).optional().describe("Capability profiles.propose: the proposal, as its approval's subject.proposal carries it"),
 	},
 	"agent.answered": {
 		questionId: S.describe("The question (qst-…)"),
@@ -249,6 +251,8 @@ export const LegacyEventShapes = {
 		note: nT.describe("Render as plain text. The answerer's note (why), when they gave one"),
 		messageSeq: N.describe("The message (Message.seq) that carried the answer to the asker: it continues the same conversation"),
 		replaces: nS.describe("A person's answer replacing an agent's (the user's answer wins): who answered before; null otherwise"),
+		kind: z.literal("profile").optional().describe("Capability profiles.propose: the user decided a profile proposal: answer is created or declined (note: their note)"),
+		profile: z.looseObject({ name: S, place: z.enum(["project", "user"]), edited: z.boolean() }).optional().describe("Capability profiles.propose, created: the profile, where it was written (project, or user: All projects), and whether the user changed it"),
 	},
 	"agent.question_passed": {
 		questionId: S.describe("The question (qst-…)"),
@@ -258,6 +262,7 @@ export const LegacyEventShapes = {
 	"agent.question_withdrawn": {
 		questionId: S.describe("The question (qst-…)"),
 		reason: z.enum(["cancelled"]).describe("cancelled: the agent that asked was cancelled. More may be added"),
+		kind: z.literal("profile").optional().describe("Capability profiles.propose: a profile proposal was withdrawn"),
 	},
 	"job.started": {
 		jobId: S.describe("The job (job-…): background work an agent or a plugin started (`capcomd job start`, plugin API §16.2)"),

@@ -184,6 +184,11 @@ export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is
         right after. Your work is saved; the answer comes as a message that starts your next turn.
   answer <qst|agt> "<answer>" [--note "why"] | --recommended | --up   answer a question one of your agents asked (it
         continues), take its recommendation, or pass it up to your parent (the user, at the root) when you can't decide
+  profile propose <name> [--extends <profile>] [--set <field>=<value>]… [--persona-file SOUL.md] [--why "<why none of
+        the profiles fits>"] [--holds "<what waits on it>"] [--place project|user]   you can't write a profile; when none
+        fits, propose one to the user and stop (fields as the profiles' rows name them: harness.model, harness.effort,
+        tools.allowed='["Bash(k6 run:*)"]', limits.maxTurns). Only the user decides it: end your turn right after; their
+        decision (created: spawn it then; or declined, with their note) comes as a message that starts your next turn.
   mcp   (serve these as MCP tools over stdio)`;
 
 export function toCall(argv) {
@@ -221,6 +226,27 @@ export function toCall(argv) {
       if (!question) usage('ask "<question>" --recommend "<answer>" [--option "<other>"]… [--why "…"] [--holds "…"]');
       if (!fl.recommend || fl.recommend === "true") usage('ask needs --recommend "<the answer you would pick>"');
       return { op: "ask", args: { question, recommend: String(fl.recommend), options: arr(fl.option).map(String), ...(fl.why !== undefined ? { why: String(fl.why) } : {}), ...(fl.holds !== undefined ? { holds: String(fl.holds) } : {}), ...(key !== undefined ? { key } : {}) } };
+    }
+    case "profile":
+    case "profiles": {
+      // profile propose <name> [--extends P] [--set id=value]… [--persona-file F | --persona "…"] [--why …] [--holds …] [--place …]
+      const action = pos.shift();
+      if (action !== "propose") return usage("profile propose <name> [--extends <profile>] [--set <field>=<value>]… [--persona-file SOUL.md] [--why \"…\"]");
+      const name = fl.name ?? pos[0];
+      if (!name || name === "true") usage("profile propose needs the profile's name: capcomd profile propose load-checker --extends reviewer --set limits.maxTurns=20");
+      const values = {};
+      for (const kv of arr(fl.set)) {
+        const i = String(kv).indexOf("=");
+        if (i <= 0) usage(`--set ${kv}: <field>=<value>, e.g. --set limits.maxTurns=20`);
+        const k = String(kv).slice(0, i), v = String(kv).slice(i + 1);
+        values[k] = v === "null" ? null : v;
+      }
+      let persona;
+      if (fl["persona-file"] !== undefined) { try { persona = readFileSync(String(fl["persona-file"]), "utf8"); } catch (e) { usage(`--persona-file ${fl["persona-file"]}: ${e.code === "ENOENT" ? "no such file" : e.message}`); } }
+      else if (fl.persona !== undefined) persona = String(fl.persona);
+      const place = fl.place ?? fl.for;
+      return { op: "profile.propose", args: { name: String(name), ...(fl.extends !== undefined ? { extends: String(fl.extends) } : {}), values, ...(persona !== undefined ? { persona } : {}),
+        ...(fl.why !== undefined ? { why: String(fl.why) } : {}), ...(fl.holds !== undefined ? { holds: String(fl.holds) } : {}), ...(place !== undefined ? { place: place === "all" ? "user" : String(place) } : {}), ...(key !== undefined ? { key } : {}) } };
     }
     case "answer": {
       const q = pos.shift();
@@ -373,6 +399,7 @@ export const TOOLS = [
   ["job_start", "Run a long command (tests, a build, a server) in the background in your machine. It answers with the result when the command ends within `foregroundMs` (default: your profile's, 60 s), else state \"running\" and a job id: the result then comes to you as a message. `cmd`: a shell line, or argv. `run: true`: the run's job instead, for one that must outlive you (a server kept for review): it runs in a machine of the run's own (the run's environment image, without your checkout or credentials) until the run ends or its `timeoutMs`.", S({ cmd: { anyOf: [str, ids] }, label: str, foregroundMs: num, timeoutMs: num, run: { type: "boolean" }, key: str }, ["cmd"])],
   ["wake", "Don't wait: be woken instead. Arms a durable wake for you: when the op settles (op: a vfy-/chk-/mrg- id), the agents end (agents; all: every one), events of these types happen (events: e.g. [\"agent.done\"], agent, after: an event seq), or at a time (in: \"10m\", or at: ISO; at most 6 h out), a message reaches you as your next turn. every: \"30m\" (times: N) books a recurring check-in instead; a missed one is skipped, and one that comes while you are idle starts your next turn. note: what you'll do then. End your turn after it; never poll, sleep or wait in a tool call. list: true lists yours; cancel: a wk- id takes one back.", S({ op: str, agents: ids, all: { type: "boolean" }, events: ids, agent: str, after: num, in: str, at: str, every: str, times: num, note: str, key: str, list: { type: "boolean" }, cancel: str })],
   ["ask", "Need a decision you shouldn't guess (a product choice, a limit the docs don't settle)? Ask and stop: the question goes to your parent (the user, at the root) with the answer you recommend (recommend), other options, why you recommend it (why: one line) and what waits on it (holds). End your turn right after: your work is saved, and the answer comes to you as a message that starts your next turn. Never wait for it inside a tool call.", S({ question: str, recommend: str, options: ids, why: str, holds: str, key: str }, ["question", "recommend"])],
+  ["profile_propose", "You can't write a profile. When none of the profiles you may spawn fits the work, propose one to the user: its `name`, the profile it `extends`, its `values` (field id → value, as the profiles' rows name them: harness.model, harness.effort, tools.allowed as a JSON list, limits.maxTurns, sandbox.egress, children.allowSpawn), its `persona` (its SOUL.md: who it is and how it works), `why` none fits (one line) and what waits on it (`holds`). `place`: project (default) or user (all projects). Only the user decides it, never an agent: end your turn right after; their decision comes as a message that starts your next turn (created: spawn it then; declined, with their note). At most a few per run.", S({ name: str, extends: str, values: { type: "object", additionalProperties: { type: ["string", "null"] } }, persona: str, why: str, holds: str, place: { type: "string", enum: ["project", "user"] }, key: str }, ["name"])],
   ["answer", "Answer a question one of your agents asked (question: its qst- id, or agent: the agent that asked): answer in your words (with note: why), recommended: true takes its recommendation, up: true passes it to your parent (the user, at the root) when it isn't yours to decide. The asker continues with the answer. A person's answer wins over yours.", S({ question: str, agent: str, answer: str, recommended: { type: "boolean" }, note: str, up: { type: "boolean" }, key: str })],
   ["job_output", "The output of one of your background jobs so far (or its result once it ended).", S({ job: str, tail: num }, ["job"])],
   ["job_list", "Your background jobs, newest first, with their state.", S({})],
@@ -383,6 +410,9 @@ export const TOOLS = [
   ["result", "Declare your result before you exit: your typed hand-back (`handback`, handback@1: checked before it is recorded; a payload that doesn't fit is refused with what to fix) or a `summary` in prose; artifacts, data.", S({ handback: HANDBACK_SCHEMA, schema: str, summary: str, artifacts: { type: "array", items: S({ name: str, ref: str }) }, data: {} })],
 ].map(([name, description, inputSchema]) => ({ name: `capcomd_${name}`, description, inputSchema }));
 
+/** A tool's op: capcomd_wait_any → wait-any, capcomd_job_start → job.start, capcomd_profile_propose → profile.propose. */
+const toolOp = (name) => name.replace(/^capcomd_/, "").replace("wait_any", "wait-any").replace(/^job_/, "job.").replace(/^profile_/, "profile.");
+
 /** The tools this agent's token lets it call (an agent that may not spawn sees no spawn, verify or merge tool). Its claims
  *  are readable, not secret (only the signature is checked, by the orchestrator, which refuses an op outside them all
  *  the same); without a token yet, every tool. */
@@ -390,7 +420,7 @@ export function toolsFor(token) {
   let ops = null;
   try { const c = JSON.parse(Buffer.from(String(token ?? "").trim().split(".")[1] ?? "", "base64url").toString("utf8")); if (Array.isArray(c.ops)) ops = new Set(c.ops); } catch { /* not a token: every tool */ }
   if (!ops) return TOOLS;
-  return TOOLS.filter((t) => ops.has(t.name.replace(/^capcomd_/, "").replace("wait_any", "wait-any").replace(/^job_/, "job.")));
+  return TOOLS.filter((t) => ops.has(toolOp(t.name)));
 }
 
 async function mcp() {
@@ -408,7 +438,7 @@ async function mcp() {
       if (m.method === "initialize") send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "capcomd", version: "1" } } });
       else if (m.method === "tools/list") send({ jsonrpc: "2.0", id: m.id, result: { tools: toolsFor(existsSync(TOKEN_FILE) ? readFileSync(TOKEN_FILE, "utf8") : "") } });
       else if (m.method === "tools/call") {
-        const name = String(m.params?.name ?? "").replace(/^capcomd_/, "").replace("wait_any", "wait-any").replace(/^job_/, "job.");
+        const name = toolOp(String(m.params?.name ?? ""));
         const a0 = m.params?.arguments ?? {};
         const args = name === "fetch" ? { refs: [].concat(a0.branches ?? []), dir: checkout() } : name === "job.start" ? { ...a0, ...jobStartArgs() } : a0;
         const r = name === "wake" || a0.wake === true ? noteWake(await call(name, name === "verify" ? { ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` } : args))

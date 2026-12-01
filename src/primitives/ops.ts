@@ -83,7 +83,9 @@ export function asRelay(e: unknown): never {
   if (code === "archived") throw new RelayError("conflict", msg, "Restore the run first (`capcomd run restore <runId>`, or Restore in the app); its agents take messages again.", { code: "archived" });
   if (code === "rate_limited") throw new RelayError("conflict", msg, "Keep the title you have; rename only when the focus really changes.", { code: "rate_limited" });
   if (code === "already_answered") throw new RelayError("conflict", msg, "Nothing to do: the asker has its answer (a person's answer wins).", { code: "already_answered" });
-  if (code === "forbidden") throw new RelayError("conflict", msg, "Answer it instead, or leave it to whoever it was asked of.", { code: "forbidden" });
+  if (code === "forbidden") throw new RelayError("conflict", msg, /proposed/.test(msg) ? "Leave it to the user: the proposer continues once they decide." : "Answer it instead, or leave it to whoever it was asked of.", { code: "forbidden" });
+  // Capability profiles.propose: the run's proposals are used up.
+  if (code === "limit") throw new RelayError("conflict", msg, "Use a profile you have (spawn --profile), or ask the user.", { code: "proposal_limit" });
   if (code === "usage") throw new RelayError("usage", msg, /title/.test(msg) ? TITLE_HINT : "Check the command's arguments.");
   throw e;
 }

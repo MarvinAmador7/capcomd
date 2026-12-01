@@ -11,6 +11,15 @@ import bridgeSource from "./fx-bridge.mjs" with { type: "text" };
 /** Pinned version. fx is 0.0.x: any release may change its protocol, so capcomd runs exactly the one it was tested with. */
 export const FX_VERSION = "0.0.16";
 
+/** The model an fx agent runs when its profile (or CAPCOMD_AGENT_MODEL) names none and fx runs on the AI Gateway (a key,
+ *  or a Vercel login): an AI Gateway id, `creator/model`. On another fx provider (a Grok plan) fx keeps its own default,
+ *  which that provider's models include and this one may not. The login check (`verifyCommand`) runs on it too. */
+export const FX_DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash";
+/** What a menu calls FX_DEFAULT_MODEL. */
+export const FX_DEFAULT_MODEL_NAME = "DeepSeek V4.1 Flash";
+/** The fx provider FX_DEFAULT_MODEL is for (FX_LOGINS `fxProvider`; an API key's too). */
+export const FX_DEFAULT_MODEL_PROVIDER = "gateway";
+
 /** The pinned release archives (https://releases.fx.sh/<version>/<asset>, the same files as the GitHub release's), with
  *  their sha256 kept here: an archive is checked before it is unpacked, and one that doesn't match is never run. */
 export const FX_RELEASE = {
@@ -134,7 +143,8 @@ export const fx: AgentProvider = {
       bin: ctx.bin, cwd: ctx.repo, prompt: ctx.promptFile, stdin: !!ctx.stdinPrompt,
       ...(ctx.mcp || ctx.capcomd ? { mcpConfig: ctx.mcp?.config ?? ctx.capcomd!.mcpConfig, mcpServers: servers } : {}),
       ...(untrusted.length ? { untrustedMcp: untrusted } : {}),
-      ...(ctx.cfg.model ? { model: ctx.cfg.model } : {}), ...(ctx.cfg.effort ? { effort: ctx.cfg.effort } : {}),
+      // No model of its own: the bridge runs FX_DEFAULT_MODEL when fx runs on the AI Gateway, else fx's default.
+      ...(ctx.cfg.model ? { model: ctx.cfg.model } : { defaultModels: { [FX_DEFAULT_MODEL_PROVIDER]: FX_DEFAULT_MODEL } }), ...(ctx.cfg.effort ? { effort: ctx.cfg.effort } : {}),
       // On a plan login, the fx provider it signed in to (the prelude's CAPCOMD_FX_PROVIDER); else the AI Gateway's.
       ...(ctx.cfg.credentialMode === "subscription" ? {} : { provider: "gateway" }),
       permission: policy ? { mode: "ask", rules: fxOrchestrateRules(ctx.cfg.denyCommands!) } : { mode: "full-access" },
@@ -268,7 +278,9 @@ export const fx: AgentProvider = {
     // FX_NO_OPEN_BROWSER: fx prints the URL (and Vercel's device code) for the user's own browser.
     return ["env", "FX_NO_OPEN_BROWSER=1", "FX_AUTO_UPGRADE=0", bin, "login", login];
   },
-  verifyCommand: (bin, q, model) => `FX_AUTO_UPGRADE=0 FX_PROVIDER="\${CAPCOMD_FX_PROVIDER:-gateway}" ${q(bin)} ask --json --no-save --full-access${model ? ` --model ${q(model)}` : ""} 'Reply with exactly the word ok' < /dev/null | grep -q '"exit_code":0' && echo ok`,
+  // The agent's model when it has one; else, on the AI Gateway, the one its agents run by default (FX_DEFAULT_MODEL), so
+  // the check proves that model answers; on another fx provider, fx's own default.
+  verifyCommand: (bin, q, model) => `FX_AUTO_UPGRADE=0 FX_PROVIDER="\${CAPCOMD_FX_PROVIDER:-gateway}" ${q(bin)} ask --json --no-save --full-access${model ? ` --model ${q(model)}` : ` $([ "\${CAPCOMD_FX_PROVIDER:-gateway}" = ${FX_DEFAULT_MODEL_PROVIDER} ] && printf '%s %s' --model ${q(FX_DEFAULT_MODEL)})`} 'Reply with exactly the word ok' < /dev/null | grep -q '"exit_code":0' && echo ok`,
   // fx's own word on the login (`fx status --json` auth: "fx login", or "missing"); only the boolean is printed.
   loginCheck: (bin, q) => `FX_AUTO_UPGRADE=0 FX_PROVIDER="\${CAPCOMD_FX_PROVIDER:-gateway}" ${q(bin)} status --json 2>/dev/null < /dev/null | node -e ${q(FX_STATUS_BOOLEAN)}`,
   guard(state, cfg) {

@@ -1,26 +1,41 @@
 #!/usr/bin/env bun
 // Change notes: one file per change in changes/, folded into CHANGELOG.md and the plugin spec's §18 table at release.
 // Parallel PRs used to edit the same CHANGELOG lines and number the same §18 row, so every merge made the others
-// conflict; a file of its own per change never conflicts. Format (changes/README.md): a `# CHANGELOG` section of
-// bullet lines and/or a `# Spec` section holding one §18 row's text.
+// conflict; a file of its own per change never conflicts. Format (changes/README.md): a first line `Kind: feature`,
+// `Kind: fix` or `Kind: breaking`, then a `# CHANGELOG` section of bullet lines and/or a `# Spec` section holding one
+// §18 row's text. The kind is what scripts/release-stage.ts reads to say which release stage the changes fit; fold
+// keeps it in CHANGELOG.md as one `<!-- kinds: <note>=<kind> … -->` line under `## Unreleased`.
 //   bun scripts/changes.ts --check     every note parses (CI)
 //   bun scripts/changes.ts             list the pending notes
 //   bun scripts/changes.ts fold [--date YYYY-MM-DD]
 //                                      append the notes' bullets under `## Unreleased`, the spec rows to §18 with the
-//                                      next 1.0.x numbers and the date, and delete the notes (the release's first step)
+//                                      next 1.0.x numbers and the date, record their kinds, and delete the notes (the
+//                                      release's first step)
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type ChangeNote = { file: string; changelog: string[]; spec: string };
+export const KINDS = ["feature", "fix", "breaking"] as const;
+export type Kind = (typeof KINDS)[number];
+export type ChangeNote = { file: string; kind: Kind; changelog: string[]; spec: string };
 
 const NAME = /^[a-z0-9][a-z0-9.-]*\.md$/;
+const BREAKING = /\*\*Breaking:\*\*/;
+const KINDS_LINE = /^<!-- kinds: (.*?) -->\s*$/;
 
 /** Parses one note. Throws with the reason when it isn't one. */
 export function parseNote(file: string, text: string): ChangeNote {
   if (!NAME.test(file)) throw new Error(`${file}: name it <lowercase-slug>.md`);
   const sections = new Map<string, string[]>();
   let current: string[] | null = null;
+  let kind: Kind | null = null;
   for (const line of text.split("\n")) {
+    const k = current ? null : /^Kind:\s*(.*?)\s*$/i.exec(line);
+    if (k) {
+      if (kind) throw new Error(`${file}: "Kind:" appears twice`);
+      if (!(KINDS as readonly string[]).includes(k[1]!)) throw new Error(`${file}: "Kind: ${k[1]}" isn't one of ${KINDS.join(", ")}`);
+      kind = k[1] as Kind;
+      continue;
+    }
     const h = /^# (.+?)\s*$/.exec(line);
     if (h) {
       const key = h[1]!.toLowerCase();
@@ -35,7 +50,29 @@ export function parseNote(file: string, text: string): ChangeNote {
   if (!changelog && !spec) throw new Error(`${file}: empty (give it a "# CHANGELOG" or a "# Spec" section)`);
   if (changelog && !/^- /.test(changelog)) throw new Error(`${file}: the CHANGELOG section is a list of "- " bullets`);
   if (spec.includes("|")) throw new Error(`${file}: the Spec section can't contain "|" (it becomes a table cell)`);
-  return { file, changelog: changelog ? changelog.split("\n") : [], spec };
+  if (!kind) throw new Error(`${file}: start it with "Kind: feature", "Kind: fix" or "Kind: breaking" (changes/README.md)`);
+  if (kind !== "breaking" && BREAKING.test(changelog)) throw new Error(`${file}: it has a **Breaking:** bullet, so its kind is breaking`);
+  if (kind === "breaking" && changelog && !BREAKING.test(changelog)) throw new Error(`${file}: a breaking change marks its bullet **Breaking:** and says what to do instead`);
+  return { file, kind, changelog: changelog ? changelog.split("\n") : [], spec };
+}
+
+/** The line fold writes under `## Unreleased`: each note's kind, by the note's name. */
+export function kindsLine(notes: ChangeNote[]): string {
+  return `<!-- kinds: ${notes.map((n) => `${n.file.replace(/\.md$/, "")}=${n.kind}`).join(" ")} -->`;
+}
+
+/** The kinds recorded in a CHANGELOG.md section's `<!-- kinds: … -->` lines. */
+export function parseKinds(text: string): { note: string; kind: Kind }[] {
+  const out: { note: string; kind: Kind }[] = [];
+  for (const line of text.split("\n")) {
+    const m = KINDS_LINE.exec(line);
+    if (!m) continue;
+    for (const pair of m[1]!.split(/\s+/).filter(Boolean)) {
+      const [note, kind] = pair.split("=");
+      if (note && (KINDS as readonly string[]).includes(kind ?? "")) out.push({ note, kind: kind as Kind });
+    }
+  }
+  return out;
 }
 
 export function readNotes(dir: string): ChangeNote[] {
@@ -43,10 +80,10 @@ export function readNotes(dir: string): ChangeNote[] {
   return readdirSync(dir).filter((f) => f.endsWith(".md") && f !== "README.md").sort().map((f) => parseNote(f, readFileSync(join(dir, f), "utf8")));
 }
 
-/** CHANGELOG.md with the notes' bullets appended at the end of `## Unreleased`. */
+/** CHANGELOG.md with the notes' kinds recorded under `## Unreleased` and their bullets appended at its end. */
 export function foldChangelog(changelog: string, notes: ChangeNote[]): string {
+  if (!notes.length) return changelog;
   const bullets = notes.flatMap((n) => n.changelog);
-  if (!bullets.length) return changelog;
   const lines = changelog.split("\n");
   const start = lines.indexOf("## Unreleased");
   if (start < 0) throw new Error('CHANGELOG.md has no "## Unreleased" section');
@@ -54,7 +91,16 @@ export function foldChangelog(changelog: string, notes: ChangeNote[]): string {
   if (end < 0) end = lines.length;
   let last = end;
   while (last > start + 1 && !lines[last - 1]!.trim()) last--;
-  const body = last > start + 1 ? [...lines.slice(start + 1, last), ...bullets] : ["", ...bullets];
+  // The kinds line goes right under the heading, where regrouping the bullets into release notes leaves it alone.
+  // An earlier fold's kinds lines stay together with this one's.
+  let at = start + 1;
+  const kinds: string[] = [];
+  for (; at < last; at++) {
+    if (KINDS_LINE.test(lines[at]!)) kinds.push(lines[at]!);
+    else if (lines[at]!.trim()) break;
+  }
+  const content = [...lines.slice(at, last), ...bullets];
+  const body = ["", ...kinds, kindsLine(notes), ...(content.length ? ["", ...content] : [])];
   return [...lines.slice(0, start + 1), ...body, "", ...lines.slice(end)].join("\n");
 }
 
@@ -91,7 +137,7 @@ if (import.meta.main) {
     for (const n of notes) rmSync(join(dir, n.file));
     console.log(`changes: folded ${notes.length} note${notes.length === 1 ? "" : "s"}`);
   } else if (!cmd) {
-    for (const n of notes) console.log(`${n.file}: ${n.changelog.length} changelog line${n.changelog.length === 1 ? "" : "s"}${n.spec ? ", a spec row" : ""}`);
+    for (const n of notes) console.log(`${n.file}: ${n.kind}, ${n.changelog.length} changelog line${n.changelog.length === 1 ? "" : "s"}${n.spec ? ", a spec row" : ""}`);
     if (!notes.length) console.log("changes: none pending");
   } else { console.error("usage: bun scripts/changes.ts [--check | fold [--date YYYY-MM-DD]]"); process.exit(1); }
 }

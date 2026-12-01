@@ -615,7 +615,9 @@ capcomd profiles add fxp --provider fx --auth subscription
   JSON viewer has the name too) isn't used. An environment with a restricted egress needs `ai-gateway.vercel.sh`
   (and `releases.fx.sh` while it installs).
 - **Model and effort.** `model` is any AI Gateway model id (`anthropic/claude-sonnet-5`, `openai/gpt-6`, …; unset:
-  fx's default); `effort` one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (fx refuses at start a level
+  `deepseek/deepseek-v4.1-flash`, DeepSeek V4.1 Flash, on the AI Gateway (an API key or a Vercel login), and fx's own
+  default on a Grok plan; `CAPCOMD_AGENT_MODEL` overrides it too, and the login check runs on the same model);
+  `effort` one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (fx refuses at start a level
   the model doesn't have).
 - **Login.** `auth: apikey` with `AI_GATEWAY_API_KEY`, or `auth: subscription` with one of fx's own logins, made by
   `capcomd auth login fx` the way Codex's is: fx logs in inside a login machine of the sandbox (never on your

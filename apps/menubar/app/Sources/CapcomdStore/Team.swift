@@ -48,6 +48,9 @@ public struct ProfileRow: Codable, Sendable, Hashable {
   public var tags: [String]?
   public var provider: String?
   public var model: String?
+  /// The model its agents run when `model` is nil and the daemon picks it (fx's on the AI Gateway); nil: the CLI's own.
+  /// Sent whatever `model` is, so the model menu can offer it. Older daemons don't send it.
+  public var defaultModel: ModelInfo?
   public var effort: String?
   public var toolMode: String?
   public var canSpawn: Bool?
@@ -64,19 +67,22 @@ public struct ProfileRow: Codable, Sendable, Hashable {
   /// Its bot's seed (profiles.avatar); nil: the app's own derivation.
   public var avatarSeed: String?
   enum CodingKeys: String, CodingKey {
-    case name, version, source, path, isDefault = "default", description, tags, provider, model, effort, toolMode, canSpawn, canLead, does
+    case name, version, source, path, isDefault = "default", description, tags, provider, model, defaultModel, effort, toolMode, canSpawn, canLead, does
     case ready, readiness, applied, title, fit, canReport, skills, avatarSeed
   }
   public init(name: String, version: Int? = nil, source: String? = nil, path: String? = nil, isDefault: Bool? = nil, description: String? = nil,
               tags: [String]? = nil, provider: String? = nil, model: String? = nil, effort: String? = nil, toolMode: String? = nil,
               canSpawn: Bool? = nil, canLead: String? = nil, does: String? = nil, ready: Bool? = nil, readiness: String? = nil,
               applied: [ProfileFile]? = nil, title: String? = nil, fit: String? = nil, canReport: Bool? = nil, skills: [ProfileSkill]? = nil,
-              avatarSeed: String? = nil) {
+              avatarSeed: String? = nil, defaultModel: ModelInfo? = nil) {
     self.name = name; self.version = version; self.source = source; self.path = path; self.isDefault = isDefault; self.description = description
     self.tags = tags; self.provider = provider; self.model = model; self.effort = effort; self.toolMode = toolMode; self.canSpawn = canSpawn
     self.canLead = canLead; self.does = does; self.ready = ready; self.readiness = readiness; self.applied = applied; self.title = title
-    self.fit = fit; self.canReport = canReport; self.skills = skills; self.avatarSeed = avatarSeed
+    self.fit = fit; self.canReport = canReport; self.skills = skills; self.avatarSeed = avatarSeed; self.defaultModel = defaultModel
   }
+
+  /// The model its agents run: its own, else the daemon's default for its harness (fx's); nil: the CLI picks one.
+  public var runsModel: String? { model ?? defaultModel?.id }
 
   /// What the app calls it: its title when it has one, else its name.
   public var displayName: String {
@@ -346,7 +352,9 @@ public enum TeamRoster {
 public enum TeamSummary {
   public static func line(_ p: ProfileRow, detail: ProfileDetail?, models: [String: String] = [:]) -> String {
     var parts: [String] = []
-    if let m = p.model { parts.append(models[m] ?? m) } else if let pr = p.provider { parts.append(providerLabel(pr)) }
+    if let m = p.model { parts.append(models[m] ?? (m == p.defaultModel?.id ? p.defaultModel!.name : m)) }
+    else if let d = p.defaultModel { parts.append(models[d.id] ?? d.name) }
+    else if let pr = p.provider { parts.append(providerLabel(pr)) }
     if let e = p.effort { parts.append(e.lowercased()) }
     if let place = detail?.field("sandbox.provider")?.value { parts.append(placeWord(place)) }
     if p.orchestrates { parts.append("orchestrates") } else if p.readOnly { parts.append("read-only") }

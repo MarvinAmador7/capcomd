@@ -10,7 +10,9 @@ rules an agent must follow in this repository; `CLAUDE.md` imports it.
 - Before you say a change is done: `bun run typecheck`, `bun run test:fast`, and the suites for what you touched
   (`bun run test:scenarios` for anything under `src/`; see DEVELOPMENT.md → Testing). Report failures as failures.
 - Anything a user would notice (a command, a flag, output, behavior, a fix, a removal) gets a change note: a new
-  file `changes/<slug>.md` with a `# CHANGELOG` list, in the same commit or PR ([changes/README.md](changes/README.md)).
+  file `changes/<slug>.md` that starts with its kind (`Kind: feature`, `Kind: fix` or `Kind: breaking`) and has a
+  `# CHANGELOG` list, in the same commit or PR ([changes/README.md](changes/README.md)). The kind decides which
+  release may ship it (an rc or a patch takes only fixes), so give the honest one.
   Don't edit `CHANGELOG.md` itself; the notes are folded into it at release, so parallel PRs never conflict over it.
   Write it for users: what changed and how to use it, not how it was implemented. Mark breaking changes with
   **Breaking:** and say what to do instead. Internal refactors and test-only changes don't need an entry.
@@ -43,10 +45,18 @@ maintainer asks for it.
 Version numbers, while capcomd is 0.x: breaking changes or notable features bump the minor (0.3.0 → 0.4.0); fixes
 only bump the patch (0.3.0 → 0.3.1). Release candidates are `X.Y.Z-rc.N` and publish as prereleases.
 
+The stage is checked, not chosen by the request: "ship it", "cut a release" or "new rc" never decides it.
+`bun scripts/release-stage.ts vX.Y.Z[-stage.N]` must PASS (an rc takes only fixes since the last rc, stable is the
+last rc with no code change since, a patch is fixes only). When it refuses, push back: tell the maintainer what doesn't
+fit and propose the version it gives. Only a maintainer overrides it, with the `release-stage-override` label and a
+`Stage override: <reason>` line on the release PR; agents never add either. CI runs it on the release PR and the
+release workflow on the tag, before anything publishes.
+
 Procedure:
 
 1. Start from an up-to-date `main` with green CI. Read the `## Unreleased` entries and the pending notes in
-   `changes/` (`bun scripts/changes.ts`) and pick the version from them.
+   `changes/` (`bun scripts/changes.ts`), pick the version from them, and check it with
+   `bun scripts/release-stage.ts vX.Y.Z` (above) before anything else.
 2. In one PR (or commit, if asked to push to `main`) titled `release: vX.Y.Z`, first run
    `bun scripts/changes.ts fold` (it moves every note into `CHANGELOG.md` and the spec's §18 and deletes them), then
    change only:

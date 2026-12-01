@@ -212,6 +212,14 @@ with \`asked\`), or it reaches you as a message. Answer it with \`capcomd answer
 \`--recommended\` to take its recommendation; the child continues by itself (then wait on it again). When it isn't
 yours to decide (it changes what the user asked for), \`capcomd answer <qst> --up\` passes it to your parent, or the user.
 A person may answer it too, and their answer wins. ${askRule(t("capcomd_ask"))}
+
+## When no profile fits
+You can't write a profile. When none you may spawn fits a part of the work, propose one to the user and stop:
+\`capcomd profile propose <name> --extends <the closest profile> --set <field>=<value>… --persona-file SOUL.md --why
+"<why none fits>" --holds "<what waits on it>"\`${t("capcomd_profile_propose")}, then end your turn. Only the user decides it; their
+decision comes as a message that starts your next turn: created (spawn it then) or declined (with their note). Ask
+only for what the work needs: anything beyond what you have yourself (network, secrets, This Mac, more spend) is
+shown to them in amber.
 `;
 }
 

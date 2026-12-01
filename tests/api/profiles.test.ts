@@ -49,7 +49,7 @@ describe("GET /v1/profiles (capability profiles)", () => {
 		const lead = o.profiles[1]!;
 		expect(lead).toEqual({
 			name: "lead", version: 2, source: "project", format: "v2", path: w.at("P/lead/profile.yaml"), default: false, description: "Leads a part.", tags: ["lead", "review"],
-			provider: "claude", auth: "subscription", model: "sonnet", effort: null, toolMode: "orchestrate", canSpawn: true, canLead: "up to 3 worker helpers, one level",
+			provider: "claude", auth: "subscription", model: "sonnet", defaultModel: null, effort: null, toolMode: "orchestrate", canSpawn: true, canLead: "up to 3 worker helpers, one level",
 			does: expect.stringMatching(/^leads a part: spawns up to 3 worker helpers, one level/), ready: true, readiness: "logged in (capcomd-auth-claude-x)",
 			applied: [
 				{ as: "extends", name: "worker", layer: "project", path: w.agentsFile },

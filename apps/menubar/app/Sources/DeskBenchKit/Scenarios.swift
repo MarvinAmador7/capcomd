@@ -128,6 +128,10 @@ public enum Scenarios {
     ScenarioSpec(name: "team-settings", summary: "With Team open on an installed profile, open and close its settings row in place, then step a number (− / +) that is written to its file.",
                  budget: "Expand the settings row: first frame ≤ 50 ms", rule: "median latency from the toggle to the frame with (or without) its rows ≤ 50 ms; checks: summary, rows, written",
                  kind: .latency, latencyBudgetMs: 50, params: ["toggles": "6"], fixture: "team"),
+    // Profile proposals (ProfilePropose.dc.html; written in this PR), on the `proposal` fixture.
+    ScenarioSpec(name: "proposal-review", summary: "The open run's planner proposes a profile: its card in the planner's pane, then Edit in Team opens it as a draft page and back, repeatedly; a row changed there stays in the draft.",
+                 budget: "Edit in Team: first frame ≤ 50 ms", rule: "median latency from Edit in Team to the frame with the draft page's header ≤ 50 ms; checks: card, draft, unsaved",
+                 kind: .latency, latencyBudgetMs: 50, params: ["opens": "4"], fixture: "proposal"),
     ScenarioSpec(name: "settings-open", summary: "Open the Settings window (as ⌘, does) on the Settings fixture's daemon and wait for the first frame with the sidebar and General.",
                  budget: "Open Settings: first frame ≤ 100 ms", rule: "median latency from the window's creation to the frame with General ≤ 100 ms; checks: opened, status, needs-you",
                  kind: .latency, latencyBudgetMs: 100, params: [:]),

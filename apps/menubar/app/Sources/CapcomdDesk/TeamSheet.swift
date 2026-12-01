@@ -49,7 +49,7 @@ struct TeamSoul: View {
   var body: some View {
     let t = Theme.Desk.Team.self
     let open = slice.soulOpen
-    let editable = (persona.editable ?? false) && model.store.team.has(Capability.profilesPersona)
+    let editable = (persona.editable ?? false) && (TeamKey.isDraft(slice.key) || model.store.team.has(Capability.profilesPersona))
     let text = persona.text ?? ""
     return VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 0) {
@@ -174,7 +174,7 @@ struct TeamFieldRows: View {
     DeskProbe.body("TeamFieldRows", id: slice.key)
     let rows = TeamFields.rows(detail)
     let applied = detail.profile.applied ?? []
-    let editable = model.store.team.editable
+    let editable = model.store.team.editable(for: slice.key)
     let r = RoundedRectangle(cornerRadius: Theme.Affect.cardRadius, style: .continuous)
     return VStack(spacing: 0) {
       ForEach(Array(rows.enumerated()), id: \.element.id) { i, f in

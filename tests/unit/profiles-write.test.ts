@@ -313,4 +313,17 @@ describe("profileFields: the rows a client edits", () => {
     expect(v1["tags"]).toMatchObject({ editable: false, help: "Lowercase words a planner matches on (review, security). An agents.json entry can't hold it: move the profile to a profile file to set it" });
     expect(v1["limits.maxTurns"]).toMatchObject({ editable: true, value: "20" });
   });
+
+  test("the model row: unset says the model capcomd runs when it picks one (fx's), and offers it; else the agent's default", () => {
+    const w = world({}, { worker, gw: { provider: "fx", auth: "apikey" }, fxp: { provider: "fx", auth: "subscription" }, pinned: { provider: "fx", auth: "apikey", model: "zai/glm-5.3" } });
+    const model = (name: string) => profileFields(w.load().profiles[name]!).find((r) => r.id === "harness.model")!;
+    expect(model("gw")).toMatchObject({ type: "text", value: null, display: "DeepSeek V4.1 Flash (default)", choices: [{ value: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash" }], source: "unset" });
+    expect(model("fxp")).toMatchObject({ value: null, display: "DeepSeek V4.1 Flash (default on a Vercel login)" });
+    expect(model("pinned")).toMatchObject({ value: "zai/glm-5.3", display: "zai/glm-5.3", choices: [{ value: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash" }] });
+    // Claude Code and Codex pick their own: nothing offered, unset is theirs.
+    const unset = world({}, { w: { provider: "claude", auth: "subscription" } });
+    expect(profileFields(unset.load().profiles.w!).find((r) => r.id === "harness.model")).toMatchObject({ display: "The agent's default", choices: [] });
+    // Any id is still taken (a text row), the default too.
+    expect(editOf(w.load().profiles.gw!, { "harness.model": "deepseek/deepseek-v4.1-flash" })).toEqual({ edit: { "harness.model": "deepseek/deepseek-v4.1-flash" } });
+  });
 });

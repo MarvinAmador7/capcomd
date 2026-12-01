@@ -77,15 +77,17 @@ struct TeamPaneHead: View {
     DeskProbe.body("TeamPaneHead", id: pane.key)
     let row = slice.row
     let role = row.map(TeamRole.of) ?? .builds
-    let name = TeamKey.split(pane.key).name
+    let name = row?.name ?? TeamKey.split(pane.key).name
     let ready = row?.ready ?? true
+    // A proposal's draft page (profiles.propose): "load-checker reviews · draft".
+    let draft = TeamKey.isDraft(pane.key)
     return HStack(spacing: 8) {
       BotAvatar(traits: model.team.bot(name: name, role: role, seed: slice.avatarSeed), size: .small, cell: 1)
         .frame(width: Theme.Desk.Team.headerBot, height: Theme.Desk.Team.headerBot)
       Text(verbatim: slice.title).font(Theme.PaneHead.title).foregroundStyle(Theme.PaneHead.titleText)
         .lineLimit(1).truncationMode(.tail).layoutPriority(1)
       Text(verbatim: role.rawValue).font(Theme.PaneHead.role).foregroundStyle(Theme.PaneHead.roleText).fixedSize()
-      Text(verbatim: "· " + (ready ? "ready" : (row?.readiness ?? "not ready")))
+      Text(verbatim: "· " + (draft ? "draft" : ready ? "ready" : (row?.readiness ?? "not ready")))
         .font(Theme.PaneHead.state).foregroundStyle(Theme.PaneHead.stateText).lineLimit(1).truncationMode(.tail)
       Spacer(minLength: 8)
       HStack(spacing: 0) {
@@ -96,10 +98,10 @@ struct TeamPaneHead: View {
           }
           .modifier(EscLeaves())
         } else {
-          if focused {
+          if focused && !draft {
             PaneButton(symbol: "rectangle.split.2x1", help: "Split right (⌘D)", label: "Split right") { model.splitTeam() }
             TeamPaneMore(key: pane.key, path: row?.path)
-          } else {
+          } else if !focused {
             PaneButton(symbol: "xmark", help: "Close this split", label: "Close this split", size: 12) { model.closeTeamPane(pane.id) }
           }
           PaneButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Expand pane (⇧⌘↩)", label: "Expand pane") {
@@ -149,10 +151,16 @@ struct TeamProfileBody: View {
     return ScrollView(.vertical) {
       VStack(alignment: .leading, spacing: 0) {
         TeamIdentity(slice: slice)
-        TeamLauncher(slice: slice).padding(.top, t.launcherTop).zIndex(1)
-        TeamSheet(slice: slice)
-        if let work = slice.work, !work.isEmpty { TeamWork(slice: slice, items: work) }
-        TeamFoot(slice: slice)
+        if let approvalId = TeamKey.draftApproval(slice.key) {
+          // A proposal's draft page: who proposed it, Decline and Create in the launcher's place, then its sheet.
+          ProposedByBar(approvalId: approvalId).padding(.top, t.launcherTop).zIndex(1)
+          TeamSheet(slice: slice).padding(.top, t.sheetTuck + 8)
+        } else {
+          TeamLauncher(slice: slice).padding(.top, t.launcherTop).zIndex(1)
+          TeamSheet(slice: slice)
+          if let work = slice.work, !work.isEmpty { TeamWork(slice: slice, items: work) }
+          TeamFoot(slice: slice)
+        }
       }
       .frame(maxWidth: t.column, alignment: .leading)
       .padding(.horizontal, t.gutter)
@@ -175,12 +183,13 @@ struct TeamIdentity: View {
   var body: some View {
     let t = Theme.Desk.Team.self
     let team = model.store.team
-    let name = TeamKey.split(slice.key).name
+    let draft = TeamKey.draftApproval(slice.key)
+    let name = slice.row?.name ?? TeamKey.split(slice.key).name
     let role = slice.row.map(TeamRole.of) ?? .builds
-    let canFace = team.editable && team.has(Capability.profilesAvatar)
+    let canFace = draft != nil ? team.editable(for: slice.key) : team.editable && team.has(Capability.profilesAvatar)
     let box = RoundedRectangle(cornerRadius: t.botRadius, style: .continuous)
     return HStack(spacing: t.headerGap) {
-      Button { model.newFace(slice.key) } label: {
+      Button { if let draft { model.newProposalFace(draft) } else { model.newFace(slice.key) } } label: {
         BotAvatar(traits: model.team.bot(name: name, role: role, seed: slice.avatarSeed), size: .full, cell: t.botCell)
           .frame(width: t.botBox, height: t.botBox)
           .background(box.fill(t.surface))
@@ -192,7 +201,7 @@ struct TeamIdentity: View {
       .onHover { hover = $0 }
       .help(canFace ? "Change its bot" : "")
       .accessibilityLabel("Change its bot")
-      if team.editable {
+      if team.editable(for: slice.key) {
         TextField("", text: $title)
           .textFieldStyle(.plain).font(t.title).foregroundStyle(Theme.Affect.t1)
           .frame(height: t.titleLine)
@@ -208,13 +217,22 @@ struct TeamIdentity: View {
           .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
-    .onAppear { title = slice.title }
-    .onChange(of: slice.title) { _, v in if !editing { title = v } }
+    .onAppear { title = shown }
+    .onChange(of: shown) { _, v in if !editing { title = v } }
   }
+
+  /// A draft page edits the proposed profile's name; a profile's page its title.
+  private var shown: String { TeamKey.isDraft(slice.key) ? (slice.row?.name ?? slice.title) : slice.title }
 
   /// Return or leaving the field: the title is written; emptied, it goes back to the profile's name.
   private func commit() {
     let v = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let a = TeamKey.draftApproval(slice.key) {
+      let n = v.lowercased()
+      if n.isEmpty { title = shown; return }
+      if n != shown { model.store.setProposalDraft(a) { $0.name = n }; model.store.team.syncDraft(slice.key) }
+      return
+    }
     guard v != slice.title else { return }
     let name = TeamKey.split(slice.key).name
     model.setProfile(slice.key, ["identity.title": v.isEmpty || v == name ? nil : v])
@@ -325,12 +343,13 @@ struct TeamModelChip: View {
     let row = slice.row
     let provider = Provider(wire: row?.provider)
     let driver = s.runOptions.drivers.first { $0.provider == row?.provider }
-    let models = driver?.models ?? []
+    // A harness that drives no run (fx) offers the model the daemon runs it on by default, when it picks one.
+    let models = driver?.models ?? row?.defaultModel.map { [$0] } ?? []
     // A harness that drives no run (fx) has no driver: its levels are the profile's own effort row's choices.
     let efforts = driver?.efforts ?? slice.detail?.field("harness.effort")?.choices?.map(\.value) ?? []
-    let current: String? = slice.pending["harness.model"] ?? row?.model
+    let current: String? = slice.pending["harness.model"] ?? row?.runsModel
     let effort: String? = slice.pending["harness.effort"] ?? row?.effort
-    let names = Dictionary(s.runOptions.drivers.flatMap { $0.models ?? [] }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    let names = Dictionary((s.runOptions.drivers.flatMap { $0.models ?? [] } + models).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     let text = current.map { names[$0] ?? $0 } ?? (row?.provider).map(TeamSummary.providerLabel) ?? "Model"
     let level = effort.flatMap { efforts.firstIndex(of: $0) }.map { ($0, efforts.count) }
     let canPick = s.team.editable && (!models.isEmpty || !efforts.isEmpty)

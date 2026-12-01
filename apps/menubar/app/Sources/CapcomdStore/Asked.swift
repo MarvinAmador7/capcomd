@@ -8,13 +8,16 @@ public struct AskedQuestion: Sendable, Hashable {
   public var question: UntrustedText
   public var to: String?
   public var atMs: Int?
-  public init(questionId: String, question: UntrustedText, to: String?, atMs: Int?) {
-    self.questionId = questionId; self.question = question; self.to = to; self.atMs = atMs
+  /// `profile` (capability profiles.propose): a proposed profile, decided only on its card.
+  public var kind: String? = nil
+  public var isProposal: Bool { kind == "profile" }
+  public init(questionId: String, question: UntrustedText, to: String?, atMs: Int?, kind: String? = nil) {
+    self.questionId = questionId; self.question = question; self.to = to; self.atMs = atMs; self.kind = kind
   }
   /// From `Agent.asked` (snapshot) or agent.asked's data (`atMs`: the event's time).
   init?(_ v: JSONValue?, atMs: Int? = nil) {
     guard let v, case .object = v, let id = v["questionId"]?.string else { return nil }
-    questionId = id; question = UntrustedText(v["question"]?.string ?? ""); to = v["to"]?.string
+    questionId = id; question = UntrustedText(v["question"]?.string ?? ""); to = v["to"]?.string; kind = v["kind"]?.string
     self.atMs = atMs ?? v["at"]?.string.flatMap(CapcomdStore.parseISO).map { Int($0.timeIntervalSince1970 * 1000) }
   }
 }

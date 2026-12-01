@@ -39,6 +39,10 @@
 #   [ask-parent] (a lead) spawn a child "[ask] …" and `capcomd await <child> --wake`; then each message on stdin that
 #           names a question (qst-…) is answered: `capcomd answer <qst> --recommended` (../answer-out.txt), or with
 #           [pass-up] `capcomd answer <qst> --up`; after an answer it waits on the child again (`await --wake`)
+#   [propose] or [propose:NAME] (capability profiles.propose) a Bash call `capcomd profile propose load-checker (or NAME) --extends worker --set …
+#           --persona-file …` (its answer in ../propose-out.txt), then its turn ends at once; a message (or a continued
+#           prompt) that says "Spawn it now" makes it spawn that profile (`capcomd spawn --profile load-checker`, its answer
+#           in ../spawn-out.txt) and finish; any other message is written to ../messages.txt and it finishes
 #   [wake-every:N] a Bash call `capcomd wake --every Ns --times 2` (a recurring check-in), then its turn ends
 # With --input-format stream-json (the supervisor feeds it), the prompt is the first stdin message, and after its
 # result it answers further messages until stdin closes, as claude does.
@@ -129,6 +133,27 @@ case "$prompt" in *"[ask]"*)
   if [ "$stream" = 1 ]; then while IFS= read -r line; do printf '%s\n' "$line" | text_of >> ../messages.txt; printf '\n' >> ../messages.txt
     mkdir -p src && printf 'export const sum = (a: number, b: number) => a + b;\n' > src/sum.ts
     emit '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"fixed sum"}'; done; fi
+  exit 0;;
+esac
+# [propose]: propose a profile and stop; its continuation spawns it when the user created it
+spawn_proposed() {
+  emit '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p2","name":"Bash","input":{"command":"capcomd spawn --profile load-checker"}}]}}'
+  pname=$(printf '%s' "$1" | sed -n 's/.*capcomd spawn --profile \([a-z0-9._-]*\).*/\1/p')
+  capcomd spawn --profile "${pname:-load-checker}" --task "[steady] run the load tests" --key lc > ../spawn-out.txt 2>&1
+  emit '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"p2","content":"spawned"}]}}'
+  emit '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"spawned load-checker"}'
+}
+case "$prompt" in *"Spawn it now"*) printf '%s\n' "$prompt" >> ../messages.txt; spawn_proposed "$prompt"; exit 0;; esac
+case "$prompt" in *"[propose]"*|*"[propose:"*)
+  pname=$(printf '%s' "$prompt" | sed -n 's/.*\[propose:\([a-z0-9._-]*\)\].*/\1/p'); pname=${pname:-load-checker}
+  emit '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p1","name":"Bash","input":{"command":"capcomd profile propose"}}]}}'
+  printf 'You are load-checker. You run the k6 scripts against staging and read the report.\n' > ../soul.md
+  capcomd profile propose "$pname" --extends worker --set limits.maxTurns=20 --set 'tools.allowed=["Read","Bash(k6 run:*)"]' --set harness.model=claude-opus-5-5 \
+    --persona-file ../soul.md --why "None of the profiles runs k6 against staging." --holds "run load tests" > ../propose-out.txt 2>&1
+  emit '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"p1","content":"proposed"}]}}'
+  emit '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.01,"result":"Proposed a profile to the user."}'
+  if [ "$stream" = 1 ]; then while IFS= read -r line; do m=$(printf '%s' "$line" | text_of); printf '%s\n' "$m" >> ../messages.txt
+    case "$m" in *"Spawn it now"*) spawn_proposed "$m";; *) emit '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"went on without it"}';; esac; done; fi
   exit 0;;
 esac
 case "$prompt" in *"[ask-parent]"*)

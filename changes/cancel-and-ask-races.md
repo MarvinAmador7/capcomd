@@ -1,3 +1,5 @@
+Kind: fix
+
 # CHANGELOG
 
 - An agent cancelled while it is still setting up (its machine destroyed during the clone or its CLI's install) now

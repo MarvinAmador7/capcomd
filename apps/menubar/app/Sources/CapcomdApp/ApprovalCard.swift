@@ -13,7 +13,7 @@ struct ApprovalCard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      RedactableText(text: approval.question)
+      RedactableText(text: approval.proposal.map { UntrustedText("proposed a profile: \($0.name)") } ?? approval.question)
         .font(Theme.Approval.questionFont).foregroundStyle(Theme.Approval.questionText).lineLimit(3)
         .padding(.bottom, Theme.Approval.questionBottom)
       if let diff = approval.diff {
@@ -25,7 +25,12 @@ struct ApprovalCard: View {
       }
       HStack(spacing: Theme.Ask.barGap) {
         Spacer(minLength: 0)
-        DecisionButtons(approval: approval)
+        if approval.kind == "profile", let runId = approval.runId {
+          // A proposed profile (profiles.propose): decided on its card in the window.
+          Button("Review") { model.open(run: runId, agent: approval.agentId) }.buttonStyle(CardButtonStyle(kind: .primary))
+        } else {
+          DecisionButtons(approval: approval)
+        }
       }
     }
     .padding(.top, Theme.Approval.top).padding(.bottom, Theme.Approval.bottom)

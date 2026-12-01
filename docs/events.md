@@ -2091,6 +2091,24 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "string",
         "null"
       ]
+    },
+    "kind": {
+      "description": "Capability profiles.propose: a profile it proposed (questionId prp-…), the user's alone; absent for a question",
+      "type": "string",
+      "const": "profile"
+    },
+    "proposal": {
+      "description": "Capability profiles.propose: the proposal, as its approval's subject.proposal carries it",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": {}
     }
   },
   "required": [
@@ -2148,6 +2166,36 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "string",
         "null"
       ]
+    },
+    "kind": {
+      "description": "Capability profiles.propose: the user decided a profile proposal: answer is created or declined (note: their note)",
+      "type": "string",
+      "const": "profile"
+    },
+    "profile": {
+      "description": "Capability profiles.propose, created: the profile, where it was written (project, or user: All projects), and whether the user changed it",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string",
+          "enum": [
+            "project",
+            "user"
+          ]
+        },
+        "edited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "place",
+        "edited"
+      ],
+      "additionalProperties": {}
     }
   },
   "required": [
@@ -2212,6 +2260,11 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "cancelled"
       ],
       "description": "cancelled: the agent that asked was cancelled. More may be added"
+    },
+    "kind": {
+      "description": "Capability profiles.propose: a profile proposal was withdrawn",
+      "type": "string",
+      "const": "profile"
     }
   },
   "required": [
@@ -2880,9 +2933,10 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "secret",
         "spawn_widen",
         "custom",
-        "question"
+        "question",
+        "profile"
       ],
-      "description": "question: capability agents.ask, an agent asked and stopped until it is answered"
+      "description": "question: capability agents.ask, an agent asked and stopped until it is answered. profile: capability profiles.propose, an agent proposed a profile and stopped until the user creates or declines it"
     },
     "question": {
       "type": "string",
@@ -3081,10 +3135,511 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
           "items": {
             "type": "string"
           }
+        },
+        "proposal": {
+          "description": "profile (capability profiles.propose): the proposed profile; `questionId` is its prp- id",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+              "description": "The profile's name, as proposed"
+            },
+            "extends": {
+              "description": "Profile name, lowercase",
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-z0-9][a-z0-9._-]*$"
+            },
+            "why": {
+              "description": "Agent-written text: render as plain text, never markdown, links or actions",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-untrusted": true
+            },
+            "holds": {
+              "description": "Agent-written text: render as plain text, never markdown, links or actions",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-untrusted": true
+            },
+            "persona": {
+              "description": "Agent-written text: render as plain text, never markdown, links or actions",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-untrusted": true
+            },
+            "values": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": "What it sets, as PUT /v1/profiles/{name} takes values (row id → encoded value)"
+            },
+            "place": {
+              "type": "string",
+              "enum": [
+                "project",
+                "user"
+              ],
+              "description": "Where the proposer suggests it goes: project (the run's project) or user (All projects)"
+            },
+            "project": {
+              "description": "The run's project's name, where a project profile goes; null: the run's project has no profiles of its own, so only All projects",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "profile": {
+              "description": "The would-be profile as GET /v1/profiles lists one (resolved, not written)",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                  "description": "Profile name, lowercase"
+                },
+                "version": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Its `version` (1 when its file sets none, and for every agents.json entry)"
+                },
+                "source": {
+                  "type": "string",
+                  "description": "The layer it was found in (an override from a higher layer may change it): today project, user or bundled. Treat one you don't know as user"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "v1",
+                    "v2"
+                  ],
+                  "description": "v1: an entry of an agents.json; v2: a profile file (profile.yaml)"
+                },
+                "path": {
+                  "description": "The file that defines it, on the daemon's machine; null for a profile bundled with capcomd",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "default": {
+                  "type": "boolean",
+                  "description": "What a run or a spawn that names no profile uses"
+                },
+                "description": {
+                  "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                  "x-untrusted": true,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Its tags as its file says them (lowercase words); empty when it has none"
+                },
+                "provider": {
+                  "type": "string",
+                  "description": "The agent provider it runs on, by its plugin's name: claude or codex today (GET /v1/plugins lists the active ones)"
+                },
+                "auth": {
+                  "type": "string",
+                  "enum": [
+                    "apikey",
+                    "subscription"
+                  ],
+                  "description": "How its agents log in: an API key, or a plan login (`capcomd auth login`)"
+                },
+                "model": {
+                  "description": "Its model; null: the provider CLI's default (`defaultModel` when capcomd picks it)",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "defaultModel": {
+                  "description": "The model its agents run when `model` is null and capcomd picks it rather than the provider CLI: fx's on the Vercel AI Gateway. Sent whatever `model` is, so a menu can offer it. null: the CLI picks its own (claude, codex). Older daemons don't send it",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "The model id, as `model` takes it, e.g. \"deepseek/deepseek-v4.1-flash\""
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "What to call it in a menu, e.g. \"DeepSeek V4.1 Flash\""
+                    },
+                    "note": {
+                      "type": "string",
+                      "description": "One short line beside the name, written by the daemon: \"Default\", or when it applies (\"Default on a Vercel login\": a Grok login runs fx's own)"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "note"
+                  ]
+                },
+                "effort": {
+                  "description": "Its reasoning effort (one of its provider's levels, GET /v1/run-options `efforts`); null: the provider CLI's default",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "toolMode": {
+                  "type": "string",
+                  "enum": [
+                    "execute",
+                    "orchestrate"
+                  ],
+                  "description": "orchestrate: it sees everything and runs nothing (no edits, builds or tests); the agents it spawns do the work"
+                },
+                "canSpawn": {
+                  "type": "boolean",
+                  "description": "It may spawn agents of its own"
+                },
+                "canLead": {
+                  "description": "Who it spawns when it leads a part, in plain words written by the daemon, e.g. \"up to 3 worker helpers, one level\"; null when it can't lead",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "does": {
+                  "type": "string",
+                  "description": "What it is for, one sentence written by the daemon from its settings (never from its description)"
+                },
+                "ready": {
+                  "type": "boolean",
+                  "description": "Its login is there for the daemon's own sandbox (a plan login, or the API key); GET /v1/logins has every sandbox's"
+                },
+                "readiness": {
+                  "type": "string",
+                  "description": "Why it is ready or not, one short sentence written by the daemon (never a credential), e.g. \"not logged in: capcomd auth login claude\""
+                },
+                "applied": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "as": {
+                        "type": "string",
+                        "enum": [
+                          "extends",
+                          "profile",
+                          "override"
+                        ],
+                        "description": "What the file is to the profile: one of its `extends` ancestors (or an ancestor's override), the profile itself, or an override.yaml laid over it"
+                      },
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                        "description": "The profile the file defines or overrides"
+                      },
+                      "layer": {
+                        "type": "string",
+                        "description": "A layer profiles are found in, highest first: project (the project's .capcomd/profiles/ and its agents.json), user (~/.capcomd/profiles/, or the user's agents.json), bundled (shipped with capcomd). More may be added (installed packages): treat one you don't know as user"
+                      },
+                      "path": {
+                        "description": "The file on the daemon's machine (a profile.yaml, <name>.yaml, override.yaml, or the agents.json holding the entry); null for a profile bundled with capcomd",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "as",
+                      "name",
+                      "layer",
+                      "path"
+                    ]
+                  },
+                  "description": "The files laid together to make it, first to last (a later one wins): its `extends` ancestors (root first), itself, then its overrides (the user's, then the project's)"
+                },
+                "title": {
+                  "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                  "x-untrusted": true,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fit": {
+                  "description": "Capability profiles.facts. What it is fit for, one sentence written by the daemon from its settings only, never from its description or title (what it may do, whether it reports, provider, model, effort and cost, limits, whom it leads), e.g. \"read-only; answers with a report (spawn it with report); Claude Code, claude-opus-5-5, high effort, high cost; up to 40 turns; can't spawn\": as capcomd_profiles gives it to a planner",
+                  "type": "string"
+                },
+                "cost": {
+                  "description": "Capability profiles.facts. Its model's list price, relative to the others its provider offers: what a planner gives mechanical parts the low one by. null when its model is the CLI's default or one capcomd doesn't rate",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "low",
+                    "medium",
+                    "high",
+                    null
+                  ]
+                },
+                "canReport": {
+                  "description": "Capability profiles.facts. It may be spawned to answer with a report (its `permissions.report`; unset: it may)",
+                  "type": "boolean"
+                },
+                "skills": {
+                  "description": "Capability profiles.facts. The skills its agents are pinned with, in its order: names and hashes, never their text (`capcomd profiles show <name>` names each file). Empty when it has none",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "The skill's name (a profile file's `skills[].name`: lowercase letters, digits, - and _)"
+                      },
+                      "source": {
+                        "type": "string",
+                        "description": "Where its SKILL.md came from: project (a profile package in the project's profiles), user (yours: ~/.capcomd/profiles, or ~/.claude/skills), builtin. More may be added: treat one you don't know as user"
+                      },
+                      "hash": {
+                        "type": "string",
+                        "description": "sha256:<hex> of its SKILL.md: what an agent of the profile is pinned with"
+                      },
+                      "trusted": {
+                        "type": "boolean",
+                        "description": "false: a project skill the operator hasn't trusted as it is now; a spawn of the profile is refused until `capcomd profiles trust <name>` (an interactive prompt that shows each). Yours and capcomd's need no trust: always true"
+                      },
+                      "changed": {
+                        "type": "boolean",
+                        "description": "It was trusted before with other content (its SKILL.md changed since); `trusted` is then false"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "source",
+                      "hash",
+                      "trusted",
+                      "changed"
+                    ]
+                  }
+                },
+                "untrustedSkills": {
+                  "description": "Capability profiles.facts. The names of its project skills that aren't trusted as they are (`skills[].trusted` false): a spawn of it is refused until `capcomd profiles trust <name>`. Empty when none: no skill holds a spawn of it back (`untrustedPersona` may)",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "untrustedPersona": {
+                  "description": "Capability profiles.facts. The file of its project persona (`identity.persona`, e.g. SOUL.md) when the operator hasn't trusted it as it is now: a spawn of it is refused until `capcomd profiles trust <name>`. null when it has no persona, the persona is the user's own, or it is trusted. Never the persona's text",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "untrustedSandbox": {
+                  "description": "Capability profiles.facts. The project's profile files (`<name>.yaml`, `<name>/profile.yaml`, `<name>/override.yaml`) that set its `sandbox.provider`, `sandbox.environment` or `sandbox.size` and that the operator hasn't trusted as they are now, while it names a `sandbox.provider`: a spawn of it on a run started without a sandbox of its own is refused (`untrusted`) until `capcomd profiles trust <name>`. A run started with one (`POST /v1/runs` `sandbox`, `capcomd run --sandbox`) puts every agent there instead, whatever the profile names, and doesn't wait on this. Empty when none: your own profiles need no trust",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "avatarSeed": {
+                  "description": "Capability profiles.avatar. Its bot's face: `identity.avatar.seed` as its file says it, the input packages/bot-avatar draws one bot from, so every agent of the profile has the same face (Agent.avatarSeed, agent.spawned avatarSeed). Set it with PUT /v1/profiles/{name} (field identity.avatar.seed). Not inherited by a profile that extends it. null: it sets none (draw each agent from its own id, as before). Older daemons don't send it",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "version",
+                "source",
+                "format",
+                "path",
+                "default",
+                "description",
+                "tags",
+                "provider",
+                "auth",
+                "model",
+                "effort",
+                "toolMode",
+                "canSpawn",
+                "canLead",
+                "does",
+                "ready",
+                "readiness",
+                "applied"
+              ]
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The value's path in a profile file (limits.maxTurns, harness.model, tags): what PUT's `values` names it by. A value outside capcomd's rows has its path as its id. More may be added"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "choice (a Picker of `choices`), toggle, number, text, list (strings), or info (read-only). Render a type you don't know as a read-only row of `label` and `display`"
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "Row title (daemon-written; a row outside capcomd's rows is labelled by its path)"
+                  },
+                  "help": {
+                    "description": "A footnote under the row (daemon-written): what it does, and why it can't be changed here when `editable` is false; null when none",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "value": {
+                    "description": "The value as PUT takes it: a number in decimal (\"40\", \"2.5\"), a toggle \"true\"/\"false\", a choice's `value`, text as it is, a list as a JSON array of strings (\"[\\\"review\\\",\\\"security\\\"]\"). null when unset, for a prompt (its text is never served) and for a row outside capcomd's rows",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "display": {
+                    "type": "string",
+                    "description": "The value as a short sentence (\"40 turns\", \"No limit\", \"Set (1240 characters)\"): what a row shows. When `untrusted`, it is the profile file's text"
+                  },
+                  "choices": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string",
+                          "description": "Daemon-written, e.g. \"1 hour\""
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "label"
+                      ]
+                    },
+                    "description": "A choice's options, in order (harness.provider: the active agent providers; harness.effort: the provider's levels); empty for other types"
+                  },
+                  "source": {
+                    "type": "string",
+                    "description": "Which file sets it: unset (none: capcomd's default, as `display` says), inherited (a profile it extends), profile (its own file), override (an override.yaml laid over it). More may be added"
+                  },
+                  "from": {
+                    "description": "The index of that file in the profile's `applied`; null when unset",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "editable": {
+                    "type": "boolean",
+                    "description": "PUT can change it: the profile's own file can hold it (a v2 profile file holds every value; an agents.json entry only its v1 fields) and no file laid after it sets it. false for info rows and bundled profiles; `help` says why"
+                  },
+                  "untrusted": {
+                    "type": "boolean",
+                    "description": "`display` (and `value`) is the profile file's own text, which agents may have written (a project's files are in its repository): render it as plain text, never markdown, links or actions. true for description, identity.title and rows outside capcomd's rows"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "label",
+                  "help",
+                  "value",
+                  "display",
+                  "choices",
+                  "source",
+                  "from",
+                  "editable",
+                  "untrusted"
+                ]
+              },
+              "description": "Its rows as GET /v1/profiles/{name} serves them: what a draft edits before Create"
+            },
+            "powers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "network",
+                      "secret",
+                      "place",
+                      "spend",
+                      "children"
+                    ],
+                    "description": "network: hosts it could reach (or any); secret: an API key or an MCP server its proposer doesn't have; place: where it runs (This Mac, full access there, another sandbox); spend: a bigger or no budget, a pricier model; children: spawning agents, more at once, other profiles. More may be added"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "Daemon-written words for it (\"network to any host\", \"the ANTHROPIC_API_KEY secret\", \"This Mac\"): what a client shows in amber"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text"
+                ]
+              },
+              "description": "What it could do beyond its proposer (network, secrets, where it runs, spend, children); empty when nothing. Each is shown in amber, and Create is then not the default action"
+            }
+          },
+          "required": [
+            "name",
+            "extends",
+            "why",
+            "holds",
+            "persona",
+            "values",
+            "place",
+            "project",
+            "profile",
+            "fields",
+            "powers"
+          ],
+          "additionalProperties": {}
         }
       },
       "additionalProperties": {},
-      "description": "Kind-specific detail: merge {target, ref, files, filesTotal, added, removed}, budget {add}, egress {host}, secret {name}, spawn_widen {limits}, question {questionId, options, recommend, why, holds, to, passedBy}"
+      "description": "Kind-specific detail: merge {target, ref, files, filesTotal, added, removed}, budget {add}, egress {host}, secret {name}, spawn_widen {limits}, question {questionId, options, recommend, why, holds, to, passedBy}, profile {questionId, proposal}"
     },
     "expiresAt": {
       "type": [
@@ -3224,6 +3779,35 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
     "recommended": {
       "description": "Capability agents.ask, a question's: whether the answer was the one the asker recommended",
       "type": "boolean"
+    },
+    "profile": {
+      "description": "Capability profiles.propose, a proposal created (status approved): the profile. A declined one is status denied, `reason` the user's note",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$",
+          "description": "The profile as created (the user may have renamed it)"
+        },
+        "place": {
+          "type": "string",
+          "enum": [
+            "project",
+            "user"
+          ],
+          "description": "Where it was written: project (the run's project's profiles) or user (All projects)"
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "The user changed it before creating it"
+        }
+      },
+      "required": [
+        "name",
+        "place",
+        "edited"
+      ],
+      "additionalProperties": {}
     },
     "cause": {
       "type": "string",
@@ -3964,9 +4548,9 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
     },
     "previousVersion": {
       "type": "integer",
-      "exclusiveMinimum": 0,
+      "minimum": 0,
       "maximum": 9007199254740991,
-      "description": "Its version before"
+      "description": "Its version before; 0: it was just created (capability profiles.propose: `proposal` says from which proposal)"
     },
     "layer": {
       "type": "string",
@@ -4007,6 +4591,32 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         ]
       },
       "description": "Every value that changed, as PUT /v1/profiles/{name} answers them"
+    },
+    "proposal": {
+      "description": "Capability profiles.propose: the user created it from this proposal (Create): its approval, run and proposer, and whether they changed it first. `changes` then lists every value it sets",
+      "type": "object",
+      "properties": {
+        "approvalId": {
+          "type": "string",
+          "pattern": "^apr-[A-Za-z0-9]+$",
+          "description": "Stable approval id, carried on approval events; decide with it directly"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "agentId": {
+          "type": "string"
+        },
+        "edited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "approvalId",
+        "runId",
+        "agentId",
+        "edited"
+      ]
     },
     "clientId": {
       "type": "string",
@@ -5656,6 +6266,23 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                   }
                 ],
                 "description": "When it asked"
+              },
+              "kind": {
+                "description": "Capability profiles.propose: a profile it proposed (questionId prp-…, its approval of kind profile), the user's alone to decide; absent for a question",
+                "type": "string",
+                "const": "profile"
+              },
+              "proposal": {
+                "description": "Capability profiles.propose: the proposed profile's name",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
               }
             },
             "required": [
@@ -5725,9 +6352,10 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               "secret",
               "spawn_widen",
               "custom",
-              "question"
+              "question",
+              "profile"
             ],
-            "description": "question: capability agents.ask, an agent asked and stopped until it is answered"
+            "description": "question: capability agents.ask, an agent asked and stopped until it is answered. profile: capability profiles.propose, an agent proposed a profile and stopped until the user creates or declines it"
           },
           "status": {
             "type": "string",
@@ -5938,10 +6566,511 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                 "items": {
                   "type": "string"
                 }
+              },
+              "proposal": {
+                "description": "profile (capability profiles.propose): the proposed profile; `questionId` is its prp- id",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                    "description": "The profile's name, as proposed"
+                  },
+                  "extends": {
+                    "description": "Profile name, lowercase",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                  },
+                  "why": {
+                    "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "x-untrusted": true
+                  },
+                  "holds": {
+                    "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "x-untrusted": true
+                  },
+                  "persona": {
+                    "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "x-untrusted": true
+                  },
+                  "values": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": "What it sets, as PUT /v1/profiles/{name} takes values (row id → encoded value)"
+                  },
+                  "place": {
+                    "type": "string",
+                    "enum": [
+                      "project",
+                      "user"
+                    ],
+                    "description": "Where the proposer suggests it goes: project (the run's project) or user (All projects)"
+                  },
+                  "project": {
+                    "description": "The run's project's name, where a project profile goes; null: the run's project has no profiles of its own, so only All projects",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "profile": {
+                    "description": "The would-be profile as GET /v1/profiles lists one (resolved, not written)",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                        "description": "Profile name, lowercase"
+                      },
+                      "version": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "Its `version` (1 when its file sets none, and for every agents.json entry)"
+                      },
+                      "source": {
+                        "type": "string",
+                        "description": "The layer it was found in (an override from a higher layer may change it): today project, user or bundled. Treat one you don't know as user"
+                      },
+                      "format": {
+                        "type": "string",
+                        "enum": [
+                          "v1",
+                          "v2"
+                        ],
+                        "description": "v1: an entry of an agents.json; v2: a profile file (profile.yaml)"
+                      },
+                      "path": {
+                        "description": "The file that defines it, on the daemon's machine; null for a profile bundled with capcomd",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "default": {
+                        "type": "boolean",
+                        "description": "What a run or a spawn that names no profile uses"
+                      },
+                      "description": {
+                        "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                        "x-untrusted": true,
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "tags": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Its tags as its file says them (lowercase words); empty when it has none"
+                      },
+                      "provider": {
+                        "type": "string",
+                        "description": "The agent provider it runs on, by its plugin's name: claude or codex today (GET /v1/plugins lists the active ones)"
+                      },
+                      "auth": {
+                        "type": "string",
+                        "enum": [
+                          "apikey",
+                          "subscription"
+                        ],
+                        "description": "How its agents log in: an API key, or a plan login (`capcomd auth login`)"
+                      },
+                      "model": {
+                        "description": "Its model; null: the provider CLI's default (`defaultModel` when capcomd picks it)",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "defaultModel": {
+                        "description": "The model its agents run when `model` is null and capcomd picks it rather than the provider CLI: fx's on the Vercel AI Gateway. Sent whatever `model` is, so a menu can offer it. null: the CLI picks its own (claude, codex). Older daemons don't send it",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "The model id, as `model` takes it, e.g. \"deepseek/deepseek-v4.1-flash\""
+                          },
+                          "name": {
+                            "type": "string",
+                            "description": "What to call it in a menu, e.g. \"DeepSeek V4.1 Flash\""
+                          },
+                          "note": {
+                            "type": "string",
+                            "description": "One short line beside the name, written by the daemon: \"Default\", or when it applies (\"Default on a Vercel login\": a Grok login runs fx's own)"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "note"
+                        ]
+                      },
+                      "effort": {
+                        "description": "Its reasoning effort (one of its provider's levels, GET /v1/run-options `efforts`); null: the provider CLI's default",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "toolMode": {
+                        "type": "string",
+                        "enum": [
+                          "execute",
+                          "orchestrate"
+                        ],
+                        "description": "orchestrate: it sees everything and runs nothing (no edits, builds or tests); the agents it spawns do the work"
+                      },
+                      "canSpawn": {
+                        "type": "boolean",
+                        "description": "It may spawn agents of its own"
+                      },
+                      "canLead": {
+                        "description": "Who it spawns when it leads a part, in plain words written by the daemon, e.g. \"up to 3 worker helpers, one level\"; null when it can't lead",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "does": {
+                        "type": "string",
+                        "description": "What it is for, one sentence written by the daemon from its settings (never from its description)"
+                      },
+                      "ready": {
+                        "type": "boolean",
+                        "description": "Its login is there for the daemon's own sandbox (a plan login, or the API key); GET /v1/logins has every sandbox's"
+                      },
+                      "readiness": {
+                        "type": "string",
+                        "description": "Why it is ready or not, one short sentence written by the daemon (never a credential), e.g. \"not logged in: capcomd auth login claude\""
+                      },
+                      "applied": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "as": {
+                              "type": "string",
+                              "enum": [
+                                "extends",
+                                "profile",
+                                "override"
+                              ],
+                              "description": "What the file is to the profile: one of its `extends` ancestors (or an ancestor's override), the profile itself, or an override.yaml laid over it"
+                            },
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9._-]*$",
+                              "description": "The profile the file defines or overrides"
+                            },
+                            "layer": {
+                              "type": "string",
+                              "description": "A layer profiles are found in, highest first: project (the project's .capcomd/profiles/ and its agents.json), user (~/.capcomd/profiles/, or the user's agents.json), bundled (shipped with capcomd). More may be added (installed packages): treat one you don't know as user"
+                            },
+                            "path": {
+                              "description": "The file on the daemon's machine (a profile.yaml, <name>.yaml, override.yaml, or the agents.json holding the entry); null for a profile bundled with capcomd",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "as",
+                            "name",
+                            "layer",
+                            "path"
+                          ]
+                        },
+                        "description": "The files laid together to make it, first to last (a later one wins): its `extends` ancestors (root first), itself, then its overrides (the user's, then the project's)"
+                      },
+                      "title": {
+                        "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                        "x-untrusted": true,
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "fit": {
+                        "description": "Capability profiles.facts. What it is fit for, one sentence written by the daemon from its settings only, never from its description or title (what it may do, whether it reports, provider, model, effort and cost, limits, whom it leads), e.g. \"read-only; answers with a report (spawn it with report); Claude Code, claude-opus-5-5, high effort, high cost; up to 40 turns; can't spawn\": as capcomd_profiles gives it to a planner",
+                        "type": "string"
+                      },
+                      "cost": {
+                        "description": "Capability profiles.facts. Its model's list price, relative to the others its provider offers: what a planner gives mechanical parts the low one by. null when its model is the CLI's default or one capcomd doesn't rate",
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high",
+                          null
+                        ]
+                      },
+                      "canReport": {
+                        "description": "Capability profiles.facts. It may be spawned to answer with a report (its `permissions.report`; unset: it may)",
+                        "type": "boolean"
+                      },
+                      "skills": {
+                        "description": "Capability profiles.facts. The skills its agents are pinned with, in its order: names and hashes, never their text (`capcomd profiles show <name>` names each file). Empty when it has none",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "description": "The skill's name (a profile file's `skills[].name`: lowercase letters, digits, - and _)"
+                            },
+                            "source": {
+                              "type": "string",
+                              "description": "Where its SKILL.md came from: project (a profile package in the project's profiles), user (yours: ~/.capcomd/profiles, or ~/.claude/skills), builtin. More may be added: treat one you don't know as user"
+                            },
+                            "hash": {
+                              "type": "string",
+                              "description": "sha256:<hex> of its SKILL.md: what an agent of the profile is pinned with"
+                            },
+                            "trusted": {
+                              "type": "boolean",
+                              "description": "false: a project skill the operator hasn't trusted as it is now; a spawn of the profile is refused until `capcomd profiles trust <name>` (an interactive prompt that shows each). Yours and capcomd's need no trust: always true"
+                            },
+                            "changed": {
+                              "type": "boolean",
+                              "description": "It was trusted before with other content (its SKILL.md changed since); `trusted` is then false"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "source",
+                            "hash",
+                            "trusted",
+                            "changed"
+                          ]
+                        }
+                      },
+                      "untrustedSkills": {
+                        "description": "Capability profiles.facts. The names of its project skills that aren't trusted as they are (`skills[].trusted` false): a spawn of it is refused until `capcomd profiles trust <name>`. Empty when none: no skill holds a spawn of it back (`untrustedPersona` may)",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "untrustedPersona": {
+                        "description": "Capability profiles.facts. The file of its project persona (`identity.persona`, e.g. SOUL.md) when the operator hasn't trusted it as it is now: a spawn of it is refused until `capcomd profiles trust <name>`. null when it has no persona, the persona is the user's own, or it is trusted. Never the persona's text",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "untrustedSandbox": {
+                        "description": "Capability profiles.facts. The project's profile files (`<name>.yaml`, `<name>/profile.yaml`, `<name>/override.yaml`) that set its `sandbox.provider`, `sandbox.environment` or `sandbox.size` and that the operator hasn't trusted as they are now, while it names a `sandbox.provider`: a spawn of it on a run started without a sandbox of its own is refused (`untrusted`) until `capcomd profiles trust <name>`. A run started with one (`POST /v1/runs` `sandbox`, `capcomd run --sandbox`) puts every agent there instead, whatever the profile names, and doesn't wait on this. Empty when none: your own profiles need no trust",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "avatarSeed": {
+                        "description": "Capability profiles.avatar. Its bot's face: `identity.avatar.seed` as its file says it, the input packages/bot-avatar draws one bot from, so every agent of the profile has the same face (Agent.avatarSeed, agent.spawned avatarSeed). Set it with PUT /v1/profiles/{name} (field identity.avatar.seed). Not inherited by a profile that extends it. null: it sets none (draw each agent from its own id, as before). Older daemons don't send it",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "version",
+                      "source",
+                      "format",
+                      "path",
+                      "default",
+                      "description",
+                      "tags",
+                      "provider",
+                      "auth",
+                      "model",
+                      "effort",
+                      "toolMode",
+                      "canSpawn",
+                      "canLead",
+                      "does",
+                      "ready",
+                      "readiness",
+                      "applied"
+                    ]
+                  },
+                  "fields": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "The value's path in a profile file (limits.maxTurns, harness.model, tags): what PUT's `values` names it by. A value outside capcomd's rows has its path as its id. More may be added"
+                        },
+                        "type": {
+                          "type": "string",
+                          "description": "choice (a Picker of `choices`), toggle, number, text, list (strings), or info (read-only). Render a type you don't know as a read-only row of `label` and `display`"
+                        },
+                        "label": {
+                          "type": "string",
+                          "description": "Row title (daemon-written; a row outside capcomd's rows is labelled by its path)"
+                        },
+                        "help": {
+                          "description": "A footnote under the row (daemon-written): what it does, and why it can't be changed here when `editable` is false; null when none",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "value": {
+                          "description": "The value as PUT takes it: a number in decimal (\"40\", \"2.5\"), a toggle \"true\"/\"false\", a choice's `value`, text as it is, a list as a JSON array of strings (\"[\\\"review\\\",\\\"security\\\"]\"). null when unset, for a prompt (its text is never served) and for a row outside capcomd's rows",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "display": {
+                          "type": "string",
+                          "description": "The value as a short sentence (\"40 turns\", \"No limit\", \"Set (1240 characters)\"): what a row shows. When `untrusted`, it is the profile file's text"
+                        },
+                        "choices": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string",
+                                "description": "Daemon-written, e.g. \"1 hour\""
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "label"
+                            ]
+                          },
+                          "description": "A choice's options, in order (harness.provider: the active agent providers; harness.effort: the provider's levels); empty for other types"
+                        },
+                        "source": {
+                          "type": "string",
+                          "description": "Which file sets it: unset (none: capcomd's default, as `display` says), inherited (a profile it extends), profile (its own file), override (an override.yaml laid over it). More may be added"
+                        },
+                        "from": {
+                          "description": "The index of that file in the profile's `applied`; null when unset",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "editable": {
+                          "type": "boolean",
+                          "description": "PUT can change it: the profile's own file can hold it (a v2 profile file holds every value; an agents.json entry only its v1 fields) and no file laid after it sets it. false for info rows and bundled profiles; `help` says why"
+                        },
+                        "untrusted": {
+                          "type": "boolean",
+                          "description": "`display` (and `value`) is the profile file's own text, which agents may have written (a project's files are in its repository): render it as plain text, never markdown, links or actions. true for description, identity.title and rows outside capcomd's rows"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "label",
+                        "help",
+                        "value",
+                        "display",
+                        "choices",
+                        "source",
+                        "from",
+                        "editable",
+                        "untrusted"
+                      ]
+                    },
+                    "description": "Its rows as GET /v1/profiles/{name} serves them: what a draft edits before Create"
+                  },
+                  "powers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "network",
+                            "secret",
+                            "place",
+                            "spend",
+                            "children"
+                          ],
+                          "description": "network: hosts it could reach (or any); secret: an API key or an MCP server its proposer doesn't have; place: where it runs (This Mac, full access there, another sandbox); spend: a bigger or no budget, a pricier model; children: spawning agents, more at once, other profiles. More may be added"
+                        },
+                        "text": {
+                          "type": "string",
+                          "description": "Daemon-written words for it (\"network to any host\", \"the ANTHROPIC_API_KEY secret\", \"This Mac\"): what a client shows in amber"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "text"
+                      ]
+                    },
+                    "description": "What it could do beyond its proposer (network, secrets, where it runs, spend, children); empty when nothing. Each is shown in amber, and Create is then not the default action"
+                  }
+                },
+                "required": [
+                  "name",
+                  "extends",
+                  "why",
+                  "holds",
+                  "persona",
+                  "values",
+                  "place",
+                  "project",
+                  "profile",
+                  "fields",
+                  "powers"
+                ],
+                "additionalProperties": {}
               }
             },
             "additionalProperties": {},
-            "description": "Kind-specific detail: merge {target, ref, files, filesTotal, added, removed}, budget {add}, egress {host}, secret {name}, spawn_widen {limits}, question {questionId, options, recommend, why, holds, to, passedBy}"
+            "description": "Kind-specific detail: merge {target, ref, files, filesTotal, added, removed}, budget {add}, egress {host}, secret {name}, spawn_widen {limits}, question {questionId, options, recommend, why, holds, to, passedBy}, profile {questionId, proposal}"
           },
           "requestedAt": {
             "description": "When it was asked (a merge: when it was parked); absent on daemons that predate it",
