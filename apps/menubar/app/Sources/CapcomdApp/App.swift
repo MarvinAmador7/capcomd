@@ -32,6 +32,8 @@ struct CapcomdApp: App {
     let m = AppModel.live(session: s)
     // A panel row, a notification: the window on that run, at that agent's column.
     m.openInWindow = { [weak d] rid, aid in MainWindow.show(); d?.show(run: rid, agent: aid) }
+    // The boxd key saved for the window's composer: back to Home, with Cloud picked.
+    m.cloudReady = { [weak d] origin in if origin == .home { MainWindow.show(); d?.openHome(focus: true) } }
     // Settings › Interface sets the window's layout and Follow on this desk.
     m.settings.desk = d
     _session = State(initialValue: s); _desk = State(initialValue: d); _model = State(initialValue: m)

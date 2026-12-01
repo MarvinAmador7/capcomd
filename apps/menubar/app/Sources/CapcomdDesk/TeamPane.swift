@@ -280,7 +280,7 @@ struct TeamLauncher: View {
             if s.prefs.startRepo != nil { Button("Use the Default Project") { model.useDefaultProject() } }
           }
         }
-        ComposerPlaceSwitch(places: s.runOptions.sandboxes, current: s.startSandbox?.name) { s.setDefaultPlace($0) }
+        DeskPlaceSwitch(state: s.placeSwitch, store: s) { model.actionsRevision &+= 1 }
         Spacer(minLength: 0)
         TeamModelChip(slice: slice)
         if busy { ProgressView().controlSize(.small).accessibilityLabel("Starting") }

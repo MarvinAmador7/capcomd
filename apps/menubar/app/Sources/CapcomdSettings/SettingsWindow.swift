@@ -40,7 +40,7 @@ package struct SettingsWindowView: View {
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       Task { await model.refreshSettings() }
     }
-    .background(WindowReader { SettingsWindow.attach($0, host: model.host) })
+    .background(WindowReader { SettingsWindow.attach($0, host: model.host, onClose: { model.windowClosed() }) })
     .background {
       // ⌘[ and ⌘]: Back and Forward.
       Group {
@@ -326,7 +326,7 @@ struct Toolbar: View {
   }
 
   /// The Settings view found its window (⌘, or Settings…): in front, its chrome, forgotten when it closes.
-  package static func attach(_ w: NSWindow, host: SettingsHost) {
+  package static func attach(_ w: NSWindow, host: SettingsHost, onClose: (() -> Void)? = nil) {
     host.closePanel()
     chrome(w)
     if window !== w {
@@ -338,6 +338,7 @@ struct Toolbar: View {
         MainActor.assumeIsolated {
           if let o = closeObserver { NotificationCenter.default.removeObserver(o) }
           closeObserver = nil; window = nil
+          onClose?()
         }
       }
     }

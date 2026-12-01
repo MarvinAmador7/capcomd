@@ -21,8 +21,12 @@ struct RunsPage: View {
           if model.modelMenu.sections.contains(where: { $0.provider == model.startDriver?.provider && !$0.options.isEmpty }) { SSep(); modelRow }
           if let d = model.startDriver, let levels = d.efforts, !levels.isEmpty { SSep(); effortRow(d, levels) }
           SSep(); placeRow
+          if model.hasLocalModes { SSep(); localModeRow }
         }
       } foot: {
+        if model.hasRunOptions, model.hasLocalModes {
+          SFoot(verbatim: "Worktree runs agents in a worktree of the project on this Mac, in each agent's own sandbox. Isolated runs them in Docker. An Apple project always runs on this Mac.")
+        }
         if !model.hasRunOptions { SFoot(verbatim: "This version of capcomd can't list drivers or places to run. Update capcomd to choose them here.") }
       }
 
@@ -107,8 +111,39 @@ struct RunsPage: View {
     }
   }
 
+  /// How Local runs (`local.mode`): the composer's Local menu sets the same default. Isolated waits for Docker.
+  private var localModeRow: some View {
+    let isolated = model.sandboxes.first { $0.name == PlaceSwitch.docker }
+    return SRow("Local runs") {
+      Picker("Local runs", selection: Binding(get: { model.localMode }, set: { model.localMode = $0 })) {
+        ForEach(LocalMode.allCases) { m in
+          Label { Text(verbatim: m.title) } icon: { Image(systemName: m == .worktree ? "laptopcomputer" : "shield") }
+            .tag(m).disabled(m == .isolated && isolated == nil)
+        }
+      }
+      .labelsHidden().pickerStyle(.menu).fixedSize()
+      .help(isolated == nil ? "Isolated needs a place that runs agents in Docker." : "")
+    }
+  }
+
   /// The default place, as a popup of every place the daemon lists.
-  private var placeRow: some View {
+  @ViewBuilder private var placeRow: some View {
+    if model.hasLocalModes { sideRow } else { placeListRow }
+  }
+
+  /// Local or Cloud, as the composer's switch has them (how Local runs is the row under it).
+  private var sideRow: some View {
+    SRow("Runs on") {
+      Picker("Runs on", selection: Binding(get: { model.defaultPlace?.name == PlaceSwitch.boxd ? PlaceSwitch.Side.cloud : .local }, set: { model.setDefaultSide($0) })) {
+        Label { Text("Local") } icon: { Image(systemName: "laptopcomputer") }.tag(PlaceSwitch.Side.local)
+        Label { Text("Cloud") } icon: { Image(systemName: "cloud") }.tag(PlaceSwitch.Side.cloud)
+      }
+      .labelsHidden().pickerStyle(.menu).fixedSize()
+    }
+  }
+
+  /// A daemon that lists no place for Local (older capcomd): every place it lists, by name.
+  private var placeListRow: some View {
     SRow("Runs on") {
       Picker("Runs on", selection: Binding(get: { model.defaultPlace?.name ?? "" }, set: { model.setDefaultPlace($0) })) {
         if model.defaultPlace == nil { Text("None").tag("") }

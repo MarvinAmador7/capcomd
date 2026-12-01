@@ -24,57 +24,87 @@ package struct ComposerAddMenu<Items: View>: View {
   }
 }
 
-/// Where the run's agents work (owner's reference: the Web · Computer · Files group): Local (Docker on this Mac) or
-/// Cloud (boxd), as the daemon offers them, icons only (owner's call; the name is the tooltip and what VoiceOver reads).
-/// The picked one is a raised capsule; one that can't be used now is dimmed, with its reason. Absent with one place.
+/// Where the run's agents work (the place switch, design PlaceSwitch.dc.html): always two segments, Local (this Mac: a
+/// worktree of the checkout, or Isolated) and Cloud, icons only (owner's call; the name is the tooltip and what
+/// VoiceOver reads). The picked one is a raised capsule. Local carries a round badge on an Apple project (the Apple
+/// mark, and it reads "This Mac") and while Isolated is how it runs (a shield). Clicking the picked Local opens a menu
+/// of how it runs; a Cloud that isn't set up looks like Cloud and its click asks to set it up (`act(.setUpCloud)`).
+/// What it shows and what a click asks for is `PlaceSwitch` (CapcomdStore, tested); this only draws it.
 package struct ComposerPlaceSwitch: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  let places: [SandboxInfo]
-  let current: String?
-  let pick: (String) -> Void
-  package init(places: [SandboxInfo], current: String?, pick: @escaping (String) -> Void) {
-    self.places = places; self.current = current; self.pick = pick
-  }
+  let state: PlaceSwitch
+  let act: (PlaceSwitch.Action) -> Void
+  package init(_ state: PlaceSwitch, act: @escaping (PlaceSwitch.Action) -> Void) { self.state = state; self.act = act }
   /// A place's glyph: the cloud for boxd, the laptop for anything on this Mac.
   package static func symbol(_ name: String) -> String { name == "boxd" ? "cloud" : "laptopcomputer" }
-  /// Where a place's agents run, for its tooltip: Docker is the local container, the host place (This Mac) no VM at all.
-  package static func `where`(_ name: String) -> String {
-    switch name {
-    case "boxd": return "agents run on boxd machines"
-    case "host": return "agents run on this Mac itself, with no VM or container"
-    default: return "agents run in Docker on this Mac"
-    }
-  }
 
   package var body: some View {
-    if let current, places.count > 1 {
-      HStack(spacing: Theme.Composer2.segmentGap) {
-        ForEach(places) { s in
-          let on = s.name == current
-          Button { pick(s.name) } label: {
-            Image(systemName: Self.symbol(s.name)).font(Theme.Composer2.segmentIcon)
-              .foregroundStyle(on ? Color.white : Theme.Composer2.pillText)
-              .frame(width: Theme.Composer2.segmentWidth, height: Theme.Composer2.pillHeight)
-              .background {
-                if on {
-                  Capsule().fill(Theme.Composer2.segmentOn)
-                    .overlay(Capsule().strokeBorder(Theme.Composer2.segmentOnStroke, lineWidth: 0.5))
-                    .shadow(color: Theme.Composer2.segmentShadow, radius: 2, y: 1)
-                }
-              }
-              .contentShape(Capsule())
+    HStack(spacing: Theme.Composer2.segmentGap) {
+      segment(state.local)
+      segment(state.cloud)
+    }
+    .padding(Theme.Composer2.pillGroupPadding).background(Capsule().fill(Theme.Composer2.pillGroupFill))
+    .fixedSize()
+    // The raised capsule crossfades to the new pick (opacity only).
+    .animation(reduceMotion ? Theme.Motion.reduced : Theme.Motion.fast, value: state.picked.side)
+    .accessibilityElement(children: .contain).accessibilityLabel("Where it runs")
+  }
+
+  @ViewBuilder private func segment(_ s: PlaceSwitch.Segment) -> some View {
+    Group {
+      if s.side == .local, s.picked, s.action != nil, !state.menu.isEmpty {
+        // The picked Local: a click chooses how it runs.
+        Menu {
+          ForEach(state.menu) { item in
+            Toggle(isOn: Binding(get: { item.checked }, set: { _ in act(.pickMode(item.mode)) })) {
+              Label(item.line, systemImage: item.mode == .worktree ? "laptopcomputer" : "shield")
+            }
+            .disabled(!item.enabled)
           }
-          .buttonStyle(PressableStyle()).disabled(!s.available).opacity(s.available ? 1 : Theme.Composer2.segmentOffOpacity)
-          .help(s.available ? "\(s.label): \(Self.where(s.name))" : "\(s.label): \(s.reason ?? "unavailable")")
-          .accessibilityLabel(s.label).accessibilityAddTraits(on ? .isSelected : [])
+        } label: { face(s) }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+      } else {
+        Button { if let a = s.action { act(a) } } label: { face(s) }
+          .buttonStyle(PressableStyle()).disabled(s.dimmed)
+      }
+    }
+    .opacity(s.dimmed ? Theme.Composer2.segmentOffOpacity : 1)
+    .help(s.help)
+    .accessibilityLabel(s.name).accessibilityValue(s.value).accessibilityAddTraits(s.picked ? .isSelected : [])
+  }
+
+  private func face(_ s: PlaceSwitch.Segment) -> some View {
+    Image(systemName: s.symbol).font(Theme.Composer2.segmentIcon)
+      .foregroundStyle(s.picked ? Color.white : Theme.Composer2.pillText)
+      .frame(width: Theme.Composer2.segmentWidth, height: Theme.Composer2.pillHeight)
+      .background {
+        if s.picked {
+          Capsule().fill(Theme.Composer2.segmentOn)
+            .overlay(Capsule().strokeBorder(Theme.Composer2.segmentOnStroke, lineWidth: 0.5))
+            .shadow(color: Theme.Composer2.segmentShadow, radius: 2, y: 1)
         }
       }
-      .padding(Theme.Composer2.pillGroupPadding).background(Capsule().fill(Theme.Composer2.pillGroupFill))
-      .fixedSize()
-      // The raised capsule crossfades to the new pick (opacity only).
-      .animation(reduceMotion ? Theme.Motion.reduced : Theme.Motion.fast, value: current)
-      .accessibilityElement(children: .contain).accessibilityLabel("Where it runs")
-    }
+      .overlay(alignment: .trailing) {
+        if let badge = s.badge { PlaceBadge(badge).offset(x: Theme.Composer2.badgeOverhang) }
+      }
+      .contentShape(Capsule())
+  }
+}
+
+/// The round chip on the Local segment (the board's .ps-bd): 14 pt, grey, a 2 pt ring in the ground colour around it,
+/// the Apple mark or a shield inside. Decoration: the segment's name and state say the same to VoiceOver.
+private struct PlaceBadge: View {
+  let badge: PlaceSwitch.Badge
+  init(_ badge: PlaceSwitch.Badge) { self.badge = badge }
+  var body: some View {
+    Circle().fill(Theme.Composer2.badgeFill)
+      .frame(width: Theme.Composer2.badge, height: Theme.Composer2.badge)
+      .overlay {
+        Image(systemName: badge == .apple ? "applelogo" : "shield")
+          .font(.system(size: Theme.Composer2.badgeGlyph, weight: badge == .apple ? .regular : .heavy)).foregroundStyle(.white)
+      }
+      .background(Circle().fill(Theme.Composer2.badgeRing).padding(-Theme.Composer2.badgeRingWidth))
+      .accessibilityHidden(true)
   }
 }
 

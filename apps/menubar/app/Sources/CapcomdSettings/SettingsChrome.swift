@@ -70,14 +70,20 @@ package enum ST {
 
 /// A page: its groups 20 apart, 6 20 24 inside, scrolling when taller than the window.
 struct SPage<Content: View>: View {
+  @Environment(SettingsModel.self) private var model
   @ViewBuilder let content: Content
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: ST.sectionGap) { content }
-        .padding(.top, ST.bodyTop).padding(.horizontal, ST.bodySide).padding(.bottom, ST.bodyBottom)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: ST.sectionGap) { content }
+          .padding(.top, ST.bodyTop).padding(.horizontal, ST.bodySide).padding(.bottom, ST.bodyBottom)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .scrollIndicators(.automatic)
+      // A card that was ringed (a search result, a composer's link) comes into view.
+      .onChange(of: model.ringed) { _, card in if let card { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(card, anchor: .center) } } }
+      .onAppear { if let card = model.ringed { DispatchQueue.main.async { proxy.scrollTo(card, anchor: .center) } } }
     }
-    .scrollIndicators(.automatic)
   }
 }
 
@@ -122,6 +128,7 @@ struct SCard<Content: View>: View {
       .overlay(shape.inset(by: -2).stroke(ST.accent.opacity(0.9), lineWidth: 2).opacity(model.ringed == id ? 1 : 0))
       .overlay(shape.inset(by: -4).stroke(ST.accent.opacity(0.2), lineWidth: 4).opacity(model.ringed == id ? 1 : 0))
       .animation(.easeOut(duration: 0.2), value: model.ringed == id)
+      .id(id)
       .accessibilityElement(children: .contain)
   }
 }

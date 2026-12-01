@@ -116,6 +116,7 @@ public enum SettingsSearch {
       r("Model", "runs.newRuns", ["new runs", "planner"]),
       r("Effort", "runs.newRuns", ["new runs", "reasoning"]),
       r("Runs on", "runs.newRuns", ["new runs", "place", "local", "cloud", "default"]),
+      r("Local runs", "runs.newRuns", ["new runs", "worktree", "isolated", "docker", "local mode", "this mac"]),
       r("Places", "runs.places", ["local", "cloud", "docker", "boxd"]),
     ]
     for group in Shortcuts.groups { for row in group.rows { out.append(s(row.title, "shortcuts.\(group.id)")) } }

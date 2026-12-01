@@ -126,8 +126,67 @@ extension CapcomdStore {
   /// Where the composer starts a run: the default place while it can be used, else the daemon's default, else any.
   public var startSandbox: SandboxInfo? {
     let ss = runOptions.sandboxes
+    // Local is one segment: the place `local.mode` maps to (an Apple project's is always This Mac), whichever of the two
+    // was picked last. Cloud when it was picked.
+    if let name = placeSwitch.place, let p = ss.first(where: { $0.name == name }) { return p }
+    return pickedPlace
+  }
+  /// The place picked last, else the daemon's default, else any that can be used (before `local.mode` maps Local).
+  var pickedPlace: SandboxInfo? {
+    let ss = runOptions.sandboxes
     if let d = defaultPlace, d.available { return d }
     return ss.first { $0.isDefault == true && $0.available } ?? ss.first(where: \.available)
+  }
+
+  // MARK: the composer's place switch (PlaceSwitch.swift)
+
+  /// How Local runs: Worktree (the default) or Isolated (Settings › Runs, or the composer's Local menu).
+  public var localMode: LocalMode { prefs.localMode }
+  /// The project a run would go to is an Apple one: a folder being set up (as the daemon inspected it), else the
+  /// remembered checkout, else the daemon's default project.
+  public var startProjectApple: Bool {
+    if case .loaded(let i) = projectInspect { return i.apple }
+    let repo = prefs.startRepo
+    return knownProjectList.first { repo == nil ? $0.isDefault : $0.path == repo }?.apple ?? false
+  }
+  /// What the composer's Local / Cloud switch shows now.
+  public var placeSwitch: PlaceSwitch {
+    PlaceSwitch.make(places: runOptions.sandboxes, current: pickedPlace?.name, mode: localMode, apple: startProjectApple)
+  }
+  /// Sets how Local runs (the default) and picks Local to run that way.
+  public func setLocalMode(_ mode: LocalMode) {
+    prefs.localMode = mode
+    prefs.startSandbox = mode.place
+    changed()
+  }
+  /// A click on the switch. True when Settings should open on the boxd card (Cloud isn't set up): the composer opens
+  /// it, and the key's arrival picks Cloud and returns to `origin`.
+  public func placeSwitchAction(_ a: PlaceSwitch.Action, from origin: ComposerOrigin) -> Bool {
+    switch a {
+    case .pickLocal: setDefaultPlace(placeSwitch.localPlace ?? localMode.place)
+    case .pickMode(let m): setLocalMode(m)
+    case .pickCloud: setDefaultPlace(PlaceSwitch.boxd)
+    case .setUpCloud:
+      cloudSetup = origin; settingsRequest = .boxdKey; changed()
+      return true
+    }
+    return false
+  }
+  /// The Settings window takes the place a composer asked for (once).
+  public func takeSettingsRequest() -> SettingsTarget? {
+    defer { settingsRequest = nil }
+    return settingsRequest
+  }
+  /// Settings closed without the key: Cloud stays as it was.
+  public func cancelCloudSetup() { cloudSetup = nil }
+  /// After the places were read: when the boxd key arrived for a composer that waited for it, Cloud is picked and that
+  /// composer comes back.
+  func settleCloudSetup() {
+    guard let origin = cloudSetup, runOptions.sandboxes.first(where: { $0.name == PlaceSwitch.boxd })?.available == true else { return }
+    cloudSetup = nil
+    prefs.startSandbox = PlaceSwitch.boxd
+    changed()
+    onCloudReady?(origin)
   }
   /// Settings › Runs (Runs on, Make Default) and the composer's Local / Cloud switch both land here: one pref.
   public func setDefaultPlace(_ name: String) { prefs.startSandbox = name; changed() }

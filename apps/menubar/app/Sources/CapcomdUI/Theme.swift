@@ -544,6 +544,10 @@ package enum Theme {
     package static let send: CGFloat = 32, sendIcon = Font.system(size: 13, weight: .bold), sendArrowIdle: CGFloat = 0.3
     // The tool row (+, the place switch, the driver chip, the mic, send), shared by the menu bar's and the window's composers.
     package static let segmentGap: CGFloat = 2, pillGroupPadding: CGFloat = 3, segmentShadow = Color.black.opacity(0.25)
+    // The badge on the Local segment (PlaceSwitch.dc.html .ps-bd): 14 pt round chip, 3 pt past the segment's right edge,
+    // vertically centred, a 2 pt ring in the ground colour (#121214), grey fill (#3a3a41), a 9 pt glyph.
+    package static let badge: CGFloat = 14, badgeOverhang: CGFloat = 3, badgeRingWidth: CGFloat = 2, badgeGlyph: CGFloat = 8
+    package static let badgeFill = Color(red: 0x3A / 255, green: 0x3A / 255, blue: 0x41 / 255), badgeRing = Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x14 / 255)
     package static let segmentOffOpacity: CGFloat = 0.4, chevronFont = Font.system(size: 8, weight: .bold)
     package static let micFont = Font.system(size: 13.5, weight: .regular), micText = Color.white.opacity(0.7)
     package static let effortFont = Font.system(size: 11, weight: .semibold), effortText = Color.white.opacity(0.75)

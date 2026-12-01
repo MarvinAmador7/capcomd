@@ -455,7 +455,7 @@ extension LiveDaemonInfo: KnownProjectsListing {
       }
       return list.compactMap { p in
         guard let name = p["name"] as? String, let path = p["path"] as? String, path.hasPrefix("/") else { return nil }
-        return KnownProject(name: name, path: path, isDefault: p["default"] as? Bool ?? false)
+        return KnownProject(name: name, path: path, isDefault: p["default"] as? Bool ?? false, apple: p["apple"] as? Bool ?? false)
       }
     case 401: throw Unauthorized()
     case 404: throw DetailUnavailable.unsupported

@@ -92,6 +92,11 @@ public final class UIPreferences {
     get { store.string(forKey: "startSandbox") }
     set { store.set(newValue, forKey: "startSandbox") }
   }
+  /// How Local runs (`local.mode`: "worktree" or "isolated"); worktree until Settings › Runs or the composer's menu says else.
+  public var localMode: LocalMode {
+    get { LocalMode(stored: store.string(forKey: "localMode")) }
+    set { store.set(newValue == .worktree ? nil : newValue.rawValue, forKey: "localMode") }
+  }
   /// The effort last picked for a driver ("high"); nil: the driver's default.
   public func startEffort(_ driver: String) -> String? { store.string(forKey: "startEffort.\(driver)") }
   public func setStartEffort(_ effort: String?, for driver: String) { store.set(effort, forKey: "startEffort.\(driver)") }
@@ -418,7 +423,12 @@ public struct KnownProject: Equatable, Sendable {
   public var name: String
   public var path: String
   public var isDefault: Bool
-  public init(name: String, path: String, isDefault: Bool) { self.name = name; self.path = path; self.isDefault = isDefault }
+  /// An Apple project (an Xcode project, workspace or Swift package at its root; the daemon says, `apple`): Local runs on
+  /// this Mac. False from daemons that don't say.
+  public var apple: Bool
+  public init(name: String, path: String, isDefault: Bool, apple: Bool = false) {
+    self.name = name; self.path = path; self.isDefault = isDefault; self.apple = apple
+  }
 }
 
 /// `GET /v1/projects/known` (capability `projects.known`): capcomd's projects and their checkouts, for the onboarding's

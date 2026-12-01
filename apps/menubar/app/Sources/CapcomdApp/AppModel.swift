@@ -27,6 +27,9 @@ final class AppModel {
   var needsToken: Bool { _ = revision; return session.current == nil || store.unauthorized }
   /// Opens the window on a run, at an agent's column (the app sets it: every panel row leads there).
   @ObservationIgnored var openInWindow: (_ runId: String, _ agentId: String?) -> Void = { _, _ in }
+  /// The boxd key was saved for a composer that sent the person to Settings (Cloud is picked now): the app brings that
+  /// composer back (the window's Home; the panel has nothing to bring).
+  @ObservationIgnored var cloudReady: (ComposerOrigin) -> Void = { _ in }
 
   /// The Settings window's model (CapcomdSettings), on the same store; its Terminal hand-offs are the onboarding's too.
   @ObservationIgnored let settings: SettingsModel
@@ -41,6 +44,7 @@ final class AppModel {
   private func attach(_ s: CapcomdStore) {
     store = s
     settings.attach(s)
+    s.onCloudReady = { [weak self] origin in self?.cloudReady(origin) }
     s.onChange = { [weak self] in
       guard let self else { return }
       self.revision &+= 1
@@ -169,6 +173,10 @@ final class AppModel {
   var startSandbox: SandboxInfo? { _ = revision; return store.startSandbox }
   /// The composer's Local / Cloud switch picks the default place too (Settings › Runs shows it as "Default").
   func pickSandbox(_ name: String) { store.setDefaultPlace(name) }
+  /// What the composer's Local / Cloud switch shows (CapcomdStore/PlaceSwitch.swift).
+  var placeSwitch: PlaceSwitch { _ = revision; return store.placeSwitch }
+  /// A click on the switch; true when Settings should open on the boxd card.
+  func placeSwitchAction(_ a: PlaceSwitch.Action) -> Bool { store.placeSwitchAction(a, from: .panel) }
   /// The driver's reasoning effort for new runs (nil: Auto). See CapcomdStore.startEffort.
   var startEffort: String? { _ = revision; return store.startEffort }
   func pickEffort(_ effort: String?) { store.pickEffort(effort) }
