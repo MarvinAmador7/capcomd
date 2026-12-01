@@ -118,7 +118,7 @@ package struct SidebarGroup: Sendable, Hashable, Identifiable {
   package var projectId: String
   package var runId: String
   package var title: String
-  /// "docker" / "fake-host" (This Mac), "boxd" (cloud), else unknown.
+  /// "docker" / "fake-host" (Local), "boxd" (cloud), else unknown.
   package var sandbox: String?
   package var rows: [SidebarRow]
 }

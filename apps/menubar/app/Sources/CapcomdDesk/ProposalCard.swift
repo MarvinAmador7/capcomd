@@ -162,7 +162,7 @@ struct ProposalCard: View {
     let row = slice.row ?? card.proposal.profile
     let tiles = TeamSettingsRow.tiles(row, detail: slice.detail)
     let names = Dictionary(model.store.runOptions.drivers.flatMap { $0.models ?? [] }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-    let summary = TeamSummary.line(row, detail: slice.detail, models: names)
+    let summary = TeamSummary.line(row, detail: slice.detail, models: names, places: model.store.runOptions.sandboxes)
     let allows = (slice.detail?.field("tools.allowed")?.listValues ?? card.proposal.allows)
     return Button {
       withAnimation(reduceMotion ? Theme.Motion.reduced : t.open) { settingsOpen.toggle() }

@@ -590,7 +590,7 @@ struct PaneHead: View {
     let h = slice.header, asks = slice.approval != nil
     let expanded = pane?.expanded == true, split = pane?.split == true && !expanded
     let deck = model.decks.first { $0.runId == h.runId }
-    let place = Place(sandbox: deck?.sandbox).map { $0 == .local ? "This Mac" : "boxd" }
+    let place = Place(sandbox: deck?.sandbox).map { $0 == .local ? TeamSummary.placeWord(deck?.sandbox ?? "docker", places: model.store.runOptions.sandboxes) : "boxd" }
     let state = ColumnHead.state(h, asks: asks)
     // Working on a turn (not waiting on you, not between turns on a wake): the bot twinkles, "working" shimmers.
     let working = state == "working"

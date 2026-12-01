@@ -158,7 +158,7 @@ import PerfLoopKit
     _ = await run.wait(timeoutMs: 3000) { s.detail != nil && s.work != nil && s.persona != nil }
     await d.quiet(timeoutMs: 3000)
     let names = Dictionary(d.store.runOptions.drivers.flatMap { $0.models ?? [] }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-    let summary = s.row.map { TeamSummary.line($0, detail: s.detail, models: names) } ?? "-"
+    let summary = s.row.map { TeamSummary.line($0, detail: s.detail, models: names, places: d.store.runOptions.sandboxes) } ?? "-"
     let want = "Opus 5.5 · high · Cloud · read-only · alone · 40 turns · 30 min · 2 skills"
     var toggled = true
     for i in 0..<run.int("toggles", 6) {
