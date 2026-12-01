@@ -16,7 +16,7 @@ final class BoxdConnectCardTests: XCTestCase {
     XCTAssertEqual(state(#"{"state":"idle"}"#), .idle(cliInstalled: nil, loggedIn: nil))
     XCTAssertEqual(state(#"{"state":"needs-install"}"#), .needsInstall)
     XCTAssertEqual(state(#"{"state":"installing"}"#), .installing)
-    XCTAssertEqual(state(#"{"state":"waiting-for-signin","url":"https://boxd.sh/login"}"#), .waitingForSignIn(url: "https://boxd.sh/login"))
+    XCTAssertEqual(state(#"{"state":"waiting-for-signin","signinUrl":"https://app.boxd.sh/?session=s"}"#), .waitingForSignIn(url: "https://app.boxd.sh/?session=s"))
     XCTAssertEqual(state(#"{"state":"waiting-for-signin"}"#), .waitingForSignIn(url: nil))
     XCTAssertEqual(state(#"{"state":"choose-org","orgs":[{"id":"org_acme","name":"Acme"}]}"#), .chooseOrg([org]))
     XCTAssertEqual(state(#"{"state":"making-key","keyName":"capcomd-mbp","org":"Acme"}"#), .makingKey(keyName: "capcomd-mbp", org: "Acme"))
@@ -27,6 +27,8 @@ final class BoxdConnectCardTests: XCTestCase {
     XCTAssertEqual(state(#"{"state":"failed"}"#), .failed(reason: "capcomd couldn't connect boxd.", step: nil))
     XCTAssertEqual(state(#"{"state":"hovering"}"#), .idle(cliInstalled: nil, loggedIn: nil))
     XCTAssertNil(state(#"{"nope":1}"#)); XCTAssertNil(state("<html>"))
+    // A key pasted by hand: the daemon sends nulls for who, which org and the key's name.
+    XCTAssertEqual(state(#"{"state":"connected","user":null,"org":null,"keyName":null,"storedIn":"keychain"}"#), .connected(BoxdConnection(storedIn: .keychain)))
     // A key home the app doesn't know is left out, not guessed.
     XCTAssertEqual(state(#"{"state":"connected","storedIn":"vault"}"#), .connected(BoxdConnection()))
   }
@@ -53,9 +55,12 @@ final class BoxdConnectCardTests: XCTestCase {
   func testWaitingForSignInCanOpenAgainOrCancel() {                             // board 4
     let c = flow(.waitingForSignIn(url: nil)).card
     XCTAssertTrue(c.busy); XCTAssertEqual(titles(c.buttons), ["Open again", "Cancel"]); XCTAssertEqual(c.buttons.map(\.prominent), [false, false])
-    XCTAssertNil(flow(.waitingForSignIn(url: nil)).signInURL)
+    XCTAssertNil(flow(.waitingForSignIn(url: nil)).signInURL)                 // Open again then asks the daemon (POST connect)
+    XCTAssertEqual(flow(.waitingForSignIn(url: "https://app.boxd.sh/?session=s")).signInURL?.absoluteString, "https://app.boxd.sh/?session=s")
     XCTAssertEqual(flow(.waitingForSignIn(url: "https://boxd.sh/login")).signInURL?.absoluteString, "https://boxd.sh/login")
-    XCTAssertNil(flow(.waitingForSignIn(url: "file:///etc/passwd")).signInURL)  // only a web page is opened
+    for bad in ["file:///etc/passwd", "http://boxd.sh/login", "https://evil.example/boxd.sh", "https://notboxd.sh.evil.example/"] {
+      XCTAssertNil(flow(.waitingForSignIn(url: bad)).signInURL, bad)           // only boxd's own page, over https, is opened
+    }
   }
 
   func testChooseOrgOffersThePopUpAndContinue() {                               // board 5
@@ -85,8 +90,12 @@ final class BoxdConnectCardTests: XCTestCase {
     XCTAssertEqual(titles(kc.buttons), ["Disconnect"]); XCTAssertEqual(titles(kc.links), ["Revoke the key in boxd"])
     // A daemon that doesn't say where reads as the Keychain.
     XCTAssertEqual(flow(.connected(BoxdConnection(user: "marvin", org: "Acme", keyName: "k"))).card.detail, "marvin · Acme · key k, kept in the Keychain")
-    XCTAssertEqual(flow(.connected(BoxdConnection(storedIn: .file))).card.detail, "Kept in capcomd's key file")
     XCTAssertEqual(flow(.connected(BoxdConnection(storedIn: .file))).card.buttons.map(\.title), ["Disconnect"])
+    XCTAssertEqual(flow(.connected(BoxdConnection(storedIn: .file))).card.detail, "Connected · key kept in capcomd's key file")
+    // A key pasted by hand has no user, org or name, and nothing capcomd could ask boxd to revoke.
+    let pasted = flow(.connected(BoxdConnection(storedIn: .keychain))).card
+    XCTAssertEqual(pasted.detail, "Connected · key kept in the Keychain")
+    XCTAssertEqual(titles(pasted.buttons), ["Disconnect"]); XCTAssertTrue(pasted.links.isEmpty)
   }
 
   func testAKeyFromTheEnvironmentOrTheMachineCantBeDisconnected() {
@@ -95,8 +104,8 @@ final class BoxdConnectCardTests: XCTestCase {
       XCTAssertTrue(c.buttons.isEmpty, "\(home)"); XCTAssertTrue(c.links.isEmpty, "\(home)")
       XCTAssertEqual(c.status?.text, "Connected")
     }
-    XCTAssertEqual(flow(.connected(BoxdConnection(org: "Acme", storedIn: .environment))).card.detail, "Acme · from capcomd's own environment")
-    XCTAssertEqual(flow(.connected(BoxdConnection(storedIn: .machine))).card.detail, "From this boxd machine's own credentials")
+    XCTAssertEqual(flow(.connected(BoxdConnection(org: "Acme", storedIn: .environment))).card.detail, "Acme · key from capcomd's own environment")
+    XCTAssertEqual(flow(.connected(BoxdConnection(storedIn: .machine))).card.detail, "Connected · key from this boxd machine's own credentials")
   }
 
   func testAFailureGivesItsReasonAndTryAgain() {                                // board 8
@@ -124,6 +133,17 @@ final class BoxdConnectCardTests: XCTestCase {
     XCTAssertEqual(c.stage, .failed); XCTAssertEqual(c.detail, BoxdFlow.forbiddenReason); XCTAssertEqual(titles(c.buttons), ["Try again"])
     let reading = flow(nil).card
     XCTAssertEqual(reading.stage, .reading); XCTAssertTrue(reading.buttons.isEmpty && reading.status == nil)
+  }
+
+  func testARefusedDisconnectLeavesTheKeyConnectedAndSaysWhy() {
+    let c = BoxdConnection(user: "marvin", org: "Acme", keyName: "capcomd-mbp", storedIn: .keychain)
+    let card = flow(.connected(c)) { $0.problem = "boxd couldn't revoke the key capcomd-mbp." }.card
+    XCTAssertEqual(card.stage, .connected); XCTAssertEqual(card.detail, "boxd couldn't revoke the key capcomd-mbp."); XCTAssertTrue(card.detailIsProblem)
+    XCTAssertEqual(card.status?.text, "Connected"); XCTAssertEqual(titles(card.buttons), ["Disconnect"]); XCTAssertEqual(titles(card.links), ["Revoke the key in boxd"])
+    // The Settings window's own read of the same state doesn't wipe the reason; a different state does.
+    var f = flow(.connected(c)) { $0.problem = "why" }
+    f.apply(.connected(c)); XCTAssertEqual(f.problem, "why")
+    f.apply(.idle(cliInstalled: nil, loggedIn: nil)); XCTAssertNil(f.problem)
   }
 
   func testWhileARequestIsOnItsWayTheControlsWait() {
@@ -195,13 +215,15 @@ private final class FakeConnecting: DaemonInfoFetching, BoxdConnecting, @uncheck
   var calls: [String] { lock.withLock { _calls } }
   private func log(_ c: String) { lock.withLock { _calls.append(c) } }
   var refuse: BoxdConnectRefused?
+  /// The read itself is refused (a token without the configure scope).
+  var refuseRead: BoxdConnectRefused?
   var hasCapability = true
   func capabilities() async throws -> Set<String> { hasCapability ? [Capability.runsOptions, Capability.sandboxesConnect] : [Capability.runsOptions] }
   func skills() async throws -> [SkillInfo] { [] }
   func runOptions(repo: String?) async throws -> RunOptions {
     RunOptions(drivers: [], sandboxes: [SandboxInfo(name: "host", label: "Local"), SandboxInfo(name: "boxd", label: "Cloud", available: state.isConnected, reason: state.isConnected ? nil : "No boxd API key (run capcomd setup)")])
   }
-  func boxdConnect() async throws -> BoxdConnectState { log("GET"); return state }
+  func boxdConnect() async throws -> BoxdConnectState { log("GET"); if let refuseRead { throw refuseRead }; return state }
   func startBoxdConnect(installCli: Bool?, org: String?) async throws -> BoxdConnectState {
     log("POST installCli=\(installCli.map(String.init) ?? "-") org=\(org ?? "-")")
     if let refuse { throw refuse }
@@ -209,7 +231,7 @@ private final class FakeConnecting: DaemonInfoFetching, BoxdConnecting, @uncheck
     return state
   }
   func cancelBoxdConnect() async throws -> BoxdConnectState { log("cancel"); state = .idle(cliInstalled: nil, loggedIn: nil); return state }
-  func disconnectBoxd(revoke: Bool) async throws -> BoxdConnectState { log("DELETE revoke=\(revoke)"); state = .idle(cliInstalled: nil, loggedIn: nil); return state }
+  func disconnectBoxd(revoke: Bool) async throws -> BoxdConnectState { log("DELETE revoke=\(revoke)"); if let refuse { throw refuse }; state = .idle(cliInstalled: nil, loggedIn: nil); return state }
   func saveBoxdKey(_ key: String) async throws -> BoxdConnectState {
     log("PUT \(key)")
     if let refuse { throw refuse }
@@ -236,6 +258,32 @@ final class BoxdConnectStoreTests: XCTestCase {
     XCTAssertTrue(info.calls.isEmpty); XCTAssertNil(s.boxdFlow.state)
     await s.performBoxd(.connect)
     XCTAssertTrue(info.calls.isEmpty)
+  }
+
+  func testATokenWithoutConfigureCantEvenReadSoTheOldKeyRowStays() async {
+    let info = FakeConnecting(); info.refuseRead = .forbidden
+    let (s, _) = await make(info)
+    XCTAssertTrue(s.boxdConnectSupported)                                          // the capability is advertised
+    await s.refreshBoxdConnect()
+    XCTAssertFalse(s.boxdConnectSupported)                                         // the read says 403: the card is the old key row
+    XCTAssertFalse(s.boxdFlow.polling); XCTAssertNil(s.boxdFlow.state)
+    s.setBoxdCardVisible(true)
+    await s.performBoxd(.connect)
+    XCTAssertTrue(info.calls.allSatisfy { $0 == "GET" })                           // nothing else is asked
+  }
+
+  func testARefusedRevokeKeepsTheKeyConnectedWithTheDaemonsReason() async {
+    let info = FakeConnecting(); info.state = connected
+    let (s, _) = await make(info)
+    await s.refreshBoxdConnect()
+    info.refuse = .refused("boxd couldn't revoke the key capcomd-mbp. It is still connected.")
+    await s.performBoxd(.revokeInBoxd)
+    XCTAssertEqual(s.boxdCard.stage, .connected); XCTAssertEqual(s.boxdCard.detail, "boxd couldn't revoke the key capcomd-mbp. It is still connected.")
+    await s.refreshBoxdConnect()                                                   // the next read keeps saying so
+    XCTAssertTrue(s.boxdCard.detailIsProblem)
+    info.refuse = nil
+    await s.performBoxd(.disconnect)                                               // a new click clears it
+    XCTAssertEqual(s.boxdCard.stage, .notConnected)
   }
 
   func testConnectWalksTheFlowAndKeepsTheYesToInstalling() async {

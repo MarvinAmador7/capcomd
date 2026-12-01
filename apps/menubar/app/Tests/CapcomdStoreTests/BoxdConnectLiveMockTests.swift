@@ -41,7 +41,7 @@ final class BoxdConnectLiveMockTests: XCTestCase {
     want.append(("idle", .idle(cliInstalled: true, loggedIn: false)))
     want.append(("needs-install", .needsInstall))
     want.append(("installing", .installing))
-    want.append(("waiting-for-signin", .waitingForSignIn(url: "https://boxd.sh/cli/login")))
+    want.append(("waiting-for-signin", .waitingForSignIn(url: "https://app.boxd.sh/?session=mock")))
     want.append(("choose-org", .chooseOrg(orgs)))
     want.append(("making-key", .makingKey(keyName: "capcomd-mbp", org: "Acme")))
     want.append(("connected", .connected(connected)))
@@ -114,21 +114,42 @@ final class BoxdConnectLiveMockTests: XCTestCase {
 
   func testThePastedKeyIsCheckedByTheDaemon() async throws {
     let info = try await start("idle")
-    do { _ = try await info.saveBoxdKey("nope"); XCTFail("expected a refusal") }
-    catch let BoxdConnectRefused.refused(message) { XCTAssertTrue(message.contains("bxd_")) }
+    do { _ = try await info.saveBoxdKey("nope-nope"); XCTFail("expected a refusal") }
+    catch let BoxdConnectRefused.refused(message) { XCTAssertTrue(message.contains("rejected")) }
     let state = try await info.saveBoxdKey("bxd_abc123")
     XCTAssertTrue(state.isConnected)
   }
 
   func testATokenWithoutConfigureIsRefusedWithItsReason() async throws {
     let info = try await start("idle", sandboxes: "noconfigure")
-    let state = try await info.boxdConnect()                                     // reading needs nothing more
-    XCTAssertEqual(state, .idle(cliInstalled: true, loggedIn: false))
+    // Every connect route needs the configure scope, the read too: the card falls back to the old key row.
+    do { _ = try await info.boxdConnect(); XCTFail("expected forbidden") } catch BoxdConnectRefused.forbidden {}
     do { _ = try await info.startBoxdConnect(installCli: nil, org: nil); XCTFail("expected forbidden") } catch BoxdConnectRefused.forbidden {}
     let s = CapcomdStore(daemonInfo: info)
     await s.refreshSettings()
-    await s.performBoxd(.connect)
-    XCTAssertEqual(s.boxdCard.stage, .failed); XCTAssertEqual(s.boxdCard.detail, BoxdFlow.forbiddenReason)
+    XCTAssertTrue(s.capabilities.contains(Capability.sandboxesConnect)); XCTAssertFalse(s.boxdConnectSupported)
+  }
+
+  func testAPastedKeyHasNoNameAndAFailedRevokeKeepsTheKeyConnected() async throws {
+    let info = try await start("idle", env: ["CONNECT_REVOKE_FAIL": "1"])
+    let s = CapcomdStore(daemonInfo: info)
+    await s.refreshSettings()
+    await s.performBoxd(.saveKey, key: "bxd_abc12345")
+    XCTAssertEqual(s.boxdCard.stage, .connected); XCTAssertEqual(s.boxdCard.detail, "Connected · key kept in the Keychain")
+    XCTAssertTrue(s.boxdCard.links.isEmpty)                                       // no name to revoke
+    do { _ = try await info.disconnectBoxd(revoke: true); XCTFail("expected a refusal") }
+    catch let BoxdConnectRefused.refused(message) { XCTAssertTrue(message.contains("pasted")) }
+  }
+
+  func testAFailedRevokeIsA503WithItsReasonAndTheKeyStaysConnected() async throws {
+    let made = try await start("connected", env: ["CONNECT_REVOKE_FAIL": "1"])
+    let s = CapcomdStore(daemonInfo: made)
+    await s.refreshSettings()
+    XCTAssertEqual(s.boxdCard.links.map(\.title), ["Revoke the key in boxd"])
+    await s.performBoxd(.revokeInBoxd)
+    XCTAssertEqual(s.boxdCard.stage, .connected); XCTAssertTrue(s.boxdCard.detail?.contains("still connected") == true)
+    let again = try await made.boxdConnect()
+    XCTAssertTrue(again.isConnected)
   }
 
   func testADaemonWithoutTheRoutesKeepsTheOldCard() async throws {

@@ -1,6 +1,7 @@
 // Connect boxd for the mocks (capability `sandboxes.connect`; the app's Settings > Accounts > Cloud card,
 // design/ConnectBoxd.dc.html): GET/POST/DELETE /v1/sandboxes/boxd/connect, POST …/connect/cancel and PUT
-// /v1/sandboxes/boxd/key. Shapes as the daemon's (the daemon side is its own PR; follow it where they differ).
+// /v1/sandboxes/boxd/key. Shapes and refusals as the daemon's (src/api/boxd-connect.ts): the configure scope on every
+// route, GET too; `signinUrl` on waiting-for-signin; `connected` has user, org and keyName (null for a key pasted by hand).
 //
 //   CONNECT=<state>     the state the daemon starts in: idle (the default when set), needs-install, installing,
 //                       waiting-for-signin, choose-org, making-key, connected, failed.
@@ -8,6 +9,8 @@
 //                       default) holds it, so a screenshot or a test can look at it. A click (POST) always moves it.
 //   CONNECT_ORGS=<n>    how many orgs the signed-in person has (default 2: the pop-up shows; 1 skips it).
 //   CONNECT_FAIL=<step> the next run of the flow fails at install, signin or key; the next Try again goes through.
+//   CONNECT_REVOKE_FAIL=1 a revoke is 503 (boxd didn't answer): the key stays connected, with the daemon's reason.
+//   CONNECT_PASTED=1    a connected key is one pasted by hand: no user, org or key name (and nothing to revoke).
 //   CONNECT_STORED=<where> where a connected key lives: keychain (default), file, environment or machine; the last two
 //                       can't be disconnected (409).
 //   With a connected state the scene's boxd key is on, so run-options list Cloud as usable; Disconnect turns it off.
@@ -24,7 +27,8 @@ export type ConnectScene = {
   failed: { reason: string; step: string } | null;
   stored: "keychain" | "file" | "environment" | "machine";
   keyName: string;
-  user: string;
+  user: string | null;
+  revokeFails: boolean;
   timer: ReturnType<typeof setTimeout> | null;
 };
 
@@ -43,11 +47,12 @@ export function connectScene(): ConnectScene | null {
   const state = initial as State;
   const orgs = ORGS.slice(0, Math.max(1, Math.min(3, Number(process.env.CONNECT_ORGS ?? 2))));
   const failAt = process.env.CONNECT_FAIL ?? null;
+  const pasted = process.env.CONNECT_PASTED === "1";
   const c: ConnectScene = {
-    state, orgs, org: state === "connected" || state === "making-key" ? orgs[0].name : null, stepMs: Number(process.env.CONNECT_STEP_MS ?? 0),
+    state, orgs, org: (state === "connected" && !pasted) || state === "making-key" ? orgs[0].name : null, stepMs: Number(process.env.CONNECT_STEP_MS ?? 0),
     cli: { installed: state !== "needs-install" && state !== "installing", loggedIn: ["choose-org", "making-key", "connected"].includes(state) },
     failAt, failed: state === "failed" ? { reason: FAILS[failAt ?? "signin"] ?? FAILS.signin, step: failAt ?? "signin" } : null,
-    stored: (process.env.CONNECT_STORED as ConnectScene["stored"]) ?? "keychain", keyName: "capcomd-mbp", user: "marvin", timer: null,
+    stored: (process.env.CONNECT_STORED as ConnectScene["stored"]) ?? "keychain", keyName: pasted ? "" : "capcomd-mbp", user: pasted ? null : "marvin", revokeFails: process.env.CONNECT_REVOKE_FAIL === "1", timer: null,
   };
   return c;
 }
@@ -56,10 +61,10 @@ export const connectBody = (c: ConnectScene) => {
   switch (c.state) {
     case "idle": return { state: c.state, cli: c.cli };
     case "needs-install": case "installing": return { state: c.state };
-    case "waiting-for-signin": return { state: c.state, url: "https://boxd.sh/cli/login" };
+    case "waiting-for-signin": return { state: c.state, signinUrl: "https://app.boxd.sh/?session=mock" };
     case "choose-org": return { state: c.state, orgs: c.orgs };
     case "making-key": return { state: c.state, keyName: c.keyName, org: c.org };
-    case "connected": return { state: c.state, user: c.user, org: c.org, keyName: c.keyName, storedIn: c.stored };
+    case "connected": return { state: c.state, user: c.user, org: c.org, keyName: c.keyName || null, storedIn: c.stored };
     case "failed": return { state: c.state, ...c.failed };
   }
 };
@@ -100,15 +105,16 @@ export const isConnectPath = (path: string) => path === "/v1/sandboxes/boxd/conn
 /** The connect routes (see isConnectPath); a method they don't have is 405. */
 export async function connectRoute(path: string, s: SettingsScene, req: Request): Promise<Response> {
   const c = s.connect!;
+  if (!s.scopes.includes("configure")) return fail(403, "forbidden", "token lacks the configure scope");   // every route, GET too
   if (req.method === "GET" && path === "/v1/sandboxes/boxd/connect") return json(c);
-  if (!s.scopes.includes("configure")) return fail(403, "forbidden", "token lacks the configure scope");
   const body: any = req.method === "GET" ? null : await req.json().catch(() => ({}));
   if (path === "/v1/sandboxes/boxd/key" && req.method !== "PUT") return fail(405, "method_not_allowed", "no such route");
   if (path === "/v1/sandboxes/boxd/key") {
     const key = typeof body?.key === "string" ? body.key.trim() : "";
-    if (!key.startsWith("bxd_")) return fail(422, "invalid", "boxd didn't accept that key: it should start with bxd_. Copy the whole key and try again.");
+    if (key.length < 8 || /\s/.test(key)) return fail(422, "invalid", "That doesn't look like a boxd API key (it starts with bxd_).");
+    if (!key.startsWith("bxd_")) return fail(422, "invalid", "boxd rejected that key. Check it and try again.");
     if (c.timer) { clearTimeout(c.timer); c.timer = null; }
-    c.stored = "keychain"; c.keyName = "pasted key"; c.org ??= c.orgs[0].name;
+    c.stored = "keychain"; c.keyName = ""; c.user = null; c.org = null;           // a pasted key has no account
     enter(c, s, "connected"); return json(c);
   }
   if (path === "/v1/sandboxes/boxd/connect/cancel" && req.method === "POST") {
@@ -118,7 +124,13 @@ export async function connectRoute(path: string, s: SettingsScene, req: Request)
   if (path !== "/v1/sandboxes/boxd/connect") return fail(405, "method_not_allowed", "no such route");
   if (req.method === "DELETE") {
     if (c.state !== "connected") return json(c);
-    if (c.stored === "environment" || c.stored === "machine") return fail(409, "conflict", c.stored === "environment" ? "The key comes from capcomd's environment, so capcomd can't forget it." : "The key is this boxd machine's own, so capcomd can't forget it.");
+    if (c.stored === "environment") return fail(409, "conflict", "This boxd key comes from BOXD_API_KEY in the environment capcomd was started with. capcomd won't remove it: unset it where capcomd starts, then restart capcomd.");
+    if (c.stored === "machine") return fail(409, "conflict", "capcomd is using this boxd machine's own credentials, so there is no key of capcomd's to disconnect.");
+    if (body?.revoke) {
+      if (!c.keyName) return fail(422, "invalid", "capcomd didn't make this key (it was pasted in), so it doesn't know its name to revoke. Disconnect without revoking, or remove it in boxd.");
+      if (c.revokeFails) return fail(503, "unavailable", `boxd couldn't revoke the key ${c.keyName} (the boxd tool isn't signed in, or boxd didn't answer). It is still connected: sign in with \`boxd auth login\` and try again, or disconnect without revoking.`);
+    }
+    c.keyName = "capcomd-mbp"; c.user = "marvin";
     s.boxdKey = false; c.org = null; c.cli.loggedIn = c.cli.loggedIn && !body?.revoke; enter(c, s, "idle");
     return json(c);
   }

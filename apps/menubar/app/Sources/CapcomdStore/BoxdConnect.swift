@@ -30,8 +30,10 @@ public struct BoxdConnection: Sendable, Hashable {
   public init(user: String? = nil, org: String? = nil, keyName: String? = nil, storedIn: BoxdKeyHome? = nil) {
     self.user = user; self.org = org; self.keyName = keyName; self.storedIn = storedIn
   }
-  /// capcomd made this key (or was given it by hand) and keeps it: Disconnect forgets it, boxd can revoke it.
+  /// capcomd made this key (or was given it by hand) and keeps it: Disconnect forgets it.
   public var isCapcomds: Bool { storedIn == nil || storedIn == .keychain || storedIn == .file }
+  /// capcomd knows the key's name, so boxd can be asked to revoke it (a key pasted by hand has none: the daemon refuses).
+  public var canRevoke: Bool { isCapcomds && keyName != nil }
 }
 
 /// `GET /v1/sandboxes/boxd/connect`: where the daemon's connect flow is.
@@ -41,7 +43,7 @@ public enum BoxdConnectState: Sendable, Hashable {
   /// The boxd tool isn't on this Mac: installing it needs a yes.
   case needsInstall
   case installing
-  /// The browser opened for sign-in; `url` is where, when the daemon says.
+  /// The browser opened for sign-in; `url` is the daemon's `signinUrl` (only a boxd.sh https page, absent until boxd prints it).
   case waitingForSignIn(url: String?)
   case chooseOrg([BoxdOrg])
   /// Making capcomd's own key (`keyName`, `org` when the daemon says).
@@ -65,7 +67,7 @@ struct BoxdConnectWire: Decodable {
   var state: String
   var cli: Cli?
   var orgs: [BoxdOrg]?
-  var url: String?
+  var signinUrl: String?
   var user: String?
   var org: String?
   var keyName: String?
@@ -82,7 +84,7 @@ public enum BoxdConnectWireDecoding {
     switch w.state {
     case "needs-install": return .needsInstall
     case "installing": return .installing
-    case "waiting-for-signin": return .waitingForSignIn(url: text(w.url))
+    case "waiting-for-signin": return .waitingForSignIn(url: text(w.signinUrl))
     case "choose-org": return .chooseOrg(w.orgs ?? [])
     case "making-key": return .makingKey(keyName: text(w.keyName), org: text(w.org))
     case "connected":
@@ -190,8 +192,10 @@ public struct BoxdCard: Equatable, Sendable {
     case .environment: where_ = "from capcomd's own environment"
     case .machine: where_ = "from this boxd machine's own credentials"
     }
+    // A key pasted by hand has no user, org or name (the daemon sends null): "Connected · key kept in the Keychain".
     if let k = c.keyName { parts.append("key \(k), \(where_)") }
-    else { parts.append(parts.isEmpty ? where_.prefix(1).uppercased() + where_.dropFirst() : where_) }
+    else if parts.isEmpty { parts = ["Connected", "key \(where_)"] }
+    else { parts.append("key \(where_)") }
     return parts.joined(separator: " · ")
   }
 

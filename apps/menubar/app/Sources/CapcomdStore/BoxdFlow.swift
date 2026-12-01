@@ -12,7 +12,7 @@ public struct BoxdFlow: Equatable, Sendable {
   public var keyEntry = false
   /// A request is on its way.
   public var sending = false
-  /// A refusal or a lost connection, shown as the failed card.
+  /// A refusal or a lost connection: the failed card, or (with the key connected) a line on the connected card.
   public var problem: String?
   /// The daemon's complaint about the key that was pasted.
   public var keyProblem: String?
@@ -20,6 +20,8 @@ public struct BoxdFlow: Equatable, Sendable {
   public var pickedOrg: String?
   /// The person said yes to installing the boxd tool (so Try again doesn't ask twice).
   public var installConsent = false
+  /// The daemon answered 403 to the read (the token lacks `configure`, which every connect route needs): the old key row stays.
+  public var denied = false
   /// The Accounts card is on screen.
   public var visible = false
   /// Run-options reads made since the key arrived, waiting for Cloud to come up (bounded).
@@ -37,6 +39,8 @@ public struct BoxdFlow: Equatable, Sendable {
       return BoxdCard(.haveKey, title: W.keyTitle, detail: keyProblem ?? W.keyHelp, status: keyProblem == nil ? W.notSet : BoxdCard.Status(tone: .bad, text: "Not set"),
                       buttons: [C(.saveKey, "Save"), C(.back, "Cancel")], keyField: true, sending: sending, detailIsProblem: keyProblem != nil)
     }
+    // A refusal of Disconnect or Revoke leaves the key connected: the card stays, and says why.
+    if let problem, case .connected(let c)? = state { return connectedCard(c, problem: problem) }
     if let problem { return failed(reason: problem, step: nil) }
     guard let state else { return BoxdCard(.reading, title: W.name, detail: W.blurb) }
     switch state {
@@ -64,11 +68,16 @@ public struct BoxdFlow: Equatable, Sendable {
       }
       return BoxdCard(.makingKey, title: W.making, detail: sub, busy: true)
     case .connected(let c):
-      return BoxdCard(.connected, title: W.name, detail: BoxdCard.connectedDetail(c), status: W.connected,
-                      buttons: c.isCapcomds ? [C(.disconnect, "Disconnect")] : [], links: c.isCapcomds ? [C(.revokeInBoxd, "Revoke the key in boxd")] : [], sending: sending)
+      return connectedCard(c, problem: nil)
     case .failed(let reason, let step):
       return failed(reason: reason, step: step)
     }
+  }
+
+  private func connectedCard(_ c: BoxdConnection, problem: String?) -> BoxdCard {
+    BoxdCard(.connected, title: BoxdCard.Words.name, detail: problem ?? BoxdCard.connectedDetail(c), status: BoxdCard.Words.connected,
+             buttons: c.isCapcomds ? [.init(.disconnect, "Disconnect")] : [], links: c.canRevoke ? [.init(.revokeInBoxd, "Revoke the key in boxd")] : [],
+             sending: sending, detailIsProblem: problem != nil)
   }
 
   private func failed(reason: String, step: String?) -> BoxdCard {
@@ -81,7 +90,7 @@ public struct BoxdFlow: Equatable, Sendable {
 
   /// The sign-in page the daemon opened, when it says where (Open again then opens it here).
   public var signInURL: URL? {
-    if case .waitingForSignIn(let u?) = state, let url = URL(string: u), url.scheme == "https" || url.scheme == "http" { return url }
+    if case .waitingForSignIn(let u?) = state, let url = URL(string: u), url.scheme == "https", url.host?.hasSuffix("boxd.sh") == true { return url }
     return nil
   }
 
@@ -91,9 +100,9 @@ public struct BoxdFlow: Equatable, Sendable {
   @discardableResult
   public mutating func apply(_ new: BoxdConnectState) -> Bool {
     let was = state?.isConnected ?? false
+    // A refusal stays until the state moves or the next click: the Settings window's own reads don't wipe it.
+    if state != new { problem = nil; keyProblem = nil }
     state = new
-    problem = nil
-    keyProblem = nil
     switch new {
     case .connected: keyEntry = false; installConsent = false; settleReads = 0
     case .idle: installConsent = false
@@ -108,6 +117,7 @@ public struct BoxdFlow: Equatable, Sendable {
   /// (installing, waiting for the browser, making the key) with the card on screen, or the card is on screen showing
   /// anything but idle or connected. Otherwise the Settings window's own read every few seconds is all there is.
   public var polling: Bool {
+    if denied { return false }
     if sending { return true }
     guard visible else { return false }
     guard let state else { return false }   // not read yet: the visible card's own read answers, the window's retries
@@ -143,7 +153,7 @@ extension CapcomdStore {
   var boxdConnector: BoxdConnecting? { capabilities.contains(Capability.sandboxesConnect) ? daemonInfo as? BoxdConnecting : nil }
   /// The daemon can connect boxd (`sandboxes.connect`): the card is the Connect flow. Without it the card keeps the
   /// old key row that opens Terminal.
-  public var boxdConnectSupported: Bool { boxdConnector != nil }
+  public var boxdConnectSupported: Bool { boxdConnector != nil && !boxdFlow.denied }
   /// What the Cloud card shows.
   public var boxdCard: BoxdCard { boxdFlow.card }
 
@@ -152,6 +162,8 @@ extension CapcomdStore {
     guard let c = boxdConnector else { return }
     do { await absorb(try await c.boxdConnect()) }
     catch is Unauthorized { unauthorized = true }
+    // Every connect route needs the configure scope, the read too: without it the card is the old key row.
+    catch BoxdConnectRefused.forbidden { boxdFlow.denied = true; changed() }
     catch { return }
   }
 
@@ -182,7 +194,7 @@ extension CapcomdStore {
 
   /// Asks the daemon what the click means and takes its answer.
   public func performBoxd(_ a: BoxdCard.Action, key: String = "") async {
-    guard let c = boxdConnector, !boxdFlow.sending else { return }
+    guard boxdConnectSupported, let c = boxdConnector, !boxdFlow.sending else { return }
     let saving = a == .saveKey
     if saving, key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
     boxdFlow.sending = true; boxdFlow.problem = nil; boxdFlow.keyProblem = nil
@@ -221,7 +233,7 @@ extension CapcomdStore {
 
   /// Whether the loop should run now: the flow asks for it, or Cloud is still coming up after the key arrived.
   var boxdPollWanted: Bool {
-    guard boxdConnector != nil else { return false }
+    guard boxdConnectSupported else { return false }
     return boxdFlow.polling || boxdFlow.settling(cloudWaiting: cloudSetup != nil, cloudAvailable: boxdAvailable)
   }
   var boxdAvailable: Bool { runOptions.sandboxes.first { $0.name == PlaceSwitch.boxd }?.available == true }
