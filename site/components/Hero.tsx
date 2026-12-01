@@ -1,34 +1,31 @@
 import { AgentInstall, AgentPick, InstallCommand } from "./AgentInstall";
-import { HeroCrew } from "./crew";
-import { delay } from "./marks";
 import { Nav } from "./Nav";
 import { SITE } from "@/lib/site";
+import "./hero.css";
 
 export function Hero() {
   return (
     <header className="hero">
       <Nav />
-
-      <h1 className="sentence">
-        <span className="w" style={{ ["--i" as string]: 0 }}>Put a</span>{" "}
-        <span className="slot"><span className="sr">crew</span><span className="floor" aria-hidden="true" /><HeroCrew /></span>
-        <br className="phone" />{" "}
-        <span className="w" style={{ ["--i" as string]: 1 }}>on it.</span>
-      </h1>
-
-      <div className="hero__foot">
-        <p className="hero__lead" data-load style={delay(420)}>
-          <b>capcomd</b> is a durable orchestration CLI and MCP server for swarms of coding agents, each in its own cloud VM or container.
-        </p>
-        <p className="hero__sub" data-load style={delay(460)}>
-          Your coding agent, <AgentPick id="claude" />, <AgentPick id="codex" /> or <AgentPick id="hermes" />, directs the crew, and the run picks up where it left off if the engine crashes.
-        </p>
-        <div className="hero__install" data-load style={delay(500)} id="install">
-          <InstallCommand cmd="brew install MarvinAmador7/tap/capcomd" />
-          <AgentInstall />
-          <a className="button hero__oss" href={SITE.repo}>View on GitHub</a>
+      <div className="hero__body">
+        <h1>Put a crew<br /> on it.</h1>
+        <img className="hero__art" src="/crew-keycaps.webp" width={831} height={675} fetchPriority="high" alt="" />
+        <div className="hero__copy">
+          <p className="hero__lead">
+            capcomd is a durable orchestration CLI and MCP server for swarms of coding agents, each in its own cloud VM or container.
+          </p>
+          <p className="hero__harnesses">
+            <span>Works with</span> <AgentPick id="claude" /> <AgentPick id="codex" /> <AgentPick id="hermes" />
+          </p>
+          <div className="hero__install" id="install">
+            <InstallCommand cmd="brew install MarvinAmador7/tap/capcomd" />
+            <AgentInstall />
+          </div>
         </div>
-        <p className="hero__fine" data-load style={delay(560)}>Open source. One executable for macOS and Linux.</p>
+      </div>
+      <div className="hero__fine">
+        <p>Open source. Built for macOS and Linux.</p>
+        <a href={SITE.repo}>View on GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </header>
   );

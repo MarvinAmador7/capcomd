@@ -1,7 +1,7 @@
 "use client";
 
 // The install flow (README "Quickstart"): install the CLI, add capcomd to your agent, ask it to set things up.
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { AGENT_ICONS } from "@/lib/agent-icons";
 
 const ASK = "Set up capcomd for this repository.";
@@ -71,68 +71,69 @@ export function AgentInstall() {
   );
 }
 
-/** The README's Quickstart as three rows, each with the exact command to copy and where to run it. Step 2 has a tab
- *  per agent. Without the script the Claude Code row is shown and every command can still be selected. */
+/** The radios and their commands work before hydration. Hero picks select the same harness here. */
 export function InstallFlow() {
-  const [agent, setAgent] = useState<AgentId>("claude");
-  // The agent names in the hero's sentence pick a tab here (AgentPick).
   useEffect(() => {
-    const on = (e: Event) => setAgent((e as CustomEvent<AgentId>).detail);
-    addEventListener(PICK, on);
-    return () => removeEventListener(PICK, on);
+    const select = (event: Event) => {
+      const input = document.getElementById(`setup-${(event as CustomEvent<AgentId>).detail}`);
+      if (input instanceof HTMLInputElement) input.checked = true;
+    };
+    addEventListener(PICK, select);
+    return () => removeEventListener(PICK, select);
   }, []);
-  const a = AGENTS.find((x) => x.id === agent)!;
+
   return (
-    <ol className="flow">
-      <li className="flow__step">
-        <p className="flow__head"><span className="flow__n" aria-hidden="true">1</span><b>Install the CLI</b><small>in a terminal</small></p>
-        <InstallCommand cmd="brew install MarvinAmador7/tap/capcomd" label="the install command" />
+    <ol className="flow" role="list">
+      <li>
+        <h3>Install the CLI</h3>
+        <p className="flow__where">In your terminal</p>
+        <InstallCommand cmd="brew install MarvinAmador7/tap/capcomd" iconOnly />
       </li>
-      <li className="flow__step">
-        <div className="flow__head">
-          <span className="flow__n" aria-hidden="true">2</span><b>Add it to your agent</b>
-          <div className="flow__tabs" role="radiogroup" aria-label="Your agent">
-            {AGENTS.map((x, k) => (
-              <button key={x.id} type="button" role="radio" aria-checked={agent === x.id} tabIndex={agent === x.id ? 0 : -1}
-                className={`flow__tab${agent === x.id ? " is-on" : ""}`} data-agent={x.id} onClick={() => setAgent(x.id)}
-                onKeyDown={(e) => {
-                  const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-                  if (!d) return;
-                  e.preventDefault();
-                  const n = (k + d + AGENTS.length) % AGENTS.length;
-                  setAgent(AGENTS[n]!.id);
-                  (e.currentTarget.parentElement?.querySelectorAll("button")[n] as HTMLButtonElement | undefined)?.focus();
-                }}>
-                <svg viewBox="0 0 24 24" fillRule="evenodd" aria-hidden="true" dangerouslySetInnerHTML={{ __html: AGENT_ICONS[x.id] }} />
-                <span>{x.name}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <InstallCommand key={a.id} cmd={a.copy} prompt={a.prompt} label={`the ${a.name} command`} />
-        <p className="flow__where">{a.where}</p>
+      <li>
+        <h3>Connect your agent</h3>
+        <fieldset className="flow__tabs">
+          <legend className="sr-only">Your agent</legend>
+          {AGENTS.map(a => (
+            <Fragment key={a.id}>
+              <input id={`setup-${a.id}`} type="radio" name="setup-harness" className="sr-only"
+                aria-controls={`setup-instructions-${a.id}`} defaultChecked={a.id === "claude"} />
+              <label className="flow__tab" htmlFor={`setup-${a.id}`}>
+                <svg viewBox="0 0 24 24" fillRule="evenodd" aria-hidden="true" dangerouslySetInnerHTML={{ __html: AGENT_ICONS[a.id] }} />
+                {a.name}
+              </label>
+              <div className="flow__instructions" id={`setup-instructions-${a.id}`}>
+                <p className="flow__where">{a.where}</p>
+                <InstallCommand cmd={a.copy} prompt={a.prompt === "$" ? "$" : ""} label={`the ${a.name} command`} iconOnly />
+              </div>
+            </Fragment>
+          ))}
+        </fieldset>
       </li>
-      <li className="flow__step">
-        <p className="flow__head"><span className="flow__n" aria-hidden="true">3</span><b>Ask your agent</b><small>in this repository</small></p>
-        <InstallCommand cmd={ASK} prompt="›" label="the request" />
+      <li>
+        <h3>Ask from your repository</h3>
+        <InstallCommand cmd={ASK} prompt="" label="the setup request" iconOnly />
       </li>
     </ol>
   );
 }
 
 /** The install command on the page, with a Copy button (the text stays selectable without the script). */
-export function InstallCommand({ cmd, prompt = "$", label = "the install command" }: { cmd: string; prompt?: string; label?: string }) {
+export function InstallCommand({ cmd, prompt = "$", label = "the install command", iconOnly = false }: { cmd: string; prompt?: string; label?: string; iconOnly?: boolean }) {
   const [done, setDone] = useState<boolean | null>(null);
   const [ready, setReady] = useState(false);
   const timer = useRef(0);
   useEffect(() => { setReady(true); return () => clearTimeout(timer.current); }, []);
   return (
     <div className="cmd">
-      <code className="cmd__text"><span aria-hidden="true">{prompt} </span>{cmd}</code>
+      <code className="cmd__text">{prompt && <span aria-hidden="true">{prompt} </span>}{cmd}</code>
       {ready ? (
         <button type="button" className="cmd__copy" aria-label={done ? `Copied ${label}` : `Copy ${label}`}
           onClick={async () => { const ok = await copy(cmd); setDone(ok); clearTimeout(timer.current); timer.current = window.setTimeout(() => setDone(null), 2400); }}>
-          {done === null ? "Copy" : done ? "Copied" : "Select it"}
+          {done === null && iconOnly ? (
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <rect x="4" y="6" width="12" height="15" rx="2" /><path d="M8 6V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-2" />
+            </svg>
+          ) : done === null ? "Copy" : done ? "Copied" : "Select it"}
         </button>
       ) : null}
     </div>

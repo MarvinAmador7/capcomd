@@ -1,91 +1,63 @@
-import type { ReactNode } from "react";
-import { Bot } from "./crew";
-import { Win, delay } from "./marks";
-import { Talk } from "./Talk";
+import "./profiles.css";
 
-// The tree that the example agents.json beside it allows, drawn with the hero's crew. lead and triage are example
-// profiles added to what `capcomd setup project` writes (src/config/project-setup.ts); the file says so.
-const AGENTS_JSON = `{
-  "schema": "capcomd.agents/v1",
-  "default": "worker",
-  "agents": {
-    "worker": { "provider": "claude", "auth": "subscription" },
-    "codex-worker": { "provider": "codex", "auth": "subscription" },
-    "reviewer": {
-      "provider": "claude", "auth": "subscription",
-      "allowedTools": ["Read", "Glob", "Grep", "LS",
-        "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
-        "Bash(cat:*)", "Bash(ls:*)", "Bash(bun test:*)"]
-    },
-    "planner": {
-      "provider": "claude", "auth": "subscription",
-      "children": {
-        "allowSpawn": true,
-        "allowedChildProfiles": ["worker", "codex-worker",
-                                 "lead", "triage"]
-      }
-    },
-    "lead": {
-      "provider": "claude", "auth": "subscription",
-      "children": {
-        "allowSpawn": true, "maxDepth": 1,
-        "allowedChildProfiles": ["worker", "codex-worker"]
-      }
-    },
-    "triage": { "provider": "codex", "auth": "subscription" }
-  }
-}`;
-
-function Node({ crew, name, example, children, sub }: { crew: number; name: string; example?: boolean; children: ReactNode; sub?: ReactNode }) {
-  return (
-    <li className={`node${example ? " node--ex" : ""}`}>
-      <Bot i={crew} className="bot" />
-      <span className="node__txt"><b>{name}</b><span>{children}</span></span>
-      {sub}
-    </li>
-  );
-}
-
+const MICA_PROFILE = `# .capcomd/profiles/mica/profile.yaml
+schema: capcomd.profile/v2
+name: mica
+identity:
+  title: Mica
+  persona: SOUL.md
+harness:
+  provider: claude
+  auth: subscription
+skills:
+  - name: diff-review
+  - name: regression-testing
+context:
+  providers:
+    - name: memory
+tools:
+  allowed:
+    - Read
+    - Glob
+    - Grep
+    - "Bash(git diff:*)"
+    - "Bash(bun test:*)"
+permissions:
+  report: true
+children:
+  allowSpawn: false`;
 
 export function RoleTree() {
   return (
-    <section className="sec roles" id="roles" aria-labelledby="roles-title">
-      <h2 className="big" id="roles-title" data-reveal><span>Roles are profiles.</span> <span>Trees are policy.</span></h2>
-      <div className="two">
-        <p data-reveal>A role is any named profile in <code>.capcomd/agents.json</code>: a provider (Claude Code or Codex), a login (plan or API key), a model and effort, allowed tools, a sandbox, an egress allowlist, limits, and a <code>children</code> block that says whether it may spawn, which profiles, how deep and how wide.</p>
-        <p data-reveal style={delay(60)}>So a profile delegates only to the profiles you allow, as deep as you allow, and a parent can only narrow that for its children. <code>capcomd agents schema</code> prints the JSON Schema; <code>agents validate</code> checks a file against it.</p>
-      </div>
-      <div className="roles__grid">
-        <figure className="roletree" data-reveal>
-          <ol className="tree__list">
-            <li className="node node--root">
-              <span className="node__you" aria-hidden="true">›_</span>
-              <span className="node__txt"><b>Your agent</b><span>The orchestrator: Claude Code, Codex or Hermes through the plugin, MCP or the CLI. Or an agent in a VM allowed to delegate, or you.</span></span>
-              <ol>
-                <Node crew={0} name="planner" sub={
-                  <ol>
-                    <Node crew={6} name="lead" example sub={
-                      <ol>
-                        <Node crew={7} name="worker">Claude Code, its own VM and branch</Node>
-                        <Node crew={8} name="codex-worker">Codex, its own VM and branch</Node>
-                      </ol>
-                    }>A sub-planner: may spawn the two workers, <code>maxDepth: 1</code></Node>
-                    <Node crew={1} name="worker">A leaf: may not spawn</Node>
-                    <Node crew={4} name="reviewer">Read-only; the planner&apos;s <code>verify</code> spawns one on each commit it checks; never pushes</Node>
-                    <Node crew={9} name="triage" example>Spawned with <code>--report</code>: a read-only checkout; its answer is its result</Node>
-                  </ol>
-                }><code>allowSpawn</code>, only <code>worker</code>, <code>codex-worker</code>, <code>lead</code> and <code>triage</code></Node>
-              </ol>
-            </li>
-          </ol>
-          <figcaption>The tree the file beside it allows, drawn with the hero&apos;s crew. Checks are not a role: they run in their own VM, with no agent.</figcaption>
-        </figure>
-        <div className="roles__file" data-reveal style={delay(80)}>
-          <Win title=".capcomd/agents.json · example" label="Example .capcomd/agents.json"><code className="json" tabIndex={0}>{AGENTS_JSON}</code></Win>
+    <section className="profiles" id="roles" aria-labelledby="roles-title">
+      <header className="profiles__intro">
+        <h2 id="roles-title">Meet the profiles.</h2>
+        <p>Give each bot its own memory, skills, and way of working. You set the limits.</p>
+      </header>
+      <div className="profiles__spread">
+        <div className="profiles__art">
+          <img src="/mica-cutaway.webp" width={1254} height={1254} loading="lazy"
+            alt="Mica in cutaway, with an amber pixel heart, violet skill and memory cartridges, and an orange permissions latch." />
+          <svg viewBox="0 0 1000 1000" aria-hidden="true" focusable="false">
+            <path d="M680 320 L865 380 H985 M666 505 L865 510 H985 M666 565 L865 640 H985 M645 667 L865 770 H985" />
+            <circle cx="680" cy="320" r="6" /><circle cx="666" cy="505" r="6" /><circle cx="666" cy="565" r="6" /><circle cx="645" cy="667" r="6" />
+          </svg>
+        </div>
+        <div className="profiles__spec">
+          <h3>Mica <em>Reviewer</em></h3>
+          <dl>
+            <div><dt>Soul</dt><dd>“Show me the failing case.”</dd></div>
+            <div><dt>Skills</dt><dd>Diff review · Regression testing</dd></div>
+            <div><dt>Memory</dt><dd>Her own conversation history and the project facts she reviews against.</dd></div>
+            <div><dt>Permissions</dt><dd>Read code, run tests, report findings.</dd></div>
+          </dl>
+          <details>
+            <summary>View profile.yaml</summary>
+            <p>This example profile reads its persona from <code>SOUL.md</code>. Each named skill has a <code>SKILL.md</code> in its own folder under <code>skills/</code>. Mica keeps her own conversation across turns. Her profile’s <code>memory</code> provider also gives her project facts when she starts a review.</p>
+            <pre tabIndex={0} aria-label="Example profile.yaml for Mica"><code>{MICA_PROFILE}</code></pre>
+          </details>
         </div>
       </div>
-      <h3 className="talk__title" id="talk" data-reveal>How they talk</h3>
-      <Talk />
     </section>
   );
 }
