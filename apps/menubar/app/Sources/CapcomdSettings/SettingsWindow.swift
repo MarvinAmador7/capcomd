@@ -25,6 +25,7 @@ package struct SettingsWindowView: View {
     .background(ST.page)
     // The sidebar's 52 pt header holds the traffic lights: the layout starts at the window's top edge.
     .ignoresSafeArea()
+    .modifier(FlatTitlebar())
     .environment(model)
     .environment(\.colorScheme, .dark)
     .preferredColorScheme(.dark)
@@ -79,6 +80,11 @@ struct SettingsSidebar: View {
       Spacer(minLength: 0)
     }
     .padding(.horizontal, ST.sidebarPadding).padding(.bottom, 6)
+    .background {
+      // ⌘F: Search.
+      Button("Search") { searching = true }.keyboardShortcut("f", modifiers: .command)
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
     .frame(width: ST.sidebar)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Settings sections")
@@ -324,6 +330,8 @@ struct Toolbar: View {
     host.closePanel()
     chrome(w)
     if window !== w {
+      // AppKit hands the first text field the keyboard when the window opens: Search stays unfocused until ⌘F or a click.
+      for t in [0.0, 0.15, 0.4] { DispatchQueue.main.asyncAfter(deadline: .now() + t) { if w.firstResponder is NSText { w.makeFirstResponder(nil) } } }
       if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
       window = w
       closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
@@ -376,6 +384,16 @@ package struct WindowReader: NSViewRepresentable {
       super.viewDidMoveToWindow()
       if let window { let f = found; DispatchQueue.main.async { f(window) } }
     }
+  }
+}
+
+/// No system band over the top of the window. SwiftUI owns this window's title bar and, with the default toolbar
+/// background, sets `titlebarAppearsTransparent` back to false after `SettingsWindow.chrome` set it, so macOS 26 and
+/// later draw their frosted title bar material over the sidebar header and the pane. Hiding the toolbar background
+/// here makes SwiftUI keep the title bar transparent. (The API is macOS 15; on 14 only the AppKit flag set in `chrome` applies.)
+struct FlatTitlebar: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(macOS 15.0, *) { content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar) } else { content }
   }
 }
 #endif
