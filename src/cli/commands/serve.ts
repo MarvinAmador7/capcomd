@@ -385,7 +385,11 @@ export async function serve(opts: { port: number; harnessSocket?: string }) {
   const { rivetSource } = await import("../../api/rivet-source");
   const { pluginStore } = await import("../../plugins/storage");
   const { kernelFrontDoor } = await import("../../api/front-door");
-  const app = harnessApp({ source: rivetSource(), state: harnessStore, plugins: () => host.list(), pluginHost: host, pluginStorage: (name) => pluginStore(name, P.pluginDataDir(name)), frontDoor: kernelFrontDoor() });
+  // Connect boxd (the app's button): its sign-in and installer are children of this daemon, killed when it stops.
+  const { daemonBoxdConnect } = await import("../../api/boxd-connect");
+  const boxdConnect = await daemonBoxdConnect();
+  process.on("exit", () => boxdConnect.dispose());
+  const app = harnessApp({ source: rivetSource(), state: harnessStore, plugins: () => host.list(), pluginHost: host, pluginStorage: (name) => pluginStore(name, P.pluginDataDir(name)), frontDoor: kernelFrontDoor(), boxdConnect });
   try {
     const plugSocket = await serveHarnessSocket(pluginSock, pluginsOnly((req) => app.fetch(req)));
     process.on("exit", () => plugSocket.release());

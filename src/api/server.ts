@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { implement, ORPCError } from "@orpc/server";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import type { z } from "zod";
-import { BrainProposalsSendBody, CAPABILITY_NAMES, contract, CreateRunBody, type EventsPage, type EventsQuery, FRONT_WAIT_DEFAULT_MS, FrontDecisionBody, FrontMergeBody, FrontVerifyBody, type PluginDetail, type Plugins, MESSAGE_BODY_MAX_BYTES, ProfilePersonaBody, ProfileWriteBody, ProjectGitInitBody, ProjectPublishBody, ProjectSetupBody, PullRequestBody, StreamFrames, THREAD_PAGE_MAX, TRANSCRIPT_PAGE_MAX } from "./contract";
+import { BoxdConnectBody, BoxdDisconnectBody, BoxdKeyBody, BrainProposalsSendBody, CAPABILITY_NAMES, contract, CreateRunBody, type EventsPage, type EventsQuery, FRONT_WAIT_DEFAULT_MS, FrontDecisionBody, FrontMergeBody, FrontVerifyBody, type PluginDetail, type Plugins, MESSAGE_BODY_MAX_BYTES, ProfilePersonaBody, ProfileWriteBody, ProjectGitInitBody, ProjectPublishBody, ProjectSetupBody, PullRequestBody, StreamFrames, THREAD_PAGE_MAX, TRANSCRIPT_PAGE_MAX } from "./contract";
 import { resolveSkills } from "../agents/skills";
 import { listSchemas } from "../schemas";
 import { mediaOfPath, sniffImage, workspacePath } from "../../packages/agent-thread/src/index";
@@ -26,6 +26,7 @@ import { agentIds, EVENTS_PAGE_MAX, eventTypes, listParam, matches, reachedState
 import { lifecycleEvents } from "./lifecycle";
 import { daemonEnvelope, harnessState, type HarnessState } from "./state";
 import { parseSettingsPatch } from "./sandboxes";
+import { daemonBoxdConnect, type BoxdConnect } from "./boxd-connect";
 import { runFiles } from "./run-files";
 import { isListedProvider, PROVIDER_LABEL } from "../providers/registry";
 import { resourceActionEvent, resourceDeletedEvent } from "../providers/machine-audit";
@@ -50,6 +51,8 @@ const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized
 const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish"]);
 /** POST …/brain-proposals/send (capability context.brain_proposals): the configure scope too (drafts in the caller's name). */
 const BRAIN_SEND = /^\/v1\/runs\/[^/]+\/brain-proposals\/send$/;
+/** Connect boxd (capability sandboxes.connect): every route, GET too, needs the configure scope. */
+const BOXD_CONNECT = /^\/v1\/sandboxes\/boxd\/(connect(\/cancel)?|key)$/;
 const err = (c: Context, status: 401 | 403 | 404 | 409 | 413 | 422 | 503 | 504, code: string, message: string, extra: Record<string, unknown> = {}) => c.json({ code, message, ...extra }, status);
 
 /** agent.activity_changed: at most one frame per agent per this many ms (ACTIVITY_DOC). */
@@ -103,6 +106,8 @@ export type ServerOptions = {
 	pluginStorage?: (plugin: string) => PluginStore;
 	/** A front door's verify, merge and approval (capability ops.front_door, src/api/front-door.ts; absent: 404). */
 	frontDoor?: FrontDoorOps;
+	/** Connect boxd (capability sandboxes.connect, src/api/boxd-connect.ts): the daemon's, started once; absent: made on the first request. */
+	boxdConnect?: BoxdConnect;
 };
 
 /** The out-of-process protocol's routes (plugin API §9.3-§9.6): only the plugin's own token, whatever its scopes. */
@@ -475,7 +480,7 @@ export function harnessApp(o: ServerOptions) {
 		// drafts in a company's brain in the caller's name (context.brain_proposals): the configure scope, which steering
 		// a run doesn't give.
 		const configures = c.req.method === "PATCH" || (c.req.method === "POST" && (CONFIGURE_POSTS.has(c.req.path) || PLUGIN_CONTROL.test(c.req.path) || BRAIN_SEND.test(c.req.path))) || (c.req.method !== "GET" && c.req.path.startsWith("/v1/profiles/"));
-		const need: ClientScope = c.req.method === "GET" ? "read" : configures ? "configure" : c.req.path.startsWith("/v1/approvals/") || (c.req.method === "POST" && FRONT_DECISION.test(c.req.path)) ? "approve" : "steer";
+		const need: ClientScope = BOXD_CONNECT.test(c.req.path) ? "configure" : c.req.method === "GET" ? "read" : configures ? "configure" : c.req.path.startsWith("/v1/approvals/") || (c.req.method === "POST" && FRONT_DECISION.test(c.req.path)) ? "approve" : "steer";
 		if (!cl.scopes.includes(need)) return err(c, 403, "forbidden", `token lacks the ${need} scope`);
 		return next();
 	});
@@ -905,6 +910,46 @@ export function harnessApp(o: ServerOptions) {
 			});
 		}
 		return c.json(r.detail, 200);
+	});
+
+	// Connect boxd (capability sandboxes.connect; the configure scope for every route, checked above): the app's one button to
+	// a working boxd key (src/api/boxd-connect.ts). No Idempotency-Key: a POST while a flow runs returns that flow, a
+	// cancel or a disconnect that already happened answers the state it left. A plugin's token never signs in to an account
+	// or keeps a key. The key a PUT carries is never read back, logged or put in a message.
+	let boxd: Promise<BoxdConnect> | undefined = o.boxdConnect ? Promise.resolve(o.boxdConnect) : undefined;
+	const boxdConnect = () => (boxd ??= daemonBoxdConnect());
+	const connectGate = (c: Context) => ((c.get("client") as AuthedClient).plugin ? err(c, 403, "forbidden", "a plugin's token can't connect or disconnect a boxd account: a person does, in the app") : null);
+	const connectBody = async <T>(c: Context, schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: Array<{ path: PropertyKey[]; message: string }> } } }, shape: string, required = false) => {
+		const raw = await c.req.text().catch(() => "");
+		let json: unknown = {};
+		if (raw.trim()) { try { json = JSON.parse(raw); } catch { return { refused: err(c, 422, "invalid", `the body must be JSON: ${shape}`) }; } } else if (required) return { refused: err(c, 422, "invalid", `the body must be JSON: ${shape}`) };
+		const parsed = schema.safeParse(json);
+		if (parsed.success) return { body: parsed.data };
+		const i = parsed.error.issues[0];
+		const field = typeof i?.path[0] === "string" ? i.path[0] : undefined;
+		return { refused: err(c, 422, "invalid", i?.path.length ? `${i.path.join(".")}: ${i.message}` : `the body must be JSON: ${shape}`, field ? { field } : {}) };
+	};
+	const connectAnswer = (c: Context, r: Awaited<ReturnType<BoxdConnect["start"]>>) =>
+		r.ok ? c.json(r.state, 200) : err(c, r.status, r.code, r.message, r.field ? { field: r.field } : {});
+	app.get("/v1/sandboxes/boxd/connect", async (c) => connectGate(c) ?? c.json(await (await boxdConnect()).status(), 200));
+	app.post("/v1/sandboxes/boxd/connect", async (c) => {
+		const gate = connectGate(c); if (gate) return gate;
+		const p = await connectBody(c, BoxdConnectBody, "{installCli?, org?}");
+		if (!p.body) return p.refused!;
+		return connectAnswer(c, await (await boxdConnect()).start({ ...(p.body.installCli !== undefined ? { installCli: p.body.installCli } : {}), ...(p.body.org !== undefined ? { org: p.body.org } : {}) }));
+	});
+	app.post("/v1/sandboxes/boxd/connect/cancel", async (c) => connectGate(c) ?? c.json(await (await boxdConnect()).cancel(), 200));
+	app.delete("/v1/sandboxes/boxd/connect", async (c) => {
+		const gate = connectGate(c); if (gate) return gate;
+		const p = await connectBody(c, BoxdDisconnectBody, "{revoke?}");
+		if (!p.body) return p.refused!;
+		return connectAnswer(c, await (await boxdConnect()).disconnect(p.body.revoke !== undefined ? { revoke: p.body.revoke } : {}));
+	});
+	app.put("/v1/sandboxes/boxd/key", async (c) => {
+		const gate = connectGate(c); if (gate) return gate;
+		const p = await connectBody(c, BoxdKeyBody, "{key}", true);
+		if (!p.body) return p.refused!;
+		return connectAnswer(c, await (await boxdConnect()).putKey(p.body.key));
 	});
 
 	// PUT /v1/profiles/{name} (capability profiles.edit; the configure scope, checked above): change a profile in its own

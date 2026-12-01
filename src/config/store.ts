@@ -11,6 +11,9 @@ export interface CapcomdConfig {
   env?: Record<string, string>;
   /** Where the boxd API key lives: the OS keychain, or the environment only. */
   boxdKey?: "keychain" | "file" | "env";
+  /** Who the boxd key was made for (the app's Connect boxd, src/providers/boxd-account.ts): the account, the org it is
+   *  fenced to and the key's name in boxd (what `boxd auth keys rm` takes). Never the key. Absent for a key given by hand. */
+  boxdAccount?: { user?: string; org?: string; keyName?: string };
   /** Defaults for `run new` when its flags are absent (project config). */
   run?: { checks?: Record<string, string>; reviewer?: string; target?: string };
   /**
@@ -111,6 +114,12 @@ export function mergeConfig(cur: CapcomdConfig, patch: CapcomdConfig): CapcomdCo
   if (!Object.keys(next.plugins!).length) delete next.plugins;
   return next;
 }
+/** `cur` without these top-level keys. */
+export function withoutKeys(cur: CapcomdConfig, keys: ReadonlyArray<keyof CapcomdConfig>): CapcomdConfig {
+  const next: CapcomdConfig = { ...cur };
+  for (const k of keys) delete next[k];
+  return next;
+}
 /** A config file's bytes. */
 export const configText = (c: CapcomdConfig) => JSON.stringify(c, null, 2) + "\n";
 
@@ -118,6 +127,15 @@ export const configText = (c: CapcomdConfig) => JSON.stringify(c, null, 2) + "\n
 export function writeConfig(path: string, patch: CapcomdConfig): CapcomdConfig {
   const next = mergeConfig(readConfig(path), patch);
   mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, configText(next), { mode: 0o600 });
+  return next;
+}
+
+/** Remove top-level keys from the config at `path` (a missing file stays missing). */
+export function removeConfigKeys(path: string, keys: ReadonlyArray<keyof CapcomdConfig>): CapcomdConfig {
+  const cur = readConfig(path);
+  if (!existsSync(path) || !keys.some((k) => k in cur)) return cur;
+  const next = withoutKeys(cur, keys);
   writeFileSync(path, configText(next), { mode: 0o600 });
   return next;
 }

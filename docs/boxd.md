@@ -15,6 +15,53 @@
 
 Set it for both `capcomd serve` (which hosts the actors that call the provider) and `capcomd run`.
 
+## Connecting a key
+
+Three ways to get a key capcomd keeps, all ending in the same place (the OS keychain, else a 0600 file
+`~/.capcomd/credentials`, with `boxdKey` in `~/.capcomd/config.json` saying which):
+
+- `capcomd setup` in a terminal (it asks first, and also makes boxd the sandbox your CLI uses, `CAPCOMD_SANDBOX`);
+- **Connect boxd** in the app, which runs in the daemon (`src/api/boxd-connect.ts`, capability `sandboxes.connect`);
+- a key you made yourself, pasted into the app (`PUT /v1/sandboxes/boxd/key`) or exported as `BOXD_API_KEY`.
+
+The first two make the key the same way (`src/providers/boxd-account.ts`): the boxd CLI's own sign-in, then
+`boxd auth keys create capcomd-<this Mac's name>` (fenced to one org, revocable on its own; with several orgs and none
+active you pick one), checked with boxd before it is kept. The key is never shown, logged or put in a message. Connect
+boxd does not change your default place (Local stays the default; a run picks Cloud), and a running daemon uses the key
+the moment it is kept: no restart.
+
+The API (every route needs the `configure` scope):
+
+| route | does |
+|---|---|
+| `GET /v1/sandboxes/boxd/connect` | where it stands: `idle` (with `cli: {installed, loggedIn}`), `needs-install`, `installing`, `waiting-for-signin` (with `signinUrl`), `choose-org` (with `orgs`), `making-key`, `connected` (`user`, `org`, `keyName`, `storedIn`), `failed` (`reason`, `step`). Poll about every 500 ms while a flow runs |
+| `POST /v1/sandboxes/boxd/connect` `{installCli?, org?}` | start the flow, or return the one running. A missing boxd tool stops at `needs-install` until a POST says `installCli: true` |
+| `POST /v1/sandboxes/boxd/connect/cancel` | kill the installer or sign-in; back to `idle` |
+| `DELETE /v1/sandboxes/boxd/connect` `{revoke?}` | forget the key; with `revoke`, also `boxd auth keys rm <keyName>` |
+| `PUT /v1/sandboxes/boxd/key` `{key}` | a key you made: checked with boxd, then kept; a rejected key stores nothing (422) |
+
+What it runs, and what it won't:
+
+- **Install**: `curl -fsSL https://boxd.sh/downloads/install.sh | sh`, as the daemon does it (it downloads the script
+  itself, so a failed download stops there, and runs it with `sh -s`). The URL is fixed in the daemon; no request
+  names another. It runs only after the person agreed (`installCli: true`), for them only, with no terminal to ask on:
+  boxd's installer then installs the binary alone (`~/.local/bin/boxd`: no shell rc edits, no `sudo`). It verifies the
+  binary's checksum itself, and sends boxd's own anonymous install event unless `BOXD_TELEMETRY=0` or
+  `DO_NOT_TRACK=1` is set where capcomd starts.
+- **Where the tool is**: a service's PATH (launchd, systemd) doesn't include `~/.local/bin`, so capcomd looks there
+  (and in `BOXD_INSTALL_DIR`, Homebrew's bin) after PATH; `CAPCOMD_BOXD_CLI` names it outright.
+- **Is anyone signed in** (`idle`'s `cli`): read from the tool's own `credentials.json`, never by running it. `boxd auth
+  --json` with no sign-in doesn't just say so: it starts one ("Not logged in. Let's fix that.": the browser opens, a
+  device is registered), so a status poll would open windows. The flow runs it only when the file says someone is
+  signed in (to read the orgs), and after `boxd auth login`.
+- **Sign-in**: `boxd auth login` opens the browser itself and prints the page it opened
+  (`https://app.boxd.sh/?session=…`), which `signinUrl` carries for an "Open again" button (only boxd.sh pages over
+  https are ever offered). Five minutes at most.
+- **Children**: killed on cancel and when the daemon stops. They run without `BOXD_API_KEY` in their environment, so
+  the person's sign-in, not an old key, is what they speak for. One flow at a time per daemon.
+- **Never touched**: a `BOXD_API_KEY` in the environment the daemon started with (reported as `storedIn:
+  "environment"`; Disconnect refuses with a reason), and a boxd machine's own credentials (`storedIn: "machine"`).
+
 ## Inside a boxd machine: no key needed
 
 An agent that runs capcomd from its own boxd machine (Hermes on boxd, say) needs no `BOXD_API_KEY`. A machine that
