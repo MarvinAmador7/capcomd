@@ -7,7 +7,7 @@ import CapcomdUI
 import CapcomdBot
 
 /// General (SettingsSections.dc.html, General): the version, App Icon (the Dock's look, the menu bar's mark, where the
-/// app shows, its moods), Launch, New projects and Onboarding.
+/// app shows, its moods), Launch, Command Line Tool (the app's capcomd on PATH), New projects and Onboarding.
 struct GeneralPage: View {
   @Environment(SettingsModel.self) private var model
   @State private var loginStatus: SMAppService.Status = .notRegistered
@@ -39,6 +39,8 @@ struct GeneralPage: View {
         else if loginStatus == .requiresApproval { SFoot(verbatim: "Allow capcomd in System Settings › General › Login Items.") }
         else if let loginError { SFoot(verbatim: loginError) }
       }
+
+      if model.commandLine != nil { CommandLineGroup() }
 
       SGroup("New projects", id: "general.newProjects") {
         SRow {
@@ -107,6 +109,136 @@ struct GeneralPage: View {
   }
 
   private func readLoginStatus() { if LoginItem.available { loginStatus = LoginItem.status } }
+}
+
+/// Command Line Tool: `capcomd` in Terminal, a link to the app's own capcomd (CLILink): Install (in ~/.local/bin; In
+/// /usr/local/bin… asks for an administrator), Uninstall (our link only), and Fix PATH… when another capcomd comes
+/// first or the folder isn't on PATH. Another capcomd on PATH is named, and replacing it asks first.
+struct CommandLineGroup: View {
+  @Environment(SettingsModel.self) private var model
+  @State private var ask: Ask?
+  @State private var busy = false
+  @State private var failure: String?
+
+  enum Ask: Identifiable {
+    case other(system: Bool, path: String, version: String?)
+    case occupied(system: Bool, what: String)
+    case path(line: String, rc: String?)
+    var id: String { switch self { case .other: "other"; case .occupied: "occupied"; case .path: "path" } }
+  }
+
+  var body: some View {
+    let home = NSHomeDirectory()
+    if let c = model.commandLine {
+      SGroup("Command Line Tool", id: "general.cli") {
+        SRow("capcomd in Terminal") { value(c, home: home) }
+          .accessibilityIdentifier("settings-cli")
+      } foot: {
+        if let failure { SFoot(verbatim: failure) }
+        else if let line = foot(c, home: home) { SFoot(verbatim: line).textSelection(.enabled) }
+      }
+      .alert(title, isPresented: Binding(get: { ask != nil }, set: { if !$0 { ask = nil } }), presenting: ask) { a in
+        switch a {
+        case .other(let system, _, _): Button("Install") { install(system: system, replace: false) }
+        case .occupied(let system, _): Button("Replace") { install(system: system, replace: true) }
+        case .path(let line, let rc):
+          if rc != nil { Button("Add Line") { Task { failure = await model.addPathLine() } } }
+          else { Button("Copy Line") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(line, forType: .string) } }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { a in
+        switch a {
+        case .other(let system, let path, let version):
+          let link = CLILink.tilde(CLILink.linkPath(dir: system ? CLILink.systemDir : CLILink.defaultDir(home: home)), home: home)
+          let behind = !system && { if case .behind? = c.precedence { return true }; return c.precedence == .notOnPath }()
+          Text(verbatim: "capcomd\(version.map { " \($0)" } ?? "") at \(path) is on your PATH and stays installed. \(link) will run this app's capcomd \(c.appVersion)"
+               + (behind ? ", but Terminal finds the other one first until you fix PATH." : "."))
+        case .occupied(_, let what):
+          Text(verbatim: "\(what) isn't this app's. It moves to capcomd.previous.")
+        case .path(let line, let rc):
+          Text(verbatim: rc.map { "Adds to \(CLILink.tilde($0, home: home)):\n\(line)" } ?? "Add this line to your shell's startup file:\n\(line)")
+        }
+      }
+    }
+  }
+
+  private var title: String {
+    switch ask {
+    case .other: "Another capcomd is installed"
+    case .occupied: "Replace capcomd?"
+    case .path: "Put this app's capcomd first on PATH?"
+    case nil: ""
+    }
+  }
+
+  @ViewBuilder private func value(_ c: CommandLineStatus, home: String) -> some View {
+    if !c.available {
+      StatusValue(nil, "Not in this build")
+    } else if busy {
+      WaitingValue(text: "Working…")
+    } else if c.installed {
+      switch c.precedence {
+      case .behind?:
+        StatusValue(.warn, "Not first on PATH")
+        Button("Fix PATH…") { fixPath() }
+      case .notOnPath?:
+        StatusValue(.warn, "Not on PATH")
+        Button("Fix PATH…") { fixPath() }
+      default:
+        StatusValue(.ok, CLILink.tilde(c.linkPath, home: home))
+      }
+      Button("Uninstall") { uninstall() }
+    } else {
+      Menu("Install") {
+        Button("Install in \(CLILink.systemDir)…") { begin(system: true, c) }
+      } primaryAction: { begin(system: false, c) }
+      .menuStyle(.button).fixedSize()
+      .accessibilityHint("Links capcomd in \(CLILink.tilde(c.linkDir, home: home)) to this app's capcomd.")
+    }
+  }
+
+  /// One line of fact under the card: the other capcomd, or what comes first on PATH.
+  private func foot(_ c: CommandLineStatus, home: String) -> String? {
+    guard c.available else { return nil }
+    if c.installed, case .behind(let p)? = c.precedence { return "\(CLILink.tilde(p, home: home)) comes first on your PATH." }
+    if c.installed, c.precedence == .notOnPath { return "\(CLILink.tilde(c.linkDir, home: home)) isn't on your PATH." }
+    if !c.installed, let o = c.other { return "capcomd\(c.otherVersion.map { " \($0)" } ?? "") at \(o) is on your PATH." }
+    return nil
+  }
+
+  /// Install: another capcomd on PATH, or something that isn't ours in the place, asks first.
+  private func begin(system: Bool, _ c: CommandLineStatus) {
+    failure = nil
+    if let o = c.other { ask = .other(system: system, path: o, version: c.otherVersion); return }
+    install(system: system, replace: false)
+  }
+
+  private func install(system: Bool, replace: Bool) {
+    busy = true
+    Task {
+      let r = await model.installCommandLine(system: system, replace: replace)
+      busy = false
+      switch r {
+      case .done: failure = nil
+      case .occupied(let what): ask = .occupied(system: system, what: what)
+      case .failed(let m): failure = m
+      }
+    }
+  }
+
+  private func uninstall() {
+    busy = true
+    Task {
+      let r = await model.uninstallCommandLine()
+      busy = false
+      if case .failed(let m) = r { failure = m } else { failure = nil }
+    }
+  }
+
+  private func fixPath() {
+    guard let fix = model.pathFix else { return }
+    ask = .path(line: fix.line, rc: fix.rc)
+  }
 }
 
 /// App Icon's tiles (.st-ai): Dock (Orange, Night, Mono) and Menu bar (Dome, Antenna, Ring), each 84 × 58 on a blue

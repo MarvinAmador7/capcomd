@@ -137,7 +137,7 @@ public enum Scenarios {
                  kind: .latency, latencyBudgetMs: 100, params: [:]),
     ScenarioSpec(name: "settings-switch-page", summary: "In Settings, click every page's row in the sidebar (real clicks), then the Cloud place's row on Runs (its page pushed) and Back.",
                  budget: "Switch Settings page: first frame ≤ 50 ms", rule: "median latency from the click to the frame with that page ≤ 50 ms; checks: switched, place-pushed, back",
-                 kind: .latency, latencyBudgetMs: 50, params: ["rounds": "1", "end": ""]),
+                 kind: .latency, latencyBudgetMs: 50, params: ["rounds": "1", "end": "", "cli": ""]),
   ]
   public static func spec(_ name: String) -> ScenarioSpec? { all.first { $0.name == name } }
   /// The scenarios `suite` runs, in order.

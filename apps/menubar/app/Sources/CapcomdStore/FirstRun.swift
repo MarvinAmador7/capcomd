@@ -18,9 +18,8 @@ public enum FirstRun {
     guard let d = out.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
     return o["installed"] as? Bool
   }
-  /// What to tell someone without the CLI. The app's cask doesn't install it (people often have it already, from
-  /// install.sh, Bun or npm), so the app says this when it finds none; the cask's caveats say the same
-  /// (scripts/homebrew-cask.ts).
+  /// What to tell someone without the CLI: a build of the app without its own capcomd (`build-app.sh --no-cli`, or a
+  /// `swift run` build) finds none when none is installed. A release app carries one (BundledCLI).
   public static let installCommand = "brew install MarvinAmador7/tap/capcomd"
   /// How the window says to update the CLI, however it was installed (`capcomd upgrade` names brew's or Bun's command
   /// when one of those installed it).
@@ -32,11 +31,14 @@ public enum FirstRun {
   /// install places: `CAPCOMD_CLI` (an explicit path), Homebrew (Apple silicon, Intel), install.sh's ~/.capcomd/bin, Bun's
   /// and npm's global bins, ~/.local/bin. A login shell is asked after these (AppSession).
   ///
-  /// `service`: the capcomd the login service runs (`serviceCLI`). It comes right after `CAPCOMD_CLI`: first the usual
-  /// places that are that same file (an install's bin is a link to it: Bun's ~/.bun/bin/capcomd to the package's entry,
-  /// Homebrew's bin to its keg), then its own path. So with two CLIs installed, the app pairs with, starts and restarts
-  /// the daemon through the one that runs it, never splitting from it. `resolve` follows links (`realPath`).
-  public static func candidates(home: String, environment env: [String: String], service: String? = nil,
+  /// `service`: the capcomd the login service runs (`serviceCLI`). When it isn't the app's own (`bundled`, EngineOwner),
+  /// it comes right after `CAPCOMD_CLI`: first the usual places that are that same file (an install's bin is a link to
+  /// it: Bun's ~/.bun/bin/capcomd to the package's entry, Homebrew's bin to its keg), then its own path, then the app's.
+  /// So with two CLIs installed, the app pairs with, starts and restarts the daemon through the one that runs it, never
+  /// splitting from it. Otherwise (no service, or the app's own runs it) the app's capcomd comes first: one download
+  /// gives the app, the engine and the command, on one version. `resolve` follows links (`realPath`).
+  public static func candidates(home: String, environment env: [String: String], service: String? = nil, bundled: String? = nil,
+                                exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
                                 resolve: (String) -> String = realPath) -> [String] {
     var usual = ["/opt/homebrew/bin/capcomd", "/usr/local/bin/capcomd"]
     let h = home.hasSuffix("/") ? String(home.dropLast()) : home
@@ -44,10 +46,13 @@ public enum FirstRun {
     usual += ["\(h)/.capcomd/bin/capcomd", "\(h)/.bun/bin/capcomd"]
     if let p = env["NPM_CONFIG_PREFIX"] ?? env["npm_config_prefix"], !p.isEmpty { usual.append("\(p)/bin/capcomd") }
     usual += ["\(h)/.npm-global/bin/capcomd", "\(h)/.local/bin/capcomd"]
-    if let service, !service.isEmpty {
+    switch EngineOwner.of(service: service, bundled: bundled, exists: exists, resolve: resolve) {
+    case .other(let service), .checkout(let service):
       let target = resolve(service)
       let same = usual.filter { resolve($0) == target }
-      usual = same + [service] + usual.filter { resolve($0) != target }
+      usual = same + [service] + (bundled.map { [$0] } ?? []) + usual.filter { resolve($0) != target }
+    case .none, .app, .movedApp:
+      if let bundled { usual = [bundled] + usual }
     }
     var out: [String] = []
     if let p = env["CAPCOMD_CLI"], !p.isEmpty { out.append(p) }

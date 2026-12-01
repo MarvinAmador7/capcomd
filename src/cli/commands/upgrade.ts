@@ -1,8 +1,9 @@
 // `capcomd update [--to X.Y.Z] [--dry-run] [--no-restart]` (alias `capcomd upgrade`): bring capcomd up to the latest
 // release however it was installed. The single executable replaces itself from the GitHub release (install.sh's
 // download); a Bun or npm global install runs `bun add -g` / `npm install -g`; Homebrew runs `brew upgrade`; a dev
-// checkout only says what to do. When the version changed and the engine runs as capcomd's background service, the
-// service is restarted so it runs the new version.
+// checkout only says what to do, and so does the capcomd inside the macOS app (capcomd.app/Contents/Resources/bin): the
+// app updates it, and replacing a file inside the signed bundle would break the app. When the version changed and the
+// engine runs as capcomd's background service, the service is restarted so it runs the new version.
 import { spawnSync } from "child_process";
 import { createHash } from "crypto";
 import { accessSync, chmodSync, constants, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "fs";
@@ -17,7 +18,7 @@ export const REPO = "MarvinAmador7/capcomd";
 const REGISTRY = "https://registry.npmjs.org";
 const INSTALL_SH = "curl -fsSL https://raw.githubusercontent.com/MarvinAmador7/capcomd/main/install.sh | sh";
 
-export type InstallKind = "binary" | "homebrew" | "npm" | "checkout";
+export type InstallKind = "binary" | "homebrew" | "npm" | "checkout" | "app";
 export type PackageManager = "bun" | "npm";
 
 /** This machine's release asset, as install.sh names it. */
@@ -26,13 +27,20 @@ export function assetName(platform = process.platform, arch = process.arch): str
   return `capcomd-${platform}-${arch}`;
 }
 
+/** The capcomd the macOS app carries: <somewhere>/<name>.app/Contents/Resources/bin/capcomd. */
+export const inAppBundle = (path: string) => /\.app\/Contents\/Resources\/bin\/capcomd$/.test(path);
+
 /** How this capcomd was installed, which decides how it updates. */
 export function installKind(execPath = process.execPath, compiled = COMPILED): InstallKind {
   if (!compiled) return isDevCheckout() ? "checkout" : "npm";
   let real = execPath;
   try { real = realpathSync(execPath); } catch {}
+  if (inAppBundle(real)) return "app";
   return /\/Cellar\/capcomd\//.test(real) ? "homebrew" : "binary";
 }
+
+/** The app's update, for the capcomd inside it. */
+export const APP_UPDATE = "brew upgrade --cask capcomd-app (or the app's zip from the latest release)";
 
 /** a < b for X.Y.Z[-pre] versions (a prerelease sorts before its release). */
 export function olderThan(a: string, b: string): boolean {
@@ -145,6 +153,7 @@ export async function upgrade(o: UpdateOptions = {}, d: UpdateDeps = realDeps())
   const to = o.to?.replace(/^v/, "");
   const base = { current, kind: d.kind };
   if (d.kind === "checkout") return { ...base, upgraded: false, how: "git pull && bun install", reason: "a development checkout" };
+  if (d.kind === "app") return { ...base, upgraded: false, how: APP_UPDATE, reason: "this capcomd is the capcomd app's own copy, which updates with the app" };
 
   if (d.kind === "homebrew") {
     if (to) throw new RelayError("usage", "--to doesn't apply to a Homebrew install: Homebrew installs its formula's version", `Run \`capcomd update\` without --to, or install that version with install.sh: ${INSTALL_SH.replace("| sh", `| CAPCOMD_VERSION=${to} sh`)}`);
@@ -206,10 +215,26 @@ async function engineAfter(o: UpdateOptions, d: UpdateDeps, dryRun: boolean, ver
   if (!svc) return { restarted: false, hint: serve };
   if (o.restart === false) return { restarted: false, port: svc.port, hint: `The engine service still runs the old version until it restarts: ${d.service.restartCommand()}` };
   if (!loaded) return { restarted: false, port: svc.port, hint: `The engine service (${svc.path}) isn't loaded; it runs ${version} when it next starts (\`capcomd service install\` starts it now). ${serve}` };
-  const r = d.service.restart();
-  if (r.code !== 0) return { restarted: false, port: svc.port, detail: r.out.slice(-300), hint: `Restart it yourself: ${d.service.restartCommand()}` };
-  const up = await d.service.waitUp(svc.port, version);
-  return { restarted: true, port: svc.port, running: up.running, ...(up.version ? { version: up.version } : {}), ...(up.running ? {} : { hint: "It isn't answering yet: `capcomd service status`, and its log in ~/.capcomd/engine.log." }) };
+  return restartEngine(d.service, svc.port, version);
+}
+
+/** Restart the engine service (installed and loaded) and wait for it to answer, with `version` when given: what
+ *  `update` does after an update, and `capcomd service restart` (the macOS app runs it when its engine is another
+ *  version than the app). */
+export async function restartEngine(service: EngineService, port: number, version = ""): Promise<EngineRestart> {
+  const r = service.restart();
+  if (r.code !== 0) return { restarted: false, port, detail: r.out.slice(-300), hint: `Restart it yourself: ${service.restartCommand()}` };
+  const up = await service.waitUp(port, version);
+  return { restarted: true, port, running: up.running, ...(up.version ? { version: up.version } : {}), ...(up.running ? {} : { hint: "It isn't answering yet: `capcomd service status`, and its log in ~/.capcomd/engine.log." }) };
+}
+
+/** `capcomd service restart`: the installed, loaded service restarted, waiting for this version's daemon. Not
+ *  installed or not loaded: nothing happens, with the command that starts it. */
+export async function serviceRestart(service: EngineService = realDeps().service, version = VERSION): Promise<EngineRestart> {
+  const svc = service.installed();
+  if (!svc) return { restarted: false, hint: "No engine service is installed: `capcomd service install` installs and starts it." };
+  if (!service.loaded()) return { restarted: false, port: svc.port, hint: `The engine service (${svc.path}) isn't loaded: \`capcomd service install\` starts it.` };
+  return restartEngine(service, svc.port, version);
 }
 
 async function fetchJson(url: string): Promise<any | null> {

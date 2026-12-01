@@ -2,13 +2,13 @@
 // restart. The package managers, brew, the registry and the service are fakes: nothing here touches the real global
 // install, Homebrew or launchd/systemd.
 import { describe, expect, test } from "bun:test";
-import { bunGlobalDir, installArgv, packageManager, upgrade, type EngineService, type UpdateDeps } from "../../src/cli/commands/upgrade";
+import { APP_UPDATE, bunGlobalDir, inAppBundle, installArgv, installKind, packageManager, serviceRestart, upgrade, type EngineService, type UpdateDeps } from "../../src/cli/commands/upgrade";
 import { installedService } from "../../src/cli/commands/service";
 import { COMMANDS } from "../../src/cli/groups/setup";
 import { FRONT_SETUP } from "../../src/plugins/front/groups";
 import { commandHelp } from "../../src/cli/help";
 import { capcomd } from "../helpers/engine";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -171,6 +171,51 @@ describe("capcomd update: Homebrew, the binary, a checkout", () => {
     expect(await upgrade({}, d)).toEqual({ current: "0.12.2", kind: "checkout", upgraded: false, how: "git pull && bun install", reason: "a development checkout" });
     expect(calls.runs).toEqual([]);
     expect(calls.captures).toEqual([]);
+  });
+  test("the capcomd app's own copy: the app updates it; nothing is downloaded or replaced inside the bundle", async () => {
+    const { d, calls } = deps({ kind: "app", registry: { "repos/MarvinAmador7/capcomd/releases/latest": { tag_name: "v0.12.3" } }, svc: { installed: true } });
+    expect(await upgrade({}, d)).toEqual({ current: "0.12.2", kind: "app", upgraded: false, how: APP_UPDATE, reason: "this capcomd is the capcomd app's own copy, which updates with the app" });
+    expect(calls.installs).toEqual([]);
+    expect(calls.restarts).toBe(0);
+  });
+  test("the app's copy is told apart by its real path: <name>.app/Contents/Resources/bin/capcomd", () => {
+    const dir = mkdtempSync(join(tmpdir(), "capcomd-appkind-"));
+    try {
+      const bin = join(dir, "capcomd.app", "Contents", "Resources", "bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "capcomd"), "");
+      mkdirSync(join(dir, "local"));
+      symlinkSync(join(bin, "capcomd"), join(dir, "local", "capcomd"));   // ~/.local/bin/capcomd → the app's
+      expect(installKind(join(dir, "local", "capcomd"), true)).toBe("app");
+      expect(installKind(join(bin, "capcomd"), true)).toBe("app");
+      expect(installKind(join(dir, "capcomd.app", "Contents", "MacOS", "capcomd"), true)).toBe("binary");
+      expect(inAppBundle("/Applications/capcomd beta.app/Contents/Resources/bin/capcomd")).toBe(true);
+      expect(inAppBundle("/Users/me/.capcomd/bin/capcomd")).toBe(false);
+      expect(inAppBundle("/Applications/capcomd.app/Contents/Resources/bin/capcomd-old")).toBe(false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("capcomd service restart", () => {
+  const calls = (): Calls => ({ runs: [], runOpts: [], captures: [], restarts: 0, waited: [], installs: [] });
+  test("installed and loaded: restarted, waiting for this version's daemon", async () => {
+    const c = calls();
+    expect(await serviceRestart(fakeService({ installed: true }, c), "0.15.0")).toEqual({ restarted: true, port: 6420, running: true, version: "0.15.0" });
+    expect(c.restarts).toBe(1);
+    expect(c.waited).toEqual([[6420, "0.15.0"]]);
+  });
+  test("not installed, or not loaded: nothing is started behind the user's back", async () => {
+    const none = calls(), idle = calls();
+    expect(await serviceRestart(fakeService({}, none), "0.15.0")).toMatchObject({ restarted: false, hint: expect.stringContaining("capcomd service install") });
+    expect(await serviceRestart(fakeService({ installed: true, loaded: false }, idle), "0.15.0")).toMatchObject({ restarted: false, port: 6420 });
+    expect(none.restarts + idle.restarts).toBe(0);
+  });
+  test("a failed restart or a silent engine is reported", async () => {
+    expect(await serviceRestart(fakeService({ installed: true, restartCode: 113 }, calls()), "0.15.0")).toMatchObject({ restarted: false, detail: "Could not find service" });
+    expect(await serviceRestart(fakeService({ installed: true, up: false }, calls()), "0.15.0")).toMatchObject({ restarted: true, running: false });
+  });
+  test("listed in help and usage", () => {
+    expect(commandHelp("service")).toContain("capcomd service install|uninstall|restart|status");
   });
 });
 

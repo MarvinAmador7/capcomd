@@ -170,7 +170,8 @@ src/
 apps/
   canvas/       - web UI (capcomd ui)
   tui/          - terminal debugger
-  menubar/      - the macOS app (SwiftUI: the window and the menu bar item); its README says how to run it and build capcomd.app
+  menubar/      - the macOS app (SwiftUI: the window and the menu bar item); its README says how to run it and build capcomd.app,
+                  which carries its own capcomd (scripts/build-app.sh, check-app-zip.sh), and which capcomd runs the engine
 packages/
   agent-thread/ - agent CLI streams (Claude stream-json, Codex --json) → harness.v1 thread items with a sanitized
                   blocks/1 tree; pure functions (no imports from src/), own tsconfig, tests and golden fixtures
@@ -431,6 +432,16 @@ the Homebrew formula from a throwaway tap). They go on the release with their `.
 (`scripts/homebrew-formula.ts`) to MarvinAmador7/homebrew-tap with the `HOMEBREW_TAP_DEPLOY_KEY` secret (the private
 half of an SSH deploy key with write access to that repository only); without the secret it warns and skips that
 step.
+
+The macOS app: the `app` job (xcode-27) builds one app per architecture, each carrying that architecture's single
+executable from the `binaries` job at `capcomd.app/Contents/Resources/bin/capcomd`
+(`apps/menubar/scripts/build-app.sh --arch arm64 --arch x64 --cli-dir dist --zip`: `capcomd-app-X.Y.Z-arm64.zip` and
+`-x64.zip`, each with its `.sha256`). The script signs inside out and checks that the app and its capcomd report the
+same version; `app-check` then unpacks each zip on a Mac of its architecture (`macos-latest`, `macos-15-intel`) and runs
+`apps/menubar/scripts/check-app-zip.sh` (signature, architectures, `capcomd --version` equal to the app's), installs it
+with the cask from a throwaway tap (`scripts/homebrew-cask.ts`: per-architecture URLs, no formula dependency, no
+`binary` link), and installs the formula next to it. Nothing publishes unless both pass. The tap gets
+`Casks/capcomd-app.rb` with `Formula/capcomd.rb`.
 
 ### The single executable
 

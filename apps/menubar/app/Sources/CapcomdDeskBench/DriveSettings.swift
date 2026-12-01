@@ -21,6 +21,8 @@ import PerfLoopProbe
     self.run = run
     store = CapcomdStore(daemonInfo: SettingsFixtureDaemon(), clientId: "deskbench")
     model = SettingsModel(store: store, session: nil, host: .quiet)
+    // `--set cli=install|other|linked|behind|checkout`: the app's capcomd as Settings shows it (CommandLineFixture).
+    model.fixedCommandLine = run.param("cli").flatMap { CommandLineFixture.status($0, home: NSHomeDirectory()) }
     DeskProbe.sink = self
     run.atClose { DeskProbe.sink = nil }
   }
@@ -96,7 +98,8 @@ import PerfLoopProbe
   // MARK: settings-switch-page
 
   /// Clicks every page's row in the sidebar (real clicks), then on Runs the Cloud place's row (its page pushed), then
-  /// Back. Each click: the frame with that page. Ends on `--set end=PAGE` (a page's name, or place:NAME), for pictures.
+  /// Back. Each click: the frame with that page. Ends on `--set end=PAGE` (a page's name, or place:NAME), for pictures;
+/// `--set cli=NAME` shows the app's capcomd in one of CommandLineFixture's states.
   static func settingsSwitchPage(_ run: HostRun) async throws {
     let s = SettingsBench(run)
     if let scene = try? await run.appWindow(timeoutMs: 3000, where: { DeskBenchApp.isScene($0) }) { scene.orderOut(nil) }

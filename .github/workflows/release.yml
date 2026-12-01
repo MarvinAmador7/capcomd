@@ -5,8 +5,9 @@ name: Release
 # executables (scripts/build-binary.ts: macOS and Linux, arm64 and x64) each installed the way a user installs them
 # (bun add -g; install.sh) and driven with fake agents on their own platform (scripts/release-smoke.sh), then that
 # same package on npm (with provenance; skipped while package.json is private), the release with the package, the
-# binaries, the macOS app (apps/menubar/scripts/build-app.sh --universal --zip: capcomd-app-X.Y.Z.zip, signed ad hoc
-# until there's a Developer ID, installed with its cask from a throwaway tap first), their SHA-256 and the changelog
+# binaries, the macOS app (apps/menubar/scripts/build-app.sh: capcomd-app-X.Y.Z-arm64.zip and -x64.zip, each carrying
+# that architecture's single executable, signed ad hoc until there's a Developer ID, each checked and installed with
+# its cask from a throwaway tap on a Mac of its architecture first), their SHA-256 and the changelog
 # section as notes, and the Homebrew formula and cask in MarvinAmador7/homebrew-tap (needs the HOMEBREW_TAP_DEPLOY_KEY
 # secret; skipped with a warning without it, and for prereleases). Re-running for the same tag updates the release in
 # place (npm versions are immutable: an already-published version is skipped). With the repository variable
@@ -311,46 +312,23 @@ jobs:
       - name: The toolchain
         run: xcodebuild -version && swift --version
 
-      - name: Build the universal app, its zip and SHA-256
-        run: BUN_BIN="$(command -v bun)" apps/menubar/scripts/build-app.sh --universal --zip
-
-      - name: Check the bundle and the zip
-        run: |
-          b=apps/menubar/build
-          app="$b/capcomd.app"
-          archs=$(lipo -archs "$app/Contents/MacOS/CapcomdApp" | tr ' ' '\n' | sort | xargs)
-          [ "$archs" = "arm64 x86_64" ] || { echo "::error::not a universal binary: $archs"; exit 1; }
-          codesign --verify --deep --strict "$app"
-          [ "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$V" ] || { echo "::error::the app isn't $V"; exit 1; }
-          [ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" = dev.capcomd.app ]
-          (cd "$b" && shasum -a 256 -c "capcomd-app-$V.zip.sha256")
-          unzip -l "$b/capcomd-app-$V.zip" | grep -q ' capcomd.app/Contents/MacOS/CapcomdApp$' || { echo "::error::the zip has no capcomd.app"; exit 1; }
-
+      # The single executables the release ships, built and checked once (the binaries job): each app carries its
+      # architecture's, the same file people download.
       - uses: actions/download-artifact@v4
         with:
           name: binaries
           path: dist
 
-      # The cask installs the app alone (no second CLI for someone who has one from install.sh, Bun or npm); the
-      # formula next to it is installed separately, as the cask's caveats say.
-      - name: The cask installs the app, without the formula (from a throwaway local tap)
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_FROM_API: "1"
+      - name: Build the app for arm64 and x64, each with its capcomd; their zips and SHA-256
+        run: BUN_BIN="$(command -v bun)" apps/menubar/scripts/build-app.sh --arch arm64 --arch x64 --cli-dir dist --zip
+
+      # The x64 zip's capcomd is run on an Intel Mac (app-check); this runner is arm64.
+      - name: Check the zips (the arm64 app's capcomd runs and is the app's version)
         run: |
-          brew tap-new --no-git capcomd-ci/app
-          tap="$(brew --repository)/Library/Taps/capcomd-ci/homebrew-app"
-          mkdir -p "$tap/Formula" "$tap/Casks"
-          bun scripts/homebrew-formula.ts "$V" dist "file://$PWD/dist" > "$tap/Formula/capcomd.rb"
-          bun scripts/homebrew-cask.ts "$V" apps/menubar/build "file://$PWD/apps/menubar/build" > "$tap/Casks/capcomd-app.rb"
-          # Homebrew 7 refuses to load from a tap nobody trusted; older Homebrew has no `trust`.
-          if brew help trust >/dev/null 2>&1; then brew trust capcomd-ci/app; fi
-          brew install --cask capcomd-ci/app/capcomd-app
-          [ "$(plutil -extract CFBundleShortVersionString raw -o - /Applications/capcomd.app/Contents/Info.plist)" = "$V" ]
-          if brew list --formula capcomd >/dev/null 2>&1; then echo "::error::the cask installed the capcomd formula"; exit 1; fi
-          brew install capcomd-ci/app/capcomd
-          "$(brew --prefix)/bin/capcomd" --version | grep -qx "capcomd $V"
-          brew uninstall --cask capcomd-app && brew uninstall capcomd && brew untap capcomd-ci/app
+          b=apps/menubar/build
+          for a in arm64 x64; do (cd "$b" && shasum -a 256 -c "capcomd-app-$V-$a.zip.sha256"); done
+          apps/menubar/scripts/check-app-zip.sh "$b/capcomd-app-$V-arm64.zip" "$V"
+          ls -l "$b"/capcomd-app-*.zip
 
       - uses: actions/upload-artifact@v4
         with:
@@ -359,10 +337,76 @@ jobs:
             apps/menubar/build/capcomd-app-*.zip
             apps/menubar/build/capcomd-app-*.zip.sha256
 
+  app-check:
+    name: The macOS app on ${{ matrix.arch }}
+    needs: [prepare, binaries, app]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, os: macos-latest }
+          - { arch: x64, os: macos-15-intel }
+    env:
+      V: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          sparse-checkout: |
+            scripts
+            apps/menubar/scripts
+            .bun-version
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: dist-app
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries
+          path: dist
+
+      # Unpacked as a user unpacks it: the app and its capcomd are this architecture and this version, or the release
+      # fails.
+      - name: The zip's app and its capcomd (signature, architecture, `capcomd --version`)
+        run: apps/menubar/scripts/check-app-zip.sh "dist-app/capcomd-app-$V-${{ matrix.arch }}.zip" "$V"
+
+      # The cask picks this architecture's zip and installs the app alone: no formula, and no `capcomd` in Homebrew's
+      # bin (the app links its own on request). The formula still installs next to it.
+      - name: The cask installs the app with its capcomd, without the formula (from a throwaway local tap)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_FROM_API: "1"
+        run: |
+          brew tap-new --no-git capcomd-ci/app
+          tap="$(brew --repository)/Library/Taps/capcomd-ci/homebrew-app"
+          mkdir -p "$tap/Formula" "$tap/Casks"
+          bun scripts/homebrew-formula.ts "$V" dist "file://$PWD/dist" > "$tap/Formula/capcomd.rb"
+          bun scripts/homebrew-cask.ts "$V" dist-app "file://$PWD/dist-app" > "$tap/Casks/capcomd-app.rb"
+          # Homebrew 7 refuses to load from a tap nobody trusted; older Homebrew has no `trust`.
+          if brew help trust >/dev/null 2>&1; then brew trust capcomd-ci/app; fi
+          brew install --cask capcomd-ci/app/capcomd-app
+          app=/Applications/capcomd.app
+          [ "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$V" ]
+          [ "$(lipo -archs "$app/Contents/Resources/bin/capcomd")" = "$(uname -m)" ] || { echo "::error::the cask installed another architecture's app"; exit 1; }
+          HOME="$RUNNER_TEMP/home" "$app/Contents/Resources/bin/capcomd" --version | grep -qx "capcomd $V"
+          if brew list --formula capcomd >/dev/null 2>&1; then echo "::error::the cask installed the capcomd formula"; exit 1; fi
+          if [ -e "$(brew --prefix)/bin/capcomd" ]; then echo "::error::the cask linked capcomd into Homebrew's bin"; exit 1; fi
+          brew install capcomd-ci/app/capcomd
+          "$(brew --prefix)/bin/capcomd" --version | grep -qx "capcomd $V"
+          brew uninstall --cask capcomd-app && brew uninstall capcomd && brew untap capcomd-ci/app
+
   npm:
     name: Publish to npm
     # The app too: nothing publishes unless every artifact of the release was built and checked.
-    needs: [prepare, test, smoke, binary-smoke, app]
+    needs: [prepare, test, smoke, binary-smoke, app, app-check]
     if: needs.prepare.outputs.npm == 'true' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     permissions:
@@ -402,12 +446,12 @@ jobs:
     # check of the release passed, the plugin API package of the same version: packed from the tag
     # (packages/plugin/scripts/pack.ts, which refuses a version other than capcomd's), installed and used from Node first
     # (packages/plugin/scripts/smoke.sh). An already-published version is skipped. The GitHub release doesn't wait for it.
-    needs: [prepare, test, smoke, binary-smoke, app, npm]
+    needs: [prepare, test, smoke, binary-smoke, app, app-check, npm]
     if: >-
       ${{ !cancelled() && vars.PUBLISH_PLUGIN_PACKAGE == 'true' && needs.prepare.outputs.npm == 'true'
       && (github.event_name == 'push' || inputs.publish)
       && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.smoke.result == 'success'
-      && needs.binary-smoke.result == 'success' && needs.app.result == 'success'
+      && needs.binary-smoke.result == 'success' && needs.app.result == 'success' && needs.app-check.result == 'success'
       && needs.npm.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -451,14 +495,14 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [prepare, test, smoke, binary-smoke, app, npm]
+    needs: [prepare, test, smoke, binary-smoke, app, app-check, npm]
     # npm is skipped while package.json is private; any failure (npm included) publishes nothing here. Each check must
     # have passed: a check job that was cancelled (say, no macOS runner picked it up) is neither failure() nor
     # cancelled() for the run, so `!failure()` alone let 0.8.0's release out without its darwin-arm64 check.
     if: >-
       ${{ !cancelled() && (github.event_name == 'push' || inputs.publish)
       && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.smoke.result == 'success'
-      && needs.binary-smoke.result == 'success' && needs.app.result == 'success'
+      && needs.binary-smoke.result == 'success' && needs.app.result == 'success' && needs.app-check.result == 'success'
       && (needs.npm.result == 'success' || needs.npm.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
@@ -516,7 +560,8 @@ jobs:
           name: app
           path: dist-app
 
-      # The cask is capcomd-app (scripts/homebrew-cask.ts says why), next to the formula; it doesn't depend on it.
+      # The cask is capcomd-app (scripts/homebrew-cask.ts says why), next to the formula; it doesn't depend on it: the
+      # app carries its own capcomd (one zip per architecture).
       - name: Commit Formula/capcomd.rb and Casks/capcomd-app.rb to MarvinAmador7/homebrew-tap
         run: |
           if [ -z "$TAP_KEY" ]; then echo "::warning::no HOMEBREW_TAP_DEPLOY_KEY secret: the tap was not updated (brew install MarvinAmador7/tap/capcomd and the capcomd-app cask stay on the previous version)"; exit 0; fi
