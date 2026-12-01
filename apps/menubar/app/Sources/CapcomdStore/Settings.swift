@@ -102,6 +102,7 @@ extension CapcomdStore {
     if let v = await settingsRead(Capability.environments, { try await daemonInfo.environments() }) { environments = v }
     if let v = await settingsRead(Capability.service, { try await daemonInfo.service() }) { service = v }
     if let v = await settingsRead(Capability.sandboxes, { try await daemonInfo.sandboxes() }) { sandboxList = v }
+    await refreshBoxdConnect()
     changed()
   }
 

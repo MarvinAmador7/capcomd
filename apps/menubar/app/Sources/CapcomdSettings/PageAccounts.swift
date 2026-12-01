@@ -4,7 +4,8 @@ import AppKit
 import CapcomdStore
 import CapcomdUI
 
-/// Accounts (SettingsSections.dc.html; States: a login needing you): each AI's login in each place, and the boxd key.
+/// Accounts (SettingsSections.dc.html; States: a login needing you): each AI's login in each place, and the Cloud card
+/// (boxd: Connect boxd, ConnectBoxd.dc.html; the key row that opens Terminal on a daemon that can't connect it).
 /// The login new runs need and don't have gets the prominent Log In… (and the amber count on the sidebar's row).
 struct AccountsPage: View {
   @Environment(SettingsModel.self) private var model
@@ -33,8 +34,10 @@ struct AccountsPage: View {
         }
       }
 
-      SGroup("boxd", id: "accounts.boxd") { boxdKeyRow } foot: {
-        if let w = model.handOffs.waiting(HandOffKey.boxdKey) { OpenedFoot(command: w.command) }
+      SGroup(model.boxdConnectSupported ? "Cloud" : "boxd", id: "accounts.boxd") {
+        if model.boxdConnectSupported { BoxdConnectCard() } else { boxdKeyRow }
+      } foot: {
+        if !model.boxdConnectSupported, let w = model.handOffs.waiting(HandOffKey.boxdKey) { OpenedFoot(command: w.command) }
         SFoot(verbatim: "Log In… opens Terminal with the command ready. Each place keeps its own login.")
         if model.store.logins == .unavailable(.unsupported), rows.contains(where: { $0.state == .unknown }) {
           SFoot(verbatim: "Update capcomd to see every login here.")

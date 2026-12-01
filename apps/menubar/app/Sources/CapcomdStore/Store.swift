@@ -73,6 +73,11 @@ public final class CapcomdStore {
   public internal(set) var cloudSetup: ComposerOrigin?
   /// A place in Settings a composer asked for; the Settings window takes it (`takeSettingsRequest`).
   public internal(set) var settingsRequest: SettingsTarget?
+  /// Connecting boxd from Settings > Accounts (BoxdFlow.swift): the daemon's state and the person's clicks.
+  public internal(set) var boxdFlow = BoxdFlow()
+  var boxdPollTask: Task<Void, Never>?
+  /// How often the flow is read while it moves (tests make it short).
+  var boxdPollInterval: Duration = BoxdPolling.interval
   /// The boxd key arrived for a composer that waited for it (the app brings that composer back).
   public var onCloudReady: ((ComposerOrigin) -> Void)?
   /// The daemon's version (`GET /v1/health` `version`), for Settings and About.

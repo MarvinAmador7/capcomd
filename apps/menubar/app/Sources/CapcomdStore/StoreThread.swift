@@ -44,6 +44,9 @@ public enum Capability {
   public static let sandboxesSettings = "sandboxes.settings"
   /// `GET /v1/sandboxes/{name}/resources[/{id}]`: the machines in a place, and the command that opens a shell in one.
   public static let sandboxesResources = "sandboxes.resources"
+  /// `GET/POST/DELETE /v1/sandboxes/boxd/connect`, `PUT /v1/sandboxes/boxd/key`: connect boxd from the app (Settings >
+  /// Accounts), without Terminal.
+  public static let sandboxesConnect = "sandboxes.connect"
   /// `POST …/resources/{id}/actions/{action}` (phase 3).
   public static let sandboxesActions = "sandboxes.actions"
   /// `GET /v1/projects/inspect` and `POST /v1/projects`: set a folder up as a capcomd project from the app.
