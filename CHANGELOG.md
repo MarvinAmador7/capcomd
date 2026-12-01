@@ -5,6 +5,127 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+
+## 0.15.0-beta.1 (2026-12-01)
+
+<!-- kinds: connect-boxd-app=feature connect-boxd-daemon=feature docker-place-label=fix local-is-the-default-place=feature macos-26-or-later=breaking native-controls-home-team=fix place-switch-local-cloud=feature settings-flat-titlebar=fix settings-native-switch=fix setup-machine-phase=fix site-keycap-hero=feature transfer-bundle-cleanup=fix -->
+
+Beta: the composer's place picker is now just **Local** and **Cloud**, Local is where agents run by default
+(this Mac, in a git worktree), and boxd connects from the app with one button. The desktop app now needs macOS 26 or
+later and uses the system's own controls. 0.14.0 never shipped as stable, so everything in 0.14.0-beta.1, beta.2 and
+0.13.0-rc.1 to rc.4 ships here: read those sections too. Features are frozen from here: only fixes until 0.15.0-rc.1.
+
+### Behavior to watch for
+
+- **Breaking:** the desktop app needs macOS 26 or later (details below). On older macOS stay on the previous app.
+- A run that names no place now starts on **Local**, this Mac, where it used to need a place chosen first. This Mac is no
+  longer opt-in: agents there still run as you, inside their own CLI's sandbox, which is weaker isolation than a VM.
+  Choose **Isolated** (a Docker container for now; Moonpool later) for stronger isolation. Apple projects always run on
+  This Mac, because a Linux container can't run Xcode or the Simulator.
+- The places were renamed: **Local** is This Mac (`host`), **Isolated** is Docker (`docker`), **Cloud** is boxd. "Local"
+  used to mean Docker.
+- Connecting boxd from the app never changes your default place.
+
+### Known issues
+
+- Connect boxd has been tested against a scripted boxd and the real installer, but not yet end to end through the app
+  with a fresh boxd account. If the browser sign-in doesn't open, **Open again** opens the sign-in page.
+- Settings › Accounts still calls the Docker place "Local · Docker" in one list; Runs and the composer say Isolated.
+- A project that is registered but not set up shows a plainer composer (no driver chip, no Apple badge) until it is set
+  up.
+- Only macOS 27 has been run on; macOS 26 should look the same but hasn't been checked.
+
+### Local and Cloud: a simpler place picker
+
+- Desktop app: the composer's place switch always shows two places, Local and Cloud, in the menu bar panel and on Home.
+  Local runs agents on this Mac, in a worktree of the project by default. Click the picked Local to choose how it
+  runs: Worktree (Default) or Isolated (Docker for now). Isolated shows a shield on the switch.
+- Desktop app: on an Apple project (an Xcode project, workspace or Swift package) Local reads "This Mac" with an Apple
+  badge, is picked by default, and Isolated is dimmed ("Linux only: no Xcode or simulator"). Cloud stays pickable.
+- A run that names no place now starts in **Local**: your agents work on this Mac, each in a capcomd git worktree of the
+  project's checkout, under their own CLI's sandbox (Codex's, Claude Code's) and with your own logins. Before, a run
+  with no configured place used the engine's own (a test fake), so a project had to pick one first. Where this Mac can't
+  run agents (not macOS, or no git), Local falls back to Docker, then to boxd if a key is set. A place you already chose
+  (`--sandbox`, `CAPCOMD_SANDBOX`, the project's or your config) is never replaced, and a profile's own
+  `sandbox.provider` still applies.
+- New setting **Local runs use** (`localMode` on `GET /v1/sandboxes/host`, `PATCH /v1/sandboxes/host/settings`, or
+  `CAPCOMD_LOCAL_MODE`): `worktree` (the default) is This Mac, `isolated` is a Docker container instead. Cloud is
+  never the default.
+- The places are now called **Local** (This Mac, `host`), **Isolated** (Docker, `docker`) and **Cloud** (boxd, `boxd`)
+  in `GET /v1/sandboxes` and the run options; "Local" used to be Docker. An app decides to say "This Mac" itself.
+  (Docker was briefly called Local in the app; it is Isolated everywhere now.)
+- `GET /v1/projects/known` tells whether each project is an Apple project (`apple`): an .xcodeproj or .xcworkspace, a
+  Package.swift, a Tuist Project.swift, an XcodeGen project.yml or a Podfile at the project's root or in its `ios/` or
+  `macos/` folder. A Linux container can't run Xcode or the Simulator, so an app puts these on Local. `capcomd setup`'s
+  Simulator hint and a worktree's Apple setup use the same check, which now sees projects that keep the native project
+  in `ios/` or `macos/` (React Native, Expo, Flutter, Capacitor).
+- `capcomd setup --check` reports Local as the project's place when nothing names one.
+- Desktop app: Settings › Runs has a "Local runs use" row (Worktree or Isolated; capcomd's `localMode` setting, also changed from the Local menu), and Runs on is Local or
+  Cloud. Needs a capcomd that lists the This Mac place; older ones keep the list of places.
+- Desktop app: with Isolated picked and Docker stopped, a run is refused with Docker's reason; it is never started on
+  another place. The Local menu still opens so you can go back to Worktree.
+
+### Connect boxd, no Terminal
+
+- Desktop app: Settings › Accounts › Cloud has a **Connect boxd** button in place of "Set Up…" in Terminal. It signs
+  you in through the browser, makes a key just for capcomd (named for this Mac, limited to one org) and keeps it in the
+  Keychain. If the boxd tool is missing it asks before installing it; with several orgs it asks which one to use. Nothing
+  to copy or paste. Needs a capcomd that can connect boxd; with an older one the card keeps its key row.
+- Desktop app: clicking Cloud before boxd is connected now lands on that card with Connect boxd focused. When boxd
+  connects, Cloud is picked and you are back in the composer. Closing Settings first changes nothing.
+- Desktop app: **I have a key** is the fallback (headless Macs, CI, a shared org key): paste a key that starts with
+  `bxd_`; capcomd checks it with boxd before keeping it. Once connected the card says who, which org and where the key
+  is kept, with **Disconnect** and **Revoke the key in boxd**. A key that comes from capcomd's environment or from a
+  boxd machine's own credentials is shown as such and can't be disconnected here.
+- **Connect boxd** from the app, with no Terminal: the daemon runs the boxd tool's browser sign-in, makes a key just for
+  capcomd (named `capcomd-<your Mac's name>`, limited to one org, revocable on its own), checks it with boxd and keeps it
+  in the Keychain (a 0600 file where there is none). Cloud works the moment the key is kept, with no restart, and
+  connecting never changes your default place (Local stays the default). The steps, for a client to draw: `GET
+  /v1/sandboxes/boxd/connect` answers `idle`, `needs-install`, `installing`, `waiting-for-signin` (with the boxd.sh page
+  the tool opened, as `signinUrl`), `choose-org` (several orgs, none active), `making-key`, `connected` or `failed` (with
+  a `reason` and the `step`); `POST` starts it (`{installCli, org}`), `POST …/cancel` stops it, `DELETE` disconnects
+  (`{revoke: true}` also removes the key in boxd), and `PUT /v1/sandboxes/boxd/key` takes a key you made yourself,
+  checked with boxd before it is kept. All need the `configure` scope; capability `sandboxes.connect`.
+- A missing boxd tool is installed only after you agree (`installCli`), with boxd's own installer from boxd.sh, for you
+  only. The sign-in has five minutes. A `BOXD_API_KEY` in the environment capcomd started with is reported
+  (`storedIn: "environment"`) and never removed: Disconnect refuses with the reason.
+- capcomd now finds the boxd tool in `~/.local/bin` (where boxd's installer puts it) when it runs as a background
+  service, whose PATH doesn't include it; `capcomd setup` is unchanged.
+
+### The app on macOS 26 and later
+
+- **Breaking:** the capcomd app (the window and the menu bar item, and the Homebrew cask) now needs macOS 26 or later. It is built against the macOS 27 SDK, so every control (switches, buttons, menus, fields) draws in the current system look on macOS 26 and 27, and the look and fallbacks for older macOS are gone. On macOS 15 or older, stay on the previous release of the app (`brew install --cask capcomd-app` refuses to install there). The capcomd command line tool and the daemon are unchanged and keep running wherever they did.
+- Desktop app: the Effort choice in Home's model menu is the macOS segmented control, and the profile settings on the
+  Team screen use macOS controls (the stepper for numbers, a rounded text field, the pop-up button for choices, bordered
+  Add, Check for updates and Show in Finder buttons) instead of hand-drawn copies. They take your accent colour and the
+  system's focus rings and keyboard behaviour.
+- Settings no longer draws a lighter system title bar band across the top of the window on macOS 26 and later: the window is one flat dark surface, with the traffic lights on the sidebar's header and the page in its inset panel, as in the design.
+- Settings opens with Search unfocused, so there is no blue focus ring until you click it or press ⌘F.
+- Desktop app: the on/off switches in Settings are the macOS switch now, the one System Settings uses, instead of a
+  hand-drawn blue one. They follow your system accent colour and dim with the window when it isn't the active one.
+  The same goes for the accent-coloured controls in Settings (the main buttons, the search field's focus ring and the
+  ring around the chosen App Icon or layout): they take your accent colour rather than a fixed blue.
+
+### Fixes
+
+- An agent's activity now reads "Starting the machine" while its machine is actually being made or woken. Before, that
+  phase was reported only once the machine was already up, so it flashed by and the agent showed no activity at all
+  while its machine started.
+- A repository copy into a sandbox that broke after its upload (a timeout, a lost connection, a checkout removed
+  mid-copy) no longer leaves its `capcomd-in-*.bundle` file behind in the sandbox's `/tmp`. On This Mac
+  (`--sandbox host`) that was your Mac's own `/tmp`.
+
+### Website
+
+- The homepage shows an illustrated crew of connected keycaps. Use the Claude Code, Codex, and Hermes buttons beneath the headline to get each harness’s setup command.
+- “What breaks at scale” shows Nugget, Tinker, and Mica alongside keycaps to illustrate delegation, independent review, and crash recovery. Expand the section to read six more examples.
+- “Follow a run” lets you edit an example goal and follow it through five illustrated stages, each with a terminal transcript.
+- The walkthrough now leads directly to “Every agent gets its own computer.” Compare cloud VMs and local containers, or expand the section for credentials and recovery details. The “Pull the plug” demo has been removed.
+- “Meet the profiles” shows how a bot’s persona, skills, memory, and permissions work together. Expand Mica’s example to see her profile configuration.
+- Switch between Messages and Shared board in “How they talk” to see how two agents discuss a parser bug and claim the work.
+- Browse seven illustrated orchestration patterns by the work you need to do. Open a recipe for the capcomd calls behind each pattern. Selecting an illustration or expanding a recipe now has a brief transition that follows your reduced-motion setting.
+- “Start in three steps” pairs Nib’s Return key with copyable setup commands. Use the Claude Code, Codex, or Hermes icon and name to choose your instructions.
+
 ## 0.14.0-beta.2 (2026-11-30)
 
 <!-- kinds: beta1-unpublished=fix -->
