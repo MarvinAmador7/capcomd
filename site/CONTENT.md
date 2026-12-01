@@ -56,35 +56,14 @@ illustrations, not captures, and they show the menu bar app as it is on `main` (
 
 ## The desktop page (/desktop/)
 
-capcomd Desktop is in development (branch feat/desktop-shell, not on main yet), so the page says so in the hero and
-in the close, and its action is "Watch on GitHub".
+The hero shows Nib at a Command-key desk. The workspace tour uses real app and DeskBench captures with example data from
+`apps/menubar/design/desktop/rex/` (the workspace, split panes, Needs you and search). The full images open from each
+view. The interactive run example has its own route at /desktop/demo/.
 
-The page is six beats, one idea per screen (2026-11-03, the owner's "refined, minimalist, Apple-like" pass): what the app
-is (the window), the engine at scale (the swarm shot), three tiles (one column, the keys, the title bar), three figures
-(native, fast, measured) with the perf log one click away, the window today, and the close. The measurements, budgets
-and the layer-by-layer stack live on /desktop/perf/.
-Every ask on the page is the goal-finish decision of the goal-branch flow: reviewed work lands on the goal branch with
-no human step, and the planner asks whether to open the pull request. No sample shows a per-merge approval.
-
-| Section | Claims | Source |
-|---|---|---|
-| Hero, the reel | the Mac app for capcomd's orchestration engine; agents as full-height columns in tree order; the engine reviews and merges; crew tabs with a bracket on the columns on screen; the planner's ask to open the pull request docks at its column's foot (View diff · Deny · Approve ↩) | apps/menubar/design/desktop/SPEC.md §2; Reel.png; the goal-branch flow (in-between merges need no approval, the PR is the user's choice) |
-| Swarms, made human | One shot in the desktop window, title bar included, on a plum stage. Lumen, the planner, is docked at the left and the crew's columns slide in under it. Its composer types the goal and sends it; Lumen reads the repo, writes a three-step plan and spawns a lead per step, and each lead spawns four workers and a critic (19 agents, in tree order) while the camera follows to the last column (motion blur from the camera's speed). Then workers finish, critics approve their diffs, leads merge their steps into the goal branch, and Lumen's thread logs each spawn, approval and merge before asking the one decision: open the pull request (Approve or Deny). The title bar folds subtrees off screen into stacks. The plan, file count, names, ids, diff sizes and branch name are sample content | SPEC.md §2; Home.dc.html, ReelSwarm; the goal-branch flow |
-| Tiles | one column per agent with its whole thread and the question docked at its foot; ⌘1 opens a project, ⌃→ the next agent, ↩ approves; moves never wait on an animation; one project open, the rest folded into decks that say when one needs you | SPEC.md §2, §4; Reel.png, ReelStack; the goal-branch flow |
-| Native. Fast. Measured. | 0 web views (Swift from the first pixel to the socket: 81 Swift files, no other sources in the app); 120 Hz slides drawn by Core Animation on ProMotion; ⅔ less main-thread work (10.1 → 3.6 s main-thread CPU on DeskBench, 3a6b5b7 → 9bcd41a) | apps/menubar/app on feat/desktop-shell (Package.swift, Reel.swift); the perf log of 30 Oct 2026 |
-| The window today | a capture of the real window | `CapcomdDeskBench snapshot --fixture crew17 --at 0` on feat/desktop-shell 9bcd41a (generated data) |
-
-Pictures:
-
-- `public/desktop/real-window.jpg`: the real window, drawn by DeskBench from the `crew17` fixture. Its text is
-  generated, and some of it repeats. Retake it when the app has a demo run.
-- The bots are the engine's own. Their seeds (`dk-*`) were picked so the names match the boards (Lumen, Nugget,
-  Tinker, Volt, Mica, Loop, Radar).
-
-Samples to confirm: the matchkey run at its finish, its agents' text, times and counts (adapted from Reel.png); the goal
-branch `migrate-matchkey-v3.2`, the base `dev` and the pull request's size (9 files, +318 −41); "Fix proration" (ready,
-its planner asks), "Migrate matchkey" and "addriva" (pull request open) as decks in the title bar tile; "Opus 5.5" in the composer; `my-app` / `dev` on the new
-project's chips.
+The Team section follows TeamPane.swift and TeamSheet.swift. The performance figure links to the original DeskBench
+measurement at /desktop/perf/. The upcoming Mac app bundles a matching CLI; Settings → General → Command Line Tool
+can link it for use in Terminal (apps/menubar/README.md in PR #314). The Homebrew command installs the app cask.
+GitHub Releases covers installation for earlier builds.
 
 ## The perf log (/desktop/perf/)
 

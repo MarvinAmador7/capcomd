@@ -1,76 +1,78 @@
 import type { Metadata } from "next";
-import "./desktop.css";
-import { HeroReel } from "@/components/desktop/HeroReel";
-import { StartLumen } from "@/components/desktop/StartLumen";
-import { Tiles } from "@/components/desktop/Tiles";
-import { Footer } from "@/components/Footer";
-import { delay } from "@/components/marks";
-import { Nav } from "@/components/Nav";
 import { Reveals } from "@/components/Reveals";
+import { InstallCommand } from "@/components/AgentInstall";
+import { Footer } from "@/components/Footer";
+import { Nav } from "@/components/Nav";
+import { Bot } from "@/components/desktop/parts";
+import { WorkspaceTour } from "@/components/desktop/WorkspaceTour";
 import { SITE } from "@/lib/site";
+import "./desk-page.css";
 
-const title = "capcomd Desktop · in command of the swarm";
-const description = "capcomd Desktop is the native Mac app for capcomd's orchestration engine. Every agent in a swarm gets a live column; the engine reviews and merges, and brings you only the decisions that are yours. In development.";
+const title = "capcomd Desktop · A desk for your crew";
+const description = "The native Mac workspace for coding agents. Follow a run, read agent threads side by side, and answer requests from your menu bar.";
+const art = "/desktop/nib-at-the-desk.webp";
 
 export const metadata: Metadata = {
-  title, description,
-  alternates: { canonical: "/desktop/" },
-  openGraph: { type: "website", siteName: SITE.name, title: "capcomd Desktop", description, url: "/desktop/", images: [{ url: "/og.png", width: 1200, height: 630, alt: "capcomd's crew of pixel bots." }] },
-  twitter: { card: "summary_large_image", title: "capcomd Desktop", description, images: ["/og.png"] },
+  title, description, alternates: { canonical: "/desktop/" },
+  openGraph: { type: "website", siteName: SITE.name, title, description, url: "/desktop/", images: [{ url: art, width: 1536, height: 1024, alt: "Nib at a Command-key desk with three glass panes." }] },
+  twitter: { card: "summary_large_image", title, description, images: [art] },
 };
 
-// Native, fast, measured: three figures, each from the page's sources (CONTENT.md): the app has no web view and no
-// other language; Core Animation draws a slide at the panel's 120 Hz; DeskBench cut main-thread CPU by two thirds.
-const FIGURES: Array<[string, string]> = [
-  ["0", "web views. Swift from the first pixel to the socket."],
-  ["120 Hz", "slides, drawn by Core Animation on ProMotion."],
-  ["⅔", "less main-thread work, measured by the app's own bench."],
+const PROFILES = [
+  { name: "Planner", role: "planner", seed: "agt-3f03a9" },
+  { name: "Worker", role: "worker", seed: "spark" },
+  { name: "Reviewer", role: "critic", seed: "mica" },
 ];
 
 export default function DesktopPage() {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
-      <header className="dt-hero">
-        <Nav home={false} current="desktop" />
-        <div className="dt-hero__words">
-          <h1 className="dt-h1" data-load style={delay(60)}>capcomd Desktop</h1>
-          <p className="dt-sub" data-load style={delay(140)}>The Mac app for capcomd&apos;s orchestration engine.</p>
-          <p className="dt-act" data-load style={delay(220)}>
-            <a className="button" href={SITE.repo}>Watch on GitHub</a>
-            <span>In development. The engine runs today from the CLI: <a href="/#install">install it</a>.</span>
-          </p>
-        </div>
-        <div className="dt-hero__win" data-load style={delay(320)}><HeroReel /></div>
-      </header>
+      <Nav home={false} current="desktop" />
+      <main className="desk-page" id="main" tabIndex={-1}>
+        <header className="desk-intro">
+          <div className="desk-intro-copy" data-load>
+            <p className="desk-product">capcomd Desktop</p>
+            <h1>A desk for <br />your crew.</h1>
+            <p className="desk-lead">Follow your coding agents side by side. Read their work, answer a question, and send them on their way. All from your Mac.</p>
+            <div className="desk-actions">
+              <a href="#install" className="desk-primary">Get the Mac app <span aria-hidden="true">↓</span></a>
+              <a href="#today" className="desk-link">Explore the workspace</a>
+            </div>
+          </div>
+          <div className="desk-art"><img className="desk-hero-art" src={art} width={1536} height={1024} fetchPriority="high" alt="Nib, the orange crowned planner, working at a sculpted Command key with three glass screens." /></div>
+        </header>
 
-      <main id="main" tabIndex={-1}>
-        <StartLumen />
-        <Tiles />
+        <WorkspaceTour />
 
-        <section className="dt-eng" id="native" aria-labelledby="eng-h">
-          <h2 id="eng-h" className="dt-h2" data-reveal>Native. Fast. Measured.</h2>
-          <dl className="dt-figs">
-            {FIGURES.map(([n, what], k) => <div key={n} data-reveal style={delay(80 * k)}><dt>{n}</dt><dd>{what}</dd></div>)}
-          </dl>
-          <p className="dt-more" data-reveal><a href="/desktop/perf/">Read the perf log</a> <span aria-hidden="true">·</span> <a href="/perfloop/">Meet PerfLoop</a></p>
+        <section className="desk-team" id="team" aria-labelledby="team-title">
+          <div className="desk-portraits" aria-label="Example team profiles">
+            {PROFILES.map(profile => (
+              <figure key={profile.role}><Bot role={profile.role} seed={profile.seed} size="full" className="desk-portrait" /><figcaption>{profile.name}</figcaption></figure>
+            ))}
+          </div>
+          <div className="desk-team-copy" data-reveal>
+            <h2 id="team-title">Choose your team.</h2>
+            <p>Open Team to see the profiles in your project. Read an agent’s instructions, check its skills and permissions, then give it a goal from its own pane.</p>
+            <a className="desk-link" href="/#roles">Meet the profiles <span aria-hidden="true">↗</span></a>
+          </div>
         </section>
 
-        <section className="dt-today" id="today" aria-labelledby="today-h">
-          <h2 id="today-h" className="dt-h2" data-reveal>The window today.</h2>
-          <p className="dt-sub" data-reveal style={delay(60)}>From the current build, with 17 agents of generated work.</p>
-          <figure className="dt-today__pic" data-reveal style={delay(120)}>
-            <img src="/desktop/real-window.jpg" width={2880} height={1776} alt="The capcomd Desktop window in the current build: a crew of 17 agents in the title bar, with the planner, a lead and a worker as columns of messages, diffs and tool calls." loading="lazy" decoding="async" />
-          </figure>
+        <section className="desk-native" id="native" aria-labelledby="native-title">
+          <div><h2 id="native-title">Under the glass.</h2><p>A Swift and AppKit workspace, measured on the Mac. See how an agent tuned the reel while it scrolled through a crew of 17 agents.</p><a className="desk-link" href="/desktop/perf/">Read the performance log <span aria-hidden="true">↗</span></a></div>
+          <figure data-reveal><p><del>68</del><span aria-hidden="true"> → </span>12.6<small> ms</small></p><figcaption>Frame time in the DeskBench reel test</figcaption></figure>
         </section>
 
-        <section className="dt-close" aria-labelledby="close-h">
-          <h2 id="close-h" className="dt-h2" data-reveal>Coming to your Mac.</h2>
-          <p className="dt-sub" data-reveal style={delay(60)}>The first build will come out on GitHub. Until then, the engine runs every swarm on this page from the CLI.</p>
-          <p className="dt-act" data-reveal style={delay(120)}>
-            <a className="button" href={SITE.repo}>Watch on GitHub</a>
-            <a href="/#install">Install the CLI</a>
-          </p>
+        <section className="desk-install" id="install" aria-labelledby="install-title">
+          <div><h2 id="install-title">Exclusively for Mac.</h2><p>Open capcomd from Applications to get started.</p></div>
+          <div className="desk-install-steps">
+            <InstallCommand label="the Mac app install command" cmd="brew install --cask MarvinAmador7/tap/capcomd-app" prompt="" iconOnly />
+            <details><summary>Downloads and first launch</summary>
+              <p>For the bundled build, move the app to Applications. To use its CLI in Terminal, open Settings → General → Command Line Tool and choose Install.</p>
+              <p>The current Homebrew release still uses a separate CLI. You can find app downloads and version-specific instructions on <a href={`${SITE.repo}/releases`}>GitHub Releases</a>.</p>
+              <p>For an ad hoc signed build, click Done at the first macOS prompt. In System Settings → Privacy &amp; Security, choose Open Anyway for capcomd.</p>
+            </details>
+          </div>
         </section>
       </main>
       <Footer />
