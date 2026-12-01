@@ -274,10 +274,13 @@ async function buildEnv(p: SandboxProvider & SnapshotPlatform, o: BuildOptions):
       if (depsInstalled) await must("lockhash", `printf %s ${sq(lockHash)} > ${sq(o.warm ? `${T}/${TEMPLATE_LOCKHASH}` : `${T}/.capcomd-lockhash`)}`);
     } else log("deps: no lockfile; skipped");
 
+    // 4a. Package manager caches go, for every build and before the scrub check: node_modules doesn't need them, and
+    //     they hold public packages' docs and examples (placeholder tokens) that the credential scan would refuse.
+    await sh(`rm -rf ${sq(`${home}/.bun/install/cache`)} ${sq(`${home}/.cache/pnpm`)} ${sq(`${home}/.cache/yarn`)} 2>/dev/null; true`);
+
     // 4b. The warm template's record: only for a clean checkout (the install changed nothing git sees), so an agent's
-    //     tree in place is exactly a fresh clone's. Package manager caches go: node_modules doesn't need them.
+    //     tree in place is exactly a fresh clone's.
     if (template) {
-      await sh(`rm -rf ${sq(`${home}/.bun/install/cache`)} ${sq(`${home}/.cache/pnpm`)} ${sq(`${home}/.cache/yarn`)} 2>/dev/null; true`);
       if (depsInstalled) await must("exclude", `cd ${sq(T)} && grep -qx node_modules .git/info/exclude 2>/dev/null || echo node_modules >> .git/info/exclude`);
       const dirty = (await sh(`cd ${sq(T)} && git status --porcelain | head -5`)).stdout.trim();
       if (dirty) {
