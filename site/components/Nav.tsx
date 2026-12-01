@@ -14,7 +14,7 @@ export function Nav({ home = true, current }: { home?: boolean; current?: "bots"
         <li><a href="/bots/" aria-current={current === "bots" ? "page" : undefined}>Bots</a></li>
         <li><a href={SITE.repo}>GitHub</a></li>
       </ul>
-      <a className="button" href={`${base}#install`}>Install</a>
+      <a className="button" href={current === "desktop" ? "/desktop/#install" : `${base}#install`}>Install</a>
     </nav>
   );
 }
