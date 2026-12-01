@@ -82,7 +82,7 @@ mock's answers against `openapi/capcomd.json`; CI runs it when the client or the
 
 ## Build the app
 
-Prerequisites: macOS 14 or later, Xcode or the Command Line Tools (`swift`, `codesign`, `iconutil`, `lipo`, `ditto`),
+Prerequisites: macOS 26 or later and Xcode 27 (what releases and CI build with; the app links the macOS 27 SDK and runs on macOS 26 and later) with `swift`, `codesign`, `iconutil`, `lipo` and `ditto`,
 and [Bun](https://bun.sh) (it draws the icon).
 
 ```sh

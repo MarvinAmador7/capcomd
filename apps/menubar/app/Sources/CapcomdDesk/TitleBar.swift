@@ -41,9 +41,8 @@ struct TitleBar: View {
 /// effect on this view's next update: a jump later.)
 struct KeepBracketInView: ViewModifier {
   func body(content: Content) -> some View {
-    if #available(macOS 15, *) { content.modifier(Follow()) } else { content }
+    content.modifier(Follow())
   }
-  @available(macOS 15, *)
   struct Follow: ViewModifier {
     @Environment(DeskModel.self) private var model
     @State private var position = ScrollPosition(idType: String.self)

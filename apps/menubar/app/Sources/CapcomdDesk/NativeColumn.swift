@@ -438,11 +438,11 @@ extension EnvironmentValues {
   func drop(_ id: String) { live.remove(id) }
   /// The thread's rows in order, as drawn (set by the thread as it renders).
   var entries: [ThreadRow] = []
-  /// The rows SwiftUI's scroll view says are in view (macOS 15 and later; nil before).
+  /// The rows SwiftUI's scroll view says are in view (nil until the scroll view reports).
   var visible: Set<String>?
 
   /// The rows laid out over `top..<bottom` now, top to bottom. A lazy stack can keep a row it no longer places, with the
-  /// frame it last had, so only the rows the scroll view says are visible count (macOS 15), and of those only a run of
+  /// frame it last had, so only the rows the scroll view says are visible count, and of those only a run of
   /// rows in the thread's order whose frames follow one another (the stack has no spacing): of the runs, the one that
   /// covers most of the range.
   func inView(top: CGFloat, bottom: CGFloat, visibleOnly: Bool = true) -> [(id: String, frame: CGRect)] {
@@ -483,11 +483,11 @@ struct RowFrame: ViewModifier {
   }
 }
 
-/// The rows in view, as the thread's scroll view says (macOS 15 and later), kept in the pane's `ThreadRows`.
+/// The rows in view, as the thread's scroll view says, kept in the pane's `ThreadRows`.
 struct VisibleRows: ViewModifier {
   let rows: ThreadRows?
   func body(content: Content) -> some View {
-    if let rows, #available(macOS 15, *) {
+    if let rows {
       content.onScrollTargetVisibilityChange(idType: String.self, threshold: 0.001) { rows.visible = Set($0) }
     } else {
       content

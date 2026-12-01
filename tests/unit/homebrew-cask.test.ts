@@ -9,14 +9,14 @@ import { CASK, cask } from "../../scripts/homebrew-cask";
 const sha = "a".repeat(64);
 
 describe("homebrew cask", () => {
-	test("the release's zip, Sonoma or later, the Open Anyway steps", () => {
+	test("the release's zip, macOS 26 or later, the Open Anyway steps", () => {
 		const c = cask("0.10.0", sha);
 		expect(CASK).toBe("capcomd-app");
 		expect(c).toContain('cask "capcomd-app" do');
 		expect(c).toContain('version "0.10.0"');
 		expect(c).toContain(`sha256 "${sha}"`);
 		expect(c).toContain('url "https://github.com/MarvinAmador7/capcomd/releases/download/v#{version}/capcomd-app-#{version}.zip"');
-		expect(c).toContain('depends_on macos: :sonoma');
+		expect(c).toContain('depends_on macos: :tahoe');
 		expect(c).toContain('app "capcomd.app"');
 		expect(c).toContain('uninstall quit: "dev.capcomd.app"');
 		expect(c).toContain("System Settings > Privacy & Security");

@@ -1,8 +1,8 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 import PackageDescription
 let package = Package(
   name: "CapcomdApp",
-  platforms: [.macOS(.v14)],
+  platforms: [.macOS(.v26)],
   products: [
     .library(name: "CapcomdStore", targets: ["CapcomdStore"]),
     .library(name: "CapcomdThread", targets: ["CapcomdThread"]),
@@ -69,4 +69,6 @@ let package = Package(
     // PerfLoopKit and PerfLoopHost: the manifest read back the way the runner reads it.
     .testTarget(name: "DeskBenchKitTests", dependencies: ["DeskBenchKit", "CapcomdStore", "CapcomdDesk", "CapcomdSettings", .product(name: "PerfLoopProbe", package: "perfloop"),
                                                           .product(name: "PerfLoopKit", package: "perfloop"), .product(name: "PerfLoopHost", package: "perfloop")]),
-  ])
+  ],
+  // The sources are written for Swift 5 language mode; tools version 6 would default to Swift 6.
+  swiftLanguageModes: [.v5])
