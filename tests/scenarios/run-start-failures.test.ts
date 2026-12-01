@@ -55,7 +55,7 @@ test("POST /v1/runs on Docker with no env snapshot is refused with the reason, a
 	expect(body.code).toBe("invalid");
 	// The daemon's driver × sandbox check answers first (GET /v1/run-options' reason); `capcomd run`'s own pre-flight
 	// refusal is the next test.
-	expect(body.message).toContain("No agent environment for Local");
+	expect(body.message).toContain("No agent environment for Isolated");
 	expect(body.message).toContain("capcomd env build --sandbox docker");
 	// Nothing was started: no run in the index the daemon lists (none left "started" there).
 	expect(recentRuns(500).length).toBe(before);

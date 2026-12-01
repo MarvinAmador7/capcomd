@@ -339,10 +339,8 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 		// Docker's memory for the Agents at once row (asked of the docker CLI at most every 5 minutes, 3 s timeout).
 		agentSlots: async (name) => (await import("../providers/capacity")).slotsInfo(name),
 		availability: async (name) => {
-			const { sandboxAvailable } = await import("./run-options");
-			let current: string | null = null;
-			try { current = sandboxName(); } catch { /* unknown CAPCOMD_SANDBOX: no default */ }
-			return { ...(await sandboxAvailable(name)), default: current === name };
+			const { sandboxAvailable, defaultSandbox } = await import("./run-options");
+			return { ...(await sandboxAvailable(name)), default: (await defaultSandbox()) === name };
 		},
 		list: async (name) => (await lister(name)).list(MACHINE_PREFIX),
 		owners: () => machineOwners(),

@@ -415,12 +415,17 @@
                           "default": {
                             "type": "boolean",
                             "description": "The default project: where a run without `repo` goes"
+                          },
+                          "apple": {
+                            "type": "boolean",
+                            "description": "An Apple project: its checkout has an .xcodeproj or .xcworkspace, a Package.swift, a Tuist Project.swift, an XcodeGen project.yml or a Podfile, at its root or in its ios/ or macos/ folder (React Native, Expo, Flutter, Capacitor). Work on one needs a Mac (Xcode, the Simulator), so a client defaults it to Local and offers Isolated (a Linux container) as unavailable. Read from the folder on every request; false when the folder is gone. Absent from older daemons: treat as false"
                           }
                         },
                         "required": [
                           "name",
                           "path",
-                          "default"
+                          "default",
+                          "apple"
                         ]
                       },
                       "description": "In the order capcomd lists them"
@@ -7433,7 +7438,7 @@
                                   "type": "boolean"
                                 },
                                 "reason": {
-                                  "description": "Why not, one short sentence naming the command that fixes it (trusted), e.g. \"Not logged in to Claude Code for Local (run `capcomd auth login claude --sandbox docker`)\", \"No agent environment for Local yet (run `capcomd env build --sandbox docker`)\"; null when available",
+                                  "description": "Why not, one short sentence naming the command that fixes it (trusted), e.g. \"Not logged in to Claude Code for Isolated (run `capcomd auth login claude --sandbox docker`)\", \"No agent environment for Isolated yet (run `capcomd env build --sandbox docker`)\"; null when available",
                                   "type": [
                                     "string",
                                     "null"
@@ -7474,7 +7479,7 @@
                           },
                           "label": {
                             "type": "string",
-                            "description": "What to call it: \"Local\" (docker) or \"Cloud\" (boxd)"
+                            "description": "What to call it: \"Local\" (host: This Mac, a git worktree of the project under the agent's own sandbox), \"Isolated\" (docker: a container; a VM place later) or \"Cloud\" (boxd). An app shows \"This Mac\" for Local itself, from a project's `apple`: don't match on a label"
                           },
                           "available": {
                             "type": "boolean"
@@ -7665,7 +7670,7 @@
                           },
                           "sandbox": {
                             "type": "string",
-                            "description": "Where agents run: a listed place's name, today docker (\"Local\") or boxd (\"Cloud\") or host (\"This Mac\")"
+                            "description": "Where agents run: a listed place's name, today docker (\"Isolated\") or boxd (\"Cloud\") or host (\"Local\")"
                           },
                           "loggedIn": {
                             "type": "boolean",
@@ -7801,7 +7806,7 @@
                         "properties": {
                           "sandbox": {
                             "type": "string",
-                            "description": "Where agents run: a listed place's name, today docker (\"Local\") or boxd (\"Cloud\") or host (\"This Mac\")"
+                            "description": "Where agents run: a listed place's name, today docker (\"Isolated\") or boxd (\"Cloud\") or host (\"Local\")"
                           },
                           "status": {
                             "enum": [
@@ -20786,7 +20791,7 @@
           "cause"
         ],
         "additionalProperties": {},
-        "description": "Capability sandboxes.actions. Durable, on the `daemon` stream only (and GET /v1/events?scope=daemon): a machine capcomd deleted. Only deletes capcomd makes and sees: a provider deleting a machine on its own (boxd's delete-after) isn't reported. `entity` is sandbox:<name>; the envelope text is daemon-written (\"Local: machine relay-… was deleted after its idle lifetime ran out.\")",
+        "description": "Capability sandboxes.actions. Durable, on the `daemon` stream only (and GET /v1/events?scope=daemon): a machine capcomd deleted. Only deletes capcomd makes and sees: a provider deleting a machine on its own (boxd's delete-after) isn't reported. `entity` is sandbox:<name>; the envelope text is daemon-written (\"Isolated: machine relay-… was deleted after its idle lifetime ran out.\")",
         "x-event-type": "sandbox.resource_deleted"
       },
       "TriggerReceivedData": {

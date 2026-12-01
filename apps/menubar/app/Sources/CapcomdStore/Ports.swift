@@ -413,12 +413,15 @@ public protocol ProjectSettingUp: Sendable {
   func publishProject(path: String, owner: String, name: String, visibility: String) async throws -> ProjectInspection
 }
 
-/// One of capcomd's projects (`GET /v1/projects/known`, capability `projects.known`): its name and checkout folder.
+/// One of capcomd's projects (`GET /v1/projects/known`, capability `projects.known`): its name and checkout folder, and
+/// whether it is an Apple project (`apple`: it needs a Mac, so Local is its place and Isolated is dimmed).
 public struct KnownProject: Equatable, Sendable {
   public var name: String
   public var path: String
   public var isDefault: Bool
-  public init(name: String, path: String, isDefault: Bool) { self.name = name; self.path = path; self.isDefault = isDefault }
+  /// Daemons from before the field don't send it: false.
+  public var apple: Bool
+  public init(name: String, path: String, isDefault: Bool, apple: Bool = false) { self.name = name; self.path = path; self.isDefault = isDefault; self.apple = apple }
 }
 
 /// `GET /v1/projects/known` (capability `projects.known`): capcomd's projects and their checkouts, for the onboarding's

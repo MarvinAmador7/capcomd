@@ -547,16 +547,13 @@ export async function serviceStep(p: Prompter, v: Values): Promise<Step> {
 
 /**
  * ADR-028 §4: on This Mac, Codex's own sandbox (workspace-write) can't reach the iOS Simulator. When the project looks
- * like an Apple app (an .xcodeproj, .xcworkspace or Package.swift at its root) and a Codex profile would run in that
+ * like an Apple app (src/config/apple-project.ts) and a Codex profile would run in that
  * sandbox there, say once how to switch, in both places it can be set. A hint only: nothing is changed.
  */
 export function hostSimulatorHint(cwd = process.cwd(), env: Record<string, string | undefined> = process.env): string | null {
-  const { existsSync, readdirSync } = require("fs") as typeof import("fs");
   const { projectDirOf } = require("../../config/projects") as typeof import("../../config/projects");
-  const root = projectDirOf(cwd, env) ?? cwd;
-  let apple = false;
-  try { apple = existsSync(root) && readdirSync(root).some((f) => /\.(xcodeproj|xcworkspace)$/.test(f) || f === "Package.swift"); } catch { apple = false; }
-  if (!apple) return null;
+  const { isAppleProject } = require("../../config/apple-project") as typeof import("../../config/apple-project");
+  if (!isAppleProject(projectDirOf(cwd, env) ?? cwd)) return null;
   const P = require("../../profiles") as typeof import("../../profiles");
   const { env: envVar } = require("../../utils/env") as typeof import("../../utils/env");
   const { defaultAgentsFile } = require("../../utils/home") as typeof import("../../utils/home");
@@ -606,8 +603,11 @@ export async function checkSetup(cwd = process.cwd(), o: { mcpClient?: boolean }
   const proj = readConfig(projPath);
   // The sandbox this project's runs use (what `run new` records with a run that doesn't name one), and where that
   // comes from: src/config/sandbox.ts. Then that sandbox's own readiness: Docker answering, or a boxd key.
-  const { configuredSandbox, describeSandbox } = await import("../../config/sandbox");
-  const sb = configuredSandbox(cwd);
+  const { configuredSandbox, defaultPlace, describeSandbox } = await import("../../config/sandbox");
+  // Nothing names one: Local (ADR-028, amended 2026-12-01), as `run new` resolves it.
+  const configured = configuredSandbox(cwd);
+  const local = !configured.name && !configured.invalid ? await defaultPlace({ cwd }) : null;
+  const sb = local ? { name: local.name, source: "default" as const, path: null } : configured;
   const sandbox = sb.name;
   out.push({ step: "sandbox", ok: !!sandbox, detail: describeSandbox(sb), sandbox: { name: sandbox, source: sb.source, path: sb.path },
     ...(sandbox ? {} : { hint: sb.invalid ? `Set CAPCOMD_SANDBOX to docker, boxd or host in ${sb.path ?? "the environment"}.` : "Pick where this project's agents run: `capcomd setup project --sandbox docker` (or boxd, or host for This Mac) in its checkout." }) });

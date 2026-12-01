@@ -8,7 +8,7 @@ import { isProviderName, type ProviderName } from "../providers/registry";
 import { APPLIED_TO_PROCESS, projectConfigPath, readConfig, userConfigPath } from "./store";
 
 type Env = Record<string, string | undefined>;
-export type SandboxSource = "run" | "environment" | "project" | "user" | "engine";
+export type SandboxSource = "run" | "environment" | "project" | "user" | "engine" | "default";
 export interface SandboxChoice {
   /** The provider's name; null when nothing here names one (source "engine"). */
   name: ProviderName | null;
@@ -53,11 +53,40 @@ export function configuredSandbox(cwd = process.cwd(), env: Env = process.env): 
   return { name: null, source: "engine", path: null };
 }
 
+export interface DefaultPlace {
+  name: "host" | "docker" | "boxd";
+  /** The Local mode it was resolved from (src/providers/settings.ts currentLocalMode). */
+  mode: import("../providers/settings").LocalMode;
+}
+
+/**
+ * The place a run gets when nothing names one (ADR-028, amended 2026-12-01): Local, whose meaning is the `localMode`
+ * setting (CAPCOMD_LOCAL_MODE over the user config over `worktree`). `worktree` is This Mac (`host`: a git worktree of
+ * the project under the harness's own sandbox) where it can run agents (macOS with git), else Docker, else boxd (the
+ * only place left on a machine with neither); `isolated` is Docker, and a Docker that isn't running is an error the run
+ * says, never another place. Null (the engine's own place, as before) when something names one (CAPCOMD_SANDBOX, or
+ * with `cwd` the project's or the user's config), when no place can run agents, and while settings are off
+ * (CAPCOMD_NO_CONFIG, which tests set: a fixture's agents don't run on the developer's Mac). It is a default, never a
+ * choice: a profile's own `sandbox.provider` still applies.
+ */
+export async function defaultPlace(o: { env?: Env; cwd?: string; available?: (name: "host" | "docker" | "boxd", env: Env) => Promise<{ available: boolean }> } = {}): Promise<DefaultPlace | null> {
+  const env = o.env ?? process.env;
+  if (env.CAPCOMD_NO_CONFIG) return null;
+  const set = o.cwd !== undefined ? configuredSandbox(o.cwd, env) : { name: null, invalid: named(env as Record<string, string>) };
+  if (set.name || set.invalid) return null;
+  const { currentLocalMode } = await import("../providers/settings");
+  const mode = currentLocalMode({ env }).value;
+  if (mode === "isolated") return { name: "docker", mode };
+  const ask = o.available ?? (async (n: "host" | "docker" | "boxd", e: Env) => (await import("../api/run-options")).sandboxAvailable(n, e));
+  for (const name of ["host", "docker", "boxd"] as const) if ((await ask(name, env)).available) return { name, mode };
+  return null;
+}
+
 /** "docker (project: /p/.capcomd/config.json)" */
 export function describeSandbox(c: SandboxChoice): string {
   const name = c.name ?? (c.invalid ? `"${c.invalid}" (not a sandbox capcomd knows)` : "the engine's own");
   const from = c.source === "run" ? "chosen for the run" : c.source === "environment" ? "CAPCOMD_SANDBOX in the environment"
-    : c.source === "project" ? `project: ${c.path}` : c.source === "user" ? `user config: ${c.path}` : "nothing configured here: the engine's CAPCOMD_SANDBOX";
+    : c.source === "project" ? `project: ${c.path}` : c.source === "user" ? `user config: ${c.path}` : c.source === "default" ? "Local, the default: nothing names a place" : "nothing configured here: the engine's CAPCOMD_SANDBOX";
   return `${name} (${from})`;
 }
 

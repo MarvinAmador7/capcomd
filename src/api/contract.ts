@@ -549,7 +549,7 @@ export const EventData = {
 		sandbox: z.string().describe("The place (a listed provider's name)"),
 		resourceId: z.string().describe("The machine's id"),
 		cause: z.string().describe("Why capcomd deleted it: action (a client's Delete), idle_lifetime (its idle lifetime ran out: Docker's sweep, or its worker's own lifetime), run_ended (its agent ended and its worker destroyed it; capability agents.park: a parked machine whose run was archived or whose agent was cancelled), retention (capability agents.park: a parked machine kept for its place's parkedRetention), parked_limit (capability agents.park: more than 10 parked at its place, the oldest deleted first). Treat an unknown cause as a deletion for a reason you don't know"),
-	}).describe("Capability sandboxes.actions. Durable, on the `daemon` stream only (and GET /v1/events?scope=daemon): a machine capcomd deleted. Only deletes capcomd makes and sees: a provider deleting a machine on its own (boxd's delete-after) isn't reported. `entity` is sandbox:<name>; the envelope text is daemon-written (\"Local: machine relay-… was deleted after its idle lifetime ran out.\")"),
+	}).describe("Capability sandboxes.actions. Durable, on the `daemon` stream only (and GET /v1/events?scope=daemon): a machine capcomd deleted. Only deletes capcomd makes and sees: a provider deleting a machine on its own (boxd's delete-after) isn't reported. `entity` is sandbox:<name>; the envelope text is daemon-written (\"Isolated: machine relay-… was deleted after its idle lifetime ran out.\")"),
 	...TriggerEventData,
 	...PluginEventData,
 } as const;
@@ -791,7 +791,7 @@ export const CREATE_RUN_DOC = "Start a run on a goal, always detached (`capcomd 
 /** GET /v1/run-options: the choices POST /v1/runs takes for `driver` and `sandbox`, and whether each can be used now. */
 export const DriverFit = z.object({
 	available: z.boolean(),
-	reason: z.string().nullable().describe("Why not, one short sentence naming the command that fixes it (trusted), e.g. \"Not logged in to Claude Code for Local (run `capcomd auth login claude --sandbox docker`)\", \"No agent environment for Local yet (run `capcomd env build --sandbox docker`)\"; null when available"),
+	reason: z.string().nullable().describe("Why not, one short sentence naming the command that fixes it (trusted), e.g. \"Not logged in to Claude Code for Isolated (run `capcomd auth login claude --sandbox docker`)\", \"No agent environment for Isolated yet (run `capcomd env build --sandbox docker`)\"; null when available"),
 });
 export const DriverOption = z.object({
 	provider: DriverProvider,
@@ -811,7 +811,7 @@ export const DriverOption = z.object({
 });
 export const SandboxOption = z.object({
 	name: z.string().describe(`A listed place's name, today ${LISTED_PROVIDERS.join(" or ")}`),
-	label: z.string().describe("What to call it: \"Local\" (docker) or \"Cloud\" (boxd)"),
+	label: z.string().describe("What to call it: \"Local\" (host: This Mac, a git worktree of the project under the agent's own sandbox), \"Isolated\" (docker: a container; a VM place later) or \"Cloud\" (boxd). An app shows \"This Mac\" for Local itself, from a project's `apple`: don't match on a label"),
 	available: z.boolean(),
 	reason: z.string().nullable().describe("Why it isn't available (trusted), e.g. \"Docker isn't running\", \"No boxd API key (run capcomd setup)\"; null when available"),
 	default: z.boolean().describe("The daemon's own CAPCOMD_SANDBOX: what a run without `sandbox` uses (none is default when the daemon runs another sandbox)"),
@@ -1272,6 +1272,7 @@ export const KnownProjects = z.object({
 		name: z.string().describe("The project's name in capcomd's list"),
 		path: z.string().describe("Absolute path of its checkout on the daemon's machine (it may have moved or gone since)"),
 		default: z.boolean().describe("The default project: where a run without `repo` goes"),
+		apple: z.boolean().describe("An Apple project: its checkout has an .xcodeproj or .xcworkspace, a Package.swift, a Tuist Project.swift, an XcodeGen project.yml or a Podfile, at its root or in its ios/ or macos/ folder (React Native, Expo, Flutter, Capacitor). Work on one needs a Mac (Xcode, the Simulator), so a client defaults it to Local and offers Isolated (a Linux container) as unavailable. Read from the folder on every request; false when the folder is gone. Absent from older daemons: treat as false"),
 	})).describe("In the order capcomd lists them"),
 });
 export const PROJECTS_KNOWN_DOC = "Capability projects.known. capcomd's projects (the list `capcomd setup project` and POST /v1/projects add to) with their checkout folders, for a client choosing where a first run goes. Read only; folders aren't checked (one may have moved).";

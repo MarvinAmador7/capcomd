@@ -1,21 +1,25 @@
 # Sandbox providers
 
-Agents run in sandboxes from a provider, chosen with `CAPCOMD_SANDBOX` (ADR-020):
+Agents run in sandboxes from a provider, chosen with `CAPCOMD_SANDBOX` (ADR-020). When nothing names one, a run goes to
+**Local**: `host` ("Local", This Mac's worktrees) by default, or `docker` ("Isolated") when the `localMode` setting is
+`isolated` (`CAPCOMD_LOCAL_MODE`, or Settings › Runs › Local runs use); Local falls back to Docker, then boxd, where
+This Mac can't run agents. boxd ("Cloud") is always a choice. ADR-028's 2026-12-01 amendment has the rules:
 
 | `CAPCOMD_SANDBOX` | Sandboxes | Snapshots | Host-bound secrets | Egress allowlist | Needs |
 |---|---|---|---|---|---|
-| `boxd` | cloud VMs ([boxd](https://boxd.sh)) | ✓ | ✓ | ✓ | a boxd account (`BOXD_API_KEY`) |
-| `docker` | containers on this machine | ✓ (images) | – | – | Docker: Docker Desktop, OrbStack, Colima, or Podman's docker |
-| `host` ("This Mac") | your Mac itself, no VM ([below](#this-mac)) | – | – | – | macOS, and the agent CLIs installed and logged in as you |
+| `boxd` ("Cloud") | cloud VMs ([boxd](https://boxd.sh)) | ✓ | ✓ | ✓ | a boxd account (`BOXD_API_KEY`) |
+| `docker` ("Isolated") | containers on this machine | ✓ (images) | – | – | Docker: Docker Desktop, OrbStack, Colima, or Podman's docker |
+| `host` ("Local") | your Mac itself, no VM ([below](#this-mac)) | – | – | – | macOS, and the agent CLIs installed and logged in as you |
 | `fake`, `fake-host` | nothing (tests) | | | | |
 
 ## This Mac
 
 For Apple apps (Xcode, `xcodebuild`, the iOS Simulator), which the Linux sandboxes can't build. **Runs on your Mac with
-your agent's own permissions and sandbox; no VM.** Opt-in per project; never the default. Design: ADR-028.
+your agent's own permissions and sandbox; no VM.** The default place of a run that names none; the app keeps an Apple project there (a Linux container
+can't run Xcode). Design: ADR-028.
 
 ```bash
-capcomd setup project --sandbox host   # in the project's checkout; `capcomd setup check` checks macOS and the CLIs
+capcomd setup project --sandbox host   # pin it for a project; `capcomd setup check` checks macOS and the CLIs
 ```
 
 - **Each agent works in a git worktree** of the checkout the run was started in (`capcomd worktree`, docs/worktrees.md),

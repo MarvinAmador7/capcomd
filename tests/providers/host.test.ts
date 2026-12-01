@@ -127,7 +127,7 @@ describe("HostProvider", () => {
 describe("the kernel on This Mac", () => {
   test("available on macOS only (a clear reason elsewhere)", () => {
     expect(hostUnavailable("darwin", {})).toBeNull();
-    expect(hostUnavailable("linux", {})).toEqual({ reason: "This Mac runs agents on macOS only (this is linux)", fix: "Use Docker (Local) or boxd (Cloud) here." });
+    expect(hostUnavailable("linux", {})).toEqual({ reason: "This Mac runs agents on macOS only (this is linux)", fix: "Use Docker (Isolated) or boxd (Cloud) here." });
   });
 
   test("codex: workspace-write by default on This Mac, danger-full-access in a VM; a profile or the env may say otherwise", () => {

@@ -65,7 +65,7 @@ describe("only this capcomd's machines", () => {
 		expect(await me.ids()).toEqual([[mine.name, "orphaned", null, ["open_terminal", "delete"]]]);
 		const theirs = machineNameFor("someone-elses-run-agt-9");
 		expect(await me.cat.get("docker", theirs)).toBeNull();
-		expect(await me.cat.act("docker", theirs, "delete", "client:t")).toEqual({ ok: false, status: 404, code: "not_found", message: `machine ${theirs} isn't one of capcomd's machines on Local` });
+		expect(await me.cat.act("docker", theirs, "delete", "client:t")).toEqual({ ok: false, status: 404, code: "not_found", message: `machine ${theirs} isn't one of capcomd's machines on Isolated` });
 		expect(p.destroyed).toEqual([]);
 		expect(p.machines.has(theirs)).toBe(true);
 	});
