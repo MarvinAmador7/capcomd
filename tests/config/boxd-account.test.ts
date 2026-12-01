@@ -14,14 +14,19 @@ const exe = (path: string) => { mkdirSync(join(path, ".."), { recursive: true })
 
 test("boxdBin: CAPCOMD_BOXD_CLI, then PATH, then where boxd's installer puts it (a service's PATH has no ~/.local/bin)", () => {
 	const home = tmp(), onPath = tmp();
-	expect(boxdBin({ CAPCOMD_BOXD_CLI: "/x/fake", PATH: onPath, HOME: home })).toBe("/x/fake");
-	expect(boxdBin({ PATH: "/usr/bin:/bin", HOME: home })).toBe("boxd");
+	// no system folders (Homebrew's, /usr/local/bin): this machine's own boxd must not matter
+	const bin = (env: Record<string, string>) => boxdBin(env, []);
+	expect(bin({ CAPCOMD_BOXD_CLI: "/x/fake", PATH: onPath, HOME: home })).toBe("/x/fake");
+	expect(bin({ PATH: "/usr/bin:/bin", HOME: home })).toBe("boxd");
 	const installed = exe(join(home, ".local", "bin", "boxd"));
-	expect(boxdBin({ PATH: "/usr/bin:/bin", HOME: home })).toBe(installed);
+	expect(bin({ PATH: "/usr/bin:/bin", HOME: home })).toBe(installed);
 	const custom = exe(join(home, "tools", "boxd"));
-	expect(boxdBin({ PATH: "/usr/bin:/bin", HOME: home, BOXD_INSTALL_DIR: join(home, "tools") })).toBe(custom);
+	expect(bin({ PATH: "/usr/bin:/bin", HOME: home, BOXD_INSTALL_DIR: join(home, "tools") })).toBe(custom);
 	const first = exe(join(onPath, "boxd"));
-	expect(boxdBin({ PATH: `${onPath}:/usr/bin`, HOME: home })).toBe(first);
+	expect(bin({ PATH: `${onPath}:/usr/bin`, HOME: home })).toBe(first);
+	const sys = tmp();
+	const inSystem = exe(join(sys, "boxd"));
+	expect(boxdBin({ PATH: "/usr/bin:/bin", HOME: tmp() }, [sys])).toBe(inSystem);
 });
 
 test("is someone signed in: the tool's own files say (asking it would start a sign-in), per platform", () => {
@@ -38,7 +43,7 @@ test("is someone signed in: the tool's own files say (asking it would start a si
 	expect(boxdSignedIn({ HOME: tmp(), BOXD_TOKEN: "t" }, "darwin")).toBe(true);
 	expect(boxdInstalled({ CAPCOMD_BOXD_CLI: join(home, "nope"), HOME: home })).toBe(false);
 	expect(boxdInstalled({ CAPCOMD_BOXD_CLI: exe(join(home, "bin", "boxd")), HOME: home })).toBe(true);
-	expect(boxdInstalled({ PATH: "/usr/bin:/bin", HOME: home })).toBe(false);
+	expect(boxdInstalled({ PATH: "/usr/bin:/bin", HOME: home }, [])).toBe(false);
 });
 
 test("the tool's answers: not installed, logged out, logged in; a key or the last line it said", () => {

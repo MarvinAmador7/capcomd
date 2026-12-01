@@ -11,6 +11,9 @@ import { BOXD_INSTALL_URL, boxdKeyName, scrub } from "../../src/providers/boxd-a
 import { fakeBoxd, type FakeBoxd } from "../helpers/fake-boxd";
 
 const cleanups: Array<() => void> = [];
+/** What a BoxdConnect would otherwise read from the machine: the keychain (none), whether the tool is there and signed in
+ *  (as the fake says), boxd's API. A test that leaves one out depends on the machine it runs on. */
+const hermetic = (fb: FakeBoxd) => ({ installed: () => existsSync(fb.bin), signedIn: () => fb.has("logged-in"), keyHome: { kind: () => null, set: () => {}, get: () => null, del: () => {} }, validate: async () => true });
 afterEach(() => { for (const c of cleanups.splice(0)) c(); });
 
 interface Rig {
@@ -69,7 +72,7 @@ describe("what is true before anything runs", () => {
 		await r.until((x) => x.state === "connected");
 		expect(r.config().boxdKey).toBe("keychain");
 		// A daemon that starts later (or the keychain was locked at its start): its environment has no key yet.
-		const later = new BoxdConnect({ env: r.env, startupEnv: {}, configPath: r.configPath, keyHome: { kind: () => "macos", set: () => {}, get: () => r.kc.value, del: () => {} } });
+		const later = new BoxdConnect({ ...hermetic(r.fb), env: r.env, startupEnv: {}, configPath: r.configPath, keyHome: { kind: () => "macos", set: () => {}, get: () => r.kc.value, del: () => {} } });
 		delete r.env.BOXD_API_KEY;
 		expect(await later.status()).toMatchObject({ state: "connected", storedIn: "keychain", user: "Dev", org: "Alpha" });
 		expect((r.env as Record<string, string | undefined>).BOXD_API_KEY).toBe(r.kc.value!);
@@ -260,8 +263,8 @@ describe("the flow", () => {
 
 	test("settings are off: nowhere to keep a key, so none is made to be lost (it is removed again)", async () => {
 		const fb = fakeBoxd({ loggedIn: true });
-		const env: Record<string, string | undefined> = { PATH: "/usr/bin:/bin", CAPCOMD_BOXD_CLI: fb.bin };
-		const c = new BoxdConnect({ env, startupEnv: {}, configPath: null, validate: async () => true });
+		const env: Record<string, string | undefined> = { PATH: "/usr/bin:/bin", HOME: fb.dir, CAPCOMD_HOME: fb.dir, CAPCOMD_BOXD_CLI: fb.bin };
+		const c = new BoxdConnect({ ...hermetic(fb), env, startupEnv: {}, configPath: null });
 		cleanups.push(() => { c.dispose(); fb.cleanup(); });
 		const s = ok(await c.start());
 		const f = s.state === "failed" ? s : (await (async () => { for (let i = 0; i < 300; i++) { const x = await c.status(); if (x.state === "failed") return x; await Bun.sleep(15); } throw new Error("never failed"); })());
@@ -288,7 +291,7 @@ describe("the installer", () => {
 	test("cancel while it installs kills it", async () => {
 		const r = rig({ installed: false });
 		const pidFile = join(r.fb.dir, "install.pid");
-		const c = new BoxdConnect({ env: r.env, startupEnv: {}, configPath: r.configPath, fetch: (async () => new Response(`#!/bin/sh\necho $$ > ${pidFile}\nexec sleep 30\n`)) as unknown as typeof fetch });
+		const c = new BoxdConnect({ ...hermetic(r.fb), env: r.env, startupEnv: {}, configPath: r.configPath, fetch: (async () => new Response(`#!/bin/sh\necho $$ > ${pidFile}\nexec sleep 30\n`)) as unknown as typeof fetch });
 		cleanups.push(() => c.dispose());
 		expect(ok(await c.start({ installCli: true })).state).toBe("installing");
 		for (let i = 0; i < 100 && !existsSync(pidFile); i++) await Bun.sleep(20);

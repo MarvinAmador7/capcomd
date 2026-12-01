@@ -27,16 +27,17 @@ export const BOXD_INSTALL_URL = "https://boxd.sh/downloads/install.sh";
  * fallbacks matter for the daemon: launchd and systemd start it with a bare PATH that has no `~/.local/bin`, where the
  * installer (and so most people) keep the CLI.
  */
-export function boxdBin(env: Env = process.env): string {
+export const BOXD_SYSTEM_DIRS = ["/opt/homebrew/bin", "/usr/local/bin"];
+export function boxdBin(env: Env = process.env, systemDirs: readonly string[] = BOXD_SYSTEM_DIRS): string {
 	if (env.CAPCOMD_BOXD_CLI) return env.CAPCOMD_BOXD_CLI;
 	const home = env.HOME || homedir();
-	const dirs = [env.BOXD_INSTALL_DIR, join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"].filter((d): d is string => !!d);
+	const dirs = [env.BOXD_INSTALL_DIR, join(home, ".local", "bin"), ...systemDirs].filter((d): d is string => !!d);
 	return Bun.which("boxd", { PATH: env.PATH ?? "" }) ?? dirs.map((d) => join(d, "boxd")).find((p) => existsSync(p)) ?? "boxd";
 }
 
 /** Is the boxd tool there? (A path that exists: no process is started.) */
-export function boxdInstalled(env: Env = process.env): boolean {
-	const b = boxdBin(env);
+export function boxdInstalled(env: Env = process.env, systemDirs: readonly string[] = BOXD_SYSTEM_DIRS): boolean {
+	const b = boxdBin(env, systemDirs);
 	return b.includes("/") && existsSync(b);
 }
 
