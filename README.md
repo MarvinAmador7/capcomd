@@ -128,7 +128,7 @@ curl -fsSL https://raw.githubusercontent.com/MarvinAmador7/capcomd/main/install.
 `capcomd update` updates it later, however you installed it, and restarts the engine if it runs as a
 background service (`capcomd upgrade` does the same).
 
-**The Mac app** (optional; macOS 14 or later): a window with each run's agents side by side and a menu bar item with
+**The Mac app** (optional; macOS 26 or later): a window with each run's agents side by side and a menu bar item with
 approvals, in one app. It uses the CLI you installed above, however you installed it (install.sh, Homebrew, Bun or
 npm), and doesn't install a second one:
 

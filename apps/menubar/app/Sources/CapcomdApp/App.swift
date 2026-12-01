@@ -159,5 +159,5 @@ struct CaptureOpener: ViewModifier {
 }
 #else
 // Linux / non-SwiftUI build: the views are macOS-only. This keeps `swift build` green for the store and live targets.
-@main enum CapcomdAppStub { static func main() { print("capcomd requires macOS 14+ (SwiftUI).") } }
+@main enum CapcomdAppStub { static func main() { print("capcomd requires macOS 26 or later (SwiftUI).") } }
 #endif

@@ -43,7 +43,9 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-15
+    # The app runs on macOS 26 and later and is built against the macOS 27 SDK, so this needs the macOS 27 image
+    # (Xcode 27): macos-15 has Xcode 16 and macos-26 Xcode 26. The same label the release workflow builds the app on.
+    runs-on: xcode-27
     # One macOS runner serves every PR: a hung test must fail, not hold it for hours.
     timeout-minutes: 40
     steps:

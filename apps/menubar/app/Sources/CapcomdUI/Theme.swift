@@ -528,7 +528,7 @@ package enum Theme {
   /// Composer v2 (canvas "Composer and container v2", after the owner's reference).
   package enum Composer2 {
     package static let radius: CGFloat = 20, padding = EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12), gap: CGFloat = 12
-    package static let fill = Color.white.opacity(0.06), stroke = Color.white.opacity(0.12)
+    package static let stroke = Color.white.opacity(0.12)
     package static let ring = Theme.accent.opacity(0.22), ringWidth: CGFloat = 3.5
     package static let projectFont = Font.system(size: 17), projectTracking: CGFloat = -0.17, textInset: CGFloat = 4
     package static let threadFont = Font.system(size: 15), threadLine: CGFloat = 21
@@ -640,7 +640,6 @@ package enum Theme {
   }
   /// Approved Apple craft (canvas "Craft" and "Materials" boards).
   package enum Craft {
-    package static let solidControl = Color(red: 0x30 / 255, green: 0x31 / 255, blue: 0x3A / 255)   // Reduce Transparency, macOS 14–15
     package static let solidPanel = Color(red: 0x23 / 255, green: 0x24 / 255, blue: 0x2C / 255)
     package static let contrastStroke = Color.white.opacity(0.7), contrastStrokeWidth: CGFloat = 1   // Increase Contrast
   }

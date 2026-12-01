@@ -4,30 +4,15 @@ import AppKit
 import UserNotifications
 import CapcomdBot
 
-/// The control layer's surface (canvas "Materials" board): Liquid Glass on macOS 26+, tinted for the one prominent
-/// action, and the flat fill or material on macOS 14–15. Content (panel, cards, tree, thread) never uses it, and
-/// neither do the bots. With Reduce Transparency the system draws glass opaque; the fallback goes solid too.
-struct ControlSurface<S: Shape, F: ShapeStyle>: View {
+/// The control layer's surface (canvas "Materials" board): Liquid Glass, tinted for the one prominent action. Content
+/// (panel, cards, tree, thread) never uses it, and neither do the bots. With Reduce Transparency the system draws the
+/// glass opaque.
+struct ControlSurface<S: Shape>: View {
   let shape: S
-  let fallback: F
   var tint: Color? = nil
-  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
-    // Glass needs the macOS 26 SDK (Swift 6.2+); an older Xcode, like CI's macos-15 image, builds the fallback only.
-    #if compiler(>=6.2)
-    if #available(macOS 26, *) {
-      Color.clear.glassEffect(tint.map { Glass.regular.tint($0).interactive() } ?? Glass.regular.interactive(), in: shape)
-    } else {
-      flat
-    }
-    #else
-    flat
-    #endif
-  }
-
-  @ViewBuilder private var flat: some View {
-    if reduceTransparency { shape.fill(Theme.Craft.solidControl) } else { shape.fill(fallback) }
+    Color.clear.glassEffect(tint.map { Glass.regular.tint($0).interactive() } ?? Glass.regular.interactive(), in: shape)
   }
 }
 

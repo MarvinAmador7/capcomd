@@ -1,8 +1,8 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 import PackageDescription
 let package = Package(
   name: "CapcomdClient",
-  platforms: [.macOS(.v13)],
+  platforms: [.macOS(.v26)],
   products: [.library(name: "CapcomdClient", targets: ["CapcomdClient"])],
   dependencies: [
     .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.21.0"),
@@ -15,4 +15,6 @@ let package = Package(
       .product(name: "OpenAPIRuntime", package: "swift-openapi-runtime"),
     ], plugins: [.plugin(name: "OpenAPIGenerator", package: "swift-openapi-generator")]),
     .testTarget(name: "CapcomdClientTests", dependencies: ["CapcomdClient"]),
-  ])
+  ],
+  // The sources are written for Swift 5 language mode; tools version 6 would default to Swift 6.
+  swiftLanguageModes: [.v5])
