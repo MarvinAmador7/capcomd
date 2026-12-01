@@ -42,7 +42,7 @@ export interface SandboxDescriptor {
   mark: string;
   listed: boolean;
   caps: SandboxCaps;
-  settings: readonly ("idleLifetime" | "agentMemory" | "parkedRetention" | "agentPermissions")[];
+  settings: readonly ("idleLifetime" | "agentMemory" | "parkedRetention" | "agentPermissions" | "localMode")[];
   info: readonly ("logins" | "checkpoints" | "agentSlots")[];
   resourceKinds: readonly "machine"[];
   actions: readonly ("open_terminal" | "delete")[];

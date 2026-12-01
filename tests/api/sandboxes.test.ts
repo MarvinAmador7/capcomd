@@ -73,15 +73,15 @@ describe("GET /v1/sandboxes (capability sandboxes)", () => {
 		expect(r.status).toBe(200);
 		expect(Sandboxes.parse(r.body)).toBeTruthy();
 		expect(r.body).toEqual({ sandboxes: [
-			{ name: "docker", descriptorVersion: 1, label: "Local", kind: "local", vendor: "Docker", title: "Local · Docker", mark: "docker", listed: true,
+			{ name: "docker", descriptorVersion: 1, label: "Isolated", kind: "local", vendor: "Docker", title: "Isolated · Docker", mark: "docker", listed: true,
 				caps: { isolation: "container", snapshots: true, hostBoundSecrets: false, egressAllowlist: false, interactive: true, idleLifetime: "sweep", shell: true, hibernate: "disk" },
 				settings: ["idleLifetime", "agentMemory", "parkedRetention"], info: ["logins", "checkpoints", "agentSlots"], resourceKinds: ["machine"], actions: ["open_terminal", "delete"], available: false, reason: "Docker isn't running", default: false },
 			{ name: "boxd", descriptorVersion: 1, label: "Cloud", kind: "cloud", vendor: "boxd", title: "Cloud · boxd", mark: "boxd", listed: true,
 				caps: { isolation: "vm", snapshots: true, hostBoundSecrets: true, egressAllowlist: true, interactive: true, idleLifetime: "platform", shell: true, hibernate: "memory" },
 				settings: ["idleLifetime", "parkedRetention"], info: ["logins", "checkpoints"], resourceKinds: ["machine"], actions: ["open_terminal", "delete"], available: false, reason: "No boxd API key (run capcomd setup)", default: false },
-			{ name: "host", descriptorVersion: 1, label: "This Mac", kind: "local", vendor: "this Mac", title: "This Mac", mark: "host", listed: true,
+			{ name: "host", descriptorVersion: 1, label: "Local", kind: "local", vendor: "this Mac", title: "Local · This Mac", mark: "host", listed: true,
 				caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
-				settings: ["idleLifetime", "agentMemory", "agentPermissions"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"], available: true, reason: null, default: false },
+				settings: ["idleLifetime", "agentMemory", "agentPermissions", "localMode"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"], available: true, reason: null, default: false },
 		] });
 	});
 	test("availability and the default follow GET /v1/run-options", async () => {

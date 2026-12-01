@@ -12,6 +12,7 @@ import {
 	githubRepoOf, gitRoot, httpsRemote, isUserConfigDir, originHead, originUrl, planProject, budgetCap, projectValues, ProjectWriteError,
 	remoteBranches, suggestCheck, writeProject, type ProjectValues,
 } from "../config/project-setup";
+import { isAppleProject } from "../config/apple-project";
 import { addProject, nameFor, readProjects, samePath } from "../config/projects";
 import { projectConfigPath, readConfig } from "../config/store";
 import * as G from "../merge/goal";
@@ -58,11 +59,11 @@ export interface ProjectDeps {
 	ghReady: () => Promise<boolean>;
 }
 
-export interface KnownProject { name: string; path: string; default: boolean }
+export interface KnownProject { name: string; path: string; default: boolean; apple: boolean }
 /** GET /v1/projects/known: capcomd's project list (capcomd's user config), as it is. */
 export function knownProjects(deps: Pick<ProjectDeps, "env">): KnownProject[] {
 	const p = readProjects(deps.env);
-	return p.list.map((x) => ({ name: x.name, path: x.path, default: x.name === p.default }));
+	return p.list.map((x) => ({ name: x.name, path: x.path, default: x.name === p.default, apple: isAppleProject(x.path) }));
 }
 
 export const tilde = (p: string, env: Env) => { const h = resolve(env.HOME ?? homedir()); return p === h ? "~" : p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p; };

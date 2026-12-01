@@ -375,31 +375,19 @@ struct ModelMenuView: View {
   }
 }
 
-/// The menu's Effort segmented control: Auto, then the driver's levels.
+/// The menu's Effort control: the system's segmented picker, Auto then the driver's levels.
 struct EffortSegments: View {
   let levels: [String?]
   let picked: String?
   let pick: (String?) -> Void
   var body: some View {
-    HStack(spacing: 0) {
-      ForEach(Array(levels.enumerated()), id: \.offset) { _, l in
-        let on = l == picked
-        let title = l.map(EffortWords.title) ?? "Auto"
-        Button { pick(l) } label: {
-          Text(verbatim: title).font(.system(size: 12, weight: on ? .medium : .regular)).lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(on ? Theme.Desk.text : Theme.Desk.tertiary)
-            .frame(maxWidth: .infinity).frame(height: 24)
-            .background { if on { Capsule().fill(Theme.Desk.Home.segmentOn).shadow(color: .black.opacity(0.35), radius: 1, y: 1) } }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title) effort").accessibilityAddTraits(on ? .isSelected : [])
+    Picker("Effort", selection: Binding(get: { picked }, set: { pick($0) })) {
+      ForEach(levels, id: \.self) { l in
+        Text(verbatim: l.map(EffortWords.title) ?? "Auto").tag(l)
       }
     }
-    .padding(2)
-    .background(Capsule().fill(Color.black.opacity(0.28)))
-    .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
-    .accessibilityElement(children: .contain).accessibilityLabel("Effort")
+    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: .infinity)
+    .accessibilityLabel("Effort")
   }
 }
 

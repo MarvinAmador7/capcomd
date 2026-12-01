@@ -4779,7 +4779,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
     "cause"
   ],
   "additionalProperties": {},
-  "description": "Capability sandboxes.actions. Durable, on the `daemon` stream only (and GET /v1/events?scope=daemon): a machine capcomd deleted. Only deletes capcomd makes and sees: a provider deleting a machine on its own (boxd's delete-after) isn't reported. `entity` is sandbox:<name>; the envelope text is daemon-written (\"Local: machine relay-… was deleted after its idle lifetime ran out.\")"
+  "description": "Capability sandboxes.actions. Durable, on the `daemon` stream only (and GET /v1/events?scope=daemon): a machine capcomd deleted. Only deletes capcomd makes and sees: a provider deleting a machine on its own (boxd's delete-after) isn't reported. `entity` is sandbox:<name>; the envelope text is daemon-written (\"Isolated: machine relay-… was deleted after its idle lifetime ran out.\")"
 }
 ```
 

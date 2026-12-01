@@ -60,6 +60,8 @@ beforeAll(async () => {
   // The server reads the project's config (tests preload CAPCOMD_NO_CONFIG=1 for everything else).
   const childEnv = { ...process.env, ...env } as Record<string, string>;
   delete childEnv.CAPCOMD_NO_CONFIG;
+  // With settings on, a run that names no place goes to Local (This Mac); these runs are the test fakes'.
+  childEnv.CAPCOMD_SANDBOX ??= "fake";
   connectEnv = childEnv;
   await connect();
 }, 120_000);

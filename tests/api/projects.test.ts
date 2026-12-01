@@ -357,11 +357,12 @@ describe("GET /v1/projects/known", () => {
 		expect((spec as any).paths["/v1/projects/known"].get).toBeDefined();
 		expect(await w.req("GET", "/v1/projects/known")).toEqual({ status: 200, body: { projects: [] } });
 		const a = checkout(), b = checkout({ origin: "https://github.com/acme/other.git" });
+		writeFileSync(join(b, "Package.swift"), "// swift-tools-version:6.0\n"); // `apple`: a Swift package alone counts
 		expect((await w.post(answers(a))).status).toBe(200);
 		expect((await w.post(answers(b))).status).toBe(200);
 		const r = await w.req("GET", "/v1/projects/known");
 		expect(r.status).toBe(200);
-		expect(r.body.projects).toEqual([{ name: "app", path: a, default: true }, { name: expect.any(String), path: b, default: false }]);
+		expect(r.body.projects).toEqual([{ name: "app", path: a, default: true, apple: false }, { name: expect.any(String), path: b, default: false, apple: true }]);
 		expect((await w.req("GET", "/v1/projects/known", undefined, { token: "cch_not-a-token" })).status).toBe(401);
 	});
 });

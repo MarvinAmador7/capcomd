@@ -12,7 +12,7 @@ import { HarnessEvent } from "../../src/api/envelope";
 import { harnessApp } from "../../src/api/server";
 import { memorySource } from "../../src/api/source";
 import { harnessState } from "../../src/api/state";
-import { currentAgentMemory, currentIdleLifetime, currentParkedRetention, fileSettingsStore, idleLifetimeFromEnv, memorySettingsStore, settingsForRun, settingsPath, type SettingsStore } from "../../src/providers/settings";
+import { currentAgentMemory, currentIdleLifetime, currentLocalMode, currentParkedRetention, fileSettingsStore, idleLifetimeFromEnv, memorySettingsStore, settingsForRun, settingsPath, type SettingsStore } from "../../src/providers/settings";
 import { capcomd } from "../helpers/engine";
 import spec from "../../openapi/capcomd.json";
 
@@ -292,7 +292,7 @@ describe("audit: sandbox.settings_changed on the daemon scope", () => {
 		const frame = JSON.parse(live.split("event: sandbox.settings_changed\ndata: ")[1]!.split("\n")[0]!);
 		expect(HarnessEvent.parse(frame)).toBeTruthy();
 		expect(EventData["sandbox.settings_changed"].parse(frame.data)).toBeTruthy();
-		expect(frame).toMatchObject({ id: "evt_daemon_2", scope: "daemon", seq: 2, entity: "sandbox:docker", entitySeq: 1, type: "sandbox.settings_changed", durability: "durable", runId: null, agentId: null, text: "Local: Delete idle machines after is now 15 minutes (was 1 hour).", data: { sandbox: "docker", id: "idleLifetime", from: "3600", to: "900", clientId: configurer.client.id } });
+		expect(frame).toMatchObject({ id: "evt_daemon_2", scope: "daemon", seq: 2, entity: "sandbox:docker", entitySeq: 1, type: "sandbox.settings_changed", durability: "durable", runId: null, agentId: null, text: "Isolated: Delete idle machines after is now 15 minutes (was 1 hour).", data: { sandbox: "docker", id: "idleLifetime", from: "3600", to: "900", clientId: configurer.client.id } });
 		const replay = (await get("/v1/events?scope=daemon")).body;
 		expect(replay).toEqual([frame]);
 		expect((await get("/v1/events?scope=daemon&after=2")).body).toEqual([]);
@@ -347,7 +347,7 @@ describe("Agent permissions on This Mac (agentPermissions, ADR-028 §4): the use
 	test("the row, a change stored as text, a value that isn't a choice refused, and the environment's says so", async () => {
 		const { get, patch, settings } = setup();
 		const d = (await get("/v1/sandboxes/host")).body;
-		expect(d.descriptor.settings).toEqual(["idleLifetime", "agentMemory", "agentPermissions"]);
+		expect(d.descriptor.settings).toEqual(["idleLifetime", "agentMemory", "agentPermissions", "localMode"]);
 		const row = d.settings.find((f: any) => f.id === "agentPermissions");
 		expect(row).toMatchObject({ type: "choice", label: "Agent permissions on This Mac", value: "agent", display: "Agent's sandbox", default: "agent", source: "default", editable: true, appliesTo: "new_agents" });
 		expect(row.choices).toEqual([{ value: "agent", label: "Agent's sandbox" }, { value: "full", label: "Full access" }]);
@@ -361,5 +361,35 @@ describe("Agent permissions on This Mac (agentPermissions, ADR-028 §4): the use
 		const byEnv = setup({ env: { CAPCOMD_HOST_AGENT_PERMISSIONS: "full" } });
 		const e = (await byEnv.get("/v1/sandboxes/host")).body;
 		expect(e.settings.find((f: any) => f.id === "agentPermissions")).toMatchObject({ value: "full", source: "env", editable: false, display: "Set by CAPCOMD_HOST_AGENT_PERMISSIONS in capcomd's environment" });
+	});
+});
+
+describe("Local runs use (localMode, ADR-028 amended 2026-12-01): what Local means for a run that names no place", () => {
+	test("the row on This Mac's place, worktree by default; a change stored as text; a value that isn't a choice refused; the environment's says so", async () => {
+		const { get, patch, settings } = setup();
+		const d = (await get("/v1/sandboxes/host")).body;
+		const row = d.settings.find((f: any) => f.id === "localMode");
+		expect(row).toMatchObject({ type: "choice", label: "Local runs use", value: "worktree", display: "Worktree on this Mac", default: "worktree", source: "default", editable: true, appliesTo: "new_runs" });
+		expect(row.choices).toEqual([{ value: "worktree", label: "Worktree on this Mac" }, { value: "isolated", label: "Isolated (Docker)" }]);
+		const r = await patch("host", { values: { localMode: "isolated" }, rev: d.rev });
+		expect(r.status).toBe(200);
+		expect(settings.read("host")).toEqual({ localMode: "isolated" });
+		expect(r.body.settings.find((f: any) => f.id === "localMode")).toMatchObject({ value: "isolated", display: "Isolated (Docker)", source: "config" });
+		expect((await patch("host", { values: { localMode: "cloud" }, rev: r.body.rev })).status).toBe(422);
+		// Only This Mac's place has it: Docker and boxd don't list it.
+		expect((await get("/v1/sandboxes/docker")).body.settings.map((f: any) => f.id)).not.toContain("localMode");
+		const byEnv = setup({ env: { CAPCOMD_LOCAL_MODE: "isolated" } });
+		const e = (await byEnv.get("/v1/sandboxes/host")).body;
+		expect(e.settings.find((f: any) => f.id === "localMode")).toMatchObject({ value: "isolated", source: "env", editable: false, display: "Set by CAPCOMD_LOCAL_MODE in capcomd's environment" });
+		expect((await byEnv.patch("host", { values: { localMode: "worktree" }, rev: e.rev })).body.message).toBe("Local runs use is set by CAPCOMD_LOCAL_MODE in capcomd's environment, so it can't be changed here");
+	});
+
+	test("the user config file keeps it under sandboxes.host.localMode", () => {
+		const path = join(mkdtempSync(join(dir, "localmode-")), "config.json");
+		writeFileSync(path, JSON.stringify({ env: { KEEP: "me" } }));
+		const store = fileSettingsStore(path);
+		store.write("host", "localMode", "isolated");
+		expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ env: { KEEP: "me" }, sandboxes: { host: { localMode: "isolated" } } });
+		expect(currentLocalMode({ env: {}, store })).toEqual({ value: "isolated", source: "config" });
 	});
 });

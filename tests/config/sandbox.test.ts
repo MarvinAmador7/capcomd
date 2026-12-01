@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { configuredSandbox, describeSandbox } from "../../src/config/sandbox";
+import { configuredSandbox, defaultPlace, describeSandbox } from "../../src/config/sandbox";
 import { APPLIED_TO_PROCESS } from "../../src/config/store";
 import { sameRepo, warmTemplateStatus } from "../../src/env/warm";
 import type { EnvRecord } from "../../src/env/resolve";
@@ -57,6 +57,59 @@ describe("configuredSandbox", () => {
     expect(configuredSandbox(a.proj, { ...a.env, CAPCOMD_NO_CONFIG: "1" })).toMatchObject({ name: null, source: "engine" });
     const b = place({ project: "kubernetes" });
     expect(configuredSandbox(b.proj, b.env)).toMatchObject({ name: null, source: "project", invalid: "kubernetes" });
+  });
+});
+
+describe("defaultPlace (ADR-028 amended 2026-12-01: Local is the default)", () => {
+  const up = (...names: string[]) => async (n: string) => ({ available: names.includes(n) });
+  const config = (extra: Record<string, unknown> = {}) => {
+    const a = place({ project: undefined });
+    return { ...a, env: { ...a.env, ...extra } as Record<string, string | undefined> };
+  };
+
+  test("Local worktree is This Mac where it can run; else Docker, else boxd; the default mode is worktree", async () => {
+    const a = config();
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up("host", "docker", "boxd") })).toEqual({ name: "host", mode: "worktree" });
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up("docker", "boxd") })).toEqual({ name: "docker", mode: "worktree" });
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up("boxd") })).toEqual({ name: "boxd", mode: "worktree" });
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up() })).toBeNull();
+  });
+
+  test("Isolated is Docker, up or not: a run says so rather than quietly running on the Mac", async () => {
+    const a = config({ CAPCOMD_LOCAL_MODE: "isolated" });
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up("host", "docker") })).toEqual({ name: "docker", mode: "isolated" });
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up("host") })).toEqual({ name: "docker", mode: "isolated" });
+  });
+
+  test("the mode is read from the user config (sandboxes.host.localMode); the environment wins; garbage is the default", async () => {
+    const a = config();
+    writeFileSync(join(a.env.CAPCOMD_HOME!, "config.json"), JSON.stringify({ sandboxes: { host: { localMode: "isolated" } } }));
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up("host", "docker") })).toMatchObject({ name: "docker", mode: "isolated" });
+    expect(await defaultPlace({ env: { ...a.env, CAPCOMD_LOCAL_MODE: "worktree" }, cwd: a.proj, available: up("host", "docker") })).toMatchObject({ name: "host", mode: "worktree" });
+    writeFileSync(join(a.env.CAPCOMD_HOME!, "config.json"), JSON.stringify({ sandboxes: { host: { localMode: "yolo" } } }));
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: up("host", "docker") })).toMatchObject({ name: "host", mode: "worktree" });
+  });
+
+  test("a place something names is never replaced: the environment, the project, the user; settings off (tests): none", async () => {
+    const all = up("host", "docker", "boxd");
+    const a = place({ user: "boxd" });
+    expect(await defaultPlace({ env: a.env, cwd: a.proj, available: all })).toBeNull();
+    const b = place({ project: "docker" });
+    expect(await defaultPlace({ env: b.env, cwd: b.proj, available: all })).toBeNull();
+    const c = config();
+    expect(await defaultPlace({ env: { ...c.env, CAPCOMD_SANDBOX: "fake" }, cwd: c.proj, available: all })).toBeNull();
+    expect(await defaultPlace({ env: { CAPCOMD_SANDBOX: "fake" }, available: all })).toBeNull();
+    expect(await defaultPlace({ env: { ...c.env, CAPCOMD_NO_CONFIG: "1" }, cwd: c.proj, available: all })).toBeNull();
+    const d = place({ project: "kubernetes" });
+    expect(await defaultPlace({ env: d.env, cwd: d.proj, available: all })).toBeNull();
+  });
+
+  test("with no folder, only the environment says whether a place is named", async () => {
+    expect(await defaultPlace({ env: { CAPCOMD_HOME: mkdtempSync(join(tmpdir(), "capcomd-sbx-home-")) }, available: up("host") })).toEqual({ name: "host", mode: "worktree" });
+  });
+
+  test("describeSandbox says where it came from", () => {
+    expect(describeSandbox({ name: "host", source: "default", path: null })).toBe("host (Local, the default: nothing names a place)");
   });
 });
 

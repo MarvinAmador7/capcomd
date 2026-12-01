@@ -13,7 +13,7 @@ import { VERSION } from "../../utils/self";
 import { contributeRows, rowContributions } from "./sandbox-rows";
 
 export const DESCRIPTOR = {
-  name: "docker", descriptorVersion: 1, label: "Local", kind: "local", vendor: "Docker", title: "Local · Docker", mark: "docker", listed: true,
+  name: "docker", descriptorVersion: 1, label: "Isolated", kind: "local", vendor: "Docker", title: "Isolated · Docker", mark: "docker", listed: true,
   // hibernate disk: a parked container is stopped (`docker stop`), its files kept (ADR-026 §6).
   caps: { isolation: "container", snapshots: true, hostBoundSecrets: false, egressAllowlist: false, interactive: true, idleLifetime: "sweep", shell: true, hibernate: "disk" },
   // agentMemory: how much of Docker's memory each agent gets; agentSlots: so how many run at once

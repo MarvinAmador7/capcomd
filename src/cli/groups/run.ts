@@ -68,6 +68,12 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     process.env.CAPCOMD_SANDBOX = n;
     delete process.env.RELAY_SANDBOX;
     runSandbox = n;
+  } else if (!values.legacy) {
+    // No place named by --sandbox, the environment or the project's or the user's config: Local, as the `localMode`
+    // setting has it (This Mac's worktrees, or Docker; src/config/sandbox.ts defaultPlace). Set like --sandbox sets
+    // it so this process and the run see it, but not recorded as asked for: a profile's own sandbox.provider still applies.
+    const d = await (await import("../../config/sandbox")).defaultPlace({ cwd: process.cwd() });
+    if (d) { process.env.CAPCOMD_SANDBOX = d.name; delete process.env.RELAY_SANDBOX; }
   }
   // --planner-provider claude|codex: who drives the run, i.e. the planner agent's provider (src/agents/run-driver.ts).
   const driver = values["planner-provider"] as string | undefined;

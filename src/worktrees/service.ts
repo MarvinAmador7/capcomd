@@ -7,6 +7,7 @@
 import { randomBytes } from "crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
+import { isAppleProject } from "../config/apple-project";
 import { RelayError } from "../core/errors";
 import { capcomdHome, stateDir } from "../utils/home";
 import {
@@ -84,7 +85,6 @@ export function worktreesRoot(project: string, s: WorktreeSettings, env: Source 
 }
 
 const projectName = (main: string, env: Source) => (require("../config/projects") as typeof import("../config/projects")).projectNameOf(main, env);
-const appleProject = (main: string) => { try { return readdirSync(main).some((f) => /\.(xcodeproj|xcworkspace)$/.test(f) || f === "Package.swift"); } catch { return false; } };
 
 /** The project's target branch, as `run new` defaults it: the project config's run.target, CAPCOMD_MERGE_TARGET, main. */
 function targetOf(main: string, env: Source): string {
@@ -149,7 +149,7 @@ export async function createWorktree(o: CreateOptions): Promise<WorktreeRecord> 
     excludeDataDir(main);
     const id = `wt-${randomBytes(5).toString("hex")}`;
     const ports = allocatePorts(all.map((r) => r.ports), s);
-    const apple = s.apple ?? (process.platform === "darwin" && appleProject(path));
+    const apple = s.apple ?? (process.platform === "darwin" && isAppleProject(path));
     const wenv = worktreeEnv({ id, name: o.name, path, project, ports, apple });
     const shared = cloneShared(main, path, s.shared ?? [...DEFAULTS.shared]);
     const copied = await copyIncluded(main, path, s);

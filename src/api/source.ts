@@ -369,7 +369,7 @@ export function memorySource(seed: Partial<{
 			{ provider: "claude" as const, label: "Claude Code", model: null, models: [...HARNESS_MODELS.claude], efforts: ["low", "medium", "high", "xhigh", "max"], effort: null, available: false, reason: "No planner profile (run capcomd setup)", default: false, sandboxes: noPlanner },
 			{ provider: "codex" as const, label: "Codex", model: null, models: [...HARNESS_MODELS.codex], efforts: ["minimal", "low", "medium", "high"], effort: "medium", available: false, reason: "No planner profile (run capcomd setup)", default: false, sandboxes: noPlanner },
 		],
-		sandboxes: [{ name: "docker", label: "Local", available: false, reason: "Docker isn't running", default: false }, { name: "boxd", label: "Cloud", available: false, reason: "No boxd API key (run capcomd setup)", default: false }, { name: "host", label: "This Mac", available: true, reason: null, default: false }],
+		sandboxes: [{ name: "docker", label: "Isolated", available: false, reason: "Docker isn't running", default: false }, { name: "boxd", label: "Cloud", available: false, reason: "No boxd API key (run capcomd setup)", default: false }, { name: "host", label: "Local", available: true, reason: null, default: false }],
 	};
 	const destroyed: Array<{ sandbox: string; vmId: string }> = [];
 	const brainSent: Array<{ runId: string; id: string; actor: string }> = [];

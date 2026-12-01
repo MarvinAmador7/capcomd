@@ -100,7 +100,10 @@ const AVAILABLE: Record<RunSandbox, (source: Env, ask?: Parameters<typeof docker
 	host: async (source) => {
 		const { hostUnavailable } = await import("../plugins/builtin/sandbox-host");
 		const no = hostUnavailable(process.platform, source);
-		return no ? { available: false, reason: no.reason } : { available: true, reason: null };
+		if (no) return { available: false, reason: no.reason };
+		// Its agents work in git worktrees of the project's checkout (src/worktrees/service.ts).
+		if (!Bun.which("git", { PATH: source.PATH ?? process.env.PATH ?? "" })) return { available: false, reason: "git isn't installed (run `xcode-select --install`)" };
+		return { available: true, reason: null };
 	},
 };
 export async function sandboxAvailable(name: RunSandbox, source: Env = process.env, ask?: Parameters<typeof dockerReachable>[1]): Promise<Availability> {
@@ -176,6 +179,18 @@ export async function plannerOptions(source: Env = process.env): Promise<Planner
 	})));
 }
 
+/**
+ * The place a run of `source` starts in when it names none, as GET /v1/run-options and GET /v1/sandboxes flag it: the
+ * place `source`'s CAPCOMD_SANDBOX names, else Local as the `localMode` setting has it (src/config/sandbox.ts
+ * defaultPlace: This Mac, or Docker), else null (an unknown name, or no place that can run agents).
+ */
+export async function defaultSandbox(source: Env = process.env, ask?: Parameters<typeof dockerReachable>[1]): Promise<string | null> {
+	const { defaultPlace } = await import("../config/sandbox");
+	const place = await defaultPlace({ env: source, available: (name, env) => sandboxAvailable(name, env, ask) });
+	if (place) return place.name;
+	try { return sandboxName(source); } catch { return null; /* unknown CAPCOMD_SANDBOX: no default */ }
+}
+
 /** GET /v1/run-options?repo=: for a run of that project (its settings and agent profiles), as POST /v1/runs starts it. */
 export async function runOptionsFor(repo: string | undefined, base: Env = process.env, ask?: Parameters<typeof dockerReachable>[1]): Promise<RunOptionsBody> {
 	if (repo === undefined) return runOptions(base, ask);
@@ -185,9 +200,8 @@ export async function runOptionsFor(repo: string | undefined, base: Env = proces
 
 /** GET /v1/run-options. Both drivers and both sandboxes, always, in that order. */
 export async function runOptions(source: Env = process.env, ask?: Parameters<typeof dockerReachable>[1]): Promise<RunOptionsBody> {
-	let current: string | null = null;
-	try { current = sandboxName(source); } catch { /* unknown CAPCOMD_SANDBOX: no default */ }
-	const sandboxes = await Promise.all(RUN_SANDBOXES.map(async (name): Promise<SandboxOption> => ({ name, label: SANDBOX_LABEL[name], ...(await sandboxAvailable(name, source, ask)), default: current === name })));
+	const current = await defaultSandbox(source, ask);
+	const sandboxes =await Promise.all(RUN_SANDBOXES.map(async (name): Promise<SandboxOption> => ({ name, label: SANDBOX_LABEL[name], ...(await sandboxAvailable(name, source, ask)), default: current === name })));
 	// The daemon's default planner profile: its provider is the default driver.
 	const planner = plannerProfile(undefined, source);
 	let defaultProvider: string | null = null;

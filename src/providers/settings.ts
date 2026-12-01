@@ -64,9 +64,9 @@ export function validRetention(v: unknown): number | null {
 }
 
 /** The values a setting holds in the user config, by id (only valid ones are read back). */
-export interface StoredSettings { idleLifetime?: number; agentMemory?: number; parkedRetention?: number; agentPermissions?: AgentPermissions }
+export interface StoredSettings { idleLifetime?: number; agentMemory?: number; parkedRetention?: number; agentPermissions?: AgentPermissions; localMode?: LocalMode }
 export type StoredSettingId = keyof StoredSettings;
-const VALID: Record<StoredSettingId, (v: unknown) => number | string | null> = { idleLifetime: (v) => validLifetime(v), agentMemory: validMemoryMb, parkedRetention: validRetention, agentPermissions: validPermissions };
+const VALID: Record<StoredSettingId, (v: unknown) => number | string | null> = { idleLifetime: (v) => validLifetime(v), agentMemory: validMemoryMb, parkedRetention: validRetention, agentPermissions: validPermissions, localMode: validLocalMode };
 
 /** ADR-028 §4: how agents on This Mac run by default, unless a profile says otherwise: in their CLI's own sandbox
  *  (`agent`, the default) or with full access (`full`: as the user, no sandbox). CAPCOMD_HOST_AGENT_PERMISSIONS wins
@@ -78,6 +78,29 @@ export const HOST_PERMISSIONS_DEFAULT: AgentPermissions = "agent";
 export function validPermissions(v: unknown): AgentPermissions | null {
 	const s = typeof v === "string" ? v.trim() : v;
 	return s === "agent" || s === "full" ? s : null;
+}
+/**
+ * ADR-028 (amended 2026-12-01): what "Local" means for a run that names no place. `worktree` (the default) runs agents
+ * on this Mac, each in a git worktree of the project's checkout, under the harness's own sandbox: the place `host`.
+ * `isolated` runs them in a container (Docker today, Moonpool later): the place `docker`. CAPCOMD_LOCAL_MODE wins over
+ * the user config (`sandboxes.host.localMode`). Cloud is never what a run defaults to because of this setting.
+ */
+export type LocalMode = "worktree" | "isolated";
+export const LOCAL_MODE_ENV = "CAPCOMD_LOCAL_MODE";
+export const LOCAL_MODE_DEFAULT: LocalMode = "worktree";
+export function validLocalMode(v: unknown): LocalMode | null {
+	const s = typeof v === "string" ? v.trim().toLowerCase() : v;
+	return s === "worktree" || s === "isolated" ? s : null;
+}
+export interface CurrentLocalMode { value: LocalMode; source: SettingSource }
+/** The Local mode now: the environment, else the user config, else worktree. */
+export function currentLocalMode(o: { env?: Env; store?: SettingsStore } = {}): CurrentLocalMode {
+	const env = o.env ?? process.env;
+	const fromEnv = validLocalMode(env[LOCAL_MODE_ENV]);
+	if (fromEnv) return { value: fromEnv, source: "env" };
+	const stored = (o.store ?? fileSettingsStore(settingsPath(env))).read("host").localMode;
+	if (stored) return { value: stored, source: "config" };
+	return { value: LOCAL_MODE_DEFAULT, source: "default" };
 }
 export interface HostPermissions { value: AgentPermissions; source: SettingSource }
 /** This Mac's default agent permissions now: the environment, else the user config, else the agent's sandbox. */

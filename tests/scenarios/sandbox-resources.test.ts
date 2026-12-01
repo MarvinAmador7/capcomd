@@ -80,7 +80,7 @@ test("a live agent's machine is owned (run, agent, role, task's first line); it'
 	expect((await get("/v1/sandboxes/docker/resources/relay-aaaaaaaaaaaaaaaa")).body.terminalCommand).toBe("capcomd sandbox shell --sandbox docker --machine relay-aaaaaaaaaaaaaaaa");
 	// Another capcomd's container (not in this ledger): not listed, and Delete is 404 without asking Docker to remove it.
 	expect((await get("/v1/sandboxes/docker/resources/relay-bbbbbbbbbbbbbbbb")).status).toBe(404);
-	expect(await post("/v1/sandboxes/docker/resources/relay-bbbbbbbbbbbbbbbb/actions/delete")).toEqual({ status: 404, body: { code: "not_found", message: "machine relay-bbbbbbbbbbbbbbbb isn't one of capcomd's machines on Local" } });
+	expect(await post("/v1/sandboxes/docker/resources/relay-bbbbbbbbbbbbbbbb/actions/delete")).toEqual({ status: 404, body: { code: "not_found", message: "machine relay-bbbbbbbbbbbbbbbb isn't one of capcomd's machines on Isolated" } });
 	expect(readFileSync(dockerLog, "utf8").split("\n").filter((l) => l.startsWith("rm"))).toEqual([]);
 	expect((await get("/v1/sandboxes/boxd/resources")).body).toMatchObject({ resources: [], asOf: null, stale: true, error: "boxd isn't set up or isn't reachable (run capcomd setup check)" });
 
