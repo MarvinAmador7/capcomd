@@ -3,7 +3,7 @@
 // come back a chunk at a time from disk; and a long transfer reports its progress (to its caller, as `git.progress`
 // events on its span, and in one line for a log). The sandbox is FakeProvider's host mode, so its commands run here.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { randomBytes } from "crypto";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -20,6 +20,14 @@ beforeEach(() => { saved = Object.fromEntries(KNOBS.map((k) => [k, process.env[k
 afterEach(() => { for (const k of KNOBS) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; });
 
 const CHUNK = 64 * 1024;
+
+/** The transfer files (`capcomd-in-…` / `capcomd-out-…`) of this process that appear in /tmp from now on. Only new ones:
+ *  another process that had this pid before (another test file, an earlier run) may have left its own there. */
+function appearing(kind: "in" | "out") {
+  const mine = () => readdirSync("/tmp").filter((f) => f.startsWith(`capcomd-${kind}-${process.pid}-`));
+  const before = new Set(mine());
+  return () => mine().filter((f) => !before.has(f));
+}
 
 /** A sandbox (host mode) whose uploads and downloads are counted, with the biggest single call's size. */
 async function sandbox() {
@@ -60,6 +68,7 @@ describe("bundles a chunk at a time", () => {
     const work = mkdtempSync(join(tmpdir(), "capcomd-xfer-"));
     const dir = join(work, "repo");
     const heard: TransferProgress[] = [];
+    const left = appearing("in");
     const res = await sendToSandbox({ remote: r.bare, workdir: join(work, "host") }, box, dir, { branches: "all", checkout: "main", onProgress: (p) => heard.push(p) }, { fresh: true });
 
     expect(res.bytes).toBeGreaterThan(5 * CHUNK);
@@ -68,7 +77,7 @@ describe("bundles a chunk at a time", () => {
     // The checkout is the remote's main, and nothing of the transfer is left behind in the sandbox.
     expect((await new Git(dir).ok(["rev-parse", "HEAD"])).trim()).toBe((await r.sha("main"))!);
     expect((await new Git(dir).ok(["status", "--porcelain"]))).toBe("");
-    expect(readdirSync("/tmp").filter((f) => f.startsWith(`capcomd-in-${process.pid}-`))).toEqual([]);
+    expect(left()).toEqual([]);
 
     const uploads = heard.filter((p) => p.phase === "upload");
     expect(uploads.length).toBeGreaterThanOrEqual(6);
@@ -97,6 +106,7 @@ describe("bundles a chunk at a time", () => {
     const sha = c.stdout.trim().split("\n").pop()!;
     const heard: TransferProgress[] = [];
     seen.downloads = 0; seen.biggest = 0;
+    const left = appearing("out");
 
     const res = await pushFromSandbox(h, box, dir, { sha, ref: "refs/heads/capcomd/r/t", expect: null, near: ["main"], onProgress: (p) => heard.push(p) });
     expect(await r.sha("refs/heads/capcomd/r/t")).toBe(sha);
@@ -104,7 +114,7 @@ describe("bundles a chunk at a time", () => {
     expect(seen.downloads).toBeGreaterThanOrEqual(5);
     expect(seen.biggest).toBeLessThanOrEqual(CHUNK);
     expect(heard.filter((p) => p.phase === "download").at(-1)).toMatchObject({ done: true, bytes: res.bytes, total: res.bytes });
-    expect(readdirSync("/tmp").filter((f) => f.startsWith(`capcomd-out-${process.pid}-`))).toEqual([]);
+    expect(left()).toEqual([]);
   }, 60_000);
 
   test("small transfers are one call each, and say nothing", async () => {
@@ -165,10 +175,36 @@ describe("a transfer that breaks halfway", () => {
     let n = 0;
     const dying: SandboxGit = { ...box, upload: async (a, d) => { if (a.includes(".parts/") && ++n === 3) throw new Error("the VM went away"); await box.upload(a, d); } };
     const work = mkdtempSync(join(tmpdir(), "capcomd-xfer-"));
+    const left = appearing("in");
     const err = await sendToSandbox({ remote: r.bare, workdir: join(work, "host") }, dying, join(work, "repo"), { branches: "all", checkout: "main" }, { fresh: true }).catch((e) => e);
     expect(String(err?.message)).toContain("the VM went away");
-    expect(readdirSync("/tmp").filter((f) => f.startsWith(`capcomd-in-${process.pid}-`))).toEqual([]);
+    expect(left()).toEqual([]);
   }, 60_000);
+
+  test("an apply that breaks after the upload (its exec throws: a timeout, a lost connection) leaves no bundle in the sandbox", async () => {
+    const r = await bareRepo();
+    const { box } = await sandbox();
+    // The command that reads the uploaded bundle never answers; anything else runs.
+    const broken: SandboxGit = { ...box, exec: async (cmd, o) => { if (cmd[0] === "sh" && /capcomd\/in\//.test(cmd[2] ?? "")) throw new Error("the exec timed out"); return box.exec(cmd, o); } };
+    const work = mkdtempSync(join(tmpdir(), "capcomd-xfer-"));
+    const left = appearing("in");
+    const err = await sendToSandbox({ remote: r.bare, workdir: join(work, "host") }, broken, join(work, "repo"), { branches: "all", checkout: "main" }, { fresh: true }).catch((e) => e);
+    expect(String(err?.message)).toContain("the exec timed out");
+    expect(left()).toEqual([]);
+  }, 30_000);
+
+  test("an apply whose checkout is gone (its script exits before reading the bundle) leaves no bundle in the sandbox", async () => {
+    const r = await bareRepo();
+    const { box } = await sandbox();
+    const work = mkdtempSync(join(tmpdir(), "capcomd-xfer-"));
+    const dir = join(work, "repo");
+    // The checkout is removed between the upload and the apply.
+    const racing: SandboxGit = { ...box, upload: async (a, d) => { await box.upload(a, d); rmSync(dir, { recursive: true, force: true }); } };
+    const left = appearing("in");
+    const err = await sendToSandbox({ remote: r.bare, workdir: join(work, "host") }, racing, dir, { branches: "all", checkout: "main" }, { fresh: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(TransferError);
+    expect(left()).toEqual([]);
+  }, 30_000);
 
   test("a download that comes back short fails as such, and leaves nothing on the host", async () => {
     process.env.CAPCOMD_TRANSFER_CHUNK_BYTES = String(CHUNK);

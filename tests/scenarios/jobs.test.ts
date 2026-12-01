@@ -34,12 +34,16 @@ beforeAll(async () => {
   w = await world("jobs", { CAPCOMD_AGENTS_FILE: agents, CAPCOMD_JOBS_POLL_MS: "200", CAPCOMD_SANDBOX: "fake-host", CAPCOMD_MACHINES_LEDGER: join(dir, "machines"), CAPCOMD_TEST_PLUGINS: `${RECORDER}:${STARTER}`, CAPCOMD_TEST_HOOK_LOG: log, CAPCOMD_TEST_JOB_LOG: jobLog, NODE_ENV: "test" });
 }, 120_000);
 afterAll(async () => {
-  // A scenario that failed may leave a scripted agent (its "VM" outlives a crashed daemon) or a job behind: stop them.
-  const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => w && (l.includes(w.dir) || runs.some((r) => l.includes(`/${r}/`)))).map((l) => Number(l.trim().split(/\s+/)[0]));
-  for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
-  // A run job's process on the host test sandbox names no run: it wrote its pid.
-  for (const f of pidFiles) { const pid = existsSync(f) ? Number(readFileSync(f, "utf8").trim()) : 0; if (pid > 1) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
-  try { await w?.stop(); } finally { if (dir) rmSync(dir, { recursive: true, force: true }); }
+  // The engine first, whatever failed: the kills below name the world's dir, the engine's data dir with it, and a
+  // rivet-engine killed under a running serve is started again by serve's watchdog.
+  try { await w?.stop(); } finally {
+    // A scenario that failed may leave a scripted agent (its "VM" outlives a crashed daemon) or a job behind: stop them.
+    const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => w && (l.includes(w.dir) || runs.some((r) => l.includes(`/${r}/`)))).map((l) => Number(l.trim().split(/\s+/)[0]));
+    for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    // A run job's process on the host test sandbox names no run: it wrote its pid.
+    for (const f of pidFiles) { const pid = existsSync(f) ? Number(readFileSync(f, "utf8").trim()) : 0; if (pid > 1) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const calls = (): Recorded[] => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Recorded) : []);
