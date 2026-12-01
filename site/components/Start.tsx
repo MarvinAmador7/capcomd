@@ -1,13 +1,15 @@
 import { InstallFlow } from "./AgentInstall";
-import { delay } from "./marks";
+import "./start.css";
 
-// The close's install reprise (README "Quickstart"): the same three steps as the hero, where a reader who scrolled
-// the whole page is ready to try it.
 export function Start() {
   return (
-    <section className="sec start" id="start" aria-labelledby="start-title">
-      <h2 className="big" id="start-title" data-reveal><span>Start in</span> <span>three steps.</span></h2>
-      <div className="start__body" data-reveal style={delay(80)}>
+    <section className="start" id="start" aria-labelledby="start-title">
+      <div className="start__spread">
+        <header className="start__intro">
+          <h2 id="start-title">Start in<br /> three steps.</h2>
+          <p>Connect capcomd to the agent you already use.</p>
+          <img src="/nib-return.webp" width={800} height={800} loading="lazy" alt="" />
+        </header>
         <InstallFlow />
       </div>
     </section>
