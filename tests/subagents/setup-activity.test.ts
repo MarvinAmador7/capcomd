@@ -2,9 +2,12 @@
 // spawned agent (the fake claude in a host-exec FakeProvider, its repository copied a chunk at a time) reads, over GET
 // /v1/runs/{runId}/agents, as kind setup with the phase the daemon is in (the copy with its bytes of the total), and
 // its own activity replaces that once it works. Before, its thread pane stayed empty for the whole setup.
+// The activity is the agent's current state, not an event: a poll sees only the phase it lands on. So the machine is
+// held (CAPCOMD_FAKE_ENSURE_GATE) until the test has seen its first phase: otherwise, on a busy host, the agent can be
+// past its machine and workspace before the spawn command has even returned.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes } from "crypto";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
@@ -20,6 +23,8 @@ let engine: Engine;
 let env: Record<string, string>;
 let app: ReturnType<typeof harnessApp>;
 let token = "";
+let gate = "";
+const dirs: string[] = [];
 const saved = { ...process.env };
 
 beforeAll(async () => {
@@ -30,6 +35,8 @@ beforeAll(async () => {
   await r.seed.ok(["commit", "-q", "-m", "big"]);
   await r.seed.ok(["push", "-q", "origin", "main"]);
   const dir = mkdtempSync(join(tmpdir(), "capcomd-setup-"));
+  dirs.push(r.root, dir);
+  gate = join(dir, "machine.gate");
   const agentsFile = join(dir, "agents.json");
   writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "claude", auth: "apikey", maxTurns: 20 } } }));
   env = {
@@ -49,6 +56,8 @@ beforeAll(async () => {
     ANTHROPIC_API_KEY: "sk-ant-api03-SETUP-abcdefghijklmnopqrstuvwxyz0123456789",
     CAPCOMD_ENV: "image",
     CAPCOMD_TRANSFER_CHUNK_BYTES: String(32 * 1024),
+    // Its machine is made only once this file exists: the test opens it when it has seen the agent's first phase.
+    CAPCOMD_FAKE_ENSURE_GATE: gate,
   };
   Object.assign(process.env, env);
   const port = await testPort();
@@ -64,6 +73,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await engine?.stop();
   for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
 const cj = async (args: string[]) => {
@@ -82,22 +92,26 @@ test("an agent's setup reads as its activity, phase by phase (the copy with its 
   // What a client sees, polled as the app's snapshot would be.
   const seen: any[] = [];
   const until = Date.now() + 90_000;
-  let status = "";
+  let status = "", opened = false;
   while (Date.now() < until && !["done", "failed", "cancelled"].includes(status)) {
     const agents = await (await get(`/v1/runs/${run}/agents`)).json() as any[];
     const me = agents.find((x) => x.id === a);
     status = me?.status ?? "";
     if (me?.activity && JSON.stringify(me.activity) !== JSON.stringify(seen.at(-1))) seen.push(me.activity);
+    // Its first phase seen: its machine may be made now.
+    if (seen.length && !opened) { writeFileSync(gate, ""); opened = true; }
     await Bun.sleep(30);
   }
   expect(status).toBe("done");
   for (const s of seen) expect(AgentActivity.safeParse(s).success).toBe(true);
   const setups = seen.filter((s) => s.kind === "setup");
   const phases = setups.map((s) => s.setup.phase);
-  // The machine comes first (on this host it is ready at once: a poll may miss it); the copy is seen with its bytes of
-  // the whole; the CLI's start last of all.
-  expect(["machine", "workspace"]).toContain(phases[0]);
-  expect(phases.lastIndexOf("machine")).toBeLessThanOrEqual(0);
+  // The phases in the order they came (a phase written again, the copy's bytes, is one step).
+  const steps = phases.filter((p, i) => p !== phases[i - 1]);
+  // The machine comes first (held until seen), never after another phase; the copy is seen with its bytes of the
+  // whole; the CLI's start last of all.
+  expect(steps[0]).toBe("machine");
+  expect(steps.lastIndexOf("machine")).toBe(0);
   const copy = setups.find((s) => s.setup.phase === "copy");
   expect(copy).toBeTruthy();
   expect(copy.setup.totalBytes).toBeGreaterThan(4 * 1024 * 1024);

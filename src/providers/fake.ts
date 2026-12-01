@@ -5,7 +5,7 @@ import type {
   ExecResult,
   VmInfo,
 } from "./sandbox";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { SandboxAuthError, SandboxNotFoundError, SandboxNotReadyError, SandboxTimeoutError, SandboxUnavailableError } from "./boxd-errors";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -88,6 +88,9 @@ export interface FakeProviderOptions {
   /** ADR-026 §6: model a provider that parks machines (`hibernate`/`wake`, as boxd and Docker have). Off by default, so
    *  agents on the fakes are destroyed when they end, as before (`CAPCOMD_FAKE_HIBERNATE=1` turns it on). */
   hibernate?: boolean;
+  /** Test hook: ensure() is held until this file exists (at most 2 minutes), so a test sees an agent while its machine
+   *  is being made for as long as it needs, however slow the host (CAPCOMD_FAKE_ENSURE_GATE). */
+  ensureGate?: string;
 }
 
 export class FakeProvider implements SandboxProvider {
@@ -197,6 +200,8 @@ export class FakeProvider implements SandboxProvider {
   specOf(id: VmId): VmSpec | undefined { return this.vms.get(id)?.spec; }
 
   async ensure(spec: VmSpec): Promise<{ id: VmId; created: boolean }> {
+    const gate = this.opts.ensureGate;
+    if (gate) for (const t = Date.now(); !existsSync(gate) && Date.now() - t < 120_000;) await new Promise((r) => setTimeout(r, 50));
     this.fault("ensure");
     if (this.opts.failEnsure === "auth") {
       const { mapBoxdError } = await import("./boxd-errors");

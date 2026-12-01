@@ -780,6 +780,11 @@ export const workerActor = actor({
       const repo = (await (await import("../merge/run-config")).mergeConfigFor(scopeRunId))?.remote;
       const setup = agentSetup(params.agent, params.agentSpec, runSource, params.machine, repo);
 
+      // Starting its machine is its first setup phase (its activity, kind setup), reported here where the machine is
+      // made or woken: pushBranch's own ensure finds it made, so reported there alone it showed for a moment, after it.
+      if (scopeRunId && isRealAgent(setup.kind) && workerId.startsWith("agt-")) {
+        await c.client().scope.getOrCreate([scopeRunId]).setActivity({ agentId: workerId, activity: { kind: "setup", n: 1, at: Date.now(), setup: { phase: "machine" } } }).catch(() => {});
+      }
       // ADR-026 §5 path 2: the agent's parked machine, woken, is this attempt's (its key carried over, not one derived
       // from the epoch); else (none, gone, or it wouldn't wake) a fresh one.
       const woken = !existing && params.parked ? await takeParked(c, { workerId, runId, provider, sandbox, parked: params.parked }) : null;
