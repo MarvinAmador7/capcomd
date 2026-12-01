@@ -17,7 +17,9 @@ package enum ST {
   static let paneInset: CGFloat = 8
   // Text (--t1 … --t4).
   static let t1 = Color.white.opacity(0.9), t2 = Color.white.opacity(0.62), t3 = Color.white.opacity(0.46), t4 = Color.white.opacity(0.3)
-  static let accent = hex(0x0A84FF), link = hex(0x4EA1FF)
+  // The accent of a control (the prominent button, a focus or chosen ring) is the system accent colour, whatever the
+  // user picked in System Settings; `link` and the Default badge keep their own blue (text, not controls).
+  static let accent = Color.accentColor, link = hex(0x4EA1FF)
   // The sidebar (.sb 248, 0 8 6 inside; .sbh 52 tall with the traffic lights).
   package static let sidebar: CGFloat = 248
   static let sidebarPadding: CGFloat = 8, sidebarHeader: CGFloat = 52
@@ -160,35 +162,14 @@ struct SLabel: View {
   }
 }
 
-/// A switch in the accent blue.
+/// The system's switch: the native `Toggle` in its `.switch` style, as System Settings draws it. It follows the
+/// system accent colour and the window's active state (no tint, no custom drawing), dims when disabled, and reads to
+/// VoiceOver as a switch labelled `title`.
 struct SSwitch: View {
   let title: String
   @Binding var isOn: Bool
   var body: some View {
-    Toggle(title, isOn: $isOn).labelsHidden().toggleStyle(SwitchLook()).accessibilityLabel(title)
-  }
-}
-
-/// The board's switch (.st-sw): 38 × 22, accent blue when on (also while the window isn't key, and whatever the
-/// system's accent colour), a white 18 pt knob. A click or Space flips it; VoiceOver reads it as a switch.
-struct SwitchLook: ToggleStyle {
-  @Environment(\.isEnabled) private var enabled
-  func makeBody(configuration: Configuration) -> some View {
-    let on = configuration.isOn
-    Capsule()
-      .fill(on ? ST.accent : Color.white.opacity(0.18))
-      .frame(width: 38, height: 22)
-      .overlay(alignment: on ? .trailing : .leading) {
-        Circle().fill(.white).frame(width: 18, height: 18).shadow(color: .black.opacity(0.35), radius: 1, y: 1).padding(2)
-      }
-      .opacity(enabled ? 1 : 0.45)
-      .animation(.easeOut(duration: 0.15), value: on)
-      .contentShape(Capsule())
-      .onTapGesture { if enabled { configuration.isOn.toggle() } }
-      .accessibilityElement(children: .ignore)
-      .accessibilityAddTraits(.isToggle)
-      .accessibilityValue(on ? "on" : "off")
-      .accessibilityAction { if enabled { configuration.isOn.toggle() } }
+    Toggle(title, isOn: $isOn).labelsHidden().toggleStyle(.switch).accessibilityLabel(title)
   }
 }
 
@@ -315,8 +296,8 @@ extension Tone {
 }
 
 extension View {
-  /// The one prominent action of a row (.st-btn.pri): the accent-blue bordered button.
-  func prominent() -> some View { buttonStyle(.borderedProminent).tint(ST.accent) }
+  /// The one prominent action of a row (.st-btn.pri): the system's prominent bordered button, in the accent colour.
+  func prominent() -> some View { buttonStyle(.borderedProminent) }
 }
 
 /// The section icon (.st-ic): a 22 pt squircle with a two-stop vertical gradient, a faint 1 pt checker dither, a top
