@@ -5,10 +5,9 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
-
 ## 0.15.0-beta.1 (2026-12-01)
 
-<!-- kinds: connect-boxd-app=feature connect-boxd-daemon=feature docker-place-label=fix local-is-the-default-place=feature macos-26-or-later=breaking native-controls-home-team=fix place-switch-local-cloud=feature settings-flat-titlebar=fix settings-native-switch=fix setup-machine-phase=fix site-keycap-hero=feature transfer-bundle-cleanup=fix -->
+<!-- kinds: connect-boxd-app=feature connect-boxd-daemon=feature docker-place-label=fix local-is-the-default-place=feature macos-26-or-later=breaking native-controls-home-team=fix place-switch-local-cloud=feature settings-flat-titlebar=fix settings-native-switch=fix setup-machine-phase=fix site-keycap-hero=feature transfer-bundle-cleanup=fix env-build-package-cache-scrub=fix -->
 
 Beta: the composer's place picker is now just **Local** and **Cloud**, Local is where agents run by default
 (this Mac, in a git worktree), and boxd connects from the app with one button. The desktop app now needs macOS 26 or
@@ -114,6 +113,7 @@ later and uses the system's own controls. 0.14.0 never shipped as stable, so eve
 - A repository copy into a sandbox that broke after its upload (a timeout, a lost connection, a checkout removed
   mid-copy) no longer leaves its `capcomd-in-*.bundle` file behind in the sandbox's `/tmp`. On This Mac
   (`--sandbox host`) that was your Mac's own `/tmp`.
+- `capcomd env build` no longer refuses to snapshot a project whose dependencies include `bun-types`: the package manager caches (`~/.bun/install/cache`, pnpm, yarn) hold public packages' docs with placeholder tokens that tripped the credential check, so they are now removed before it runs, as warm templates already did. Credential-shaped data anywhere else is still refused.
 
 ### Website
 
