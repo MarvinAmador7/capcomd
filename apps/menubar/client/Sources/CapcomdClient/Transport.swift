@@ -64,9 +64,9 @@ public final class UnixSocketTransport: @unchecked Sendable {
     try await send(.PUT, path, headers: extra, json: json)
   }
 
-  /// DELETE with no body; returns the status and body, as `post`.
-  public func delete(_ path: String, headers extra: [(String, String)] = []) async throws -> (Int, Data) {
-    try await send(.DELETE, path, headers: extra, json: nil)
+  /// DELETE, with a JSON body when `json` is given; returns the status and body, as `post`.
+  public func delete(_ path: String, headers extra: [(String, String)] = [], json: Data? = nil) async throws -> (Int, Data) {
+    try await send(.DELETE, path, headers: extra, json: json)
   }
 
   func send(_ method: HTTPMethod, _ path: String, headers extra: [(String, String)], json: Data?, timeout: TimeAmount = .seconds(30)) async throws -> (Int, Data) {

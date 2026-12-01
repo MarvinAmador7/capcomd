@@ -221,6 +221,14 @@ package final class SettingsModel {
     return SettingsRows.logins(store.logins, options: store.runOptions, capabilities: store.capabilities, places: accountPlaces)
   }
   package var boxdKey: BoxdKeyState { _ = revision; return SettingsRows.boxdKey(store.runOptions) }
+  /// Connect boxd (BoxdFlow.swift): the daemon can sign in and make the key itself (`sandboxes.connect`), so the Cloud card
+  /// is the Connect flow; otherwise it keeps the key row that opens Terminal.
+  package var boxdConnectSupported: Bool { _ = revision; return store.boxdConnectSupported }
+  package var boxdCard: BoxdCard { _ = revision; return store.boxdCard }
+  package var boxdSignInURL: URL? { _ = revision; return store.boxdFlow.signInURL }
+  package func boxdAction(_ action: BoxdCard.Action, key: String = "") { store.boxdAction(action, key: key) }
+  package func pickBoxdOrg(_ id: String) { store.pickBoxdOrg(id) }
+  package func boxdCardVisible(_ visible: Bool) { store.setBoxdCardVisible(visible) }
   /// The login new runs need and don't have: the default driver's AI where new runs go (Accounts' amber count, and the
   /// one prominent Log In…).
   package var neededLogin: LoginRow? {

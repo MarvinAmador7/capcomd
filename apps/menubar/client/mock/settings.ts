@@ -37,8 +37,11 @@
 //                     unavailable  as machines, but the provider doesn't answer a delete: 503 unavailable
 //                     noactions a phase 2 daemon: settings change, but no sandboxes.actions and no delete route (rows
 //                               still list delete, which the app must not offer)
+//   CONNECT=<state> (connect.ts): Connect boxd, GET/POST/DELETE /v1/sandboxes/boxd/connect and PUT …/key, capability
+//                     `sandboxes.connect`.
 //   SCOPES=read,steer,approve  the app token's scopes (default: as the scene says; all four but for noconfigure).
 //   CONFLICTS=<n>  how many PATCHes answer 409 before one goes through (default: 1 for conflict, else 0).
+import { connectRoute, connectScene, isConnectPath, type ConnectScene } from "./connect";
 type Place = "docker" | "boxd";
 type Provider = "claude" | "codex";
 export type SettingsScene = {
@@ -50,6 +53,8 @@ export type SettingsScene = {
   dockerUp: boolean;
   /** SANDBOXES scene (see above). */
   sandboxes: string;
+  /** CONNECT=<state> (connect.ts): Connect boxd, capability `sandboxes.connect`; null: a daemon without it. */
+  connect: ConnectScene | null;
   /** The app token's scopes (PATCH …/settings needs `configure`). */
   scopes: string[];
   /** Phase 2 settings as the user config has them, per place, and each place's revision. */
@@ -97,9 +102,9 @@ export function settingsScene(name = process.env.SETTINGS ?? "mixed", sandboxes 
   const scopes = process.env.SCOPES?.split(",").map(x => x.trim()).filter(Boolean)
     ?? (scene === "noconfigure" ? ["read", "steer", "approve"] : ["read", "steer", "approve", "configure"]);
   const conflicts = Number(process.env.CONFLICTS ?? (scene === "conflict" ? 1 : 0));
-  return { ...baseScene(name), sandboxes: scene, scopes, config: { docker: {}, boxd: {} }, revs: { docker: 1, boxd: 1 }, conflicts, deleted: new Set(), answers: new Map() };
+  return { ...baseScene(name), connect: name === "old" ? null : connectScene(), sandboxes: scene, scopes, config: { docker: {}, boxd: {} }, revs: { docker: 1, boxd: 1 }, conflicts, deleted: new Set(), answers: new Map() };
 }
-function baseScene(name: string): Omit<SettingsScene, "sandboxes" | "scopes" | "config" | "revs" | "conflicts"> {
+function baseScene(name: string): Omit<SettingsScene, "connect" | "sandboxes" | "scopes" | "config" | "revs" | "conflicts"> {
   const mixed = (local: "missing" | "building" | "failed") => ({
     name,
     logins: [login("claude", "docker", null), login("claude", "boxd", "plan"), login("codex", "docker", null), login("codex", "boxd", null)],
@@ -129,7 +134,7 @@ function baseScene(name: string): Omit<SettingsScene, "sandboxes" | "scopes" | "
 /** Capabilities a daemon with this scene advertises. */
 export const settingsCaps = (s: SettingsScene) => s.name === "old" ? ["runs.options", "runs.options.repo"]
   : [...SETTINGS_CAPS, ...(s.sandboxes === "off" ? [] : s.sandboxes === "nores" ? ["sandboxes"] : ["sandboxes", "sandboxes.resources"]),
-     ...(hasSettings(s) ? ["sandboxes.settings"] : []), ...(hasActions(s) ? ["sandboxes.actions"] : [])];
+     ...(hasSettings(s) ? ["sandboxes.settings"] : []), ...(hasActions(s) ? ["sandboxes.actions"] : []), ...(s.connect ? ["sandboxes.connect"] : [])];
 
 /** run-options as the daemon would answer with this scene: a driver can run in a place when it is logged in there and the
  *  place's environment is built; the daemon's own place (and the default) is Cloud. */
@@ -156,6 +161,7 @@ export function settingsRunOptions(s: SettingsScene) {
 
 /** The Settings routes, or null for any other path. On the "old" scene they 404 like a daemon without them. */
 export function settingsRoute(path: string, s: SettingsScene, req?: Request): Response | Promise<Response> | null {
+  if (s.connect && req && isConnectPath(path)) return connectRoute(path, s, req);
   if (path === "/v1/sandboxes" || path.startsWith("/v1/sandboxes/")) {
     const m = path.match(/^\/v1\/sandboxes\/([^/]+)\/settings$/);
     if (m && req?.method === "PATCH") return patchSettings(decodeURIComponent(m[1]), s, req);
