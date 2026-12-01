@@ -58,7 +58,13 @@ package final class SettingsModel {
   /// A new store (a new token): Settings reads it from now on.
   package func attach(_ s: CapcomdStore) { store = s; bump() }
   /// The store changed: every computed row reads `revision`, so SwiftUI redraws what changed.
-  package func bump() { revision &+= 1 }
+  package func bump() {
+    revision &+= 1
+    // A composer asked for a place in Settings (the boxd key): go there and ring its card.
+    if let target = store.takeSettingsRequest() { go(.page(target.page)); ring(target.card, for: 2.4) }
+  }
+  /// The window closed: a composer that waited for the boxd key stops waiting (Cloud stays as it was).
+  package func windowClosed() { store.cancelCloudSetup() }
 
   // MARK: navigation
 
@@ -71,10 +77,10 @@ package final class SettingsModel {
     go(r.entry.route)
     ring(r.entry.card)
   }
-  package func ring(_ card: String) {
+  package func ring(_ card: String, for seconds: Double = 1.2) {
     ringed = card
     Task { [weak self] in
-      try? await Task.sleep(for: .seconds(1.2))
+      try? await Task.sleep(for: .seconds(seconds))
       if self?.ringed == card { self?.ringed = nil }
     }
   }
@@ -230,6 +236,22 @@ package final class SettingsModel {
   package var sandboxes: [SandboxInfo] { _ = revision; return store.runOptions.sandboxes }
   package var defaultPlace: SandboxInfo? { _ = revision; return store.defaultPlace }
   package func setDefaultPlace(_ name: String) { store.setDefaultPlace(name); bump() }
+  /// Runs › Runs on: Local (the place `local.mode` maps to) or Cloud.
+  package func setDefaultSide(_ side: PlaceSwitch.Side) {
+    _ = store.placeSwitchAction(side == .cloud ? .pickCloud : .pickLocal, from: .panel); bump()
+  }
+  /// The daemon lists a place for Local to run on (this Mac, or Docker): Runs offers how Local runs.
+  package var hasLocalModes: Bool {
+    _ = revision
+    return store.runOptions.sandboxes.contains { $0.name == PlaceSwitch.host || $0.name == PlaceSwitch.docker }
+  }
+  /// Runs › Local runs: how Local starts runs (`local.mode`). Picking it makes Local the default place.
+  package var localMode: LocalMode {
+    get { _ = revision; return store.localMode }
+    set { store.setLocalMode(newValue); bump() }
+  }
+  /// Why Local runs use can't be changed here (capcomd's environment sets it); nil when it can.
+  package var localModeLock: String? { _ = revision; return store.localModeLock }
   package var startRepo: String? {
     get { _ = revision; return store.prefs.startRepo }
     set { store.prefs.startRepo = newValue; bump(); let s = store; Task { await s.refreshRunOptions() } }
@@ -344,19 +366,19 @@ package enum HandOffKey {
 /// How places and AIs are named in Settings (Cloud, never VM).
 package enum PlaceNames {
   package static func title(_ name: String, label: String? = nil) -> String {
-    switch name { case "docker": "Local"; case "boxd": "Cloud"; default: label ?? name }
+    switch name { case "docker": "Local"; case "host": label ?? "Local"; case "boxd": "Cloud"; default: label ?? name }
   }
   /// The kind of place, for daemons that don't describe their places.
   package static func kind(_ name: String) -> SandboxDescriptor.Kind? {
-    switch name { case "docker": .local; case "boxd": .cloud; default: nil }
+    switch name { case "docker", "host": .local; case "boxd": .cloud; default: nil }
   }
   /// A place's provider, under its name ("Docker", "boxd").
   package static func engine(_ name: String) -> String {
-    switch name { case "docker": "Docker"; default: name }
+    switch name { case "docker": "Docker"; case "host": "This Mac"; default: name }
   }
   /// The Runs on popup: "Local · Docker", "Cloud · boxd".
   package static func menu(_ s: SandboxInfo) -> String {
-    switch s.name { case "docker": "Local · Docker"; case "boxd": "Cloud · boxd"; default: "\(s.label) · \(s.name)" }
+    switch s.name { case "docker": "Local · Docker"; case "host": "Local · This Mac"; case "boxd": "Cloud · boxd"; default: "\(s.label) · \(s.name)" }
   }
   /// An AI by its CLI's name, as Accounts heads its logins: "Claude Code", "Codex", "fx" (another by its name).
   package static func provider(_ p: String) -> String { Provider(wire: p)?.harnessName ?? p }

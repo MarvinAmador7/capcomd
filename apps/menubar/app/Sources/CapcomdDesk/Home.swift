@@ -202,7 +202,7 @@ struct HomeComposer: View {
         Button("Choose Project Folder…") { model.chooseProjectFolder() }
         if s.prefs.startRepo != nil { Button("Use the Default Project") { model.useDefaultProject() } }
       }
-      ComposerPlaceSwitch(places: s.runOptions.sandboxes, current: s.startSandbox?.name) { s.setDefaultPlace($0); model.newProjectChanged() }
+      DeskPlaceSwitch(state: s.placeSwitch, store: s) { model.newProjectChanged() }
       Spacer(minLength: 0)
       ModelButton(np: np)
       if busy { ProgressView().controlSize(.small).accessibilityLabel("Starting") }

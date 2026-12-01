@@ -66,6 +66,15 @@ public final class CapcomdStore {
   public internal(set) var daemonUnreachable = false
   /// Who can drive a new run and where it can run (`runs.options`); empty when the daemon can't be asked.
   public internal(set) var runOptions = RunOptions()
+  /// capcomd's projects with whether each is an Apple one (`projects.known`), for the composer's Local (This Mac).
+  public internal(set) var knownProjectList: [KnownProject] = []
+  /// The composer that sent the person to set Cloud up (the boxd key): the key's arrival picks Cloud and returns there.
+  /// nil: nobody is waiting.
+  public internal(set) var cloudSetup: ComposerOrigin?
+  /// A place in Settings a composer asked for; the Settings window takes it (`takeSettingsRequest`).
+  public internal(set) var settingsRequest: SettingsTarget?
+  /// The boxd key arrived for a composer that waited for it (the app brings that composer back).
+  public var onCloudReady: ((ComposerOrigin) -> Void)?
   /// The daemon's version (`GET /v1/health` `version`), for Settings and About.
   public internal(set) var daemonVersion: String?
   /// Settings (Settings.swift): logins per AI × place, each place's agent environment, the background service.

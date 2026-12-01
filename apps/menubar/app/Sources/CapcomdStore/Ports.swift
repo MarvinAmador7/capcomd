@@ -92,6 +92,11 @@ public final class UIPreferences {
     get { store.string(forKey: "startSandbox") }
     set { store.set(newValue, forKey: "startSandbox") }
   }
+  /// How Local runs when the daemon has no `localMode` setting (older capcomd): "worktree" or "isolated"; worktree until picked.
+  public var localMode: LocalMode {
+    get { LocalMode(stored: store.string(forKey: "localMode")) }
+    set { store.set(newValue == .worktree ? nil : newValue.rawValue, forKey: "localMode") }
+  }
   /// The effort last picked for a driver ("high"); nil: the driver's default.
   public func startEffort(_ driver: String) -> String? { store.string(forKey: "startEffort.\(driver)") }
   public func setStartEffort(_ effort: String?, for driver: String) { store.set(effort, forKey: "startEffort.\(driver)") }

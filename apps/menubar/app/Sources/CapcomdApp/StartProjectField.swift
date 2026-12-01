@@ -125,7 +125,10 @@ struct StartProjectField: View {
   private func toolRow(ready: Bool, starting: Bool) -> some View {
     HStack(spacing: Theme.Composer2.chipGap) {
       addMenu
-      ComposerPlaceSwitch(places: model.sandboxes, current: model.startSandbox?.name) { model.pickSandbox($0) }
+      ComposerPlaceSwitch(model.placeSwitch) { action in
+        // A Cloud that isn't set up opens Settings on the boxd card; the key's arrival picks Cloud (CapcomdStore).
+        if model.placeSwitchAction(action) { SettingsWindow.open(openSettings, host: model.settings.host) }
+      }
       Spacer(minLength: 0)
       driverChip
       if starting { ProgressView().controlSize(.small).accessibilityLabel("Starting") }
