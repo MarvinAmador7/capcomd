@@ -18,6 +18,7 @@ import { selfArgv } from "../../utils/self";
 import { ORCHESTRATION_SKILL } from "../../utils/assets";
 import { projectConfigPath, readConfig, userConfigPath, writeConfig } from "../../config/store";
 import { keychainGet, keychainKind, keychainSet } from "../../config/keychain";
+import { boxdBin, boxdKeyName, mintArgs, parseBoxdAuth, parseMinted, recordBoxdKey, validBoxdKey, writeCredentialsFile, type BoxdCli, type BoxdOrg } from "../../providers/boxd-account";
 import { githubRepoOf, gitRoot, httpsRemote, isUserConfigDir, originHead, originUrl, parseBudget, planProject, projectValues, suggestCheck, writeProject } from "../../config/project-setup";
 import { prompter, type Prompter } from "../prompt";
 
@@ -77,44 +78,16 @@ export async function demoStep(log: (s: string) => void): Promise<Step> {
   }
 }
 
-async function validBoxdKey(key: string): Promise<boolean> {
-  try {
-    const { BoxdProvider } = await import("../../providers/boxd");
-    const p = new BoxdProvider({ apiKey: key, keepaliveMs: 0, dbPath: ":memory:" } as any);
-    try { await p.list("relay-"); return true; } finally { await (p as any).close?.(); }
-  } catch { return false; }
-}
-
-export interface BoxdOrg { id: string; name: string; active: boolean }
-export interface BoxdCli { installed: boolean; loggedIn: boolean; user?: string; orgs: BoxdOrg[] }
-/** The boxd CLI binary (CAPCOMD_BOXD_CLI overrides it, for tests). */
-const boxdBin = () => process.env.CAPCOMD_BOXD_CLI ?? "boxd";
-/** The JSON object in a boxd CLI's output (it may print an update notice first). */
-function boxdJson(out: string): any {
-  const i = out.indexOf("{");
-  try { return i >= 0 ? JSON.parse(out.slice(i)) : null; } catch { return null; }
-}
+export type { BoxdOrg, BoxdCli };
+export { boxdKeyName };
 
 /** Is the boxd CLI installed, and is someone logged in (`boxd auth --json`)? */
 export function boxdCli(): BoxdCli {
-  const r = spawnSync(boxdBin(), ["auth", "--json"], { encoding: "utf8", timeout: 20_000 });
-  if (r.error) return { installed: false, loggedIn: false, orgs: [] };
-  const j = r.status === 0 ? boxdJson(r.stdout ?? "") : null;
-  if (!j?.user_id) return { installed: true, loggedIn: false, orgs: [] };
-  return { installed: true, loggedIn: true, user: j.display_name ?? j.user_id, orgs: (j.orgs ?? []).map((o: any) => ({ id: String(o.id), name: String(o.name ?? o.id), active: !!o.active })) };
+  return parseBoxdAuth(spawnSync(boxdBin(), ["auth", "--json"], { encoding: "utf8", timeout: 20_000 }));
 }
 
-/** A key just for capcomd, made with the logged-in boxd CLI: named, fenced to one org, revocable on its own. */
-export function boxdKeyName(): string {
-  return `capcomd-${hostname().split(".")[0]!.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 40) || "host"}`;
-}
-/** A key in the active org is made without `--org`: the boxd CLI rejects `keys create --org` for it ("org not found"
- *  with the id, a membership error with the name; checked 2026-10-24), and a key is fenced to the active org anyway. */
 function mintBoxdKey(name: string, org: BoxdOrg): { key: string } | { error: string } {
-  const r = spawnSync(boxdBin(), ["auth", "keys", "create", name, ...(org.active ? [] : ["--org", org.id]), "--json"], { encoding: "utf8", timeout: 30_000 });
-  const j = r.status === 0 ? boxdJson(r.stdout ?? "") : null;
-  if (typeof j?.api_key === "string" && j.api_key) return { key: j.api_key };
-  return { error: (r.stderr || r.stdout || "no output").trim().split("\n").pop()!.slice(0, 200) };
+  return parseMinted(spawnSync(boxdBin(), mintArgs(name, org), { encoding: "utf8", timeout: 30_000 }));
 }
 
 /** Make a key with the boxd CLI when it's logged in; otherwise say exactly what the person has to do. */
@@ -187,12 +160,11 @@ export async function boxdKeyStep(p: Prompter, v: Values, deps: KeyDeps = realKe
     if (kc && await p.confirm(`Keep the key in the ${kc === "macos" ? "macOS Keychain" : "Secret Service"}?`, true)) { deps.kcSet(key); stored = "keychain"; }
     // A key setup just created exists nowhere else: without a keychain it goes to the 0600 file rather than be lost.
     else if (!kc && (from.startsWith("created") || (p.interactive && await p.confirm(`No OS keychain found. Store the key in ${join(capcomdHome(), "credentials")} (readable only by you)?`, false)))) {
-      mkdirSync(capcomdHome(), { recursive: true });
-      writeFileSync(join(capcomdHome(), "credentials"), JSON.stringify({ BOXD_API_KEY: key }) + "\n", { mode: 0o600 });
+      writeCredentialsFile(key);
       stored = "file";
     }
   }
-  writeConfig(userConfigPath(), { env: { CAPCOMD_SANDBOX: "boxd" }, ...(stored ? { boxdKey: stored as "keychain" | "file" } : {}) });
+  recordBoxdKey(userConfigPath(), { selectCloud: true, stored: stored as "keychain" | "file" | "" });
   return { step: "boxd key", ok: true, detail: `valid (${from})${stored ? `, kept in the ${stored}` : ", not stored: export BOXD_API_KEY in each shell"}` };
 }
 
