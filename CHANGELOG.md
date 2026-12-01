@@ -5,6 +5,116 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.14.0-beta.1 (2026-11-30)
+
+<!-- kinds: cancel-and-ask-races=fix fx-default-model=feature host-mode=feature profile-proposals=feature worktrees=feature -->
+
+Beta: capcomd can now build Apple apps. **This Mac** runs agents on your Mac itself, each in its own git worktree,
+with Xcode and the iOS Simulator. Agents can also propose new profiles for you to create, and fx agents default to
+DeepSeek V4.1 Flash. 0.13.0 never shipped as stable: everything in 0.13.0-rc.1 to rc.4 ships in 0.14.0, so read those
+sections too. Features are frozen from here: only fixes until 0.14.0-rc.1.
+
+### Behavior to watch for
+
+- This Mac is opt-in and never the default. Agents there run as you, inside their own CLI's sandbox (or with full
+  access if you choose it), which is weaker isolation than a VM. Agents in VMs and containers run exactly as before.
+- fx agents with no model set now run DeepSeek V4.1 Flash on the Vercel AI Gateway instead of fx's own pick, which
+  changes what an fx run costs. Set a profile's `model` to keep another.
+
+### This Mac: agents on your Mac, for Apple apps
+
+- New place: **This Mac** (`--sandbox host`). Agents run on your Mac itself, with no VM, so they can build and test
+  Apple apps with Xcode and the iOS Simulator. It's opt-in per project (`capcomd setup project --sandbox host`), macOS
+  only, and never the default. It runs on your Mac with your agent's own permissions and sandbox, which is weaker
+  isolation than a VM. See docs/providers.md → This Mac.
+- On This Mac each agent works in its own `git worktree` of your checkout (see `capcomd worktree`), with its own ports
+  and, for Apple projects, its own DerivedData and simulator set. Its work still lands only through verify (checks in
+  a fresh clone) and merge.
+- Agents on This Mac use your own Claude Code and Codex logins and settings, and run in the CLI's own sandbox: Codex
+  `--sandbox workspace-write`, Claude Code `--permission-mode acceptEdits` with its sandbox on. capcomd never passes a
+  bypass flag there. Change the defaults with a profile's `sandbox`, `CAPCOMD_CODEX_SANDBOX`,
+  `CAPCOMD_HOST_CLAUDE_PERMISSION_MODE` or `CAPCOMD_HOST_CLAUDE_SETTINGS`.
+- You choose how agents run on This Mac. The default is the agent's own sandbox. **Full access** runs an agent as you
+  with no sandbox (Codex `danger-full-access`, Claude Code `bypassPermissions`). Codex needs it to run iOS Simulator
+  tests, because Codex's sandbox can't use the simulator. Set it:
+  - for everyone, in Settings › This Mac › Agent permissions on This Mac (or `sandboxes.host.agentPermissions` in
+    `~/.capcomd/config.json`);
+  - per profile, with its "On This Mac" setting in the Team screen: Default, Agent's sandbox, or Full access. It is
+    the profile's own `hostSandbox` (`harness.hostSandbox`), which only This Mac reads.
+
+  The order: `CAPCOMD_CODEX_SANDBOX`, then the profile's `hostSandbox`, then your default
+  (`CAPCOMD_HOST_AGENT_PERMISSIONS`, then the config), then the agent's sandbox. A profile's `sandbox: read-only` still
+  narrows Codex's own sandbox on This Mac. Agents in VMs run exactly as before, whatever these say.
+- `capcomd setup check` and `capcomd doctor` say once when a Codex profile would run in its own sandbox on an Apple
+  project, and where to change it.
+- How many agents run at once on This Mac follows your Mac's memory (4 GB per agent by default, 4 GB kept for you). Set
+  it with Memory per agent or `CAPCOMD_HOST_AGENT_MEMORY_MB`, or turn the cap off with `CAPCOMD_HOST_AGENT_CAP=off`.
+- `capcomd setup check` on a This Mac project checks macOS and that each agent CLI you use is on your PATH.
+
+### Worktrees for agents
+
+- `capcomd worktree` gives each agent on your machine its own `git worktree` of a project, outside your checkout:
+  `create`, `list`, `show`, `current`, `env`, `set`, `note`, `rm` and `sweep`, with `--json` and selectors (`id:`,
+  `name:`, `branch:`, `path:`, `current`). Each worktree has a branch named from your repository's conventions, its
+  base, links to a run, agent, goal and pull request, a status, notes kept as checkpoints, a parent, its own block of
+  ports (`PORT`) and an env file to source. Apple projects also get their own DerivedData and simulator set.
+  Dependencies (`node_modules` by default) are APFS clones of your checkout's, env files are copied, and a project
+  setup and teardown command can run. See docs/worktrees.md.
+- `capcomd worktree verify` pushes a worktree's committed branch through capcomd's host checks and verifies it with the
+  run's checks and reviewer. `capcomd worktree merge` lands exactly the commit that passed.
+- `rm` and the sweep (a week after a worktree's last change, `ttlHours` to change it) never delete a branch with
+  unmerged commits or a worktree with uncommitted changes.
+- MCP: `capcomd_worktree` (`action: create|list|show|set|note|rm|sweep|verify|merge`). Clients that ask before
+  destructive tools (Hermes) ask before it.
+
+### Agents propose profiles
+
+- Agents can propose a profile when none they may spawn fits the work: `capcomd profile propose <name> --extends <profile>
+  --set <field>=<value>… --persona-file SOUL.md --why "…" --holds "…"` in the agent's machine (VMs and This Mac), or the
+  `capcomd_profile_propose` MCP tool. Agents still can't write profiles: a proposal stops the agent until you decide,
+  and only you decide it, never its planner or lead.
+- In the app, the proposal shows as a card in the planner's thread and as one line with Review in Needs you, the menu bar
+  and the proposing agent's thread. **Create** writes the profile to the run's project (`.capcomd/profiles/<name>/` in
+  your checkout, not committed) or to All projects (`~/.capcomd/profiles/`), trusts its persona and skills, and the agent
+  can spawn it right away. **Edit in Team** opens it as a draft profile page to change before you create it.
+  **Decline** sends your note back to the agent.
+- Anything the proposed profile could do that its proposer can't (reach more hosts, use an API key or MCP server, run on
+  This Mac or with full access, spend more, spawn agents) is named in amber on the card, and Create isn't the default
+  button then.
+- A run can make at most 3 proposals. Set `CAPCOMD_PROFILE_PROPOSALS_MAX` (also in a project's `.capcomd/config.json`
+  `env`) to change it.
+- API: capability `profiles.propose`: approvals of kind `profile` (`subject.proposal`: the proposed profile, its rows and
+  `powers`), decided with `POST /v1/approvals/{id}/decision` (`approve` with `place` and the optional `profile` changes,
+  or `deny` with `reason`); `Agent.asked.kind`, thread `question` items with `kind: "profile"`; `profile.changed` with
+  `previousVersion: 0` and `proposal` for a created profile.
+
+### fx
+
+- fx agents now run DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash`) by default on the Vercel AI Gateway (an
+  `AI_GATEWAY_API_KEY`, or `capcomd auth login fx`), instead of whatever fx picked. To run another model, set the
+  profile's `model` to any AI Gateway id (`capcomd profiles set <name> --model anthropic/claude-sonnet-5`) or set
+  `CAPCOMD_AGENT_MODEL`. A Grok plan login (`capcomd auth login fx grok`) still runs fx's own default.
+- `capcomd auth login fx` and `capcomd auth status` check the login against that same default model, so a passing check
+  means the model your fx agents run actually answers.
+- An fx profile with no model now says what it runs: `fit` (capcomd_profiles, `capcomd profiles`), the profile's Model
+  row and the Team screen's model chip show DeepSeek V4.1 Flash, and the chip's menu offers it. `GET /v1/profiles` rows
+  carry it as `defaultModel`.
+
+### Fixes
+
+- An agent cancelled while it is still setting up (its machine destroyed during the clone or its CLI's install) now
+  ends as cancelled, with a cancel in its trace, instead of failing with a git or install error.
+- An agent that asked a question is no longer cancelled when its parent passes the question up to you and ends before
+  the asker's own turn has finished ending: the question stays open for you to answer, and your answer continues it.
+
+### Known issues
+
+- Not yet run against real logins: a live end-to-end run (waived for this beta), a real This Mac run on an iOS
+  project, and a real fx turn on `deepseek/deepseek-v4.1-flash`. All three are owed before rc.1.
+- Codex's own sandbox can't use the iOS Simulator; give Codex profiles Full access on This Mac to run simulator tests.
+- In the desktop app, the Docker place is still called "This Mac" in a couple of places, which clashes with the new
+  This Mac place.
+
 ## 0.13.0-rc.4 (2026-11-27)
 
 Release candidate: the desktop app gets four window layouts and a redesigned Settings, Team's send button works for
