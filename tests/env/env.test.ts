@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { bareRepo } from "../merge/gitfixture";
@@ -91,6 +91,40 @@ describe("capcomd env build|status|rm", () => {
     expect(err.message).toContain("local API key value is present");
     expect(err.message).not.toContain(local);
     expect(g.provider.snapshots.size).toBe(0);
+  }, 60_000);
+
+  test("package manager caches go before the scrub check (their docs hold placeholder tokens); a real leak elsewhere in the home is still refused", async () => {
+    const placeholder = "token: ghp_xxxxxxxxxxxxxxxxxxxx\napi: sk-proj-xxxxxxxxxxxxxxxxxxxx\n";
+    const caches = [".bun/install/cache/bun-types@1.4.3@@@1/docs/x.mdx", ".cache/pnpm/store/x.mdx", ".cache/yarn/v6/x.mdx"];
+    const f = await fixture();
+    const g = await fixture();
+    try {
+      for (const rel of caches) {
+        mkdirSync(join(f.home, rel, ".."), { recursive: true });
+        writeFileSync(join(f.home, rel), placeholder);
+      }
+      const logs: string[] = [];
+      const res = await envBuild(f.provider, { repoUrl: f.r.bare, cfg: f.cfg, ledgerPath: f.ledger, pollMs: 1, log: (l) => logs.push(l) });
+      expect(logs.join("\n")).toContain("scrub: clean");
+      expect(f.provider.snapshots.get(res.name)!.status).toBe("ready");
+      for (const rel of caches) expect(existsSync(join(f.home, rel))).toBe(false);
+
+      // The same text anywhere else in the home is still a leak, with the caches also present.
+      for (const rel of caches) {
+        mkdirSync(join(g.home, rel, ".."), { recursive: true });
+        writeFileSync(join(g.home, rel), placeholder);
+      }
+      mkdirSync(join(g.home, ".config"), { recursive: true });
+      writeFileSync(join(g.home, ".config/x"), placeholder);
+      const err = await envBuild(g.provider, { repoUrl: g.r.bare, cfg: g.cfg, ledgerPath: g.ledger, pollMs: 1 }).catch((e) => e);
+      expect(err.message).toContain("refusing to snapshot, credential-shaped data found");
+      expect(err.message).toContain(".config/x");
+      expect(err.message).not.toContain(".bun/install/cache");
+      expect(g.provider.snapshots.size).toBe(0);
+    } finally {
+      rmSync(f.workdir, { recursive: true, force: true });
+      rmSync(g.workdir, { recursive: true, force: true });
+    }
   }, 60_000);
 
   test("no repo: CLIs + git config only; name depends on pins + lockfile, not the repo", async () => {
