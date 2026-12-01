@@ -4,7 +4,7 @@
 // a message from the job. A job that answered in the foreground sends no message, so it doesn't hold the CLI's input
 // open after its turn: the agent ends as soon as it is done.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
@@ -51,18 +51,23 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  // A cancelled agent's "VM" here is this host: its CLI, supervisor and job outlive the cancel (a real VM goes with it).
-  for (const run of runs) {
-    const spool = join(tmpdir(), "capcomd-rpc", run);
-    for (const pidFile of Bun.spawnSync(["sh", "-c", `cat "$1"/*/jobs/*/pid 2>/dev/null; true`, "sh", spool]).stdout.toString().split("\n")) {
-      const pid = Number(pidFile.trim());
-      if (pid > 1) try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
+  // The engine first, whatever failed: the kills below name this file's dir, the engine's data dir with it, and a
+  // rivet-engine killed under a running serve is started again by serve's watchdog (one outlived the file).
+  try { await engine?.stop(); } finally {
+    // A cancelled agent's "VM" here is this host: its CLI, supervisor and job outlive the cancel (a real VM goes with it).
+    for (const run of runs) {
+      const spool = join(tmpdir(), "capcomd-rpc", run);
+      for (const pidFile of Bun.spawnSync(["sh", "-c", `cat "$1"/*/jobs/*/pid 2>/dev/null; true`, "sh", spool]).stdout.toString().split("\n")) {
+        const pid = Number(pidFile.trim());
+        if (pid > 1) try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
+      }
+      rmSync(spool, { recursive: true, force: true });
     }
+    const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => (dir && l.includes(dir)) || runs.some((r) => l.includes(`/${r}/`))).map((l) => Number(l.trim().split(/\s+/)[0]));
+    for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+    for (const d of [dir, repo?.root]) if (d) rmSync(d, { recursive: true, force: true });
   }
-  const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => (dir && l.includes(dir)) || runs.some((r) => l.includes(`/${r}/`))).map((l) => Number(l.trim().split(/\s+/)[0]));
-  for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
-  await engine?.stop();
-  for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
 });
 
 const cj = async (args: string[]) => {

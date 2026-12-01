@@ -94,3 +94,32 @@ s = socket.socket(); s.bind(("127.0.0.1", ${port})); s.connect(("127.0.0.1", ${p
   expect((await fetch(`${engine.endpoint}/`)).status).toBeGreaterThan(0);
   expect(held.exitCode).toBe(null);
 }, 120_000);
+
+/** Live processes whose command line names `dir`. */
+const naming = (dir: string) => Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => l.includes(dir));
+
+test("a stop() while a start is still under way (a beforeAll that timed out; its afterAll runs beside it) stops that start too: nothing it starts outlives the stop", async () => {
+  const { engine, dataDir } = await makeEngine("stopped-starting", false);
+  const starting = engine.start(null).then(() => null, (e) => e);
+  // Its serve has started, the engine isn't up yet.
+  for (let i = 0; i < 200 && !(engine as unknown as { child: ChildProcess | null }).child; i++) await Bun.sleep(10);
+  await engine.stop();
+  expect(String((await starting)?.message)).toContain("stopped while it was starting");
+  await Bun.sleep(1_000);
+  expect(naming(dataDir)).toEqual([]);
+  expect(await portBlockFree(engine.port)).toBe(true);
+}, 60_000);
+
+test("stop() takes a rivet-engine of its data dir that is no child of serve, as one serve's watchdog started again is", async () => {
+  const { engine, dataDir } = await makeEngine("named", false);
+  await engine.start(null);
+  // Detached and no child of serve: as an engine started again by serve's watchdog right before serve was killed.
+  const stray = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e9)", "--", "--config", join(dataDir, ".rivetkit", "var", "engine", "config.json")], { detached: true, stdio: "ignore" });
+  stray.unref();
+  cleanup.push(() => { try { process.kill(stray.pid!, "SIGKILL"); } catch { /* gone */ } });
+  for (let i = 0; i < 100 && naming(dataDir).length === 0; i++) await Bun.sleep(20);
+  await engine.stop();
+  for (let i = 0; i < 50 && alive(stray.pid!); i++) await Bun.sleep(20);
+  expect(alive(stray.pid!)).toBe(false);
+  expect(naming(dataDir)).toEqual([]);
+}, 60_000);
