@@ -108,6 +108,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         part: [fast, scenarios-1, scenarios-2, scenarios-3, scenarios-4]
+        # The Apple app scenario (This Mac, Xcode, the Simulator) alone on its own runner: beside the parallel suites it
+        # starves them for minutes and their engines stop answering.
+        include:
+          - os: macos-latest
+            part: xcode
     steps:
       - uses: actions/checkout@v4
         with:
@@ -139,6 +144,11 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         timeout-minutes: 35
+
+      - name: The Apple app on This Mac (Xcode, the iOS Simulator), alone
+        if: matrix.part == 'xcode'
+        run: CAPCOMD_TEST_XCODE=1 bun test --isolate --timeout=20000 tests/scenarios/host-apple-app.test.ts
+        timeout-minutes: 30
 
   package:
     name: Package

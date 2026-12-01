@@ -3,13 +3,16 @@
 // the iOS Simulator into the worktree's own DerivedData (inside Codex's workspace-write sandbox when codex is installed,
 // with the nested-sandbox fix), its tests run (macOS destination: no device in the user's simulator set is touched), and
 // the iOS build is installed and launched on a device in the worktree's private simulator set. Removing the worktree
-// removes that device. Gated: macOS with Xcode and an iOS simulator runtime only (CI without Xcode skips it).
+// removes that device. Gated: opt-in with CAPCOMD_TEST_XCODE=1, on macOS with Xcode and an iOS simulator runtime. It
+// boots a simulator and runs xcodebuild for minutes, which starves the other scenario files run beside it (their
+// engines stop answering), so it never runs in the parallel suites: the release workflow runs it alone in its own job.
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
 function iosRuntime(): string | null {
+  if (process.env.CAPCOMD_TEST_XCODE !== "1") return null;
   if (process.platform !== "darwin" || !Bun.which("xcodebuild")) return null;
   if (Bun.spawnSync(["xcodebuild", "-version"], { stdout: "ignore", stderr: "ignore" }).exitCode !== 0) return null;
   const r = Bun.spawnSync(["xcrun", "simctl", "list", "runtimes", "-j"], { stdout: "pipe", stderr: "ignore" });
