@@ -81,26 +81,6 @@ for b in "$bin"/*.bundle; do
   cp -R "$b" "$stage/Contents/Resources/"
 done
 
-# Swift back-deployment libraries the binary links through @rpath (libswiftCompatibilitySpan on macOS 14 and 15) go
-# in Contents/Frameworks. macOS 26 and later have them in /usr/lib/swift, the first rpath, so theirs are used there.
-# The toolchain's copies are universal; each one must hold every architecture the app is built for.
-otool -L "$exe" | sed -n 's|^[[:space:]]*@rpath/\([^ ]*\.dylib\).*|\1|p' | sort -u | while read -r lib; do
-  found=
-  for dir in $(otool -l "$exe" | sed -n 's|^ *path \(/[^ ]*\) (offset.*|\1|p' | awk '!seen[$0]++'); do
-    [ "$dir" = /usr/lib/swift ] && continue
-    if [ -f "$dir/$lib" ]; then found="$dir/$lib"; break; fi
-  done
-  [ -n "$found" ] || { echo "build-app.sh: $lib (linked through @rpath) not found in the toolchain" >&2; exit 1; }
-  for arch in $archs; do
-    lipo "$found" -verify_arch "$arch" || { echo "build-app.sh: $found has no $arch slice" >&2; exit 1; }
-  done
-  mkdir -p "$stage/Contents/Frameworks"
-  cp "$found" "$stage/Contents/Frameworks/$lib"
-done
-if [ -d "$stage/Contents/Frameworks" ]; then
-  install_name_tool -add_rpath @executable_path/../Frameworks "$exe" 2>/dev/null
-fi
-
 echo "==> icon"
 "$bun" "$menubar/scripts/gen-icon.ts" "$out/AppIcon.iconset"
 iconutil -c icns "$out/AppIcon.iconset" -o "$stage/Contents/Resources/AppIcon.icns"
@@ -134,7 +114,7 @@ cat > "$stage/Contents/Info.plist" <<PLIST
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>26.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

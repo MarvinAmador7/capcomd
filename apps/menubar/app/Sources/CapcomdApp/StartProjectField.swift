@@ -264,7 +264,7 @@ enum MenuBarPanel {
   /// MenuBarExtra is presented through AppKit's (SPI) expanded interface session and its status button has no
   /// target or action, so a simulated click does nothing: begin the session, as MenuBarExtraAccess does
   /// (github.com/orchetect/MenuBarExtraAccess, MIT). The begin call drops a timestamp older than the last session's
-  /// end, so it gets the largest one. Before macOS 27 the button's own action opens it.
+  /// end, so it gets the largest one. On macOS 26 the button's own action opens it.
   @MainActor static func open() {
     guard !isOpen, let item = statusItem else { return }
     let begin = NSSelectorFromString("_beginExpandedInterfaceSession:"), delegate = NSSelectorFromString("expandedInterfaceDelegate")
@@ -284,12 +284,12 @@ enum MenuBarPanel {
   private static func isPanel(_ w: NSWindow) -> Bool { String(describing: type(of: w)).contains("MenuBarExtra") }
 }
 
-/// Composer board: the 20 pt composer card (glass on macOS 26+), its inner hairline and the soft blue focus ring.
+/// Composer board: the 20 pt composer card (glass), its inner hairline and the soft blue focus ring.
 struct ComposerCard: View {
   let focused: Bool
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Theme.Composer2.radius, style: .continuous)
-    ControlSurface(shape: shape, fallback: Theme.Composer2.fill)
+    ControlSurface(shape: shape)
       .overlay(shape.strokeBorder(Theme.Composer2.stroke, lineWidth: 0.5))
       .background(shape.stroke(Theme.Composer2.ring, lineWidth: Theme.Composer2.ringWidth).padding(-Theme.Composer2.ringWidth / 2).opacity(focused ? 1 : 0))
   }

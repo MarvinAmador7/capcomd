@@ -1174,12 +1174,11 @@ struct ColdTail: View {
 
 /// The thread's bottom anchor. In the reel: every role (where it starts, how it follows new rows, where a short thread
 /// sits). In the pane (`placesItself`), which scrolls to its foot itself, the anchor keeps the foot in view as rows arrive
-/// and sits a short thread at the bottom, but no longer sets where it starts (macOS 15 and later; macOS 14 has only the
-/// anchor for every role).
+/// and sits a short thread at the bottom, but no longer sets where it starts.
 struct ThreadAnchor: ViewModifier {
   let placesItself: Bool
   func body(content: Content) -> some View {
-    if placesItself, #available(macOS 15, *) {
+    if placesItself {
       content.defaultScrollAnchor(.bottom, for: .alignment).defaultScrollAnchor(.bottom, for: .sizeChanges)
     } else {
       content.defaultScrollAnchor(.bottom)
