@@ -217,6 +217,9 @@ Both scripts run their files in parallel: `test:fast` on 8 workers, `test:scenar
 engine of their own). `CAPCOMD_TEST_JOBS=N` sets the count (CI sets the runner's core count; `CAPCOMD_TEST_JOBS=1` runs
 one file at a time). A test without a timeout of its own gets 20 s, so a CLI- or git-spawning test doesn't time out
 when the machine is busy. `test:scenarios` starts the slowest files first, by `tests/scenario-timings.json`.
+The Apple app scenario (`tests/scenarios/host-apple-app.test.ts`: This Mac, Xcode and the iOS Simulator) runs only with
+`CAPCOMD_TEST_XCODE=1`, on its own: it boots a simulator and runs xcodebuild for minutes, which starves the files run
+beside it. The release workflow runs it alone in its own macOS job.
 `test:fast` starts no engine: a test that does (`capcomd serve`, `tests/helpers/test-engine.ts`, the scenarios'
 `world()`) goes in a `test:scenarios` directory, and a pure unit test goes in `test:fast` (`tests/unit`) even when
 what it tests lives under sub-agents, primitives, agents or merge. An engine a test helper starts writes its output to
