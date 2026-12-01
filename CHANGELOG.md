@@ -5,14 +5,15 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
-## 0.14.0-beta.1 (2026-11-30)
+## 0.14.0-beta.2 (2026-11-30)
 
-<!-- kinds: cancel-and-ask-races=fix fx-default-model=feature host-mode=feature profile-proposals=feature worktrees=feature -->
+<!-- kinds: beta1-unpublished=fix -->
 
 Beta: capcomd can now build Apple apps. **This Mac** runs agents on your Mac itself, each in its own git worktree,
 with Xcode and the iOS Simulator. Agents can also propose new profiles for you to create, and fx agents default to
-DeepSeek V4.1 Flash. 0.13.0 never shipped as stable: everything in 0.13.0-rc.1 to rc.4 ships in 0.14.0, so read those
-sections too. Features are frozen from here: only fixes until 0.14.0-rc.1.
+DeepSeek V4.1 Flash. This is the first published 0.14.0 beta: 0.14.0-beta.1 was tagged but never published. 0.13.0
+never shipped as stable either, so everything in 0.13.0-rc.1 to rc.4 ships in 0.14.0: read those sections too.
+Features are frozen from here: only fixes until 0.14.0-rc.1.
 
 ### Behavior to watch for
 
@@ -114,6 +115,19 @@ sections too. Features are frozen from here: only fixes until 0.14.0-rc.1.
 - Codex's own sandbox can't use the iOS Simulator; give Codex profiles Full access on This Mac to run simulator tests.
 - In the desktop app, the Docker place is still called "This Mac" in a couple of places, which clashes with the new
   This Mac place.
+
+### Since 0.14.0-beta.1
+
+- 0.14.0-beta.1 was tagged but never published: the release's macOS tests failed because the Apple app test (This Mac,
+  Xcode and the iOS Simulator) ran beside the other tests and starved them. It now runs on its own runner. This beta
+  ships everything listed under 0.14.0-beta.1.
+
+## 0.14.0-beta.1 (2026-11-30)
+
+<!-- kinds: cancel-and-ask-races=fix fx-default-model=feature host-mode=feature profile-proposals=feature worktrees=feature -->
+
+Tagged but never published: its release tests failed (0.14.0-beta.2, above). Everything in it ships in
+0.14.0-beta.2.
 
 ## 0.13.0-rc.4 (2026-11-27)
 
