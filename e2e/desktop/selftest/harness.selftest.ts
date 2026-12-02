@@ -1,10 +1,11 @@
 // Self tests of the harness's pure helpers (no app, no daemon, no Keychain). `bun run e2e:typecheck`. Named *.selftest.ts on purpose: a bare `bun test` at the root does not pick them up, and they are in no CI script.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { judgeAccents } from "../harness/accent.ts";
+import { compareAccents, judgeAccents } from "../harness/accent.ts";
+import { agentProfiles, daemonEnv, driverEnv, writeAgentProfiles } from "../harness/daemon.ts";
 import { checkLoad, holder, loadInflated, tryLock, unlock, withLock } from "../harness/lock.ts";
 import { distance, medianColor, readPng } from "../harness/pixels.ts";
 import { formatRows, rowOf, totalLine, exitCodeOf } from "../harness/report.ts";
@@ -166,5 +167,34 @@ describe("pixels and accent", () => {
     expect(judgeAccents({ what: "b", color: [10, 100, 250] }, { what: "b", color: [10, 100, 250] }).kind).toBe("known-red");
     expect(judgeAccents({ what: "b", color: [10, 100, 250] }, { what: "b", color: [250, 60, 50] }).kind).toBe("fixed");
     expect(distance([0, 0, 0], [1, 2, 3])).toBe(6);
+  });
+  test("every sampled control gets its own verdict row, read from <target>.json and <target>.<key>.json", () => {
+    const dir = join(tmp, "accent-samples");
+    mkdirSync(dir, { recursive: true });
+    const put = (f: string, color: [number, number, number]) => writeFileSync(join(dir, f), JSON.stringify({ what: f, color }));
+    put("accent-blue.json", [10, 100, 250]); put("accent-red.json", [250, 60, 50]);          // the Follow pill follows
+    put("accent-blue.setup.json", [10, 100, 250]); put("accent-red.setup.json", [10, 100, 250]); // Set Up is a fixed blue
+    const rows = compareAccents(dir, true);
+    expect(rows.map((r) => r.kind)).toEqual(["fixed", "known-red"]);
+    expect(new Set(rows.map((r) => r.title)).size).toBe(2);
+    expect(compareAccents(dir, false).every((r) => r.kind === "skipped")).toBe(true);
+    expect(compareAccents(join(tmp, "none"), true).every((r) => r.kind === "skipped")).toBe(true);
+  });
+});
+
+describe("the daemon's drivers", () => {
+  test("the throwaway daemon gets an agents file with a Claude planner and a Codex worker, API-key logins and the fake CLIs", () => {
+    const dir = join(tmp, "drivers");
+    mkdirSync(dir, { recursive: true });
+    writeAgentProfiles(dir);
+    const file = JSON.parse(readFileSync(join(dir, "agents.json"), "utf8"));
+    expect(file).toEqual(agentProfiles());
+    expect(file.agents.planner.children.allowSpawn).toBe(true);
+    expect(Object.values(file.agents).map((a: any) => a.provider).sort()).toEqual(["claude", "claude", "codex"]);
+    const env = driverEnv(dir);
+    expect(env.CAPCOMD_AGENTS_FILE).toBe(join(dir, "agents.json"));
+    for (const k of ["CAPCOMD_AGENT_CLAUDE_BIN", "CAPCOMD_AGENT_BIN"]) expect(existsSync(env[k]!)).toBe(true); // the repository's fake CLIs
+    expect(env.ANTHROPIC_API_KEY).toContain("fake");
+    expect(daemonEnv(dir).CAPCOMD_AGENTS_FILE).toBe(env.CAPCOMD_AGENTS_FILE);
   });
 });

@@ -20,6 +20,8 @@ export const sessionPaths = (dir = SESSION_DIR) => ({
   data: join(dir, "data"),
   home: join(dir, "home"),
   projects: join(dir, "projects"),
+  /** The agent profiles the daemon reads (a Claude and a Codex driver on API keys: see daemon.ts). */
+  agents: join(dir, "agents.json"),
   log: join(dir, "daemon.log"),
   /** Created by `up`/`down` while they change the session. */
   lock: `${dir}.lock`,

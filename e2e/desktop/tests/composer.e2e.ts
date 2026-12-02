@@ -62,7 +62,4 @@ test('Return without Shift still sends the goal', { tags: ['composer'] }, async 
   await expect(goal).toHaveValue('say hello'); // and no line break was left behind
 });
 
-// Needs a driver (the model menu lists the driver's models and effort levels): the throwaway daemon has none.
-test('the model menu lists all six effort levels without overflowing', { tags: ['composer'], skip: true }, async () => {
-  // SKIPPED: no driver on the throwaway daemon, so the model menu has nothing to list. Wire a fake driver, then write it.
-});
+// The model menu (its Effort row and the drivers) is tested in model.e2e.ts, against the throwaway daemon's fake drivers.
