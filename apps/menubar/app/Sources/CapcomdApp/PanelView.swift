@@ -27,7 +27,7 @@ struct PanelView: View {
 
   var body: some View {
     if model.needsToken {
-      // Reading the Keychain, pairing, or something the window helps with (AppSession).
+      // Loading the saved token, pairing, or something the window helps with (AppSession).
       PanelConnect().frame(width: Theme.panelWidth).background(.ultraThinMaterial)
     } else {
       // The panel and the window are two views of one app: every row opens the window on its run or agent.

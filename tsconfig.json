@@ -28,5 +28,5 @@
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  "exclude": ["apps", "packages", "site", "node_modules", "dist"]
+  "exclude": ["apps", "packages", "site", "e2e", "node_modules", "dist"]
 }

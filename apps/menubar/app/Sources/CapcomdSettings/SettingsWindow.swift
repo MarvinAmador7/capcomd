@@ -154,7 +154,7 @@ struct StatusRow: View {
   }
 
   static func dot(_ c: ConnectionState) -> StatusDot.Kind {
-    switch c { case .connected: .ok; case .unreachable, .rejected: .bad; case .noToken, .waitingForKeychain: .empty }
+    switch c { case .connected: .ok; case .unreachable, .rejected: .bad; case .noToken, .connecting: .empty }
   }
   static func status(_ c: ConnectionState, version: String?) -> String {
     switch c {
@@ -162,7 +162,7 @@ struct StatusRow: View {
     case .unreachable: "Not running"
     case .rejected: "Token refused"
     case .noToken: "Not connected"
-    case .waitingForKeychain: "Waiting for Keychain"
+    case .connecting: "Connecting"
     }
   }
 }

@@ -1,0 +1,20 @@
+{
+  "_doc": ["Which tests a change calls for: `bun run e2e:desktop run --changed` reads `git diff --name-only` (and untracked files), matches each path against these globs (Bun.Glob syntax, repo-relative) and runs the tests tagged with the union. A tag of `*` runs everything. Keys starting with _ are comments. Add a row when you add a screen; every Swift file falls back to `smoke` through the last rows."],
+  "e2e/**": ["*"],
+  "apps/menubar/app/Sources/CapcomdDesk/{PaneComposer,GoalDock,ComposerChips}.swift": ["composer"],
+  "apps/menubar/app/Sources/CapcomdApp/StartProjectField.swift": ["composer"],
+  "apps/menubar/app/Sources/CapcomdApp/GoalBranchViews.swift": ["composer"],
+  "apps/menubar/app/Sources/CapcomdDesk/DeskPlaceSwitch.swift": ["place"],
+  "apps/menubar/app/Sources/CapcomdApp/ProjectSetupInline.swift": ["setup"],
+  "apps/menubar/app/Sources/CapcomdSettings/**": ["settings"],
+  "apps/menubar/app/Sources/CapcomdApp/SettingsBridge.swift": ["settings"],
+  "apps/menubar/app/Sources/CapcomdUI/Connection.swift": ["connect"],
+  "apps/menubar/app/Sources/CapcomdDesk/{ConnectView,GettingReady}.swift": ["connect"],
+  "apps/menubar/app/Sources/CapcomdDesk/{Home,RootView,TitleBar,DeskWindow,DeskModel}.swift": ["composer", "place", "smoke"],
+  "apps/menubar/app/Sources/CapcomdDesk/Sidebar*.swift": ["setup", "smoke"],
+  "apps/menubar/app/Sources/CapcomdOnboarding/**": ["connect"],
+  "apps/menubar/app/Sources/CapcomdApp/Onboarding*.swift": ["connect"],
+  "apps/menubar/app/Sources/CapcomdApp/{App,AppModel}.swift": ["connect", "smoke"],
+  "apps/menubar/app/Sources/**": ["smoke"],
+  "apps/menubar/client/**": ["smoke"]
+}

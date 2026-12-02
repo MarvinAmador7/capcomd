@@ -247,7 +247,7 @@ package final class DeskModel {
   /// The open run's failed agents, once its columns were first read (nil: not yet).
   @ObservationIgnored private var knownFailures: Set<String>?
 
-  /// The app's window, on each store the session makes (a token from the Keychain, a pairing, a paste or
+  /// The app's window, on each store the session makes (the saved token, a pairing, a paste or
   /// `CAPCOMD_TOKEN`): the same store the menu bar panel reads. Notifications are the menu bar's (one banner per notice).
   package init(session: AppSession) {
     self.session = session
@@ -317,7 +317,7 @@ package final class DeskModel {
     if let column = DeepLink.column(for: agentId, columns: columns, parent: { parents[$0] ?? nil }) { scroll(to: column, animated: false) }
   }
 
-  /// A pasted token: saved to the Keychain item the menu bar uses too; both reconnect with it.
+  /// A pasted token: saved to the file the menu bar uses too; both reconnect with it.
   package func submit(token raw: String) -> Bool { session?.submit(pasted: raw) ?? false }
 
   // MARK: changes
