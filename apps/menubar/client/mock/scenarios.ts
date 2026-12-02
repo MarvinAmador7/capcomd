@@ -454,9 +454,13 @@ Bun.serve({
     }
     if (p === "/v1/run-options") return Response.json({
       drivers: [
-        { provider: "claude", label: "Claude Code", model: "claude-opus-5-5", available: true, reason: null, default: true, efforts: ["low", "medium", "high", "xhigh", "max"], effort: null },
+        { provider: "claude", label: "Claude Code", model: "claude-opus-5-5", available: true, reason: null, default: true, efforts: ["low", "medium", "high", "xhigh", "max"], effort: null,
+          models: [{ id: "claude-opus-5-5", name: "Opus 5.5", note: "Most capable" }, { id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "Balanced" }, { id: "claude-haiku-5-5", name: "Haiku 5.5", note: "Fastest" }] },
         { provider: "codex", label: "Codex", model: "gpt-5-codex", available: !process.env.NO_CODEX, reason: process.env.NO_CODEX ? "codex isn't logged in" : null, default: false,
           efforts: ["minimal", "low", "medium", "high"], effort: "medium" },
+        // FX=1: fx's seven levels (and Auto), the longest list a driver offers.
+        ...(process.env.FX ? [{ provider: "fx", label: "fx", model: null, available: true, reason: null, default: false,
+          efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], effort: null }] : []),
       ],
       sandboxes: [
         { name: "docker", label: "Local", available: !process.env.NO_DOCKER, reason: process.env.NO_DOCKER ? "Docker isn't running" : null, default: false },

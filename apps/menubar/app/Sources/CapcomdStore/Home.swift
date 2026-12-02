@@ -101,6 +101,32 @@ public enum EffortWords {
   public static func title(_ level: String) -> String {
     switch level { case "xhigh": "Extra high"; case "max": "Max"; default: level.prefix(1).uppercased() + level.dropFirst() }
   }
+  /// A segment's short name, for when the full one makes the control too wide ("xhigh" → "X-High", "minimal" → "Min").
+  /// Every other level keeps its full word; a short name is only ever a display name (VoiceOver and the tooltip say the
+  /// full `title`).
+  public static func short(_ level: String) -> String {
+    switch level { case "xhigh": "X-High"; case "minimal": "Min"; default: title(level) }
+  }
+}
+
+/// How the model menu's Effort row is drawn: the system's segmented control in the first of these steps whose
+/// control fits the menu's width (the view measures it with `ViewThatFits`, so the size is the control's own, not a
+/// number guessed here), and a pop-up button when none does. The segments are always equal in width (the control's
+/// own), so a step only trades words and size for width.
+public enum EffortRow {
+  public enum Size: Sendable { case regular, small }
+  public struct Step: Equatable, Sendable {
+    public var short: Bool
+    public var size: Size
+  }
+  /// Widest first: the full words at the regular size, then the short names at the regular, then at the small size. The
+  /// mini size is left out: its text is too small to read comfortably.
+  public static let steps: [Step] = [Step(short: false, size: .regular), Step(short: true, size: .regular), Step(short: true, size: .small)]
+  /// A segment's text: `nil` is Auto.
+  public static func text(_ level: String?, short: Bool) -> String {
+    guard let level else { return "Auto" }
+    return short ? EffortWords.short(level) : EffortWords.title(level)
+  }
 }
 
 // MARK: typing on Home

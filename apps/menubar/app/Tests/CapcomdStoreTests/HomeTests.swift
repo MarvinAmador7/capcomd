@@ -220,6 +220,24 @@ final class HomeTests: XCTestCase {
     XCTAssertNil(t(""))
   }
 
+  /// The Effort row's segment text: full words first, short names only where a word is wide, never a different meaning.
+  func testEffortSegmentsHaveFullAndShortNames() {
+    // Every level any harness offers (Claude Code's, Codex's, fx's), and Auto.
+    let levels: [String?] = [nil, "none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    XCTAssertEqual(levels.map { EffortRow.text($0, short: false) }, ["Auto", "None", "Minimal", "Low", "Medium", "High", "Extra high", "Max"])
+    XCTAssertEqual(levels.map { EffortRow.text($0, short: true) }, ["Auto", "None", "Min", "Low", "Medium", "High", "X-High", "Max"])
+    // A short name is never longer than the full one, so a step can only make the control narrower.
+    for l in levels { XCTAssertLessThanOrEqual(EffortRow.text(l, short: true).count, EffortRow.text(l, short: false).count) }
+    // A level this app doesn't know yet is shown as its capitalized wire name, short or not.
+    XCTAssertEqual(EffortRow.text("ultra", short: false), "Ultra"); XCTAssertEqual(EffortRow.text("ultra", short: true), "Ultra")
+  }
+
+  /// The fit ladder goes from the most words at the biggest size to the least, ending in a pop-up (no step), and never
+  /// uses a size smaller than the small control's.
+  func testEffortRowStepsGoFromWidestToNarrowest() {
+    XCTAssertEqual(EffortRow.steps, [EffortRow.Step(short: false, size: .regular), EffortRow.Step(short: true, size: .regular), EffortRow.Step(short: true, size: .small)])
+  }
+
   func testModelNames() {
     XCTAssertEqual(ModelMenu.displayName(model: "claude-opus-5-5"), "Opus 5.5")
     XCTAssertEqual(ModelMenu.displayName(model: "claude-sonnet-4-5-20250929"), "Sonnet 4.5")
