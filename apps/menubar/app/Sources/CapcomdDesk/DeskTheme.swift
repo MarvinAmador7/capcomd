@@ -71,7 +71,7 @@ extension Theme {
       static let cardRadius: CGFloat = 16, cardGap: CGFloat = 6
       static let cardPadding = EdgeInsets(top: 12, leading: 12, bottom: 10, trailing: 12)
       static let cardFill = hex(0x1B1B1F), cardRing = Color.white.opacity(0.16), cardHighlight = Color.white.opacity(0.04)
-      static let focusRing = hex(0x0A84FF, 0.22), focusWidth: CGFloat = 3
+      static let focusRing = Color.accentColor.opacity(0.22), focusWidth: CGFloat = 3
       static let goalFont = Font.system(size: 15), goalTracking: CGFloat = -0.005 * 15
       static let chipFont = Font.system(size: 11.5)
       // The tool row's height (its pieces are the menu bar composer's: Theme.Composer2). Then the model menu.
@@ -79,7 +79,7 @@ extension Theme {
       static let menuFill = hex(0x1F1F23), menuRing = Color.white.opacity(0.14), menuRadius: CGFloat = 10, menuPadding: CGFloat = 5
       static let menuWidth: CGFloat = 260, menuGap: CGFloat = 6
       static let menuHeader = Font.system(size: 11, weight: .semibold), menuItem = Font.system(size: 12.5), menuNote = Font.system(size: 11.5)
-      static let itemHeight: CGFloat = 28, itemRadius: CGFloat = 6, itemHighlight = hex(0x0A84FF, 0.9)
+      static let itemHeight: CGFloat = 28, itemRadius: CGFloat = 6, itemHighlight = Color.accentColor.opacity(0.9)
       static let separator = Color.white.opacity(0.10)
       // Running.
       static let runningTop: CGFloat = 56, runningGap: CGFloat = 8
