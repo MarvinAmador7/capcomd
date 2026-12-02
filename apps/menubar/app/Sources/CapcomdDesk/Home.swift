@@ -294,7 +294,10 @@ struct ModelMenuView: View {
     let m = model.store.modelMenu
     let options = m.sections.flatMap(\.options)
     let levels: [String?] = (m.offersAuto ? [nil] : []) + m.efforts.map { Optional($0) }
-    let width = levels.count > 4 ? Theme.Desk.Home.menuWidth + 80 : Theme.Desk.Home.menuWidth
+    // One width for every driver that has an Effort row (it used to jump from 260 to 340 pt with the level count, and a
+    // driver with four levels, Codex, got the narrow one and no room for its segments). 340 pt holds four or five
+    // segments; EffortSegments measures what fits and falls back to a pop-up for more.
+    let width = levels.isEmpty ? Theme.Desk.Home.menuWidth : Theme.Desk.Home.menuWidth + 80
     return VStack(alignment: .leading, spacing: 0) {
       ForEach(m.sections) { s in
         Text(verbatim: s.title).font(Theme.Desk.Home.menuHeader).foregroundStyle(Theme.Desk.tertiary)
@@ -375,18 +378,47 @@ struct ModelMenuView: View {
   }
 }
 
-/// The menu's Effort control: the system's segmented picker, Auto then the driver's levels.
+/// The menu's Effort control, Auto then the driver's levels, always inside the menu's width. The system's segmented
+/// picker never shrinks below the sum of its labels (it ignores the width it is offered and hangs out of the menu), so
+/// `ViewThatFits` asks each candidate for its own width and takes the first that fits: the full words, then short names
+/// ("X-High"), then short names at the small size (`EffortRow.steps`), and, when none fits, a pop-up button. In the
+/// Home menu (340 pt) that is segments for Codex's four levels and a pop-up for Claude Code's six and fx's eight; the
+/// agent pane's narrower menu (260 pt) holds three or four. Segments are equal in width; the full word stays the
+/// tooltip and what VoiceOver says.
 struct EffortSegments: View {
   let levels: [String?]
   let picked: String?
   let pick: (String?) -> Void
+  private var selection: Binding<String?> { Binding(get: { picked }, set: { pick($0) }) }
+
   var body: some View {
-    Picker("Effort", selection: Binding(get: { picked }, set: { pick($0) })) {
+    ViewThatFits(in: .horizontal) {
+      segmented(EffortRow.steps[0])
+      segmented(EffortRow.steps[1])
+      segmented(EffortRow.steps[2])
+      popUp
+    }
+  }
+
+  private func segmented(_ step: EffortRow.Step) -> some View {
+    Picker("Effort", selection: selection) {
       ForEach(levels, id: \.self) { l in
-        Text(verbatim: l.map(EffortWords.title) ?? "Auto").tag(l)
+        Text(verbatim: EffortRow.text(l, short: step.short)).tag(l)
+          .help(EffortRow.text(l, short: false)).accessibilityLabel(EffortRow.text(l, short: false))
       }
     }
-    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: .infinity)
+    .pickerStyle(.segmented).labelsHidden()
+    .controlSize(step.size == .small ? .small : .regular)
+    .frame(maxWidth: .infinity)
+    .accessibilityLabel("Effort")
+  }
+
+  private var popUp: some View {
+    Picker("Effort", selection: selection) {
+      ForEach(levels, id: \.self) { l in Text(verbatim: EffortRow.text(l, short: false)).tag(l) }
+    }
+    .pickerStyle(.menu).labelsHidden()
+    .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityLabel("Effort")
   }
 }

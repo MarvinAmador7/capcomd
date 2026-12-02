@@ -3,11 +3,14 @@ import SwiftUI
 import CapcomdStore
 
 /// SPEC §6 tokens; where a mockup in design/ measures differently, its HTML value wins (noted per token).
-/// System blue is the single accent.
+/// The system accent colour is the single accent (System Settings › Appearance), for what is selected, focused, a link
+/// or the primary action. Status and data colours below are fixed on purpose.
 package enum Theme {
-  /// #0A84FF, fixed: `Color.accentColor` turns graphite whenever the menu bar app isn't the active app.
-  package static let accent = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0)
+  /// The Mac's accent colour; the tint behind it is the same colour at 16 %.
+  package static let accent = Color.accentColor
   package static let accentTint = accent.opacity(0.16)
+  /// #0A84FF, fixed: the "running" status colour (a status, not the accent: a graphite Mac still reads it as blue).
+  package static let statusBlue = Color(red: 0x0A / 255, green: 0x84 / 255, blue: 1.0)
   package static let amber = Color(red: 1.0, green: 0xB0 / 255, blue: 0x20 / 255)      // #FFB020, approvals only
   package static let red = Color(red: 1.0, green: 0x69 / 255, blue: 0x61 / 255)        // #FF6961, failures only
   package static let green = Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255)
@@ -306,7 +309,7 @@ package enum Theme {
     package static let skillSourceText = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.36)
     package static let skillDesc = Font.system(size: 11)
     package static let skillDescText = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.5)
-    package static let skillMatch = Color(red: 0x40 / 255, green: 0x9C / 255, blue: 1)
+    package static let skillMatch = Color.accentColor
     package static let skillDescOn = Color.white.opacity(0.75)
     package static let emptyFont = Font.system(size: 12)
     package static let emptyText = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.45)
@@ -325,7 +328,7 @@ package enum Theme {
     package static let chipHeight: CGFloat = 20, chipRadius: CGFloat = 6, chipGap: CGFloat = 4
     package static let chipPadding = EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 5)
     package static let chipFill = Theme.accent.opacity(0.16)
-    package static let chipText = Color(red: 0x8C / 255, green: 0xC4 / 255, blue: 1)
+    package static let chipText = Color.accentColor
     package static let chipFont = Font.system(size: 11, design: .monospaced)
     package static let chipClose: CGFloat = 14, chipCloseFill = Color.white.opacity(0.08)
   }
@@ -342,7 +345,7 @@ package enum Theme {
     package static let headingTop: CGFloat = 14, headingBottom: CGFloat = 5
     package static let listIndent: CGFloat = 16, listItemGap: CGFloat = 2, listMarker = label.opacity(0.4), markerGap: CGFloat = 2
     package static let codeInlineFont = Font.system(size: 11.5, design: .monospaced), codeInlineFill = Color.white.opacity(0.08), codeInlineText = Color.white.opacity(0.9)
-    package static let link = Color(red: 0x40 / 255, green: 0x9C / 255, blue: 1), linkDetail = label.opacity(0.4)
+    package static let link = Color.accentColor, linkDetail = label.opacity(0.4)
     package static let pathText = Color.white.opacity(0.9)
     // Code block (.pre, .bar2, pre)
     package static let codeFill = Color.black.opacity(0.28), codeStroke = Color.white.opacity(0.08), codeRadius: CGFloat = 8, codeBottom: CGFloat = 10
@@ -596,28 +599,16 @@ package enum Theme {
     package static let calloutTop: CGFloat = 8, calloutFont = Font.system(size: 12.5), calloutLineSpacing: CGFloat = 3     // line-height 1.45
     package static let calloutText = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.7)
     package static let monoFont = Font.system(size: 11, design: .monospaced)
-    // Values that edit in place: menus (.pop) and fields (.fld).
-    package static let controlHeight: CGFloat = 22, controlRadius: CGFloat = 6
-    package static let popFill = Color.white.opacity(0.10), popGap: CGFloat = 5, popLeading: CGFloat = 8, popTrailing: CGFloat = 5
-    package static let popChevron = Font.system(size: 8, weight: .semibold)
-    package static let fieldFont = Font.system(size: 12, design: .monospaced), fieldPadding: CGFloat = 7, prefixGap: CGFloat = 4
-    package static let fieldFill = Color.black.opacity(0.25), fieldStroke = Color.white.opacity(0.16)
-    package static let errorRing: CGFloat = 2.5, errorRingOpacity: Double = 0.25
+    // Values that edit in place: the system's pop-ups (.pop) and text fields (.fld).
+    package static let fieldFont = Font.system(size: 12, design: .monospaced), prefixGap: CGFloat = 4
+    package static let fieldFill = Color.black.opacity(0.25), fieldStroke = Color.white.opacity(0.16)   // the goal's branch field
     package static let capWidth: CGFloat = 76, nameWidth: CGFloat = 150
-    // Agent chips (.ag).
-    package static let agentHeight: CGFloat = 24, agentLeading: CGFloat = 7, agentTrailing: CGFloat = 9, agentGap: CGFloat = 5, agentMark: CGFloat = 12
-    package static let agentFont = Font.system(size: 12), agentText = Color.white.opacity(0.7)
-    package static let agentFill = Color.white.opacity(0.04), agentStroke = Color.white.opacity(0.14)
-    package static let agentOnFill = Theme.accent.opacity(0.18), agentOnStroke = Theme.accent.opacity(0.55)
-    package static let agentDisabledOpacity: Double = 0.45
-    // Buttons (.acts .b): 27 pt, 7 pt corners; Cancel is text only; Log In… is the 20 pt mini.
+    // Agent chips (.ag): system toggle buttons.
+    package static let agentGap: CGFloat = 5, agentMark: CGFloat = 12
+    // Buttons (.acts .b) are the system's.
     package static let actionsTop: CGFloat = 12, actionGap: CGFloat = 8
-    package static let buttonHeight: CGFloat = 27, buttonRadius: CGFloat = 7, buttonPadding: CGFloat = 12, quietPadding: CGFloat = 6
-    package static let buttonFont = Font.system(size: 12.5, weight: .medium), buttonFill = Color.white.opacity(0.10)
-    package static let quietText = Color(red: 235 / 255, green: 235 / 255, blue: 245 / 255).opacity(0.7)
-    package static let offOpacity: Double = 0.55, lockedOpacity: Double = 0.5
+    package static let lockedOpacity: Double = 0.5
     package static let spinner: CGFloat = 11, spinnerGap: CGFloat = 6
-    package static let miniHeight: CGFloat = 20, miniRadius: CGFloat = 5, miniPadding: CGFloat = 8, miniFont = Font.system(size: 11.5)
   }
   /// Identity moments (design/brand/moments.png): meet your team, run finished.
   /// The provider mark (ProviderMark.swift): 11 pt in tree rows, a badge disc on bots of 24 pt and up.
@@ -779,7 +770,7 @@ package enum Theme {
   package static func color(_ t: Tint) -> Color {
     switch t {
     case .grey: .secondary
-    case .blue: accent
+    case .blue: statusBlue
     case .amber: amber
     case .red: red
     case .tertiary: Color(nsColor: .tertiaryLabelColor)

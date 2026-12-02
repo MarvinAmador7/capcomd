@@ -239,7 +239,7 @@ struct FollowButton: View {
     }
     .toggleStyle(.button).buttonStyle(.plain)
     .padding(.horizontal, 10).frame(height: Theme.Desk.iconButton)
-    .foregroundStyle(model.follow ? Color(red: 0x6C / 255, green: 0xB4 / 255, blue: 1) : Theme.Desk.tertiary)
+    .foregroundStyle(model.follow ? Theme.accent : Theme.Desk.tertiary)
     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(model.follow ? Theme.accent.opacity(0.16) : .clear))
     .help("Follow: an ask or a failure scrolls the reel to it (⇧⌘F)")
   }
