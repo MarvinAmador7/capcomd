@@ -17,9 +17,9 @@ package enum ST {
   static let paneInset: CGFloat = 8
   // Text (--t1 … --t4).
   static let t1 = Color.white.opacity(0.9), t2 = Color.white.opacity(0.62), t3 = Color.white.opacity(0.46), t4 = Color.white.opacity(0.3)
-  // The accent of a control (the prominent button, a focus or chosen ring) is the system accent colour, whatever the
-  // user picked in System Settings; `link` and the Default badge keep their own blue (text, not controls).
-  static let accent = Color.accentColor, link = hex(0x4EA1FF)
+  // The accent (the prominent button, a focus or chosen ring, a link, the Default badge) is the system accent colour,
+  // whatever the user picked in System Settings.
+  static let accent = Color.accentColor, link = Color.accentColor
   // The sidebar (.sb 248, 0 8 6 inside; .sbh 52 tall with the traffic lights).
   package static let sidebar: CGFloat = 248
   static let sidebarPadding: CGFloat = 8, sidebarHeader: CGFloat = 52
@@ -52,7 +52,7 @@ package enum ST {
   // Status dots (.st-dot 8 pt): green, orange, red, the empty ring.
   static let dot: CGFloat = 8, ok = hex(0x30D158), warn = hex(0xFF9F0A), bad = hex(0xFF453A), ring = hex(0x8E8E93)
   // The Default badge (.st-def).
-  static let badgeFont = Font.system(size: 11, weight: .medium), badgeText = hex(0x4EA1FF), badgeFill = hex(0x0A84FF, 0.16)
+  static let badgeFont = Font.system(size: 11, weight: .medium), badgeText = Color.accentColor, badgeFill = Color.accentColor.opacity(0.16)
   // App Icon (.st-ai): tiles 84 × 58 on a blue wallpaper, 10 pt corners, ringed 2 pt out by a 2 pt accent ring.
   package static let appIconTile: CGFloat = 44
   static let tileWidth: CGFloat = 84, tileHeight: CGFloat = 58, tileRadius: CGFloat = 10, tileGap: CGFloat = 8, tileLabelGap: CGFloat = 6

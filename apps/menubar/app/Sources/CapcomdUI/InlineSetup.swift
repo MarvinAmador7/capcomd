@@ -54,19 +54,19 @@ package struct InlineSetupSection: View {
         SetupNoteView(note: notice, onLogIn: onLogIn).padding(.top, Theme.Setup.calloutTop).padding(.bottom, -Theme.Setup.noteBottom)
       }
       HStack(spacing: Theme.Setup.actionGap) {
-        if screen.chooseAnother { Button("Choose Another Folder…") { onChooseAnother() }.buttonStyle(SetupButtonStyle(kind: .secondary)) }
+        if screen.chooseAnother { Button("Choose Another Folder…") { onChooseAnother() }.buttonStyle(.bordered) }
         Spacer(minLength: 0)
         if screen.cancel {
-          Button("Cancel") { onCancel() }.buttonStyle(SetupButtonStyle(kind: .quiet))
+          Button("Cancel") { onCancel() }.buttonStyle(.bordered)
         }
         if let p = screen.primary {
           Button { onPrimary(p.action) } label: {
             HStack(spacing: Theme.Setup.spinnerGap) {
-              if p.busy { ProgressView().controlSize(.mini).frame(width: Theme.Setup.spinner, height: Theme.Setup.spinner).accessibilityHidden(true) }
+              if p.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
               Text(verbatim: p.title)
             }
           }
-          .buttonStyle(SetupButtonStyle(kind: .primary, dim: !p.enabled || p.busy))
+          .buttonStyle(.borderedProminent)
           .disabled(!p.enabled || p.busy)
           .keyboardShortcut(defaultKey ? .defaultAction : nil)
         }
@@ -127,18 +127,14 @@ package struct SetupRowView: View {
       .foregroundStyle(Theme.Setup.valueText)
       .accessibilityElement(children: .combine).accessibilityLabel("Repository: \(repo)")
     case .target(let target, let choices):
-      SetupPopup(text: target, accessibility: "Target branch: \(target)") {
-        Section("Branches") {
-          ForEach(choices, id: \.self) { b in
-            Toggle(isOn: Binding(get: { b == target }, set: { _ in flow.setTarget(b) })) { Text(verbatim: b) }
-          }
-        }
+      SetupPicker(selection: Binding(get: { target }, set: { flow.setTarget($0) }), accessibility: "Target branch: \(target)") {
+        ForEach(choices.contains(target) ? choices : [target] + choices, id: \.self) { b in Text(verbatim: b).tag(b) }
       }
     case .mode(let mode, let target, let pullRequests):
       let title = mode == "pr" ? "Pull requests" : "Pushes to \(target)"
-      SetupPopup(text: title, accessibility: "Changes land as: \(title)") {
-        Toggle(isOn: Binding(get: { mode == "pr" }, set: { _ in flow.setMode("pr") })) { Text("Pull requests") }.disabled(!pullRequests)
-        Toggle(isOn: Binding(get: { mode == "direct" }, set: { _ in flow.setMode("direct") })) { Text(verbatim: "Pushes to \(target)") }
+      SetupPicker(selection: Binding(get: { mode == "pr" ? "pr" : "direct" }, set: { flow.setMode($0) }), accessibility: "Changes land as: \(title)") {
+        Text("Pull requests").tag("pr").disabled(!pullRequests)
+        Text(verbatim: "Pushes to \(target)").tag("direct")
       }
     case .agents(let chips):
       HStack(spacing: Theme.Setup.valueGap) {
@@ -149,12 +145,15 @@ package struct SetupRowView: View {
                  error: !valid || item.note?.warn == true, accessibility: "Spend cap in US dollars")
     case .account(let owner, let accounts):
       let you = accounts.filter { !$0.isOrganization }, orgs = accounts.filter(\.isOrganization)
-      SetupPopup(text: owner, github: true, accessibility: "Account: \(owner)") {
-        ForEach(you) { a in Toggle(isOn: Binding(get: { a.login == owner }, set: { _ in flow.setOwner(a.login) })) { Text(verbatim: a.login) } }
-        if !orgs.isEmpty {
-          Divider()
-          Section("Organizations") {
-            ForEach(orgs) { a in Toggle(isOn: Binding(get: { a.login == owner }, set: { _ in flow.setOwner(a.login) })) { Text(verbatim: a.login) } }
+      HStack(spacing: Theme.Setup.valueGap) {
+        SVGShape(path: ProviderMarks.github, viewBox: 24).frame(width: Theme.Setup.githubMark, height: Theme.Setup.githubMark)
+          .foregroundStyle(Theme.Setup.valueText).accessibilityHidden(true)
+        SetupPicker(selection: Binding(get: { owner }, set: { flow.setOwner($0) }), accessibility: "Account: \(owner)") {
+          if !accounts.contains(where: { $0.login == owner }) { Text(verbatim: owner).tag(owner) }
+          ForEach(you) { a in Text(verbatim: a.login).tag(a.login) }
+          if !orgs.isEmpty {
+            Divider()
+            Section("Organizations") { ForEach(orgs) { a in Text(verbatim: a.login).tag(a.login) } }
           }
         }
       }
@@ -163,9 +162,9 @@ package struct SetupRowView: View {
                  error: !valid || item.note?.warn == true, accessibility: "Repository name")
     case .visibility(let v):
       let title = v == "public" ? "Public" : "Private"
-      SetupPopup(text: title, accessibility: "Visibility: \(title)") {
-        Toggle(isOn: Binding(get: { v != "public" }, set: { _ in flow.setVisibility("private") })) { Text("Private") }
-        Toggle(isOn: Binding(get: { v == "public" }, set: { _ in flow.setVisibility("public") })) { Text("Public") }
+      SetupPicker(selection: Binding(get: { v == "public" ? "public" : "private" }, set: { flow.setVisibility($0) }), accessibility: "Visibility: \(title)") {
+        Text("Private").tag("private")
+        Text("Public").tag("public")
       }
     }
   }
@@ -182,7 +181,7 @@ package struct SetupNoteView: View {
         .foregroundStyle(note.warn ? Theme.Setup.orange : Theme.Setup.noteText)
         .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
       if note.logIn {
-        Button("Log In…") { onLogIn() }.buttonStyle(SetupButtonStyle(kind: .mini))
+        Button("Log In…") { onLogIn() }.buttonStyle(.bordered).controlSize(.small)
           .help("Opens Terminal to log the GitHub CLI in (gh auth login)")
       }
     }
@@ -202,33 +201,38 @@ package struct SetupCallout: View {
   }
 }
 
-/// A value that edits in place (`.pop`): the value and the up/down chevrons on a 22 pt pill; a menu.
-package struct SetupPopup<Content: View>: View {
-  let text: String
-  var github = false
+/// A value that edits in place (`.pop`): the system's pop-up button (a menu-style `Picker`), small to sit in a 32 pt row.
+package struct SetupPicker<Value: Hashable, Content: View>: View {
+  @Binding var selection: Value
   let accessibility: String
   @ViewBuilder let content: () -> Content
-  package init(text: String, github: Bool = false, accessibility: String, @ViewBuilder content: @escaping () -> Content) {
-    self.text = text; self.github = github; self.accessibility = accessibility; self.content = content
+  package init(selection: Binding<Value>, accessibility: String, @ViewBuilder content: @escaping () -> Content) {
+    self._selection = selection; self.accessibility = accessibility; self.content = content
   }
   package var body: some View {
-    Menu(content: content) {
-      HStack(spacing: Theme.Setup.popGap) {
-        if github { SVGShape(path: ProviderMarks.github, viewBox: 24).frame(width: Theme.Setup.githubMark, height: Theme.Setup.githubMark) }
-        Text(verbatim: text).font(Theme.Setup.valueFont).lineLimit(1)
-        Image(systemName: "chevron.up.chevron.down").font(Theme.Setup.popChevron)
-      }
-      .foregroundStyle(Theme.Setup.valueText)
-      .padding(.leading, Theme.Setup.popLeading).padding(.trailing, Theme.Setup.popTrailing).frame(height: Theme.Setup.controlHeight)
-      .background(RoundedRectangle(cornerRadius: Theme.Setup.controlRadius, style: .continuous).fill(Theme.Setup.popFill))
-      .contentShape(RoundedRectangle(cornerRadius: Theme.Setup.controlRadius, style: .continuous))
-    }
-    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-    .accessibilityLabel(accessibility)
+    Picker(accessibility, selection: $selection, content: content)
+      .pickerStyle(.menu).labelsHidden().controlSize(.small).fixedSize()
+      .accessibilityLabel(accessibility)
   }
 }
 
-/// A text value (`.fld`): mono on a dark well; orange edge and ring when it's refused or not a value.
+/// A menu of choices that isn't a value of the card's own (the goal's "Starts from"): the system menu button.
+package struct SetupPopup<Content: View>: View {
+  let text: String
+  let accessibility: String
+  @ViewBuilder let content: () -> Content
+  package init(text: String, accessibility: String, @ViewBuilder content: @escaping () -> Content) {
+    self.text = text; self.accessibility = accessibility; self.content = content
+  }
+  package var body: some View {
+    Menu(content: content) { Text(verbatim: text) }
+      .controlSize(.small).fixedSize()
+      .accessibilityLabel(accessibility)
+  }
+}
+
+/// A text value (`.fld`): the system text field, mono; orange text when it's refused or not a value (the note under
+/// the row says why).
 package struct SetupField: View {
   var prefix: String? = nil
   @Binding var text: String
@@ -239,65 +243,35 @@ package struct SetupField: View {
     self.prefix = prefix; self._text = text; self.width = width; self.error = error; self.accessibility = accessibility
   }
   package var body: some View {
-    let shape = RoundedRectangle(cornerRadius: Theme.Setup.controlRadius, style: .continuous)
     HStack(spacing: Theme.Setup.prefixGap) {
       if let prefix { Text(verbatim: prefix).accessibilityHidden(true) }
-      TextField("", text: $text).textFieldStyle(.plain).accessibilityLabel(accessibility)
+      TextField("", text: $text).textFieldStyle(.roundedBorder).controlSize(.small).accessibilityLabel(accessibility)
     }
-    .font(Theme.Setup.fieldFont).foregroundStyle(Theme.Setup.valueText)
-    .padding(.horizontal, Theme.Setup.fieldPadding).frame(width: width, height: Theme.Setup.controlHeight)
-    .background(shape.fill(Theme.Setup.fieldFill))
-    .overlay(shape.strokeBorder(error ? Theme.Setup.orange : Theme.Setup.fieldStroke, lineWidth: 0.5))
-    .background(shape.stroke(Theme.Setup.orange.opacity(Theme.Setup.errorRingOpacity), lineWidth: Theme.Setup.errorRing)
-      .padding(-Theme.Setup.errorRing / 2).opacity(error ? 1 : 0))
+    .font(Theme.Setup.fieldFont).foregroundStyle(error ? Theme.Setup.orange : Theme.Setup.valueText)
+    .frame(width: width)
   }
 }
 
-/// An agent (`.ag`): on is an accent capsule; one that isn't logged in anywhere is dimmed and can't be chosen.
+/// An agent (`.ag`): a system toggle button (on takes the system accent); one that isn't logged in anywhere is dimmed
+/// and can't be chosen.
 package struct SetupAgentChipView: View {
   let chip: SetupAgentChip
   let toggle: () -> Void
   package init(chip: SetupAgentChip, toggle: @escaping () -> Void) { self.chip = chip; self.toggle = toggle }
   package var body: some View {
-    Button(action: toggle) {
+    Toggle(isOn: Binding(get: { chip.on }, set: { _ in toggle() })) {
       HStack(spacing: Theme.Setup.agentGap) {
         if let p = Provider(wire: chip.provider) {
-          // Claude's spark keeps its coral (the board's `.ag svg`); Codex's glyph takes the chip's text colour.
-          ProviderMark(provider: p, size: Theme.Setup.agentMark).foregroundStyle(p == .claude ? ProviderMarks.badgeTint(p) : (chip.on ? .white : Theme.Setup.agentText))
+          // Claude's spark keeps its coral; Codex's glyph takes the text colour.
+          ProviderMark(provider: p, size: Theme.Setup.agentMark).foregroundStyle(p == .claude ? ProviderMarks.badgeTint(p) : Color.primary)
         }
-        Text(verbatim: chip.label).font(Theme.Setup.agentFont)
+        Text(verbatim: chip.label)
       }
-      .foregroundStyle(chip.on ? Color.white : Theme.Setup.agentText)
-      .padding(.leading, Theme.Setup.agentLeading).padding(.trailing, Theme.Setup.agentTrailing).frame(height: Theme.Setup.agentHeight)
-      .background(Capsule().fill(chip.on ? Theme.Setup.agentOnFill : Theme.Setup.agentFill))
-      .overlay(Capsule().strokeBorder(chip.on ? Theme.Setup.agentOnStroke : Theme.Setup.agentStroke, lineWidth: 0.5))
-      .opacity(chip.enabled ? 1 : Theme.Setup.agentDisabledOpacity)
     }
-    .buttonStyle(PressableStyle()).disabled(!chip.enabled)
+    .toggleStyle(.button).controlSize(.small)
+    .disabled(!chip.enabled)
     .help(chip.enabled ? "" : "\(chip.label) isn't logged in. Log in from Settings › Accounts.")
-    .accessibilityLabel(chip.label).accessibilityAddTraits(.isToggle).accessibilityValue(chip.on ? "On" : "Off")
-  }
-}
-
-/// The card's buttons (`.b`): primary blue, secondary grey, quiet text (Cancel), and the small Log In… (`.mini`).
-package struct SetupButtonStyle: ButtonStyle {
-  package enum Kind { case primary, secondary, quiet, mini }
-  let kind: Kind
-  var dim = false
-  package init(kind: Kind, dim: Bool = false) { self.kind = kind; self.dim = dim }
-  package func makeBody(configuration: Configuration) -> some View {
-    let mini = kind == .mini
-    let shape = RoundedRectangle(cornerRadius: mini ? Theme.Setup.miniRadius : Theme.Setup.buttonRadius, style: .continuous)
-    configuration.label
-      .font(mini ? Theme.Setup.miniFont : Theme.Setup.buttonFont)
-      .foregroundStyle(kind == .primary ? Color.white : kind == .quiet ? Theme.Setup.quietText : Theme.Setup.valueText)
-      .padding(.horizontal, mini ? Theme.Setup.miniPadding : kind == .quiet ? Theme.Setup.quietPadding : Theme.Setup.buttonPadding)
-      .frame(height: mini ? Theme.Setup.miniHeight : Theme.Setup.buttonHeight)
-      .background(shape.fill(kind == .primary ? Theme.accent : kind == .quiet ? Color.clear : Theme.Setup.buttonFill))
-      .contentShape(shape)
-      .opacity(dim ? Theme.Setup.offOpacity : 1)
-      .fixedSize()
-      .modifier(PressFeedback(isPressed: configuration.isPressed))
+    .accessibilityLabel(chip.label)
   }
 }
 
