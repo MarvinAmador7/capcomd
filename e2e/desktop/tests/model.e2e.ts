@@ -46,8 +46,7 @@ test('the model menu is available and offers Claude Code and Codex with an Effor
 });
 
 // Claude Code: Auto, Low, Medium, High, Extra high, Max.
-// known-red until PR #333 (the Effort row falls back to a pop-up when its segments do not fit) is merged: then remove the tag.
-test("Claude Code's Effort control (six choices) fits inside the model menu", { tags: ['model', 'known-red'] }, async ({ app, screen }) => {
+test("Claude Code's Effort control (six choices) fits inside the model menu", { tags: ['model'] }, async ({ app, screen }) => {
   await openConnected(app, screen);
   await modelChip(screen).tap();
   const { role, locator } = await effortControl(screen);

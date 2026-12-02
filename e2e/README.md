@@ -109,7 +109,33 @@ card's Set Up button, with the app under an explicit Blue and an explicit Red sy
 them: a control that ignores the system accent looks the same in both (`desktop/harness/accent.ts`, one verdict row per
 control). An INACTIVE window paints grey, so this one brings the copy to the front (`--headed`) and takes your focus: run it
 only when the Mac is yours, and do not type for about 15 seconds. **Not yet run** (the first runs were all in the
-background); expect a known-red row while a control is a fixed blue.
+background).
+
+**The command for the owner's 15-second check** (from the repo root, with a build of the app that has the harness's
+`-capcomd.tokenPath`; nothing else needs to be up, `run` does `up` first):
+
+```sh
+bun run e2e:desktop run --accent
+```
+
+It runs the normal suite in the background first (about a minute), then prints
+`accent check: the test copy is brought to the FRONT for it (an inactive window paints grey): do not type meanwhile`, fronts the
+test copy twice (once under an explicit Blue accent, once under Red; a few seconds each, both open the setup card through the
+Open panel) and quits it when the run ends. Then it adds two rows to the summary, one per control, with the two
+sampled colours and their distance (sum of the channel differences; 120 or more means the control follows the accent):
+
+```
+NOW GREEN  accent: the primary control follows the system accent
+           the Follow pill: Blue accent rgb(..), Red accent rgb(..), distance ..: it follows the accent now
+NOW GREEN  accent: the setup card's Set Up button follows the system accent
+           the Set Up button: Blue accent rgb(..), Red accent rgb(..), distance ..: it follows the accent now
+```
+
+`NOW GREEN` is the passing verdict (the harness's name for "a control that was a fixed blue now follows"); `known-red` with
+"ignores the system accent (a fixed colour)" is the failure and means that control draws the same colour under both accents;
+`skipped` means a sample was not taken (see the test above it). The exit code is 1 only for a `RED` test. The check compares
+Blue with Red: it does not show the owner's own Graphite, so after it, look at one screenshot (`run --accent --shots`) or at
+the app itself with the Mac's accent set to Graphite.
 
 ## The setup card (`@setup`)
 

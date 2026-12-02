@@ -46,8 +46,7 @@ test('Cancel closes the setup card and gives the composer back', { tags: ['setup
 //   Set Up, Cancel, Log In…           `button` in both     Claude Code / Codex   `switch` in both (no difference)
 // So the pop-ups are checked by role; the buttons and toggles only by their pixels (next test) and by `run --accent`.
 
-// known-red until PR #331 (the setup card's hand-drawn menus and buttons) is merged: then remove the tag.
-test('Target branch and Changes land as are system pop-up buttons, with their value', { tags: ['setup', 'known-red'] }, async ({ app, screen, desktop }) => {
+test('Target branch and Changes land as are system pop-up buttons, with their value', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
   await openSetupCard(app, screen, desktop);
   const win = appWindow(screen);
   // A system pop-up button (a menu-style Picker) is a `combobox` whose value is the choice. A hand-drawn Menu is a plain `button`.
@@ -62,8 +61,7 @@ test('Target branch and Changes land as are system pop-up buttons, with their va
 // A background window draws system controls inactive (grey), and a hand-drawn blue stays blue: so in this run (the copy is
 // never brought to the front) the system prominent button is NOT the old fixed blue (#0A84FF-ish) and the hand-drawn one is.
 // This does not judge the accent (that needs the app in front: `run --accent`): it tells the drawn button from the system's.
-// known-red until PR #331 is merged: then remove the tag.
-test('Set Up is drawn by the system: in a background window it is not a fixed blue', { tags: ['setup', 'known-red'] }, async ({ app, screen, desktop }) => {
+test('Set Up is drawn by the system: in a background window it is not a fixed blue', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
   await openSetupCard(app, screen, desktop);
   const win = appWindow(screen);
   const [winBox, box] = [(await win.boundingBox())!, (await win.getByRole('button', 'Set Up').boundingBox())!];
