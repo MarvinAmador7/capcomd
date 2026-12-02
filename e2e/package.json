@@ -1,0 +1,25 @@
+{
+  "name": "capcomd-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end verification of capcomd's apps (e2e). Today: the desktop app (@e2e-dev/desktop). Not part of the root test scripts.",
+  "scripts": {
+    "up": "bun desktop/cli.ts up",
+    "run": "bun desktop/cli.ts run",
+    "swap": "bun desktop/cli.ts swap",
+    "watch": "bun desktop/cli.ts watch",
+    "shot": "bun desktop/cli.ts shot",
+    "reset": "bun desktop/cli.ts reset",
+    "live": "bun desktop/cli.ts live",
+    "status": "bun desktop/cli.ts status",
+    "down": "bun desktop/cli.ts down",
+    "selftest": "bun test ./desktop/selftest/harness.selftest.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@e2e-dev/desktop": "0.1.1",
+    "@types/bun": "1.4.3",
+    "e2e": "0.26.1",
+    "typescript": "7.0.2"
+  }
+}

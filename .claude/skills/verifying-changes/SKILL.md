@@ -1,6 +1,6 @@
 ---
 name: verifying-changes
-description: How to verify a capcomd change before anyone says it is done, merges it or ships it: the verification ladder (unit, real daemon, the window under PerfLoop, a walkthrough of the real app, upgrade and first run, the release gates), the rules for what counts as evidence, how to brief and judge a verifying agent, and the recipes (a second daemon, a token, the app against it, screenshots in the right accent). Use when finishing or reviewing any change a user can see or feel (the desktop app, the composer, Settings, the CLI's output, daemon behavior), when writing the verification part of an agent's brief, before merging a PR whose report lists anything as unverified, and before cutting any release or beta.
+description: How to verify a capcomd change before anyone says it is done, merges it or ships it: the verification ladder (unit, real daemon, the window under the e2e harness, a walkthrough of the real app, upgrade and first run, the release gates), the rules for what counts as evidence, how to brief and judge a verifying agent, and the recipes (a second daemon, a token, the app against it, screenshots in the right accent). Use when finishing or reviewing any change a user can see or feel (the desktop app, the composer, Settings, the CLI's output, daemon behavior), when writing the verification part of an agent's brief, before merging a PR whose report lists anything as unverified, and before cutting any release or beta.
 ---
 # Verifying changes in capcomd
 
@@ -40,7 +40,7 @@ skill disagrees with them, they win, and fix this file in the same PR.
 |---|---|
 | Docs, design, site | Review; run what the page shows |
 | Daemon / CLI behavior | L0 and L1 (and `test:scenarios` for `src/`) |
-| Desktop app, anything visible | L0, L1, L2 (PerfLoop), L3 (walkthrough), and L4 if it touches launch, tokens, storage or updating |
+| Desktop app, anything visible | L0, L1, L2 (the e2e harness), L3 (walkthrough), and L4 if it touches launch, tokens, storage or updating |
 | A release or beta | All of the above on the BUILT artifacts, plus L5 |
 
 **L0 static and unit.** `bun run typecheck`, `bun run test:fast`, `bun run test:scenarios` (for `src/`), and `swift
@@ -50,12 +50,24 @@ build` + `swift test` in `apps/menubar/app`. CI runs these; run them once locall
 lacked six effort levels, and the client's OpenAPI copy was far behind the daemon. The mock is for fast UI states;
 every route the change uses is also exercised against a real daemon (recipe below).
 
-**L2 the window under PerfLoop** (a desktop change that adds or alters a feature): `perfloop run`, `baseline`, and
-`exp new … --expect same` per DESKBENCH.md *Verifying a feature*: your own `PERFLOOP_HOME`, never `--force`,
-`--owner`, `--allow-dirty`, `--guard-tolerance`, never `champion set`. A style-only change may skip the timing
-experiments, but it still gets L3. State which you did.
+**L2 the window under the e2e harness** (a desktop change that adds or alters a feature): `bun run e2e:desktop up` once
+(a second daemon, fixture projects and a persistent test copy of the app, a few seconds), then `bun run e2e:desktop run`
+(the suite, under a minute) or `run @composer` / `run --changed` for the screens you touched (one file takes about 2 s),
+`swap <executable>` to put a new build into the test copy without copying the app (under a second), `watch <test>` for the
+edit-build-swap-rerun loop (one Swift build at a time, through a lock every agent shares), `shot <screen>` to look at a
+screen (a screenshot and the accessibility tree), and `down` when you are done. It drives the BUILT app through the
+accessibility tree with logical input, scoped to the test copy's window, against the throwaway daemon; it needs a build
+WITH the `-capcomd.tokenPath` override (never a build that reads the Keychain). Add or extend a test for what you changed
+(`e2e/README.md`, *Adding a test*): it asserts the desired behaviour, and a known bug is a `known-red` test, not a weaker
+assertion. The summary is one line per test (green, known-red, RED, skipped): report it, with the failure screenshot paths.
+It cannot see colours (the accent check needs `run --accent`, which brings the app to the front), timing or jank (PerfLoop
+is being removed and nothing replaces it yet: say so when a change is about performance), or menu bar items. Never point
+it at the maintainer's installed app.
 
-**L3 walkthrough of the real app** (checklist below), on a build of the branch, against the second daemon.
+**L3 walkthrough of the real app** (checklist below), on a build of the branch, against the second daemon. The e2e suite
+is the first pass of it: every line it has a test for (connect, composer, place switch, Settings pages, relaunch) is
+checked by `bun run e2e:desktop run`; the lines it skips or cannot see (the setup card, the model menu, the accents, a real
+run start) are still walked by hand with screenshots.
 
 **L4 upgrade and first run.** Install the new build over the previous release (ad hoc builds are a new code identity
 every time: that is what made macOS ask for the Keychain password twice), and once with an empty `CAPCOMD_HOME`.
@@ -83,7 +95,7 @@ Each line is something a user does in the first hour. Note pass / fail / not run
 9. Quit and relaunch: state comes back; no dialog.
 10. Anything the change touches that is not on this list.
 
-Drive the app with the `cua-driver` skill or the PerfLoop input steps, never by guessing coordinates on the
+Drive the app with the e2e harness (`e2e/README.md`: `run`, `shot`, or `live` for interactive MCP) or the `cua-driver` skill, never by guessing coordinates on the
 maintainer's screen: check the app is frontmost (`osascript -e 'tell application "System Events" to get name of first
 process whose frontmost is true'`) before every click or key, and skip a step rather than click in another app.
 

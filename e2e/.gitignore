@@ -1,0 +1,4 @@
+node_modules
+# Results hold screenshots and accessibility trees of the app (real file names can show up in system panels): never commit.
+.e2e/
+.e2e-runs/
