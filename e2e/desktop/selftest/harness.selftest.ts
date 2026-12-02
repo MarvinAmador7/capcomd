@@ -1,4 +1,4 @@
-// Self tests of the harness's pure helpers (no app, no daemon, no Keychain). `bun run selftest` in e2e/.
+// Self tests of the harness's pure helpers (no app, no daemon, no Keychain). `bun run e2e:typecheck`. Named *.selftest.ts on purpose: a bare `bun test` at the root does not pick them up, and they are in no CI script.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

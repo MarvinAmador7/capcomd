@@ -13,7 +13,7 @@
     "live": "bun desktop/cli.ts live",
     "status": "bun desktop/cli.ts status",
     "down": "bun desktop/cli.ts down",
-    "selftest": "bun test ./desktop/selftest",
+    "selftest": "bun test ./desktop/selftest/harness.selftest.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
