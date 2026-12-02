@@ -5,6 +5,8 @@
 // must pass, and the origin's branches and default branch (as the project's forge reads them: its service first, else
 // `git ls-remote`). Never a made-up "main": a base nobody named and the remote doesn't report is unknown, and callers
 // ask the user.
+import { existsSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import type { MergeConfig } from "./config";
 import { isProtectedBranch } from "../utils/protected";
 
@@ -69,30 +71,104 @@ function typeOf(words: string[]): { type: GoalType; at: number; len: number } {
   return { type: "feat", at: -1, len: 0 };
 }
 
-/** The kind of change the goal's first line reads as: fix, docs, refactor, test, ci, chore, perf, else feat. */
-export const goalType = (goal: string): GoalType => typeOf(normalise(firstLine(goal)).split("-").filter(Boolean)).type;
+/** The kind of change the goal reads as (its first clause, see goalPlan): fix, docs, refactor, test, ci, chore, perf, else feat. */
+export const goalType = (goal: string): GoalType => goalPlan(goal).t.type;
 
 // Words a branch name does without: articles, pronouns, prepositions, filler, and the verbs any change starts with.
 const STOP = new Set(("a an the to for of in on at by with from into onto via and or but so that this these those it its is are be been " +
   "was were when where which while who whom we our us i my me you your they them their he she can could should would will shall must may " +
   "might just also then than as after before if please some any each every there here what how why do does done make makes making " +
   "add adds adding added implement implements implementing create creates creating build builds building introduce introduces " +
-  "update updates updating write writes writing new now get gets let lets allow allows enable enables use using").split(" "));
+  "update updates updating write writes writing new now get gets let lets allow allows enable enables use using " +
+  // Conversational filler ("I want to…", "we need to…", "aka"), and contractions as normalise() leaves them
+  // (i'd -> id, i'm -> im, i'll -> ill, i've -> ive, we've -> weve, you're -> youre…).
+  "want wants wanted wanna need needs needed gonna able aka etc about id im ill ive weve youre theyre thats theres whats").split(" "));
+// The stopwords that are verbs of a change: "Update the README…" keeps its noun, only "I want to optimize…" loses the opener.
+const CHANGE_VERBS = new Set("add adds adding added implement implements implementing create creates creating build builds building introduce introduces update updates updating write writes writing make makes making get gets allow allows enable enables use using".split(" "));
+// Words that are filler only in a phrase: "plan to", "going to", "would like to", "trying to", "start working on"; and
+// "work on", "working with". Anywhere else they keep their word ("billing plan", "like button", "help page", "work queue").
+const FILLER_BEFORE_TO = new Set(["plan", "plans", "planning", "planned", "going", "like", "try", "tries", "trying", "help", "helping", "hope",
+  "start", "starting", "begin", "beginning", "continue", "continuing"]);
+const FILLER_BEFORE_WORK = new Set(["start", "starting", "begin", "beginning", "continue", "continuing"]);
+const WORK = new Set(["work", "works", "working", "worked"]);
+const WORK_WITH = new Set(["on", "with", "through", "towards", "toward"]);
 // A ticket id in the goal (ABC-123, as Jira and Linear write them): kept, never invented.
 const TICKET = /\b([A-Z][A-Z0-9]{1,9})-(\d{1,7})\b/;
+const CONTRACTION = /\b(i|we|you|they|he|she|it|that|there|who|what)['\u2019](?:ll|d|ve|re|m|s)\b/gi;
+// Where a goal's first clause ends: a comma, semicolon, colon, dash, a full stop and a space, or a joining word.
+const CLAUSE_END = /[,;:–—]|\.(?:\s|$)|\s-\s|(?<![\w'’-])(?:so|because|but|and then|which|that)(?![\w'’-])/i;
 
-/** The goal's slug: its first line's meaningful words, at most GOAL_SLUG_WORDS of them and GOAL_SLUG_MAX characters.
- *  Left out: stopwords, a ticket id, the type's own name (fix, docs, tests…: the prefix says it), and the leading verb
- *  that made the type when two words or more are left ("Optimize the search query": search-query; "Don't crash…"
- *  keeps crash). The whole line's slug when no word is left ("Fix it": fix-it); "" when there's nothing but a ticket. */
-export function goalBranchSlug(goal: string): string {
-  const line = firstLine(goal).replace(TICKET, " ");
-  const words = normalise(line).split("-").filter(Boolean);
-  const t = typeOf(words);
-  const own = new Set(SPELLINGS[t.type]);
-  const meaningful = (skipVerb: boolean) => words.filter((w, i) => !STOP.has(w) && !own.has(w) && !(skipVerb && i >= t.at && i < t.at + t.len));
-  const kept = t.at === 0 && meaningful(true).length >= 2 ? meaningful(true) : meaningful(false);
+/** Whether the word at `i` is filler: a stopword, or one of the phrase fillers above. */
+function isFiller(ws: string[], i: number): boolean {
+  const w = ws[i]!, next = ws[i + 1];
+  if (STOP.has(w)) return true;
+  if (next === "to" && FILLER_BEFORE_TO.has(w)) return true;
+  if (next !== undefined && WORK.has(next) && FILLER_BEFORE_WORK.has(w)) return true;
+  return WORK.has(w) && next !== undefined && WORK_WITH.has(next);
+}
+
+/** How a goal reads: the words of its first line (without a ticket id), cut at the end of its first clause when that
+ *  has two meaningful words or more (so "Add dark mode to the settings page, and fix the tests" is a feature about dark
+ *  mode, not a fix), else the whole line; and the kind of change they make. */
+function goalPlan(goal: string): { words: string[]; t: ReturnType<typeof typeOf>; own: Set<string> } {
+  const line = firstLine(goal).replace(TICKET, " ").replace(/^[\s:;,.\-–—]+/, "");
+  const read = (s: string) => {
+    // "we'll", "I'd", "they're": the pronoun alone (normalised they'd read as the words "well", "id", "were").
+    const words = normalise(s.replace(CONTRACTION, "$1")).split("-").filter(Boolean);
+    const t = typeOf(words);
+    return { words, t, own: new Set<string>(SPELLINGS[t.type]) };
+  };
+  const end = line.search(CLAUSE_END);
+  const whole = read(line), clause = end < 0 ? whole : read(line.slice(0, end));
+  const count = (r: typeof whole) => r.words.filter((w, i) => !isFiller(r.words, i) && !r.own.has(w)).length;
+  return clause.words.length < whole.words.length && count(clause) >= 2 ? clause : whole;
+}
+
+/** The goal's slug: its first clause's meaningful words, at most GOAL_SLUG_WORDS of them and GOAL_SLUG_MAX characters.
+ *  Left out: stopwords and conversational filler ("I want to work on"), a ticket id, the type's own name (fix, docs,
+ *  tests…: the prefix says it), the leading verb that made the type when two words or more are left ("Optimize the
+ *  search query": search-query; "Don't crash…" keeps crash), and the project's own name (`project`: the branch lives in
+ *  that repository) when other words remain. The whole line's slug when no word is left ("Fix it": fix-it); "" when
+ *  there's nothing but a ticket. */
+export function goalBranchSlug(goal: string, project: string | Array<string | null | undefined> | null = null): string {
+  const { words, t, own } = goalPlan(goal);
+  // The first word that isn't an opener: a type verb right there is the prefix's job ("I want to optimize the search").
+  const first = words.findIndex((w, i) => !isFiller(words, i) || CHANGE_VERBS.has(w));
+  // Where the project's name is in the line: as one word ("beluna", "belunas") or its words in a row ("my-app").
+  const named = new Set<number>();
+  for (const name of [project].flat()) {
+    const pw = normalise(name ?? "").split("-").filter(Boolean);
+    if (!pw.length) continue;
+    for (let i = 0; i + pw.length <= words.length; i++) {
+      if (pw.every((p, k) => words[i + k] === p)) for (let k = 0; k < pw.length; k++) named.add(i + k);
+      else if (pw.length === 1 && words[i] === `${pw[0]}s`) named.add(i);
+    }
+  }
+  const meaningful = (skipVerb: boolean, skipProject: boolean) => words.filter((w, i) => !isFiller(words, i) && !own.has(w)
+    && !(skipVerb && i >= t.at && i < t.at + t.len) && !(skipProject && named.has(i)));
+  const verb = t.at >= 0 && t.at === first;
+  const pick = (skipProject: boolean) => verb && meaningful(true, skipProject).length >= 2 ? meaningful(true, skipProject) : meaningful(false, skipProject);
+  // Other words remain: the project's name goes. Nothing else: it stays.
+  const kept = named.size && pick(true).length ? pick(true) : pick(false);
   return cutAt(kept.slice(0, GOAL_SLUG_WORDS).join("-"), GOAL_SLUG_MAX) || cutAt(words.join("-"), GOAL_SLUG_MAX);
+}
+
+/** The names a project goes by in its own branches' goals: its repository's name (the origin's last path part) and its
+ *  checkout folder's (the nearest folder at or above `dir` with a .git; `dir` itself when there is none). The same
+ *  answer from the checkout's root or from a folder inside it, so the preview and the run agree. */
+export function projectNames(remote: string | null | undefined, dir: string | null | undefined): string[] {
+  const out: string[] = [];
+  const repo = (remote ?? "").trim().replace(/[/\\]+$/, "").replace(/\.git$/, "").split(/[/:\\]/).pop();
+  if (repo) out.push(repo);
+  if (dir) {
+    let root = resolve(dir);
+    for (let d = root; ; d = dirname(d)) {
+      if (existsSync(resolve(d, ".git"))) { root = d; break; }
+      if (dirname(d) === d) break;
+    }
+    out.push(basename(root));
+  }
+  return out.filter((n, i) => n && out.indexOf(n) === i);
 }
 
 /** `name` can't be created next to `existing`: the same branch, or one git can't hold beside it (a/b next to a). */
@@ -189,14 +265,14 @@ export function branchConvention(branches: Iterable<string>, ignore: Array<strin
  * fix/login-crash). A ticket id in the goal (ABC-123) leads the slug; none is ever made up. -2, -3… when the remote
  * has that name already; a branch named like the prefix itself (`feat`) makes it a flat `feat-<slug>`.
  */
-export function suggestGoalBranch(goal: string, existing: Iterable<string> = [], o: { defaultBranch?: string | null; base?: string | null } = {}): string {
+export function suggestGoalBranch(goal: string, existing: Iterable<string> = [], o: { defaultBranch?: string | null; base?: string | null; project?: string | Array<string | null | undefined> | null } = {}): string {
   const list = [...existing];
   const c = branchConvention(list, [o.defaultBranch, o.base]);
   const type = goalType(goal);
   const ticket = TICKET.exec(firstLine(goal));
   // Lowercase like the rest of the name, unless the repository's branches write their ticket ids in capitals.
   const id = ticket ? (c.tickets === "upper" ? `${ticket[1]}-${ticket[2]}` : `${ticket[1]}-${ticket[2]}`.toLowerCase()) : null;
-  const slug = [id, goalBranchSlug(goal)].filter(Boolean).join("-") || "goal";
+  const slug = [id, goalBranchSlug(goal, o.project)].filter(Boolean).join("-") || "goal";
   const kind = c.spelling[type] ?? type;
   const parts = c.style === "owner" ? [c.owner!, ...(c.ownerTypes ? [kind] : [])] : [kind];
   // A branch named like a prefix (a branch "feat", or "marvin") would make every name under it impossible: go flat.
@@ -315,7 +391,7 @@ export async function resolveGoalBranch(o: {
       throw new RelayError("conflict", `goal branch ${o.goalBranch} already exists on the remote`, "Pick a new name: each run's work lands on a branch of its own.", { code: "goalBranch" });
     return { base, goalBranch: o.goalBranch, baseSource, listing };
   }
-  const name = suggestGoalBranch(o.goal, known, { defaultBranch: (listing as BranchListing | null)?.defaultBranch ?? null, base });
+  const name = suggestGoalBranch(o.goal, known, { defaultBranch: (listing as BranchListing | null)?.defaultBranch ?? null, base, project: projectNames(o.remote, o.cwd) });
   // A suggestion that lands on a protected pattern (CAPCOMD_PROTECTED_BRANCHES="capcomd/*"): say so rather than guess.
   const gp = goalBranchProblem(name, { base, env: o.env });
   if (gp) throw new RelayError("usage", `goal branch: ${gp}`, "Name the goal branch yourself (--goal-branch).", { code: "goalBranch" });
