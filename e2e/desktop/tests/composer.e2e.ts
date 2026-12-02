@@ -2,10 +2,8 @@ import { test } from '@e2e-dev/desktop';
 import { expect } from 'e2e';
 import { appWindow, GOAL_FIELD, maybeShot, openConnected } from './support.ts';
 
-// KNOWN RED: the owner's report (2026-12-02), seen on 0.15.0-beta.1 and still there with PR #329. Shift+Return in the goal
-// field SUBMITS: with a project that has no repository it opens the folder panel ("Choose the project's folder.") instead
-// of adding a line. Remove the tag when a build under test passes.
-test('Shift+Return adds a line break in the goal field and does not submit', { tags: ['composer', 'known-red'] }, async ({ app, screen, desktop }) => {
+// The owner's report (2026-12-02): Shift+Return in the goal field submitted, so there was no way to type a line break.
+test('Shift+Return adds a line break in the goal field and does not submit', { tags: ['composer'] }, async ({ app, screen, desktop }) => {
   await openConnected(app, screen);
   const goal = appWindow(screen).getByRole('textbox', GOAL_FIELD);
   await goal.fill('first line');
@@ -25,6 +23,40 @@ test('Option+Return adds a line break in the goal field', { tags: ['composer'] }
   await goal.press('Alt+Enter');
   await goal.pressSequentially('second line');
   await expect(goal).toHaveValue('first line\nsecond line');
+});
+
+test('Shift+Return breaks the line at the caret, not only at the end', { tags: ['composer'] }, async ({ app, screen, desktop }) => {
+  await openConnected(app, screen);
+  const goal = appWindow(screen).getByRole('textbox', GOAL_FIELD);
+  await goal.fill('ab');
+  await desktop.keyboard.press('ArrowLeft');
+  await desktop.keyboard.press('Shift+Enter');
+  await expect(goal).toHaveValue('a\nb');
+});
+
+test('the goal field grows with each line break', { tags: ['composer'] }, async ({ app, screen, desktop }) => {
+  await openConnected(app, screen);
+  const goal = appWindow(screen).getByRole('textbox', GOAL_FIELD);
+  await goal.fill('one');
+  const before = (await goal.boundingBox())!.height;
+  for (const line of ['two', 'three', 'four']) {
+    await desktop.keyboard.press('Shift+Enter');
+    await goal.pressSequentially(line);
+  }
+  await expect(goal).toHaveValue('one\ntwo\nthree\nfour');
+  const after = (await goal.boundingBox())!.height;
+  expect(after).toBeGreaterThan(before);
+});
+
+// Return alone still sends: with the remembered project the goal is submitted (the field is emptied, or the app shows
+// why it did not), and it never leaves a line break behind.
+test('Return without Shift still sends the goal', { tags: ['composer'] }, async ({ app, screen, desktop }) => {
+  await openConnected(app, screen, { project: 'plain' });
+  const goal = appWindow(screen).getByRole('textbox', GOAL_FIELD);
+  await goal.fill('say hello');
+  await desktop.keyboard.press('Enter');
+  await expect(goal).not.toHaveValue('say hello\n');
+  await expect(goal).not.toHaveValue('say hello');
 });
 
 // Needs a driver (the model menu lists the driver's models and effort levels): the throwaway daemon has none.
