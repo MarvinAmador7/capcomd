@@ -6,13 +6,13 @@ import CapcomdClient
 
 /// What the app needs before it can show anything, shared by the window and the menu bar item: the daemon token, the
 /// capcomd CLI that makes one, starting the daemon, and the one store both read. From a fresh install it gets there by
-/// itself: the Keychain's token if there is one, else it finds the CLI and pairs (`capcomd clients pair --app
-/// mac-app`), saving the token in the Keychain. Each token gets a fresh store, handed to both views (`onStore`) before
+/// itself: the saved token if there is one, else it finds the CLI and pairs (`capcomd clients pair --app
+/// mac-app`), saving the token in a private file (TokenFile). Each token gets a fresh store, handed to both views (`onStore`) before
 /// it starts, so the window and the panel show the same state, selection included, with nothing to sync.
 @Observable @MainActor
 package final class AppSession {
   package enum Token: Equatable {
-    /// Reading the Keychain (macOS may be asking whether this build can use the token).
+    /// Loading the saved token (a moment at launch).
     case reading
     /// Running `capcomd clients pair`.
     case pairing
@@ -43,8 +43,14 @@ package final class AppSession {
   @ObservationIgnored private var transport: UnixSocketTransport
   @ObservationIgnored private var listeners: [@MainActor (CapcomdStore) -> Void] = []
   @ObservationIgnored private var located = false
+  /// The one place the token is loaded and saved: the window and the menu bar item share this session, so they share it.
+  @ObservationIgnored private let tokenFile = TokenFile(path: TokenFile.defaultPath(environment: ProcessInfo.processInfo.environment, home: NSHomeDirectory()))
+  @ObservationIgnored private let reader: TokenReader
 
-  package init() { (store, transport) = Connection.makeStore(token: "") }
+  package init() {
+    reader = TokenReader(store: tokenFile, environment: ProcessInfo.processInfo.environment)
+    (store, transport) = Connection.makeStore(token: "")
+  }
 
   package var current: String? { if case .ready(let t) = token { return t }; return nil }
 
@@ -67,17 +73,16 @@ package final class AppSession {
   /// A view's store got a 401: the token it was made with is refused.
   package func storeRejected(_ s: CapcomdStore) { if s === store, let t = current { rejected(t) } }
 
-  /// Launch: `CAPCOMD_TOKEN`, else the Keychain (read off the main thread: macOS can hold it on its prompt), else pair.
+  /// Launch: `CAPCOMD_TOKEN`, else the saved token (one load, shared), else pair.
   package func begin() {
-    if let env = ProcessInfo.processInfo.environment["CAPCOMD_TOKEN"], !env.isEmpty {
+    if let env = reader.environmentToken {
       tokenFromEnvironment = true; use(env); return
     }
-    Task.detached(priority: .userInitiated) {
-      let saved = Keychain.token()
-      await MainActor.run { [weak self] in
-        guard let self else { return }
-        if let saved, !saved.isEmpty { self.use(saved) } else { self.pair() }
-      }
+    token = .reading
+    Task { [weak self, reader] in
+      let found = await reader.resolve()
+      guard let self else { return }
+      if case .saved(let saved) = found { self.use(saved) } else { self.pair() }
     }
     Task { _ = await locate() }   // for Start capcomd and the version check, whatever the token
   }
@@ -93,7 +98,7 @@ package final class AppSession {
       if r.code == 2 { token = .failed("This capcomd\(cliVersion.map { " (\($0))" } ?? "") can't connect apps by itself. Update it: \(FirstRun.upgradeCommand)"); return }
       guard r.code == 0, let p = FirstRun.parsePair(r.out) else { token = .failed(Self.why(r)); return }
       if let v = p.version { cliVersion = v }
-      guard Keychain.save(p.token) else { token = .failed("Couldn't save the token to the Keychain."); return }
+      guard await reader.save(p.token) else { token = .failed("Couldn't save the token on this Mac."); return }
       tokenFromEnvironment = false
       use(p.token)
     }
@@ -102,26 +107,25 @@ package final class AppSession {
   /// A pasted token (the fallback): saved, then every surface reconnects with it.
   package func submit(pasted raw: String) -> Bool {
     let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !t.isEmpty, Keychain.save(t) else { return false }
+    guard !t.isEmpty, tokenFile.save(t) else { return false }
     tokenFromEnvironment = false
     use(t)
     return true
   }
 
-  /// A surface's store got a 401 for `t`. Another copy of the app may have paired since (the Keychain item is shared):
+  /// A surface's store got a 401 for `t`. Another copy of the app may have paired since (the token file is shared):
   /// read it once more before asking.
   @ObservationIgnored private var recheckingFor: String?
   package func rejected(_ t: String) {
     guard current == t, recheckingFor != t else { return }
     if tokenFromEnvironment { token = .rejected; return }
     recheckingFor = t
-    Task.detached(priority: .userInitiated) {
-      let saved = Keychain.token()
-      await MainActor.run { [weak self] in
-        guard let self, self.current == t else { return }
-        self.recheckingFor = nil
-        if let saved, !saved.isEmpty, saved != t { self.use(saved) } else { self.token = .rejected }
-      }
+    Task { [weak self, reader] in
+      // Joins a load that is out instead of starting a second one.
+      let found = await reader.resolve()
+      guard let self, self.current == t else { return }
+      self.recheckingFor = nil
+      if case .saved(let saved) = found, saved != t { self.use(saved) } else { self.token = .rejected }
     }
   }
 

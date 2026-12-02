@@ -21,10 +21,7 @@ private struct ConnectSteps: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       switch session.token {
-      case .reading:
-        // Usually instant: said only when macOS is holding the read on its prompt.
-        if slow { Waiting(title: "Waiting for Keychain access…", detail: "If macOS asks whether capcomd can use its token, choose Always Allow.") }
-      case .pairing, .ready:
+      case .reading, .pairing, .ready:
         Waiting(title: "Connecting to capcomd…", detail: nil)
       case .needsCLI:
         Title("Install the capcomd command line tool")
@@ -51,9 +48,7 @@ private struct ConnectSteps: View {
       }
     }
     .frame(width: 420).frame(maxWidth: .infinity, maxHeight: .infinity)
-    .task { try? await Task.sleep(for: .milliseconds(700)); slow = true }
   }
-  @State private var slow = false
 }
 
 private struct Waiting: View {
@@ -110,7 +105,7 @@ private struct PasteToken: View {
         SecureField("Token", text: $token).textFieldStyle(.roundedBorder).onSubmit(save)
         Button("Connect", action: save).disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
-      if failed { Text("Couldn't save the token to the Keychain.").font(Theme.Desk.meta).foregroundStyle(Theme.red) }
+      if failed { Text("Couldn't save the token on this Mac.").font(Theme.Desk.meta).foregroundStyle(Theme.red) }
     }
   }
   private func save() { failed = !model.submit(token: token); if !failed { token = "" } }

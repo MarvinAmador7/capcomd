@@ -19,7 +19,7 @@ final class AppModel {
   private(set) var revision = 0
   /// The token, pairing, daemon start and store the window shares (CapcomdUI/AppSession.swift).
   @ObservationIgnored let session: AppSession
-  /// The Keychain read is still out (macOS may be asking whether this build can read the token).
+  /// The saved token is still being loaded.
   var tokenPending: Bool { session.token == .reading }
   /// No token yet: pairing, or it couldn't (no CLI, or it failed).
   var tokenMissing: Bool { switch session.token { case .pairing, .needsCLI, .failed: true; default: false } }
@@ -105,7 +105,7 @@ final class AppModel {
     return (t, agentId)
   }
 
-  /// The menu bar's model, on each store the session makes (a token from the Keychain, a pairing or a paste).
+  /// The menu bar's model, on each store the session makes (the saved token, a pairing or a paste).
   static func live(session: AppSession) -> AppModel {
     Notifier.requestAuthorization()
     if Notifier.available { ApprovalNotifications.register() }
@@ -133,7 +133,7 @@ final class AppModel {
   }
   @ObservationIgnored private var connected = false
 
-  /// Saves a pasted token in the Keychain item the window shares; both reconnect with it.
+  /// Saves a pasted token in the file the window shares; both reconnect with it.
   func submitToken(_ raw: String) -> Bool { session.submit(pasted: raw) }
   /// The token came from `CAPCOMD_TOKEN` (development): Settings says so and offers no Reset.
   var tokenFromEnvironment: Bool { session.tokenFromEnvironment }

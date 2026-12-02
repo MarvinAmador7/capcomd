@@ -24,8 +24,10 @@ then **System Settings › Privacy & Security › Open Anyway** next to "capcomd
 
 The app connects by itself (`CapcomdUI/AppSession.swift`, the pure parts in `CapcomdStore/FirstRun.swift`):
 
-1. The token: `CAPCOMD_TOKEN`, else the login Keychain (generic password, service `capcomd`, account your user name:
-   the same item the separate menu bar and desktop apps used, so they don't paste again), else it pairs.
+1. The token: `CAPCOMD_TOKEN`, else the file `~/.capcomd/app-token` (`$CAPCOMD_HOME/app-token`; mode 0600, in a
+   directory made 0700), else it pairs. It is a file and not the login Keychain because the app is ad hoc signed: every
+   build is a new app to the Keychain, which asked for your Mac password the first time a build read an item an older
+   one made. The old Keychain item (service `capcomd`) is never read or deleted; it can be removed in Keychain Access.
 2. Pairing: it finds the `capcomd` CLI and runs `capcomd clients pair --app mac-app --json` as you. It looks in
    `CAPCOMD_CLI`, then the CLI the login service runs (read from its LaunchAgent,
    `~/Library/LaunchAgents/dev.capcomd.engine.plist`: the program before `serve`, or for a Bun or npm install the
@@ -33,7 +35,7 @@ The app connects by itself (`CapcomdUI/AppSession.swift`, the pure parts in `Cap
    `~/.capcomd/bin`, Bun's and npm's global bins, `~/.local/bin`, and a login shell's PATH (GUI apps don't get the
    shell's PATH). With two CLIs installed, the app therefore pairs with, starts and restarts the daemon through the
    one that already runs it. The CLI writes the client and prints the token; the app keeps it
-   in the Keychain. Without the CLI the window says how to install it and checks again; pasting a token made with
+   in the file above. Without the CLI the window says how to install it and checks again; pasting a token made with
    `capcomd clients pair --app mac-app` in Terminal always works too.
 3. The daemon: when it can't be reached, **Start capcomd** runs `capcomd service install --json` (a LaunchAgent: now
    and at every login). When it already answers (the login service, or `capcomd serve`), nothing is offered.
@@ -68,12 +70,11 @@ swift run CapcomdApp
 ```
 
 A `swift run` binary has no app bundle, so Settings disables Open at login and notifications ("Available in the
-capcomd app"), the About pane says "dev", and there's no version check. Each rebuild is a new binary to the Keychain,
-which asks again before the app can read its token. To skip the Keychain while developing, pass the token in the
-environment: `CAPCOMD_TOKEN=… swift run CapcomdApp`. `-capcomd.socketPath /path/to/harness.sock` points it at another
+capcomd app"), the About pane says "dev", and there's no version check. The token is a file, so a rebuild
+asks for nothing. To keep a development build off your real token, pass one in the environment: `CAPCOMD_TOKEN=… swift run CapcomdApp`. `-capcomd.socketPath /path/to/harness.sock` points it at another
 daemon, and `CAPCOMD_CLI=/path/to/capcomd` at another CLI (it inherits the app's environment, so `CAPCOMD_HOME` reaches
 it). Against your real `~/.capcomd`, a development build that pairs replaces the installed app's token (the installed
-app picks the new one up from the Keychain on its next 401), and Start installs the real LaunchAgent.
+app picks the new one up from the token file on its next 401), and Start installs the real LaunchAgent.
 
 Tests: `swift test --parallel` in `app/` (a test per process, across the cores: a fraction of the serial time) and
 `swift test` in `client/`. Both start the mock daemon (`client/mock/`) with Bun: `BUN_BIN`, else `bun` on the `PATH`,
@@ -111,15 +112,14 @@ version. Its preferences live under that identifier; on its first launch it copi
 The icon is drawn at build time by `scripts/gen-icon.ts`: the menu bar mark from `packages/bot-avatar` in white on a
 rounded square in the brand orange, whole pixels per cell at every size, packed with `iconutil`.
 
-### Signing and the Keychain
+### Signing
 
 The script signs the app (without the hardened runtime or entitlements: it isn't notarized or sandboxed). By default
-it signs ad hoc, and macOS sees every build as a different app: after each rebuild the Keychain asks again whether
-capcomd may read its token (service `capcomd`), and "Always Allow" only lasts until the next build. Gatekeeper
-(`spctl`) rejects an ad hoc app; one you built yourself isn't quarantined, so it opens, while a downloaded one needs
+it signs ad hoc, and macOS sees every build as a different app (the token is a file, so the Keychain isn't involved).
+Gatekeeper (`spctl`) rejects an ad hoc app; one you built yourself isn't quarantined, so it opens, while a downloaded one needs
 Open Anyway once.
 
-To keep "Always Allow" across rebuilds, sign with a stable identity:
+To keep one identity across rebuilds, sign with a stable identity:
 
 ```sh
 CAPCOMD_SIGN_IDENTITY="Apple Development" apps/menubar/scripts/build-app.sh

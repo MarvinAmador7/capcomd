@@ -96,7 +96,7 @@ package final class SettingsModel {
 
   // MARK: connection
 
-  /// The Keychain read is still out (macOS may be asking whether this build can read the token).
+  /// The saved token is still being loaded.
   package var tokenPending: Bool { session?.token == .reading }
   /// No token yet: pairing, or it couldn't (no CLI, or it failed).
   package var tokenMissing: Bool {

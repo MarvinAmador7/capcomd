@@ -80,7 +80,7 @@ struct StatusPage: View {
       if waitingToStart(c) { return "Starting capcomd…" }
       if case .failed(let why)? = model.session?.start { return why }
       return "Can't reach capcomd · trying again every few seconds"
-    case .waitingForKeychain: return "Waiting for Keychain access…"
+    case .connecting: return "Connecting…"
     case .noToken:
       if case .failed(let why)? = model.session?.token { return why }
       return model.session?.token == .pairing ? "Connecting…" : "This app needs a token from capcomd"
@@ -131,7 +131,7 @@ struct StatusPage: View {
   @ViewBuilder private func tokenRow(_ c: ConnectionState) -> some View {
     SRow("App token") {
       switch c {
-      case .waitingForKeychain: WaitingValue(text: "Waiting for Keychain access…")
+      case .connecting: WaitingValue(text: "Connecting…")
       case .noToken:
         if model.session?.token == .pairing { WaitingValue(text: "Connecting…") } else { StatusValue(nil, "Not set") }
       case .rejected:
@@ -140,7 +140,7 @@ struct StatusPage: View {
         if model.tokenFromEnvironment {
           StatusValue(nil, "From CAPCOMD_TOKEN")
         } else {
-          StatusValue(nil, "Saved in your keychain")
+          StatusValue(nil, "Saved on this Mac")
           Button("Reset…") { confirmReset = true }.disabled(!c.live)
         }
       }
@@ -179,7 +179,7 @@ struct TokenSheet: View {
                       : "In Terminal, run `\(FirstRun.pairCommand)` and paste the token it prints.")
         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       SecureField("Token", text: $token).textFieldStyle(.roundedBorder).onSubmit(save)
-      if failed { Text("Couldn’t save the token to the Keychain.").foregroundStyle(.secondary) }
+      if failed { Text("Couldn’t save the token on this Mac.").foregroundStyle(.secondary) }
       HStack {
         Spacer()
         Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

@@ -36,7 +36,7 @@ deskbench's own (capcomd)
   describe [--json]                     the manifest, with appearances ["dark"] (the app draws dark only)
   fixture NAME [--json]                 what a fixture builds: projects, agents, items, asks (NAME@agents=24,items=100;
                                         file:PATH, a captured one)
-  fixture capture --from SOCKET --run ID [--out FILE] [--token-file F | --keychain] [--raw] [--json]
+  fixture capture --from SOCKET --run ID [--out FILE] [--token-file F | --app-token] [--raw] [--json]
                                         read runs from a daemon as the app does, anonymised: a fixture for --fixture file:FILE
   gestures --write DIR                  write the synthetic gestures as files (apps/menubar/app/Gestures)
   run SCENARIO --gesture FILE           the same as --set gesture=FILE (repeat it: taken in turn)

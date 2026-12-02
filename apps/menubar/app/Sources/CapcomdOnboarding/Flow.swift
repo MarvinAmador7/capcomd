@@ -202,7 +202,7 @@ public struct Record: Equatable, Sendable {
   public func write(_ set: (String, Bool) -> Void) { set(Self.seenKey, seen); set(Self.finishedKey, finished) }
 }
 
-/// How the app's connection stands: not known yet (reading the Keychain, pairing), connected, or needing what the boot
+/// How the app's connection stands: not known yet (loading the saved token, pairing), connected, or needing what the boot
 /// screen does (no CLI, pairing failed or refused, the daemon not answering).
 public enum Link: Equatable, Sendable { case unknown, connected, needsSetup }
 

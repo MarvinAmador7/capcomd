@@ -280,7 +280,8 @@ public struct DriverChoices: Sendable, Hashable {
 
 /// The connection as Settings › General › Status says it.
 public enum ConnectionState: Sendable, Hashable {
-  case waitingForKeychain
+  /// The saved token is being loaded (a moment at launch).
+  case connecting
   /// No token yet: the app can't talk to capcomd until one is pasted.
   case noToken
   /// capcomd answered 401 to the saved token.
@@ -290,7 +291,7 @@ public enum ConnectionState: Sendable, Hashable {
   case connected(version: String?)
 
   public static func of(tokenPending: Bool, tokenMissing: Bool, unauthorized: Bool, unreachable: Bool, version: String?) -> ConnectionState {
-    if tokenPending { return .waitingForKeychain }
+    if tokenPending { return .connecting }
     if tokenMissing { return .noToken }
     if unauthorized { return .rejected }
     if unreachable { return .unreachable }
