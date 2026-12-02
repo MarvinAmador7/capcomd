@@ -17,7 +17,6 @@ struct HomeView: View {
   /// goal field, the window's first text field. Typing here goes to the composer.
   @FocusState private var resting: Bool
   var body: some View {
-    DeskProbe.body("HomeView")
     return ScrollView(.vertical) {
       VStack(spacing: 0) {
         HomeMark().padding(.bottom, Theme.Desk.Home.markGap)
@@ -116,7 +115,6 @@ struct HomeComposer: View {
   @State private var goal = ""
 
   var body: some View {
-    DeskProbe.body("HomeComposer")
     _ = np.revision
     let form = np.form
     let busy = form.phase != .editing
@@ -172,7 +170,7 @@ struct HomeComposer: View {
   /// + / ⇧⌘N, typing on Home, Set Up done: the goal takes the keyboard with the caret after what's there (a field that
   /// takes focus selects all its text, and the next key would replace what was just typed). SwiftUI applies a focus
   /// change only while the app is active; when it didn't (a window driven without activating the app), AppKit hands the
-  /// field the keyboard directly, as the bench does.
+  /// field the keyboard directly.
   private func takeFocus() {
     focused = true
     DispatchQueue.main.async {
@@ -430,7 +428,6 @@ struct RunningSection: View {
   @Environment(DeskModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
-    DeskProbe.body("RunningSection")
     let runs = model.home.runs
     return Group {
       if !runs.isEmpty {
@@ -461,7 +458,6 @@ struct RunCard: View {
   @State private var hovering = false
   @FocusState private var focused: Bool
   var body: some View {
-    let _ = DeskProbe.body("RunCard", id: run.id)
     let shape = RoundedRectangle(cornerRadius: Theme.Desk.Home.runRadius, style: .continuous)
     let place = Place(sandbox: run.sandbox)
     VStack(alignment: .leading, spacing: 0) {

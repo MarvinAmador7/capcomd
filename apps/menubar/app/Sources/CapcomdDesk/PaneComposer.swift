@@ -12,7 +12,6 @@ import CapcomdUI
 /// that can't take a model with a message. The draft is the field's own state; nothing else re-renders while you type.
 struct PaneComposer: View {
   @Environment(DeskModel.self) private var model
-  @Environment(\.slotMemory) private var memory
   @Environment(\.paneState) private var pane
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let agentId: String
@@ -22,7 +21,6 @@ struct PaneComposer: View {
   @FocusState private var focused: Bool
 
   var body: some View {
-    DeskProbe.body("PaneComposer", id: agentId)
     let slice = model.agent(agentId)
     let state = slice?.composer ?? PaneComposerState(placeholder: "Tell \(name)…")
     let shape = RoundedRectangle(cornerRadius: Theme.Desk.Home.cardRadius, style: .continuous)
@@ -73,7 +71,6 @@ struct PaneComposer: View {
     .frame(maxWidth: pane?.expanded == true ? PaneMetrics.reading : Theme.Desk.paneReading)
     .padding([.horizontal, .bottom], pane?.expanded == true ? 20 : 12)
     .frame(maxWidth: .infinity)
-    .modifier(SlotDraft(memory: memory, agentId: agentId, draft: $draft))
   }
 
   /// + , the model chip by the send circle, the mic, then send (Stop while the agent works and the box is empty).

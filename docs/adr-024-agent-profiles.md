@@ -209,7 +209,7 @@ treats a distribution-owned `SOUL.md` that way).
   shows what it actually ran with (`harness.v1` `Agent.profile`, `Agent.profileVersion`; both already planned in
   harness-architecture.md §5.1), and the layer the profile came from (`Agent.profileSource`). Done in §7 step 3.
 - The schema id bumps only on a breaking change (`capcomd.profile/v3`); additions never bump. Unknown keys are refused,
-  as today, except under `x-` (vendor extensions a plugin may read: `x-perfloop.gestures`).
+  as today, except under `x-` (vendor extensions a plugin may read: `x-acme.modes`).
 
 ### 2.5 Sharing and installing
 
@@ -257,7 +257,7 @@ with the same schema and no `name`; it is applied last, as `extends` would be. T
   core's registry whether each name exists and is enabled, so a profile for a provider that isn't installed fails at
   `validate`, not at spawn.
 - The **`profile.resolved`** hook (ADR-023 §5, modify) lets a plugin adjust the resolved spec narrow-only (a cost
-  plugin lowering `limits.maxBudgetUsd` for a project; PerfLoop attaching its skill to every `worker`). Widening from a
+  plugin lowering `limits.maxBudgetUsd` for a project; a skills plugin attaching its skill to every `worker`). Widening from a
   hook is refused with the same `widenings()` message.
 - **UI surfaces**: the app renders a profile from a descriptor the daemon serves (`GET /v1/profiles/{name}` with
   `fields[]` typed like the sandbox settings rows of ADR-021, each with `editable` and `source`), so a new block or a

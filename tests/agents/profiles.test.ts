@@ -214,7 +214,7 @@ describe("profiles v2: loader and resolution", () => {
         "limits:", "  maxTurns: 40", "  maxBudgetUsd: 3",
         "lifecycle:", "  checkpointEveryMs: 600000",
         "permissions:", "  report: true",
-        "x-perfloop:", "  gestures: [scroll]",
+        "x-acme:", "  modes: [scroll]",
       ]),
       "P/security-critic/SOUL.md": "You are careful.\n",
       "P/security-critic/prompt.md": "Report a verdict.\n",
@@ -229,7 +229,7 @@ describe("profiles v2: loader and resolution", () => {
     const p = set.profiles["security-critic"]!;
     const path = w.at("P/security-critic/profile.yaml");
     expect(p).toMatchObject({ name: "security-critic", version: 3, source: "project", path, format: "v2", applied: [{ as: "profile", name: "security-critic", layer: "project", path }] });
-    expect(p.manifest).toMatchObject({ tags: ["review", "security", "read-only"], identity: { title: "Security critic", persona: "SOUL.md" }, "x-perfloop": { gestures: ["scroll"] } });
+    expect(p.manifest).toMatchObject({ tags: ["review", "security", "read-only"], identity: { title: "Security critic", persona: "SOUL.md" }, "x-acme": { modes: ["scroll"] } });
     // Its persona is read and hashed with it (pinned at spawn, ./persona.ts): nothing is left read but not applied.
     expect(set.warnings).toEqual([]);
     const persona = { source: "project", hash: new Bun.CryptoHasher("sha256").update("You are careful.\n").digest("hex"), file: "SOUL.md", path: w.at("P/security-critic/SOUL.md"), text: "You are careful.\n" };
@@ -685,7 +685,7 @@ describe("profiles v2: loader and resolution", () => {
       skills: [{ name: "tdd", source: "user", hash: `sha256:${"0".repeat(64)}` }], tools: { mode: "execute", mcp: [{ name: "semgrep", command: ["semgrep-mcp"], trust: "untrusted" }] },
       context: { providers: [{ name: "memory" }], review: "human" }, sandbox: { provider: "docker", environment: "default", size: { vcpu: 2 } }, limits: { maxTurns: 1 },
       jobs: { foregroundMs: 60000, max: 8, afterTurnMs: 1800000 }, lifecycle: { onStart: [], onEnd: ["post-review-summary"] }, children: { allowSpawn: false },
-      permissions: { report: true }, sharing: { source: "github:acme/p#z", license: "MIT" }, "x-perfloop": { gestures: [] } };
+      permissions: { report: true }, sharing: { source: "github:acme/p#z", license: "MIT" }, "x-acme": { modes: [] } };
     expect(checkManifest(every, "profile", "z")).toEqual([]);
     for (const k of [...Object.keys(every).filter((k) => !k.startsWith("x-")), "memory", "extends", "default", "schema"]) expect(Object.keys(PROFILE_JSON_SCHEMA.properties)).toContain(k);
     expect(Object.keys(PROFILE_JSON_SCHEMA.patternProperties)).toEqual(["^x-[a-z0-9][a-z0-9-]*$"]);

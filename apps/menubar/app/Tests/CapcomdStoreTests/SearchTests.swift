@@ -161,7 +161,7 @@ final class SearchTests: XCTestCase {
   /// key matches every item once, and each next key only the items the previous key matched (a longer query never
   /// matches more), so a query typed a key at a time scores far less than the whole index once per key. Time is printed,
   /// and asserted only loosely, as the best of several runs (one slow run on a shared CI Mac is the Mac, not the
-  /// search): under a 60 Hz frame even in a debug build. The bench's `palette-type` measures a keystroke in the app.
+  /// search): under a 60 Hz frame even in a debug build.
   func testAKeystrokeIsFastWithHundredsOfItems() {
     var i = SearchIndex()
     let words = ["matchkey", "proration", "invoice", "shards", "backfill", "login", "redirect", "billing", "nightly", "bumps", "parser", "schema"]

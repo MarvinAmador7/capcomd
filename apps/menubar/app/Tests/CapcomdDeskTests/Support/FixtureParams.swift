@@ -1,9 +1,7 @@
 import Foundation
 
-// Parametric fixtures (CAPABILITIES.md C8): any generated fixture with some of its numbers changed, named
-// `NAME@key=value,key=value` (`crew@agents=24,items=100`). That is how `perfloop sweep` reaches the generator
-// through `--fixture` (manifest protocol 1: the fixture entry's `parametric` lists the keys and their ranges), and
-// the name travels unchanged into the result's `fixture`, so every point of a sweep says what it ran on.
+// Parametric fixtures: any generated fixture with some of its numbers changed, named `NAME@key=value,key=value`
+// (`crew@agents=24,items=100`).
 
 extension Fixtures {
   /// The keys a fixture name may set and the values each accepts. `items` is per thread: `items=100` is 80–120
@@ -19,19 +17,8 @@ extension Fixtures {
 
   /// Why `name` names no fixture, or nil when it does.
   public static func problem(_ name: String) -> String? {
-    if name.hasPrefix(CapturedFixture.prefix) {
-      do { _ = try CapturedFixture.world(name); return nil } catch { return "\(error)" }
-    }
     if case .failure(let e) = parse(name) { return e.description }
     return nil
-  }
-
-  /// Why `items=value` isn't taken (nil when it is): a whole number, or `LO-HI` with LO ≤ HI, within the range. The
-  /// bench's check for values that aren't a plain number (`bench.fixtureValues`), through the same parser as a name.
-  public static func itemsProblem(_ value: String) -> String? {
-    guard case .failure = parse("\(all[0].name)@items=\(value)") else { return nil }
-    let r = parameterRanges["items"]!
-    return "not N or LO-HI (LO ≤ HI) within \(r[0])…\(r[1])"
   }
 
   struct ParamError: Error, CustomStringConvertible { var description: String }
@@ -40,7 +27,7 @@ extension Fixtures {
     let parts = name.split(separator: "@", maxSplits: 1).map(String.init)
     let base = parts.first ?? name
     guard var spec = all.first(where: { $0.name == base }) else {
-      return .failure(ParamError(description: "unknown fixture '\(base)'; see `deskbench list fixtures` (or file:PATH for a captured one)"))
+      return .failure(ParamError(description: "unknown fixture '\(base)'; see Fixtures.all"))
     }
     guard parts.count == 2 else { return .success((base, spec, nil)) }
     var seed: UInt64?

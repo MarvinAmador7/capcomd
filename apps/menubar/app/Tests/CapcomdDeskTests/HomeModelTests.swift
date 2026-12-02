@@ -207,8 +207,8 @@ final class HomeModelTests: XCTestCase {
     XCTAssertTrue(m.homeShown)                                  // deciding doesn't leave Home
   }
 
-  /// The bench and the older tests: with nothing open the first project opens, and Home shows only when there is none.
-  @MainActor func testTheBenchsModelStillOpensAProjectAndShowsHomeWithNone() {
+  /// A model made without the app's session: with nothing open the first project opens, and Home shows only when there is none.
+  @MainActor func testAModelMadeWithoutASessionStillOpensAProjectAndShowsHomeWithNone() {
     let s = CapcomdStore()
     let empty = DeskModel(store: s)
     XCTAssertTrue(empty.homeShown)

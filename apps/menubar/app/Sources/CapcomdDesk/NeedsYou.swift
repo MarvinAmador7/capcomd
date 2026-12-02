@@ -5,7 +5,6 @@ import Observation
 import CapcomdStore
 import CapcomdBot
 import CapcomdUI
-import PerfLoopProbe
 
 // The Needs you reel (design/desktop SPEC "Needs you reel", rex/RexNeedsReel.dc.html): every agent that waits on the
 // user, across all projects, one column per ask, oldest first, each the approved Reel column with its ask bar. It runs
@@ -52,15 +51,15 @@ package struct NeedsPlace: Equatable {
 package final class NeedsReel {
   @ObservationIgnored weak var model: DeskModel?
   /// How many asks there are (the hand's count), kept current whether the reel is open or not.
-  package private(set) var count = 0 { didSet { Mutations.record("NeedsReel.count") } }
-  package private(set) var isOpen = false { didSet { Mutations.record("NeedsReel.isOpen") } }
+  package private(set) var count = 0
+  package private(set) var isOpen = false
   /// The reel's columns: asking agents in the order they joined, oldest first; a newcomer joins at the end.
-  package private(set) var columns: [String] = [] { didSet { Mutations.record("NeedsReel.columns") } }
-  package private(set) var reelRequest: ReelRequest? { didSet { Mutations.record("NeedsReel.reelRequest") } }
+  package private(set) var columns: [String] = []
+  package private(set) var reelRequest: ReelRequest?
   /// The leading column on screen, as the reel reports it.
-  package private(set) var reelPosition: String? { didSet { Mutations.record("NeedsReel.reelPosition") } }
+  package private(set) var reelPosition: String?
   /// "Back to fix email join": where Esc and Back go.
-  package private(set) var backLabel = "Back" { didSet { Mutations.record("NeedsReel.backLabel") } }
+  package private(set) var backLabel = "Back"
 
   /// Every ask, oldest first (⌘J's order), as of the last unnarrowed change.
   @ObservationIgnored package private(set) var asks: [NeedsAsk] = []
@@ -268,7 +267,7 @@ package final class NeedsReel {
 
   // MARK: moving through it
 
-  /// Puts a column first on screen, not animated (the bench's starting point).
+  /// Puts a column first on screen, not animated (a test's starting point).
   package func lead(_ id: String) {
     guard columns.contains(id) else { return }
     reelPosition = id
@@ -356,7 +355,6 @@ struct NeedsReelScreen: View {
   @Environment(DeskModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
-    DeskProbe.body("NeedsReel")
     let n = model.needs
     let empty = n.columns.isEmpty
     return VStack(spacing: 0) {
@@ -415,7 +413,6 @@ struct NothingNeedsYou: View {
   @Environment(DeskModel.self) private var model
   let back: String
   var body: some View {
-    DeskProbe.body("NothingNeedsYou")
     return VStack(spacing: 12) {
       Text(verbatim: "Nothing needs you.").font(.system(size: 13)).foregroundStyle(Theme.Desk.tertiary)
       HStack(spacing: 8) {
@@ -452,7 +449,6 @@ struct NeedsReelRepresentable: NSViewRepresentable {
     v.animatesRemovals = needs.animatesRemoval
     v.show(columns)
     if let request { v.perform(request) }
-    DeskProbe.event("needs.shown", columns.count)
   }
 }
 
@@ -482,7 +478,6 @@ struct LimitBar: View {
   let limit: NeedsLimit
   let focused: Bool
   var body: some View {
-    DeskProbe.body("LimitBar")
     let when = limit.resumesAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000).formatted(date: .omitted, time: .shortened) }
     let n = limit.agentIds.count
     return VStack(alignment: .leading, spacing: 8) {

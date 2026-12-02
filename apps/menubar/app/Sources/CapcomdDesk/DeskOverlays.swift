@@ -6,7 +6,7 @@ import CapcomdStore
 import CapcomdUI
 
 // Over the window: the open project's menu (ReelMenu), dropped from its name (the board's menu: #232326, 13 pt corners,
-// 30 pt rows), and the scrim under Search ⌘K (its panel is SearchPanel.swift). A click outside closes either; Esc too.
+// 30 pt rows), and the scrim under Search ⌘K (SearchView). A click outside closes either; Esc too.
 
 /// The open project's group in the title bar, for the menu to drop from.
 struct ProjectGroupBounds: PreferenceKey {
@@ -46,10 +46,8 @@ struct DeskOverlays: View {
               .transition(Self.drop(reduceMotion))
           }
         }
-        // Search ⌘K: in the window (SearchView), or its own panel over it (SearchPanel.swift; knob search.host).
-        if DeskKnobs.searchHost.value == .panel {
-          SearchPanelHost(open: model.paletteOpen).frame(width: 0, height: 0).accessibilityHidden(true)
-        } else if model.paletteOpen || model.paletteEverOpened || warmed {
+        // Search ⌘K, in the window (SearchView).
+        if model.paletteOpen || model.paletteEverOpened || warmed {
           // Built once the window has drawn (`PaletteWarmer`, below) or it has shown, then hidden while closed
           // (`SearchOverlayHost.show`): ⌘K, the first one too, shows a view that is already there instead of making a
           // hosting view, its field and its list.
@@ -69,7 +67,7 @@ struct DeskOverlays: View {
     // first-field work (AppKitWarmup), each on a turn of its own.
     .background {
       PaletteWarmer { [model] in
-        guard DeskKnobs.searchHost.value != .panel, !model.paletteEverOpened else { return }
+        guard !model.paletteEverOpened else { return }
         model.warmPalette()
         warmed = true
       }
@@ -96,9 +94,8 @@ struct SearchOverlaySlot: View {
   }
 }
 
-/// Search ⌘K in the window, drawn in a hosting view of its own (`SearchOverlayHost`), as its panel is: a view that is
-/// the palette and nothing else, which the bench finds and judges by itself (its ink drawn alone, not through to the
-/// reel behind it). Its shadow reaches past it (the view doesn't clip).
+/// Search ⌘K in the window, drawn in a hosting view of its own (`SearchOverlayHost`): a view that is the palette and
+/// nothing else. Its shadow reaches past it (the view doesn't clip).
 struct SearchOverlay: NSViewRepresentable {
   let model: DeskModel
   let open: Bool
@@ -117,10 +114,10 @@ struct SearchOverlay: NSViewRepresentable {
 /// The palette's content in its own hosting view: SearchView on the model (a hosting view starts a new environment).
 package struct SearchOverlayRoot: View {
   let model: DeskModel
-  package var body: some View { SearchView(onHeight: { _ in }, inWindow: true).environment(model) }
+  package var body: some View { SearchView().environment(model) }
 }
 
-/// The in-window palette's hosting view (the bench's ink region `palette`, DESKBENCH.md).
+/// The in-window palette's hosting view.
 package final class SearchOverlayHost: NSHostingView<SearchOverlayRoot> {
   private var hiding: DispatchWorkItem?
 

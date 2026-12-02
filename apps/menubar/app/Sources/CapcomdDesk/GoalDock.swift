@@ -16,7 +16,6 @@ struct GoalDock: View {
   @State private var files = false
 
   var body: some View {
-    DeskProbe.body("GoalDock")
     return Group {
       if card.docks { deciding } else if let o = card.outcome { settled(o) }
     }

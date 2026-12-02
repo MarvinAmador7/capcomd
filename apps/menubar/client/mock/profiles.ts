@@ -7,7 +7,7 @@
 //          no planner runs; the app leaves those parts out
 //   conflict  as team, but the first PUT finds the file changed by hand: 409 with the new rev (the app reads it again)
 // PUT checks the rev (409 conflict with the current one) and writes into the scene's state for the server's life.
-// The bench and the Swift tests have the same roster in Swift (app/Sources/DeskBenchKit/TeamFixture.swift).
+// The Swift tests have the same roster in Swift (app/Tests/CapcomdDeskTests/Support/TeamFixture.swift).
 
 export type ProfilesScene = { name: string; caps: string[]; avatars: boolean; conflictOnce: boolean };
 

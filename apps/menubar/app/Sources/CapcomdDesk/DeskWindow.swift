@@ -4,8 +4,7 @@ import AppKit
 import CapcomdUI
 
 /// Everything inside the window: the root view on its model, the thread host, the chrome and the dark scheme. The app
-/// puts it in its `Window`; the bench puts the same view in a `Window` scene of its own with the same commands (and, to
-/// measure a window opening, in an NSWindow it makes), so both measure the same thing.
+/// puts it in its `Window`.
 package struct DeskWindowContent: View {
   package static let defaultSize = CGSize(width: 1440, height: 900)
   package static let minSize = CGSize(width: 720, height: 480)
@@ -28,11 +27,9 @@ package struct DeskWindowContent: View {
 /// project doesn't have does nothing (⌘W also leaves Home for the open project, and removes a finished project from the
 /// title bar).
 package struct DeskCommands: Commands {
-  /// The model an item acts on, looked up when it is chosen: the app's one model, or (the bench, DESKBENCH.md) the
-  /// current rep's, which changes under the same menu bar.
+  /// The model an item acts on, looked up when it is chosen: the app's one model.
   let current: @MainActor () -> DeskModel?
   package init(model: DeskModel) { current = { model } }
-  package init(current: @escaping @MainActor () -> DeskModel?) { self.current = current }
   package var body: some Commands {
     // File: New Project, and ⌘W folds instead of closing the window (the window's own Close is replaced). The items stay
     // enabled with fixed titles: Commands don't follow the model's changes, so an item that does nothing now does nothing.
@@ -112,7 +109,7 @@ struct WindowChrome: NSViewRepresentable {
       WindowChrome.apply(to: w)
     }
   }
-  /// The same chrome on a window made by hand (the bench's).
+  /// The chrome on a window.
   package static func apply(to w: NSWindow) {
     w.titlebarAppearsTransparent = true
     w.titleVisibility = .hidden

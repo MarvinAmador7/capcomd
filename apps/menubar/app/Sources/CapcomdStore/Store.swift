@@ -32,7 +32,7 @@ public final class CapcomdStore {
   /// Agents whose page above the shown thread (`agents.thread_tail`) is on its way.
   public internal(set) var threadLoadingEarlier: Set<String> = []
   public internal(set) var media: [MediaKey: Fetched<Data>] = [:]
-  /// Who follows which run's live thread items, by holder (the desktop reel, "reel"; a bench fixture, "fixture:RUN"):
+  /// Who follows which run's live thread items, by holder (the desktop reel, "reel"; a test fixture, "fixture:RUN"):
   /// each holds at most one run. Those runs' lifecycle feeds carry `thread=1`; it covers every agent of the run.
   var threadHolders: [String: String] = [:]
   public var threadStreamRuns: Set<String> { Set(threadHolders.values) }
@@ -134,7 +134,7 @@ public final class CapcomdStore {
   var branchesAsked: String?
   /// Renaming agents (`agents.title`; AgentTitle.swift): a rename on its way or why the last one failed, per agent.
   let titler: AgentTitling?
-  /// The profile routes (Team.swift): the live daemon adapter's, or a port of a test's or the bench's own.
+  /// The profile routes (Team.swift): the live daemon adapter's, or a port of a test's own.
   let profilesPort: ProfilesPort?
   var teamStore: TeamStore?
   public internal(set) var titleActions: [String: TitleAction] = [:]

@@ -33,12 +33,12 @@ same PR. Behaviour conflicts go to the owner.
 | Split or close a pane (⌘D, ⇧⌘D, ⌘W) | first frame ≤ 50 ms | Each pane is the reel's AppKit column (`NativeColumnView`, pane style) laid out by frame in `PaneDeckView`; a split adds one column view (a closed one is kept for the next), the others are only re-framed; the new pane opens on its thread's foot (`split-open`). |
 | Move the focus between panes (⌃← ⌃→, a click) | first frame ≤ 50 ms; no thread renders | Focus, "one of several" and "expanded" are a small observable per pane (`PaneState`): a focus change re-renders the two headers and strokes it touches (`split-focus`). A thread item re-renders its own pane only (`split-burst`). |
 | Expand or collapse a pane (⇧⌘↩, Esc) | first frame ≤ 50 ms; no thread rebuilt | The expanded pane is the same view re-framed to the window, the others hidden, the sidebar hidden; laid out once at the final frames, and each pane keeps its thread's distance from the foot across any resize (`pane-expand`, `expand-switch`). Not met yet on a loaded machine: re-laying a long thread at the new width costs about as much as building it (see the PR's numbers). |
-| Search ⌘K | open: first frame ≤ 50 ms; a keystroke's results within a frame (16.7 ms) with 250+ items | Titles only, folded once per source change; a keystroke compares integer arrays and narrows from the last query; at most 24 rows a group in a lazy list. The palette is built hidden once the window has drawn, so the first ⌘K only shows it; then AppKit's first key equivalent (the menus filled) and the first text field taking the keyboard are done ahead, at rest, without showing anything or moving the keyboard (`desk.prewarm`). Not met yet on the first ⌘K: it still costs about a frame more than a later ⌘K, the code that moves the keyboard into the field and renders the palette running for the first time in the process (cold method caches); laying the hidden palette out ahead didn't change it. Bench: `palette-first`, `palette-open`, `palette-type`, `palette-keys` on the `search` fixture. |
+| Search ⌘K | open: first frame ≤ 50 ms; a keystroke's results within a frame (16.7 ms) with 250+ items | Titles only, folded once per source change; a keystroke compares integer arrays and narrows from the last query; at most 24 rows a group in a lazy list. The palette is built hidden once the window has drawn, so the first ⌘K only shows it; then AppKit's first key equivalent (the menus filled) and the first text field taking the keyboard are done ahead, at rest, without showing anything or moving the keyboard. Not met yet on the first ⌘K: it still costs about a frame more than a later ⌘K, the code that moves the keyboard into the field and renders the palette running for the first time in the process (cold method caches); laying the hidden palette out ahead didn't change it. |
 | Open Team, switch profile, open the settings row (§2.2) | first frame ≤ 50 ms | The roster and each profile are small observables of their own (`TeamModel`, `TeamProfileSlice`), fed by the store's `TeamStore`, which reports its own changes: a profile loading or a value written never wakes a column, the agents' list or the menu bar, and a run's change never re-renders Team. Roster rows and settings rows are Equatable (`team-open`, `team-switch`, `team-settings`). |
 | Markdown | no parsing on the main thread | The daemon's `blocks/1` tree is already parsed; views only lay it out. |
 
 Measure with Instruments (SwiftUI + Animation Hitches) on a 17-agent fake-host run (live-app-testing recipe) before a
-PR is called done, and put the numbers in the PR. The bench (`apps/menubar/app/DESKBENCH.md`) has a scenario per row.
+PR is called done, and put the numbers in the PR.
 
 # 2. Structure
 
@@ -97,10 +97,9 @@ the reel, the panes and their splits, the selected agent and the reel's place st
     Native, as Spotlight in macOS 26: the system's vibrancy (NSVisualEffectView) under a tint that keeps the board's
     ground (#262628 measured), 18 pt corners, the board's shadow (0 24 70 .55, 0 4 14 .3) and hairlines; 640 pt wide
     (the window less 16 pt each side when narrower), centred, 92 pt from the window's top, over the reel's dim. It is
-    drawn inside the window (knob `search.host=overlay`, the default), not in a panel of its own: a key NSPanel
-    (`search.host=panel`, kept as a knob) makes the window resign key on every ⌘K and Esc, and every column then
-    re-resolves its key-state styling: 282 ms of main thread a step in a Time Profiler run with 40 columns, and slower
-    than the overlay in every interleaved pair (245–456 ms against 82–220 ms on a busy Mac). Inside the window a local
+    drawn inside the window, not in a panel of its own: a key NSPanel makes the window resign key on every ⌘K and Esc,
+    and every column then re-resolves its key-state styling: 282 ms of main thread a step in a Time Profiler run with 40
+    columns, and slower than the overlay in every interleaved pair (245–456 ms against 82–220 ms on a busy Mac). Inside the window a local
     key monitor takes ↑ ↓ ↩ ⌘↩ Esc before anything else, and a character typed before the field has the keyboard
     goes to the field. A 56 pt query row: the magnifying glass, then
     a 22 pt field with no box ("Search…"). Groups under 11 pt semibold sentence-case headers (28 pt, text at the

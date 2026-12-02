@@ -3,7 +3,6 @@ import SwiftUI
 import Observation
 import CapcomdStore
 import CapcomdBot
-import PerfLoopProbe
 
 // The window's navigation (design/desktop/rex, SPEC §2 "Navigation"): folded, C's rail beside the approved title bar
 // and reel; opened, the Rex-style sidebar (agents by what needs you) and one agent's pane. The sidebar reads one slice,
@@ -16,23 +15,23 @@ import PerfLoopProbe
 package final class DeskNav {
   /// The sidebar shows (a sidebar layout), not the tabs.
   package internal(set) var sidebarOpen = false {
-    didSet { Mutations.record("DeskNav.sidebarOpen"); if sidebarOpen != oldValue { save() } }
+    didSet { if sidebarOpen != oldValue { save() } }
   }
   /// The sidebar's side; kept while the tabs show, for ⌃⌘S.
   package internal(set) var sidebarSide: SidebarSide = .left {
-    didSet { Mutations.record("DeskNav.sidebarSide"); if sidebarSide != oldValue { save() } }
+    didSet { if sidebarSide != oldValue { save() } }
   }
   /// The tab bar's edge; kept while the sidebar shows, for ⌃⌘S.
   package internal(set) var tabsEdge: TabsEdge = .above {
-    didSet { Mutations.record("DeskNav.tabsEdge"); if tabsEdge != oldValue { save() } }
+    didSet { if tabsEdge != oldValue { save() } }
   }
   /// Sidebar behavior: Always show, or Show on hover.
   package internal(set) var sidebarBehavior: ChromeBehavior = .always {
-    didSet { Mutations.record("DeskNav.sidebarBehavior"); if sidebarBehavior != oldValue { save() } }
+    didSet { if sidebarBehavior != oldValue { save() } }
   }
   /// The tab bar's behavior: Always show, or Show on hover.
   package internal(set) var tabsBehavior: ChromeBehavior = .always {
-    didSet { Mutations.record("DeskNav.tabsBehavior"); if tabsBehavior != oldValue { save() } }
+    didSet { if tabsBehavior != oldValue { save() } }
   }
   /// The layout the window shows.
   package var layout: DeskLayout { DeskLayout(sidebar: sidebarOpen, side: sidebarSide, edge: tabsEdge) }
@@ -41,21 +40,21 @@ package final class DeskNav {
   }
   /// The sidebar and the pane have been built (the first open): from then on they stay built, and a toggle only moves
   /// layers (the sidebar's transform, the opacities), so it costs no view building or teardown.
-  package internal(set) var everOpened = false { didSet { Mutations.record("DeskNav.everOpened") } }
+  package internal(set) var everOpened = false
   /// The focused pane has the whole window (⇧⌘↩; RexExpanded): the sidebar hides until Esc or arrows-in. Not kept
   /// across launches.
-  package internal(set) var expanded = false { didSet { Mutations.record("DeskNav.expanded") } }
+  package internal(set) var expanded = false
   /// Bumped to hand the sidebar's list the keyboard (↑ ↓ Return ← →).
-  package private(set) var listFocus = 0 { didSet { Mutations.record("DeskNav.listFocus") } }
+  package private(set) var listFocus = 0
   /// The row the keyboard is on (a `SidebarKey`), ringed while the list has the keyboard; Return shows it.
-  package internal(set) var cursor: SidebarKey? { didSet { Mutations.record("DeskNav.cursor") } }
+  package internal(set) var cursor: SidebarKey?
   /// Finished is folded until opened (→ or a click on its heading).
-  package internal(set) var finishedOpen = false { didSet { Mutations.record("DeskNav.finishedOpen") } }
+  package internal(set) var finishedOpen = false
   /// Projects folded or unfolded by hand; the rest fold by themselves once the list outgrows the window.
-  package internal(set) var unfolded: Set<String> = [] { didSet { Mutations.record("DeskNav.unfolded") } }
-  package internal(set) var foldedByHand: Set<String> = [] { didSet { Mutations.record("DeskNav.foldedByHand") } }
+  package internal(set) var unfolded: Set<String> = []
+  package internal(set) var foldedByHand: Set<String> = []
   /// The height the list has (set by the sidebar when the window's height changes, never per frame).
-  package internal(set) var listHeight: CGFloat = 0 { didSet { Mutations.record("DeskNav.listHeight") } }
+  package internal(set) var listHeight: CGFloat = 0
   @ObservationIgnored var defaults: UserDefaults?
 
   /// The layout as stored (the old Reel / Sidebar choice migrated: Tabs above / Sidebar left).
@@ -140,15 +139,15 @@ package struct SidebarContent: Sendable, Hashable {
 /// The sidebar's slice: its content and the Needs you count (the hand, the rail's badge), each assigned only on change.
 @Observable @MainActor
 package final class SidebarSlice {
-  package private(set) var content = SidebarContent() { didSet { Mutations.record("SidebarSlice.content") } }
-  package private(set) var needsCount = 0 { didSet { Mutations.record("SidebarSlice.needsCount") } }
+  package private(set) var content = SidebarContent()
+  package private(set) var needsCount = 0
   /// While the pointer is over the sidebar a row never moves under it: a change of sections waits until it leaves.
   @ObservationIgnored var held: SidebarContent?
   @ObservationIgnored package internal(set) var pointerInside = false
   /// The agents in Needs you: the Needs you reel's asks (`CapcomdStore.needsAsks()`: each undecided approval's waiting
   /// agent, and one per run a usage limit paused), read again on unnarrowed changes, where approvals and pauses arrive.
   @ObservationIgnored var needIds: Set<String> = []
-  /// How many times `content` was assigned (the bench's check that a thread item changes nothing here).
+  /// How many times `content` was assigned (a test's check that a thread item changes nothing here).
   @ObservationIgnored package private(set) var assignments = 0
 
   func set(_ c: SidebarContent) {

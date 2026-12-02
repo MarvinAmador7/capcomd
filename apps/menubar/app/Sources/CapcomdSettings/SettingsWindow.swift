@@ -250,7 +250,6 @@ struct SettingsPane: View {
   }
 
   @ViewBuilder private var page: some View {
-    let _ = DeskProbe.body("SettingsPage", id: Self.key(model.nav.current))
     switch model.nav.current {
     case .page(.status): StatusPage()
     case .page(.general): GeneralPage()
@@ -264,7 +263,7 @@ struct SettingsPane: View {
     }
   }
 
-  /// The route as the bench names it: "general", "place:boxd".
+  /// The route as the tests name it: "general", "place:boxd".
   static func key(_ r: SettingsRoute) -> String {
     switch r { case .page(let p): p.rawValue; case .place(let n): "place:\(n)" }
   }

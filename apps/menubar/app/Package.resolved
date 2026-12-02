@@ -19,14 +19,6 @@
       }
     },
     {
-      "identity" : "perfloop",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/MarvinAmador7/perfloop",
-      "state" : {
-        "revision" : "305bd63660d5378909fff9e55f3888a5bf2884f1"
-      }
-    },
-    {
       "identity" : "swift-algorithms",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-algorithms",

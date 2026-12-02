@@ -34,7 +34,6 @@ struct QuestionCard: View {
   @State private var whyOpen = false
 
   var body: some View {
-    DeskProbe.body("QuestionCard", id: card.askerId)
     let expanded = inPane && pane?.expanded == true
     // In a popover the card has the keys to itself while it is up.
     let keys = !card.sending && (placement.isPopover || focused && model.returnApproves && (model.needs.isOpen ? inNeeds : !inNeeds && model.nav.sidebarOpen == inPane))
@@ -178,7 +177,6 @@ struct QuestionLineRow: View {
   @State private var open = false
 
   var body: some View {
-    DeskProbe.body("QuestionLineRow", id: agentId)
     return Group {
       if line.forYou, !inNeeds, let card = line.card {
         QuestionCard(card: card, focused: model.agent(agentId)?.focused ?? false, placement: .inline)

@@ -34,7 +34,6 @@ struct ProposalCard: View {
   @FocusState private var nameFocused: Bool
 
   var body: some View {
-    DeskProbe.body("ProposalCard", id: card.approvalId)
     let p = card.proposal
     return VStack(alignment: .leading, spacing: 12) {
       who
@@ -330,7 +329,6 @@ struct ProposalLineRow: View {
   let line: ProposalLine
   let proseWidth: CGFloat?
   var body: some View {
-    DeskProbe.body("ProposalLineRow", id: line.questionId)
     return Group {
       if line.forYou, !inNeeds, let card = line.card {
         ProposalCard(card: card, focused: model.agent(agentId)?.focused ?? false).padding(.bottom, Theme.Content.proseBottom)

@@ -13,7 +13,6 @@ struct TitleBar: View {
   @Environment(DeskModel.self) private var model
   let edge: TabsEdge
   var body: some View {
-    DeskProbe.body("TitleBar")
     return HStack(spacing: 8) {
       // The sidebar button: where the opened left sidebar has it too (above).
       SidebarToggleButton(on: false)
@@ -74,7 +73,6 @@ struct OpenGroup: View {
   @Environment(DeskModel.self) private var model
   let deck: DeckInfo
   var body: some View {
-    DeskProbe.body("OpenGroup")
     let cols = model.columns, seen = model.onScreen
     let first = cols.firstIndex(where: seen.contains) ?? -1, last = cols.lastIndex(where: seen.contains) ?? -1
     return HStack(spacing: 2) {
@@ -149,7 +147,6 @@ struct CrewTab: View {
   @Environment(DeskModel.self) private var model
   let agentId: String
   var body: some View {
-    let _ = DeskProbe.body("CrewTab", id: agentId)
     if let a = model.agent(agentId) {
       let h = a.header, asks = a.approval != nil
       Button { model.closeNeedsReel(); model.scroll(to: agentId) } label: {
@@ -187,7 +184,6 @@ struct FoldedDeck: View {
   @Environment(DeskModel.self) private var model
   let deck: DeckInfo
   var body: some View {
-    DeskProbe.body("FoldedDeck")
     let asks = deck.askingAgentId != nil
     return Button { model.open(project: deck.id) } label: {
       HStack(spacing: 9) {

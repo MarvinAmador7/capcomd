@@ -13,7 +13,6 @@ struct TeamSheet: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let slice: TeamProfileSlice
   var body: some View {
-    DeskProbe.body("TeamSheet", id: slice.key)
     let t = Theme.Desk.Team.self
     let shape = UnevenRoundedRectangle(bottomLeadingRadius: t.sheetRadius, bottomTrailingRadius: t.sheetRadius, style: .continuous)
     return VStack(alignment: .leading, spacing: 0) {
@@ -171,7 +170,6 @@ struct TeamFieldRows: View {
   let slice: TeamProfileSlice
   let detail: ProfileDetail
   var body: some View {
-    DeskProbe.body("TeamFieldRows", id: slice.key)
     let rows = TeamFields.rows(detail)
     let applied = detail.profile.applied ?? []
     let editable = model.store.team.editable(for: slice.key)
@@ -392,7 +390,6 @@ struct TeamWork: View {
   let slice: TeamProfileSlice
   let items: [ProfileWorkItem]
   var body: some View {
-    DeskProbe.body("TeamWork", id: slice.key)
     let t = Theme.Desk.Team.self
     let name = TeamKey.split(slice.key).name
     let bot = model.team.bot(name: name, role: slice.row.map(TeamRole.of) ?? .builds, seed: slice.avatarSeed)

@@ -32,7 +32,6 @@ extension Theme.Desk {
 struct SidebarView: View {
   @Environment(DeskModel.self) private var model
   var body: some View {
-    DeskProbe.body("Sidebar")
     return VStack(spacing: 0) {
       SidebarHeader()
       // Team pressed: the roster by project (TeamSidebar.swift) in the agents' place. Both stay built once Team has
@@ -222,7 +221,6 @@ struct SidebarList: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @FocusState private var focused: Bool
   var body: some View {
-    DeskProbe.body("SidebarList")
     let lines = model.sidebarLines
     let selected = model.selectedAgent
     let visible = model.paneAgents
@@ -311,7 +309,6 @@ struct SectionHeading: View {
   let cursor: Bool
   @State private var hover = false
   var body: some View {
-    DeskProbe.body("SectionHeading")
     let needs = section == .needs && count > 0
     let color = needs ? Theme.amber : section == .finished ? Theme.Desk.tertiary : Theme.Desk.secondary
     let title = switch section { case .needs: "Needs you"; case .running: "Running"; case .finished: "Finished" }
@@ -362,7 +359,6 @@ struct ProjectLabel: View {
   let cursor: Bool
   @State private var hover = false
   var body: some View {
-    DeskProbe.body("ProjectLabel")
     let place = Place(sandbox: group.sandbox)
     let line = HStack(spacing: 6) {
       if folded { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.Desk.tertiary) }
@@ -422,7 +418,6 @@ struct AgentRow: View {
   let cursor: Bool
   @State private var hover = false
   var body: some View {
-    DeskProbe.body("AgentRow", id: row.id)
     let dim = row.tone == .dim
     let titleColor: Color = selected || hover ? Theme.Desk.text : dim ? Theme.Desk.tertiary : row.tone == .done ? Theme.Desk.secondary : Theme.Desk.Side.row
     return HStack(spacing: 0) {

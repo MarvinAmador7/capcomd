@@ -24,7 +24,7 @@ extension CapcomdStore {
 
   public static let reelHolder = "reel"
 
-  /// `holder` (the desktop reel, a bench fixture) now follows `runId`'s live thread items for all its agents,
+  /// `holder` (the desktop reel, a test fixture) now follows `runId`'s live thread items for all its agents,
   /// or nothing. A run's feed is reopened only when whether anyone follows it changes.
   public func followThreads(runId: String?, holder: String) {
     let before = threadStreamRuns

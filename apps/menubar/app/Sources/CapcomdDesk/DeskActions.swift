@@ -5,7 +5,6 @@ import Observation
 import CapcomdStore
 import CapcomdBot
 import CapcomdUI
-import PerfLoopProbe
 
 // The desktop's own actions (SPEC §2, §4; boards Home and ReelMenu): Home and starting a project from its composer,
 // the open project's menu, and folding projects into the title bar. What each offers is decided in the
@@ -14,13 +13,13 @@ import PerfLoopProbe
 /// Home's composer while Home shows (Home.dc.html): its form, and the planner-to-be (named in the debug state).
 @Observable @MainActor
 package final class NewProjectModel {
-  package internal(set) var form = NewProjectForm() { didSet { Mutations.record("NewProject.form") } }
+  package internal(set) var form = NewProjectForm()
   /// Bumped when what the composer shows from the store changes (run options, branches, the folder's setup, runs).
-  package internal(set) var revision = 0 { didSet { Mutations.record("NewProject.revision") } }
+  package internal(set) var revision = 0
   /// Bumped to put the focus in the goal field (+ and ⇧⌘N, Set Up done); 0: Home showed without taking it.
   package internal(set) var focusSerial = 0
   /// The model menu is open (it closes on a pick of a model, Esc or a click outside).
-  package internal(set) var modelMenuOpen = false { didSet { Mutations.record("NewProject.modelMenuOpen") } }
+  package internal(set) var modelMenuOpen = false
   /// The planner-to-be: a bot of its own, sleepy until something is typed, then smiling (one change, no loop).
   @ObservationIgnored package let sleepy: BotTraits
   @ObservationIgnored package let happy: BotTraits

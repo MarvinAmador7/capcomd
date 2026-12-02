@@ -6,8 +6,7 @@ mockups are in [design/](design/README.md). The menu bar item is the app's home;
 open.
 
 - `app/`: the SwiftPM package. `CapcomdApp` is the app (its `@main`, the menu bar panel and Settings); the window is
-  the `CapcomdDesk` library, which the bench (`CapcomdDeskBench`, [DESKBENCH.md](app/DESKBENCH.md)) hosts too; both
-  draw with `CapcomdUI` and read `CapcomdStore`.
+  the `CapcomdDesk` library; both draw with `CapcomdUI` and read `CapcomdStore`.
 - `client/`: `CapcomdClient`, the transport to the daemon (generated from the OpenAPI contract).
 - `scripts/`: building the app bundle and its icon.
 

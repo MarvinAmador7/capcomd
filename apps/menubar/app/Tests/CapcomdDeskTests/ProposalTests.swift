@@ -2,7 +2,6 @@ import XCTest
 import Foundation
 @testable import CapcomdStore
 import CapcomdThread
-import DeskBenchKit
 
 /// Profile proposals (capability profiles.propose; ProfilePropose.dc.html): the approval of kind profile read into its
 /// card, the full card where the decision is owed (the root's thread), one line with Review everywhere else, the powers

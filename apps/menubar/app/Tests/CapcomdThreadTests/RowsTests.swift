@@ -30,7 +30,7 @@ final class RowsTests: XCTestCase {
     XCTAssertEqual(try detail("Bash", "Run sed -n 78,92p CONTENT.md"), "sed -n 78,92p CONTENT.md")
     XCTAssertEqual(try detail("Read", "Read site/CONTENT.md"), "site/CONTENT.md")
     XCTAssertEqual(try detail("Glob", "Find **/*.png in apps"), "**/*.png in apps")
-    XCTAssertEqual(try detail("Grep", "Search the code for snapshot|fixture in DESKBENCH.md"), "snapshot|fixture in DESKBENCH.md")
+    XCTAssertEqual(try detail("Grep", "Search the code for snapshot|fixture in README.md"), "snapshot|fixture in README.md")
     XCTAssertEqual(try detail("mcp__capcomd__capcomd_spawn", "Spawn a worker"), "Spawn a worker")   // capcomd's own keep their phrase
     XCTAssertEqual(try detail("mcp__browser__screenshot", "browser: screenshot"), "browser")
     XCTAssertEqual(try detail("Bash", "Run "), "Run ")   // nothing after the verb: the summary as it is

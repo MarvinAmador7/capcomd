@@ -107,7 +107,7 @@ struct OpenedLayerHost: NSViewRepresentable {
 /// slides over the main area (0.2 s) and goes 0.3 s after the pointer leaves it. Nothing is laid out by an animation:
 /// the frames are final from the start, and moving the sidebar to the other side only re-frames the views.
 final class OpenedLayerView: NSView {
-  /// The sidebar's hosting view's identifier (the bench and the tests find it by it).
+  /// The sidebar's hosting view's identifier (the tests find it by it).
   static let sidebarID = DeskLayoutProbe.sidebarID
   private let sidebar: NSHostingView<AnyView>
   private let main = Flipped()
@@ -534,7 +534,6 @@ struct DeskSettingsOpener: Equatable {
 struct PaneArea: View {
   @Environment(DeskModel.self) private var model
   var body: some View {
-    DeskProbe.body("PaneArea")
     let open = model.nav.sidebarOpen
     let team = open && model.team.isOpen
     return ZStack {
@@ -586,7 +585,6 @@ struct PaneHead: View {
   @Environment(\.paneState) private var pane
   let slice: AgentSlice
   var body: some View {
-    DeskProbe.body("PaneHead", id: slice.id)
     let h = slice.header, asks = slice.approval != nil
     let expanded = pane?.expanded == true, split = pane?.split == true && !expanded
     let deck = model.decks.first { $0.runId == h.runId }

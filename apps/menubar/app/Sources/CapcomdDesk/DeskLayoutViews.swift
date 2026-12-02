@@ -43,7 +43,6 @@ package enum PlaceButton: String, CaseIterable, Sendable {
 struct TabBarPlaces: View {
   @Environment(DeskModel.self) private var model
   var body: some View {
-    DeskProbe.body("TabBarPlaces")
     return HStack(spacing: 2) {
       ForEach(PlaceButton.tabBar, id: \.self) { p in
         switch p {

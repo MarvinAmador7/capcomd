@@ -5,7 +5,6 @@ import Observation
 import CapcomdStore
 import CapcomdBot
 import CapcomdUI
-import PerfLoopProbe
 
 // Team (design/desktop/team, SPEC §2.2): the agent profiles, by project, in the opened sidebar; the selected one as a
 // pane. The data is the store's `TeamStore`, which reports its own changes (never the store's run changes); this keeps
@@ -21,19 +20,19 @@ package struct TeamPane: Hashable, Sendable, Identifiable {
 @Observable @MainActor
 package final class TeamModel {
   /// The Team button is pressed: the sidebar lists the roster and the main area shows the profile's pane.
-  package internal(set) var isOpen = false { didSet { Mutations.record("TeamModel.isOpen") } }
+  package internal(set) var isOpen = false
   /// The daemon lists profiles (capability profiles): the Team button works.
-  package internal(set) var available = false { didSet { Mutations.record("TeamModel.available") } }
-  package internal(set) var roster: [TeamGroup] = [] { didSet { Mutations.record("TeamModel.roster") } }
+  package internal(set) var available = false
+  package internal(set) var roster: [TeamGroup] = []
   /// The roster was read at least once.
-  package internal(set) var loaded = false { didSet { Mutations.record("TeamModel.loaded") } }
+  package internal(set) var loaded = false
   /// Team has shown once: from then on its panes stay built while it is closed.
-  package internal(set) var everOpened = false { didSet { Mutations.record("TeamModel.everOpened") } }
+  package internal(set) var everOpened = false
   /// Team opened the sidebar from the tabs: closing Team goes back to them (unless the sidebar was chosen since).
   @ObservationIgnored var openedSidebar = false
   /// Left to right; the focused one is the selected profile.
-  package internal(set) var panes: [TeamPane] = [] { didSet { Mutations.record("TeamModel.panes") } }
-  package internal(set) var focused = 0 { didSet { Mutations.record("TeamModel.focused") } }
+  package internal(set) var panes: [TeamPane] = []
+  package internal(set) var focused = 0
   @ObservationIgnored var nextPaneId = 1
   @ObservationIgnored var slices: [String: TeamProfileSlice] = [:]
   @ObservationIgnored var bots: [String: BotTraits] = [:]
@@ -73,16 +72,16 @@ package final class TeamModel {
 @Observable @MainActor
 package final class TeamProfileSlice {
   package let key: String
-  package private(set) var row: ProfileRow? { didSet { Mutations.record("TeamProfileSlice.row", id: key) } }
-  package private(set) var detail: ProfileDetail? { didSet { Mutations.record("TeamProfileSlice.detail", id: key) } }
-  package private(set) var work: [ProfileWorkItem]? { didSet { Mutations.record("TeamProfileSlice.work", id: key) } }
-  package private(set) var persona: ProfilePersona? { didSet { Mutations.record("TeamProfileSlice.persona", id: key) } }
-  package private(set) var pending: [String: String?] = [:] { didSet { Mutations.record("TeamProfileSlice.pending", id: key) } }
-  package private(set) var refusal: String? { didSet { Mutations.record("TeamProfileSlice.refusal", id: key) } }
-  package private(set) var start: StartState? { didSet { Mutations.record("TeamProfileSlice.start", id: key) } }
+  package private(set) var row: ProfileRow?
+  package private(set) var detail: ProfileDetail?
+  package private(set) var work: [ProfileWorkItem]?
+  package private(set) var persona: ProfilePersona?
+  package private(set) var pending: [String: String?] = [:]
+  package private(set) var refusal: String?
+  package private(set) var start: StartState?
   /// The settings row opened in place; SOUL.md opened for editing.
-  package var settingsOpen = false { didSet { Mutations.record("TeamProfileSlice.settingsOpen", id: key) } }
-  package var soulOpen = false { didSet { Mutations.record("TeamProfileSlice.soulOpen", id: key) } }
+  package var settingsOpen = false
+  package var soulOpen = false
   init(key: String) { self.key = key }
 
   func sync(_ t: TeamStore) {

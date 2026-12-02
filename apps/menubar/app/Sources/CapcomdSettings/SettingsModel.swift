@@ -8,7 +8,7 @@ import CapcomdUI
 import CapcomdBot
 import CapcomdDesk
 
-/// What the Settings window needs from the app besides the store (the app passes its own; the bench a quiet one).
+/// What the Settings window needs from the app besides the store (the app passes its own; tests a quiet one).
 @MainActor package struct SettingsHost {
   /// Notifications can be posted (a bundled app; a `swift run` binary can't).
   package var notificationsAvailable: Bool
@@ -26,7 +26,7 @@ import CapcomdDesk
     self.notificationsAvailable = notificationsAvailable; self.showOnboarding = showOnboarding; self.closePanel = closePanel
     self.chooseFolder = chooseFolder; self.presenceChanged = presenceChanged
   }
-  /// The bench's: nothing outside the window.
+  /// Nothing outside the window (tests).
   package static var quiet: SettingsHost { SettingsHost(notificationsAvailable: false, showOnboarding: {}, closePanel: {}, chooseFolder: { _ in nil }, presenceChanged: {}) }
 }
 
@@ -36,10 +36,10 @@ import CapcomdDesk
 @Observable @MainActor
 package final class SettingsModel {
   @ObservationIgnored package private(set) var store: CapcomdStore
-  /// The token, pairing and daemon start (nil in the bench: connected as its store is).
+  /// The token, pairing and daemon start (nil in tests: connected as its store is).
   @ObservationIgnored package let session: AppSession?
   @ObservationIgnored package var host: SettingsHost
-  /// The window's desk, for Interface › Layout and Follow (nil in the bench).
+  /// The window's desk, for Interface › Layout and Follow (nil in tests).
   @ObservationIgnored package weak var desk: DeskModel?
   package private(set) var revision = 0
   /// Rows waiting on Terminal (shared with the onboarding, through AppModel).
