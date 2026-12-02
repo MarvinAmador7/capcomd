@@ -5,6 +5,41 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+
+## 0.15.0-beta.2 (2026-12-02)
+
+<!-- kinds: app-token-file=fix desktop-system-accent=fix effort-picker-fits-menu=fix goal-branch-topic-name=fix shift-return-line-break=fix site-desktop-workspace=feature -->
+
+Beta: fixes for what the first 0.15 beta showed in its first hour of real use. The app no longer asks for your Mac password to open, the setup card and the accents follow your Mac's accent colour, the Effort choice fits its menu, Shift+Return adds a line break, and the suggested goal branch is named for the topic. 0.15.0-beta.1 is the first beta of this version: read its section too. Features are frozen: only fixes until 0.15.0-rc.1.
+
+### Behavior to watch for
+
+- **The first launch after updating pairs the app with capcomd again.** The app's token moved from the Keychain to a private file (`~/.capcomd/app-token`). It doesn't read the old Keychain item, so it finds no file and, when the `capcomd` command is installed, pairs by itself, which also revokes the previous app token. Without the command it shows the install and paste screen. The old "capcomd" Keychain item stays; remove it in Keychain Access if you like.
+- The token in that file is readable by any process running as you, like the other files in `~/.capcomd`. It only works against your local capcomd.
+
+### Known issues
+
+- The accent colour has been checked in the app's accessibility tree and by pixel colour in a background window, not yet in a frontmost window on a Graphite Mac. The menu bar popover may show grey where the accent should be while the app isn't the active app.
+- The Effort pop-up in the agent pane's narrower menu, with fx's eight levels, and in the Team pane hasn't been exercised.
+- Connect boxd has not been run end to end through the app with a fresh boxd account.
+- Settings › Accounts still calls the Docker place "Local · Docker" in one list; Runs and the composer say Isolated.
+- A project that is registered but not set up shows a plainer composer (no driver chip, no Apple badge) until it is set up.
+- When the app has to pair, the `capcomd` command it runs can still read the boxd key from the Keychain, which can raise a macOS prompt.
+- Only macOS 27 has been run on; macOS 26 should look the same but hasn't been checked.
+
+### Fixes
+
+- Desktop app: the app keeps its access token in a private file in capcomd's home (`~/.capcomd/app-token`, or `$CAPCOMD_HOME/app-token`; readable only by you) instead of the Keychain, so macOS no longer asks for your Mac password to open the app, including after an update. The token in an older version's Keychain item isn't read: the first launch finds no file and pairs with capcomd by itself (the app needs the `capcomd` command line tool for that, as before; without it, the window says how to install it or to paste a token from `capcomd clients pair --app mac-app`). Pairing again replaces the old app token. The old Keychain item named "capcomd" may remain; remove it in Keychain Access if you like. The app asks the `capcomd` command line tool for its version without loading the tool's saved settings, so that check can no longer trigger a Keychain prompt for the boxd key.
+- Desktop app: the project setup card (Set Up, Cancel, the branch and "Changes land as" pop-ups, the agent buttons) now uses the system's own buttons, pop-up menus and text fields, and takes your Mac's accent colour instead of a fixed blue.
+- Desktop app: the app's other blue accents (the Follow button, the Default badge in Settings, links, selected rows and focus rings) follow your Mac's accent colour too. Status colours such as "running" stay blue.
+- Desktop app: the Effort choice in the model menu fits inside the menu for every agent. It no longer runs past the menu's edge when an agent has many levels (Claude Code's six, fx's eight): long names are shortened ("Extra high" is "X-High") before the control gets smaller, and a pop-up replaces the segments when they still wouldn't fit. VoiceOver and the tooltips still say the full name.
+- The suggested goal branch is named for the topic: `feat/telemetry-arch`, not `feat/want-work-telemetry-arch`, for "I want to work on a telemetry arch for beluna, we need to be able to see what users do". Conversational openers ("I want to", "we need to", "work on", "I'd like to") and everything after the first comma, semicolon, colon, dash or "because"/"but"/"so" are left out, and so is the project's own name when other words remain. The branch a run really gets is the same name the composer shows.
+- Desktop app: Shift+Return (or Option+Return) adds a line break in the goal and message inputs; Return still sends.
+
+### Website
+
+- Explore capcomd Desktop on the website. Switch between real workspace views, try an example run, and find the Mac app installation steps.
+
 ## 0.15.0-beta.1 (2026-12-01)
 
 <!-- kinds: connect-boxd-app=feature connect-boxd-daemon=feature docker-place-label=fix local-is-the-default-place=feature macos-26-or-later=breaking native-controls-home-team=fix place-switch-local-cloud=feature settings-flat-titlebar=fix settings-native-switch=fix setup-machine-phase=fix site-keycap-hero=feature transfer-bundle-cleanup=fix env-build-package-cache-scrub=fix -->
