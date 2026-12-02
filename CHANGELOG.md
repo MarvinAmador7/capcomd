@@ -19,7 +19,7 @@ Beta: fixes for what the first 0.15 beta showed in its first hour of real use. T
 
 ### Known issues
 
-- The accent colour has been checked in the app's accessibility tree and by pixel colour in a background window, not yet in a frontmost window on a Graphite Mac. The menu bar popover may show grey where the accent should be while the app isn't the active app.
+- The accent colour: the Follow button follows it in a frontmost window (checked under Blue and Red), and the setup card's buttons and pop-ups are system controls (checked in a background window, where they are no longer a fixed blue). The Set Up button's colour in a frontmost window, and the Graphite accent itself, haven't been looked at yet. The menu bar popover may show grey where the accent should be while the app isn't the active app.
 - The Effort pop-up in the agent pane's narrower menu, with fx's eight levels, and in the Team pane hasn't been exercised.
 - Connect boxd has not been run end to end through the app with a fresh boxd account.
 - Settings › Accounts still calls the Docker place "Local · Docker" in one list; Runs and the composer say Isolated.
