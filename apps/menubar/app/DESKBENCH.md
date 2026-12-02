@@ -1,5 +1,7 @@
 # deskbench: the desktop window's bench, for coding agents
 
+> Superseded 2026-12-02: desktop changes are verified with `e2e/` (`bun run e2e:desktop`, see `e2e/README.md`); PerfLoop is being removed.
+
 `CapcomdDeskBench` (`deskbench`) hosts the capcomd desktop window (the `CapcomdDesk` library: the same model, reel,
 sidebar, panes and palette the app shows) **in its own process, on generated data, with instruments around it**, and
 drives it the way a user would: tab clicks, project switches, swipes, typing, clicks and keys, a resize, an ask
