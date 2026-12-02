@@ -94,7 +94,7 @@ public enum SettingsSearch {
     func c(_ t: String, _ card: String, _ k: [String] = []) -> Entry { Entry(t, .page(.status), card: card, keywords: k) }
     var out: [Entry] = [
       c("Keep capcomd running", "status.service", ["service", "background", "daemon"]),
-      c("App token", "status.app", ["token", "reset", "keychain"]),
+      c("App token", "status.app", ["token", "reset", "file"]),
       g("Version", "general.version", ["update", "capcomd"]),
       g("Dock icon", "general.appIcon", ["app icon", "orange", "night", "mono"]),
       g("Menu bar icon", "general.appIcon", ["app icon", "dome", "antenna", "ring", "mark"]),

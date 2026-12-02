@@ -12,10 +12,10 @@ import DeskBenchKit
 @MainActor enum Capture {
   static let usage = """
   usage: deskbench fixture capture --from SOCKET|http://HOST:PORT --run RUN_ID [--run …] [--out FILE] [--name NAME]
-                                   [--token-file FILE | --keychain] [--raw] [--allow-in-repo] [--json]
+                                   [--token-file FILE | --app-token] [--raw] [--allow-in-repo] [--json]
     --from        the daemon's harness socket (~/.capcomd/harness.sock for the owner's), or an http endpoint serving harness.v1
     --token-file  a file holding a token with the read scope (capcomd clients add NAME --scopes read); else
-                  $CAPCOMD_TOKEN; --keychain reads the capcomd app's own token from the login Keychain
+                  $CAPCOMD_TOKEN; --app-token reads the capcomd app's own token (its app-token file in capcomd's home)
     --out         default: \(CapturedFixture.defaultDirectory.path)/NAME.json (never inside a git checkout)
     --raw         keep the real text (not anonymised): only for a file that never leaves this Mac
   """
@@ -112,7 +112,7 @@ import DeskBenchKit
     return CapturedFixture.RawRun(runId: id, scope: scope, agents: agents, events: events, threads: threads)
   }
 
-  /// The token: --token-file (warned about when others can read it), $CAPCOMD_TOKEN, or the app's Keychain item.
+  /// The token: --token-file (warned about when others can read it), $CAPCOMD_TOKEN, or the app's own token file.
   static func readToken(_ args: Args) throws -> String {
     if let f = args.one("token-file") {
       guard let t = try? String(contentsOfFile: f, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { throw Failure(description: "no token in \(f)", code: ExitCode.usage) }
@@ -122,13 +122,12 @@ import DeskBenchKit
       return t
     }
     if let t = ProcessInfo.processInfo.environment["CAPCOMD_TOKEN"], !t.isEmpty { return t }
-    if args.has("keychain") {
-      #if canImport(SwiftUI) && os(macOS)
-      if let t = Keychain.token() { return t }
-      #endif
-      throw Failure(description: "no capcomd token in the login Keychain", code: ExitCode.usage)
+    if args.has("app-token") {
+      let file = TokenFile.defaultPath(environment: ProcessInfo.processInfo.environment, home: NSHomeDirectory())
+      if let t = TokenFile(path: file).read() { return t }
+      throw Failure(description: "no capcomd app token in \(file)", code: ExitCode.usage)
     }
-    throw Failure(description: "a token with the read scope: --token-file FILE (capcomd clients add deskbench-capture --scopes read), $CAPCOMD_TOKEN, or --keychain", code: ExitCode.usage)
+    throw Failure(description: "a token with the read scope: --token-file FILE (capcomd clients add deskbench-capture --scopes read), $CAPCOMD_TOKEN, or --app-token", code: ExitCode.usage)
   }
 
   /// The git checkout a path would land in, if any.

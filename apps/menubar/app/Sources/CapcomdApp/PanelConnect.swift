@@ -20,8 +20,7 @@ struct PanelConnect: View {
 
   private var title: String {
     switch session.token {
-    case .reading: "Waiting for Keychain access…"
-    case .pairing, .ready: "Connecting…"
+    case .reading, .pairing, .ready: "Connecting…"
     case .needsCLI: "capcomd needs its command line tool"
     case .failed: "Couldn't connect"
     case .rejected: "capcomd didn't accept this app's token"
@@ -29,7 +28,6 @@ struct PanelConnect: View {
   }
   private var detail: String? {
     switch session.token {
-    case .reading: "If macOS asks whether capcomd can use its token, choose Always Allow."
     case .failed(let why): why
     default: nil
     }

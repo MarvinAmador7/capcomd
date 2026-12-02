@@ -195,7 +195,7 @@ length and shape, ids hashed with a per-capture salt, URLs become `https://examp
 2026-01-01 (intervals kept); kinds, statuses, block types, common tool names, models and numbers kept. Attachments
 keep their kind, mime and size. The file is written 0600, never inside a git checkout (`--allow-in-repo` overrides), to
 `${PERFLOOP_HOME:-~/.perfloop}/capcomd-desktop/fixtures/` unless `--out` says otherwise; `--raw` keeps the real text,
-for a file that never leaves the Mac. The token is `--token-file`, `$CAPCOMD_TOKEN`, or `--keychain`. On an `ssh://`
+for a file that never leaves the Mac. The token is `--token-file`, `$CAPCOMD_TOKEN`, or `--app-token` (the app's own token file). On an `ssh://`
 runner the file must be on that Mac, at an absolute path: perfloop copies builds there, never fixtures.
 
 deskbench registers the `file` scheme with PerfLoopHost (`bench.fixtureScheme`, `BenchCatalog.make`): the manifest

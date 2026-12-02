@@ -154,7 +154,7 @@ final class SettingsTests: XCTestCase {
   }
 
   func testConnectionState() {
-    XCTAssertEqual(ConnectionState.of(tokenPending: true, tokenMissing: true, unauthorized: true, unreachable: true, version: nil), .waitingForKeychain)
+    XCTAssertEqual(ConnectionState.of(tokenPending: true, tokenMissing: true, unauthorized: true, unreachable: true, version: nil), .connecting)
     XCTAssertEqual(ConnectionState.of(tokenPending: false, tokenMissing: true, unauthorized: true, unreachable: true, version: nil), .noToken)
     XCTAssertEqual(ConnectionState.of(tokenPending: false, tokenMissing: false, unauthorized: true, unreachable: true, version: nil), .rejected)
     XCTAssertEqual(ConnectionState.of(tokenPending: false, tokenMissing: false, unauthorized: false, unreachable: true, version: "1"), .unreachable)
