@@ -40,7 +40,7 @@ struct PaneComposer: View {
             .textFieldStyle(.plain).font(Theme.Desk.Home.goalFont).lineLimit(1...8)
             .padding(.horizontal, Theme.Composer2.textInset).padding(.top, 2)
             .focused($focused)
-            .onSubmit { send(state) }
+            .onSubmit { send(state) }.messageReturnKey()
             .onChange(of: focused) { _, f in model.typing(in: agentId, f) }
             .task(id: slice?.boxFocus ?? 0) { if model.nav.sidebarOpen, model.takeBoxFocus(agentId) { focused = true } }
           toolRow(state, menuOpen: slice?.modelMenuOpen == true)

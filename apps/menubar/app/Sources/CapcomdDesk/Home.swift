@@ -141,7 +141,7 @@ struct HomeComposer: View {
         }
         .padding(4)
         .focused($focused).disabled(busy)
-        .onSubmit(submit)
+        .onSubmit(submit).messageReturnKey()
         .onKeyPress(.escape) { model.newProjectEscape(); return .handled }
         .accessibilityLabel("Describe a project for your agents")
       if let line = form.goalLine(branches: branches) {

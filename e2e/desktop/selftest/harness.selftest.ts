@@ -11,7 +11,7 @@ import { formatRows, rowOf, totalLine, exitCodeOf } from "../harness/report.ts";
 import { parseRunArgs, tagsForChanged } from "../harness/select.ts";
 import { launchArguments } from "../harness/launch.ts";
 import { TOKEN_ARG, readTokenFile, removeTokenFile, tokenFileText, writeTokenFile } from "../harness/token.ts";
-import { newPrompts } from "../harness/watchdog.ts";
+import { keychainPromptLines, logStart, newPrompts, PROMPT_PROCESSES } from "../harness/watchdog.ts";
 import { buildErrors, debounced, watchedPath } from "../harness/watch.ts";
 import changedMap from "../changed-map.json";
 import { statSync } from "node:fs";
@@ -84,10 +84,24 @@ describe("token (a file, never the Keychain)", () => {
 });
 
 describe("watchdog", () => {
-  test("only prompt processes that were not there before count", () => {
-    const before = { SecurityAgent: [], coreauthd: [562, 634] };
-    expect(newPrompts(before, { SecurityAgent: [], coreauthd: [562, 634] })).toEqual([]);
-    expect(newPrompts(before, { SecurityAgent: [41546], coreauthd: [562, 634, 700] })).toEqual([{ name: "SecurityAgent", pid: 41546 }, { name: "coreauthd", pid: 700 }]);
+  test("only a SecurityAgent that was not there before counts", () => {
+    expect(PROMPT_PROCESSES).toEqual(["SecurityAgent"]); // AutoFill and Touch ID agents start for any app: not triggers
+    expect(newPrompts({ SecurityAgent: [] }, { SecurityAgent: [] })).toEqual([]);
+    expect(newPrompts({ SecurityAgent: [12] }, { SecurityAgent: [12] })).toEqual([]);
+    expect(newPrompts({ SecurityAgent: [12] }, { SecurityAgent: [12, 41546] })).toEqual([{ name: "SecurityAgent", pid: 41546 }]);
+  });
+  test("a log line counts only for this run's test copy", () => {
+    const copy = "/tmp/capcomd-e2e-session/app/capcomd-e2e.app";
+    const log = [
+      `2026-12-02 14:56:43.1 securityd: displaying keychain prompt for ${copy}/Contents/MacOS/CapcomdApp`,
+      "2026-12-02 14:56:44.2 securityd: displaying keychain prompt for /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      `2026-12-02 14:56:45.3 other: ${copy} started`,
+    ].join("\n");
+    expect(keychainPromptLines(log, copy)).toEqual([log.split("\n")[0]!]);
+    expect(keychainPromptLines("", copy)).toEqual([]);
+  });
+  test("the log start is local time to the second", () => {
+    expect(logStart(new Date(2026, 11, 2, 9, 5, 7))).toBe("2026-12-02 09:05:07");
   });
 });
 

@@ -46,14 +46,17 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
 
 ## Safety
 
-- **Prompt watchdog.** While a run is active the harness polls every 500 ms for a `SecurityAgent`, `coreauthd` or
-  `AuthenticationServicesAgent` process that was not there when the run began. If one appears it kills the test copy (its
-  own pids, matched by exact executable path), stops the run, prints `KEYCHAIN/AUTH PROMPT SEEN at <time>` and does not
-  retry. It leaves `PROMPT_SEEN` in the session directory, and every later run refuses until you have looked at why and run `down`.
+- **Prompt watchdog.** While a run is active the harness trips on a real Keychain prompt for the test copy, and on nothing
+  else: a `SecurityAgent` process that was not there when the run began (polled every 500 ms), or a unified-log line
+  `displaying keychain prompt for <a path inside the test copy's bundle>` since the run began (read every 5 s and once more
+  when the run ends, with `log show --start <run start> --predicate 'eventMessage CONTAINS "displaying keychain prompt"'`).
+  `AuthenticationServicesAgent` and `coreauthd` are not triggers: AutoFill and Touch ID start them for any app on the Mac, such
+  as another agent's Chrome-driven run. When it trips it kills the test copy (its own pids, matched by exact executable path),
+  stops the run, prints `KEYCHAIN/AUTH PROMPT SEEN at <time>` and does not retry. It leaves `PROMPT_SEEN` in the session
+  directory, and every later run refuses until you have looked at why and run `down`.
   **Why it exists, and its end:** the watchdog is a safety net that exists only because builds before PR #329 prompt for
   the Keychain, and a test copy of one of those would put a password dialog on the maintainer's screen. Once #329 is released
-  (no supported build prompts), replace it with a cheap post-run check of the unified log for the test copy's path:
-  `log show --last <run length> --predicate 'eventMessage CONTAINS "displaying keychain prompt"'` and fail the run if it matches.
+  (no supported build prompts), keep only the post-run log check.
 - **Logical input only.** The default of the desktop engine: keys and typing go to the app's own event queue, never the real
   keyboard or pointer, and the app starts in the background. Do not enable `physicalInput`. The one exception is
   `run --accent` (below), which brings the copy to the front: only when the Mac is yours.

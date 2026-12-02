@@ -52,7 +52,11 @@ export function runE2E(args: string[], env: Record<string, string>, logFile: str
     const forward = (sig: NodeJS.Signals) => { try { child.kill(sig); } catch { /* gone */ } };
     process.once("SIGINT", forward);
     process.once("SIGTERM", forward);
-    child.on("exit", (code) => { dog.stop(); stopCopy(state.bundlePath); done(dog.seen() ? 4 : (code ?? 4)); });
+    child.on("exit", (code) => {
+      stopCopy(state.bundlePath);
+      // One more read of the log for a prompt the polling missed, then stop watching.
+      void dog.finalCheck().then((m) => { dog.stop(); if (m && !promptMessage) { promptMessage = m; console.error(`\n[e2e:desktop] ${m}`); } done(m ? 4 : (code ?? 4)); });
+    });
     child.on("error", () => { dog.stop(); done(4); });
   });
 }
