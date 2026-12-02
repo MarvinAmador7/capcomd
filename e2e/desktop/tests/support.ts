@@ -3,12 +3,14 @@
 //  - wait on the accessibility tree (locators, `expect`, `waitFor`), never on a timer: there is no sleep in this suite;
 //  - scope every locator to the app's window (`appWindow`), so a key can never be posted into another app's panel;
 //  - logical input only (the default): nothing here touches the real keyboard or pointer.
+import type { DesktopFixtures } from '@e2e-dev/desktop';
 import type { TestFixtures } from 'e2e';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type Screen = TestFixtures['screen'];
+export type DesktopFixture = DesktopFixtures['desktop'];
 export type AppFixture = TestFixtures['app'];
 /** The fixture projects' folders, from the harness (E2E_PROJECTS_JSON). */
 export const projects = JSON.parse(process.env.E2E_PROJECTS_JSON ?? '{}') as { plain: string; apple: string; unset: string };

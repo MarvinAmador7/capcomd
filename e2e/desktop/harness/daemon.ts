@@ -41,7 +41,43 @@ export function daemonEnv(sessionDir: string): Record<string, string> {
     CAPCOMD_DOCKER_BIN: "/usr/bin/false",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TERMINAL_PROMPT: "0",
+    ...driverEnv(sessionDir),
   };
+}
+
+// ── drivers ─────────────────────────────────────────────────────────────────────────────────
+
+/** The agent profiles of the throwaway daemon: a planner on Claude Code (it may spawn) with a worker, and a worker on Codex. */
+export const agentProfiles = () => ({
+  schema: "capcomd.agents/v1",
+  agents: {
+    planner: { provider: "claude", auth: "apikey", children: { allowSpawn: true, allowedChildProfiles: ["worker", "codex-worker"] } },
+    worker: { provider: "claude", auth: "apikey" },
+    "codex-worker": { provider: "codex", auth: "apikey" },
+  },
+});
+
+/**
+ * What makes `GET /v1/run-options` list Claude Code (six effort levels with Auto) and Codex (four) as available, so the app's
+ * model chip has a menu to open: an agents file with the profiles above, API-key logins (made-up keys: never sent anywhere, no
+ * run is started) and the repository's fake agent CLIs, so that even a run started by accident runs no real agent.
+ */
+export function driverEnv(sessionDir: string): Record<string, string> {
+  const p = sessionPaths(sessionDir);
+  const fakes = join(REPO_DIR, "tests", "agents");
+  return {
+    CAPCOMD_AGENTS_FILE: p.agents,
+    ANTHROPIC_API_KEY: "e2e-fake-key-not-a-secret",
+    OPENAI_API_KEY: "e2e-fake-key-not-a-secret",
+    CAPCOMD_AGENT_CLAUDE_BIN: join(fakes, "fake-claude.sh"),
+    CAPCOMD_AGENT_BIN: join(fakes, "fake-codex.sh"),
+  };
+}
+
+export function writeAgentProfiles(sessionDir: string): void {
+  const p = sessionPaths(sessionDir);
+  mkdirSync(dirname(p.agents), { recursive: true });
+  writeFileSync(p.agents, JSON.stringify(agentProfiles(), null, 2) + "\n");
 }
 
 // ── fixtures ────────────────────────────────────────────────────────────────────────────────
@@ -107,6 +143,7 @@ export function makeFixtures(sessionDir: string): Fixtures {
   markSetUp(f.apple, "apple");
   makeRepo(f.unset, "unset", { "README.md": "# unset\n" });
   writeUserConfig(sessionDir, f);
+  writeAgentProfiles(sessionDir);
   return f;
 }
 
@@ -127,6 +164,7 @@ export function resetFixtures(sessionDir: string): void {
   markSetUp(f.plain, "plain");
   markSetUp(f.apple, "apple");
   writeUserConfig(sessionDir, f);
+  writeAgentProfiles(sessionDir);
 }
 
 // ── the daemon ──────────────────────────────────────────────────────────────────────────────

@@ -65,9 +65,10 @@ is being removed and nothing replaces it yet: say so when a change is about perf
 it at the maintainer's installed app.
 
 **L3 walkthrough of the real app** (checklist below), on a build of the branch, against the second daemon. The e2e suite
-is the first pass of it: every line it has a test for (connect, composer, place switch, Settings pages, relaunch) is
-checked by `bun run e2e:desktop run`; the lines it skips or cannot see (the setup card, the model menu, the accents, a real
-run start) are still walked by hand with screenshots.
+is the first pass of it: every line it has a test for (connect, composer, place switch, setup card, model menu with its
+effort levels, Settings pages, relaunch) is checked by `bun run e2e:desktop run`; the lines it skips or cannot see (the
+accents, which need `run --accent` with the Mac's owner not typing; a real run start) are still walked by hand with
+screenshots.
 
 **L4 upgrade and first run.** Install the new build over the previous release (ad hoc builds are a new code identity
 every time: that is what made macOS ask for the Keychain password twice), and once with an empty `CAPCOMD_HOME`.

@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { compareAccents } from "./accent.ts";
+import { compareAccents, CONTROLS } from "./accent.ts";
 import { checkLoad, loadInflated, withLock } from "./lock.ts";
 import { promptMarker, startWatchdog } from "./watchdog.ts";
 import { stopCopy } from "./bundle.ts";
@@ -136,9 +136,9 @@ export async function runTests(argv: string[], log: Log, o: { skipLoadCheck?: bo
         accentCode = Math.max(accentCode, await runE2E(["--target", name, "--tag", "accent", "--headed", "--pass-with-no-tests", ...(args.grep ? ["--grep", args.grep] : []), "--output", join(results, name)], { ...env, E2E_ACCENT: "1", E2E_TARGET_NAME: name }, logFile, state));
         rows.push(...readResults(join(results, name)));
       }
-      rows.push(compareAccents(join(results, "samples"), rows.some((r) => r.target.startsWith("accent-"))));
+      rows.push(...compareAccents(join(results, "samples"), rows.some((r) => r.target.startsWith("accent-"))));
     } else if (!tags.length && !args.files.length && !args.grep) {
-      rows.push(skippedRow("accent: the primary control follows the system accent", "not run: needs the test copy in front (pass --accent when the Mac is yours)"));
+      for (const c of CONTROLS) rows.push(skippedRow(c.title, "not run: needs the test copy in front (pass --accent when the Mac is yours)"));
     }
     const infra = code >= 2 || accentCode >= 2;
     for (const line of formatRows(rows, { shots: args.shots, inflated })) console.log(line);

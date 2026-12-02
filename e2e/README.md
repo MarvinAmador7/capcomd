@@ -19,7 +19,7 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
 | `run [file\|@tag\|--grep re\|--changed\|--shots\|--no-reset\|--accent]` | Run chosen tests against the warm session (it does `up` first if needed and leaves the session warm). One line per test, then failure screenshots. |
 | `swap [executable\|.app]` | Hot-swap a new build into the test bundle: copy the executable (and SwiftPM `*.bundle` resources), sign ad hoc. About 0.6 s; nothing if unchanged. Default: `apps/menubar/app/.build/debug/CapcomdApp`. |
 | `watch [run args]` | On a change under `apps/menubar/app/Sources`: incremental `swift build --product CapcomdApp` (ONE Swift build at a time on the Mac, through `/tmp/capcomd-swift-build.lock`, which every agent shares), swap, rerun, print GREEN/RED and the time from edit to result. `--once` does a single cycle. Debounced. |
-| `shot [home\|sidebar\|settings\|project:<name>]` | Relaunch the test copy at a screen; print one screenshot path and the accessibility tree. For an agent that just wants to look (~3 s). |
+| `shot [home\|sidebar\|settings\|project:<name>\|setup-card\|model-menu]` | Relaunch the test copy at a screen; print one screenshot path and the accessibility tree. For an agent that just wants to look (~3 s). |
 | `reset` | Put the daemon back to fixture state without restarting it: fixture projects (files and git), the user config, runs a test left (cancelled, archived), the copy's preferences. `run` does this before every run (`--no-reset` skips it). |
 | `live [--stdio]` | Print the `.mcp.json` entry for a coding agent to drive the test copy interactively through `e2e mcp` (see below). |
 | `status`, `down` | Show the session; stop everything and verify nothing is left. |
@@ -85,7 +85,7 @@ keeps one for every test. Everything lands in `e2e/.e2e/run-<time>/` (the newest
 
 - **known-red**: a test tagged `known-red` asserts the DESIRED behaviour of a known bug, and is expected to fail until it is
   fixed (the tag names the bug in a comment). It never weakens the assertion.
-- **Tags** pick tests by the screen they cover: `@connect`, `@composer`, `@place`, `@settings`, `@setup`, `@accent`, `@smoke`
+- **Tags** pick tests by the screen they cover: `@connect`, `@composer`, `@place`, `@settings`, `@setup`, `@model`, `@accent`, `@smoke`
   (`run @composer`, `run @place,@settings`). `run --changed` reads `git diff --name-only` (and untracked files) and maps them to tags
   through `desktop/changed-map.json` (a glob per row; `*` means everything; unmapped Swift files fall back to `smoke`).
 
@@ -104,24 +104,83 @@ keeps one for every test. Everything lands in `e2e/.e2e/run-<time>/` (the newest
 
 ## Accent check (`run --accent`, not in a default run)
 
-Samples the toolbar Follow pill's colour (pixels of the screenshot, `desktop/harness/pixels.ts`) with the app under an explicit
-Blue and an explicit Red system accent (`-AppleAccentColor`), and compares them: a control that ignores the system accent
-looks the same in both (`desktop/harness/accent.ts`). An INACTIVE window paints grey, so this one brings the copy to the front
-(`--headed`) and takes your focus: run it only when the Mac is yours. **Not yet run** (the first runs were all in the
-background); expect it to report known-red while the control is a fixed blue.
+Samples two controls' colours (pixels of the screenshot, `desktop/harness/pixels.ts`): the toolbar Follow pill and the setup
+card's Set Up button, with the app under an explicit Blue and an explicit Red system accent (`-AppleAccentColor`), and compares
+them: a control that ignores the system accent looks the same in both (`desktop/harness/accent.ts`, one verdict row per
+control). An INACTIVE window paints grey, so this one brings the copy to the front (`--headed`) and takes your focus: run it
+only when the Mac is yours, and do not type for about 15 seconds. **Not yet run** (the first runs were all in the
+background).
+
+**The command for the owner's 15-second check** (from the repo root, with a build of the app that has the harness's
+`-capcomd.tokenPath`; nothing else needs to be up, `run` does `up` first):
+
+```sh
+bun run e2e:desktop run --accent
+```
+
+It runs the normal suite in the background first (about a minute), then prints
+`accent check: the test copy is brought to the FRONT for it (an inactive window paints grey): do not type meanwhile`, fronts the
+test copy twice (once under an explicit Blue accent, once under Red; a few seconds each, both open the setup card through the
+Open panel) and quits it when the run ends. Then it adds two rows to the summary, one per control, with the two
+sampled colours and their distance (sum of the channel differences; 120 or more means the control follows the accent):
+
+```
+NOW GREEN  accent: the primary control follows the system accent
+           the Follow pill: Blue accent rgb(..), Red accent rgb(..), distance ..: it follows the accent now
+NOW GREEN  accent: the setup card's Set Up button follows the system accent
+           the Set Up button: Blue accent rgb(..), Red accent rgb(..), distance ..: it follows the accent now
+```
+
+`NOW GREEN` is the passing verdict (the harness's name for "a control that was a fixed blue now follows"); `known-red` with
+"ignores the system accent (a fixed colour)" is the failure and means that control draws the same colour under both accents;
+`skipped` means a sample was not taken (see the test above it). The exit code is 1 only for a `RED` test. The check compares
+Blue with Red: it does not show the owner's own Graphite, so after it, look at one screenshot (`run --accent --shots`) or at
+the app itself with the Mac's accent set to Graphite.
+
+## The setup card (`@setup`)
+
+The card (Repository, Target branch, Changes land as, Agents, Cancel, Set Up) shows only for a folder the user picks in the
+macOS Open panel. `openSetupCard` (`tests/screens.ts`) does what a user does: the "+" menu's Choose Project Folder…, a click
+on the `unset` row, "Use This Project". Two facts make that reachable under logical input: the panel is the test copy's OWN
+window (testid `open-panel`; the app is not sandboxed), with its rows and buttons in the tree; and it opens in the fixtures'
+folder because the copy's `NSNavLastRootDirectory` default is set before launch (the panel's Cmd+Shift+G sheet still does not
+open). The `startRepo` preference (`rememberProject`) is NOT a way to the card: it makes the folder the composer's project at
+once, without the setup flow.
+
+What the tree tells apart (printed with `shot setup-card` on 0.15.0-beta.1 and on PR #331):
+
+| Control | hand-drawn (beta.1) | system (#331) |
+|---|---|---|
+| Target branch, Changes land as | `button` "Target branch: main" | `combobox` "Target branch: main" `value="main"` |
+| Set Up, Cancel, Log In… | `button` | `button` (no difference) |
+| Claude Code, Codex | `switch` `[checked]` | `switch` `[checked]` (no difference) |
+
+So the pop-ups are told apart by role, and the buttons only by pixels: in a BACKGROUND window a system prominent button is
+drawn inactive (grey) while the old hand-drawn one stays blue (`rgb(59,130,247)`), which `Set Up is drawn by the system` uses.
+That is not an accent check (the accent needs the app in front: `run --accent`), and it assumes the copy is never the
+frontmost app.
+
+## The model menu (`@model`)
+
+The throwaway daemon has drivers (`harness/daemon.ts`, `driverEnv`): an agents file with a planner on Claude Code that may
+spawn, a worker, and a Codex worker, all on API keys with made-up values (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: never sent
+anywhere, no run is started) and the repository's fake CLIs (`tests/agents/fake-claude.sh`, `fake-codex.sh`) in case a run
+starts by accident. `GET /v1/run-options` then lists Claude Code (Auto + Low, Medium, High, Extra high, Max) and Codex (Minimal,
+Low, Medium, High), so the model chip is available. The menu is a `group "Planner model"` with the model rows as `button`s and
+an `Effort` heading followed by the control: a `radiogroup` of `radio`s (segments) or, from PR #333, a `combobox` (a pop-up).
+The menu group's own frame grows with overflowing content (371 pt on beta.1 for a 340 pt card), so the tests compare the Effort
+control's frame with the model rows' extent instead. A model pick closes the menu; an Effort pick does not.
 
 ## What it cannot see
 
 Colours (without pixel sampling), animation and performance (timing of frames, jank; PerfLoop is being removed, so there
 is no replacement yet), materials and blur, anything in a web view, the menu bar item, native menus that are not in the
-window's tree, and anything that needs a real driver or account (the model menu's effort levels need a driver; Cloud needs
-a boxd key). Accessibility identifiers in the app would make tests sturdier: the Settings window is the model, the rest of
+window's tree, and anything that needs a real account or a real agent run (the throwaway daemon's drivers are fakes; Cloud needs a boxd key). Accessibility identifiers in the app would make tests sturdier: the Settings window is the model, the rest of
 the app is mostly addressed by role and label.
 
 ## Known limits of this first version
 
-- The setup card for an unset-up project is **skipped**: it shows only for a folder picked in the macOS folder panel,
-  whose "Go to the folder" sheet does not open under logical input.
+- The setup card and the model menu's effort levels are covered now (next sections); the accent checks have still never run.
 - `watch` is written but was not run end to end (it needs a Swift build, which was not allowed on the busy Mac).
 - The desktop engine is experimental: `e2e` and `@e2e-dev/desktop` are pinned to exact versions in `package.json`. Read the
   release notes before upgrading either.
