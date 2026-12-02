@@ -44,7 +44,7 @@ package final class AppSession {
   @ObservationIgnored private var listeners: [@MainActor (CapcomdStore) -> Void] = []
   @ObservationIgnored private var located = false
   /// The one place the token is loaded and saved: the window and the menu bar item share this session, so they share it.
-  @ObservationIgnored private let tokenFile = TokenFile(path: TokenFile.defaultPath(environment: ProcessInfo.processInfo.environment, home: NSHomeDirectory()))
+  @ObservationIgnored private let tokenFile = TokenFile(path: TokenFile.defaultPath(environment: ProcessInfo.processInfo.environment, defaults: UserDefaults.standard.string(forKey: "capcomd.tokenPath"), home: NSHomeDirectory()))
   @ObservationIgnored private let reader: TokenReader
 
   package init() {
@@ -215,9 +215,9 @@ package enum CLIRunner {
   package struct Result: Sendable { package var code: Int32; package var out: String; package var err: String }
 
   /// `exe args`, or nil when it can't start or runs past `timeout` (then it's terminated).
-  package static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 30) async -> Result? {
+  package static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 30, environment: [String: String] = [:]) async -> Result? {
     await withCheckedContinuation { c in
-      DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: runNow(exe, args, timeout: timeout)) }
+      DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: runNow(exe, args, timeout: timeout, environment: environment)) }
     }
   }
 
@@ -238,13 +238,15 @@ package enum CLIRunner {
   }
 
   package static func version(_ exe: String) async -> String? {
-    guard let r = await run(exe, ["--version"], timeout: 15), r.code == 0 else { return nil }
+    // CAPCOMD_NO_CONFIG: the CLI then skips its persisted settings, which include reading the boxd key from the Keychain
+    // (src/cli/apply-config.ts), a macOS password dialog for a question that needs none of them.
+    guard let r = await run(exe, ["--version"], timeout: 15, environment: ["CAPCOMD_NO_CONFIG": "1"]), r.code == 0 else { return nil }
     return FirstRun.parseVersion(r.out)
   }
 
   private final class Buffer: @unchecked Sendable { var data = Data() }
 
-  private static func runNow(_ exe: String, _ args: [String], timeout: TimeInterval) -> Result? {
+  private static func runNow(_ exe: String, _ args: [String], timeout: TimeInterval, environment: [String: String]) -> Result? {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
     p.arguments = args
@@ -252,6 +254,7 @@ package enum CLIRunner {
     env["PATH"] = FirstRun.childPath(cli: exe, home: NSHomeDirectory(), inherited: env["PATH"])
     env["NO_COLOR"] = "1"
     env.removeValue(forKey: "CAPCOMD_TOKEN")
+    env.merge(environment) { _, new in new }
     p.environment = env
     p.currentDirectoryURL = URL(fileURLWithPath: NSHomeDirectory())
     let out = Pipe(), err = Pipe()

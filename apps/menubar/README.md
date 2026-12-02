@@ -72,7 +72,8 @@ swift run CapcomdApp
 A `swift run` binary has no app bundle, so Settings disables Open at login and notifications ("Available in the
 capcomd app"), the About pane says "dev", and there's no version check. The token is a file, so a rebuild
 asks for nothing. To keep a development build off your real token, pass one in the environment: `CAPCOMD_TOKEN=… swift run CapcomdApp`. `-capcomd.socketPath /path/to/harness.sock` points it at another
-daemon, and `CAPCOMD_CLI=/path/to/capcomd` at another CLI (it inherits the app's environment, so `CAPCOMD_HOME` reaches
+daemon, `-capcomd.tokenPath /path/to/app-token` at another token file (its parent directory is made 0700 if missing; a test launch of a
+copy of the app passes it, because a GUI app's home directory ignores `$HOME` and would otherwise use the real `~/.capcomd/app-token`), and `CAPCOMD_CLI=/path/to/capcomd` at another CLI (it inherits the app's environment, so `CAPCOMD_HOME` reaches
 it). Against your real `~/.capcomd`, a development build that pairs replaces the installed app's token (the installed
 app picks the new one up from the token file on its next 401), and Start installs the real LaunchAgent.
 

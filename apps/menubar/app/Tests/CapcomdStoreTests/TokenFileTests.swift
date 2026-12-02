@@ -86,6 +86,48 @@ final class TokenFileTests: XCTestCase {
     XCTAssertEqual(TokenFile.defaultPath(environment: ["CAPCOMD_HOME": "~/dev/home/"], home: home), "/Users/someone/dev/home/app-token")
   }
 
+  func testTheTokenPathDefaultComesBeforeCapcomdHome() throws {
+    let home = "/Users/someone"
+    XCTAssertEqual(TokenFile.defaultPath(environment: ["CAPCOMD_HOME": "/tmp/h"], defaults: "/tmp/test-copy/tok", home: home), "/tmp/test-copy/tok")
+    XCTAssertEqual(TokenFile.defaultPath(environment: [:], defaults: "~/x/tok", home: home), "/Users/someone/x/tok")
+    XCTAssertEqual(TokenFile.defaultPath(environment: ["CAPCOMD_HOME": "/tmp/h"], defaults: "", home: home), "/tmp/h/app-token", "an empty default is no default")
+    XCTAssertEqual(TokenFile.defaultPath(environment: [:], defaults: nil, home: home), "/Users/someone/.capcomd/app-token")
+  }
+
+  /// A test copy of the app (-capcomd.tokenPath) reads, writes and forgets its own file, and the real one, here a stand-in
+  /// in a fake home, is never touched.
+  func testTheTokenPathOverrideIsHonouredAndTheRealFileIsUntouched() async throws {
+    let home = root.appendingPathComponent("home").path
+    let real = TokenFile(path: TokenFile.defaultPath(environment: [:], home: home))
+    XCTAssertTrue(real.save("owner-token"))
+    let realBefore = try FileManager.default.contentsOfDirectory(atPath: home + "/.capcomd")
+
+    let override = root.appendingPathComponent("copy/sub/tok").path   // its parent doesn't exist yet
+    let path = TokenFile.defaultPath(environment: ["CAPCOMD_HOME": home + "/.capcomd"], defaults: override, home: home)
+    XCTAssertEqual(path, override)
+    let reader = TokenReader(store: TokenFile(path: path))
+    var r = await reader.resolve()
+    XCTAssertEqual(r, TokenSourceResult.none, "the real token is not read")
+    let saved = await reader.save("test-token")
+    XCTAssertTrue(saved)
+    XCTAssertEqual(try mode(override), 0o600)
+    XCTAssertEqual(try mode((override as NSString).deletingLastPathComponent), 0o700)
+    r = await reader.resolve()
+    XCTAssertEqual(r, .saved("test-token"))
+    let forgotten = await reader.forget()
+    XCTAssertTrue(forgotten)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: override))
+
+    XCTAssertEqual(real.read(), "owner-token")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home + "/.capcomd"), realBefore)
+  }
+
+  func testTheEnvironmentTokenComesBeforeTheTokenPathDefault() async {
+    let reader = TokenReader(store: FakeStore("from-file"), environment: ["CAPCOMD_TOKEN": "dev"])
+    let r = await reader.resolve()
+    XCTAssertEqual(r, .environment("dev"))
+  }
+
   // MARK: the shared load
 
   /// A token store that takes `delay` to answer and logs what happens to it.

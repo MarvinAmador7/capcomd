@@ -24,16 +24,19 @@ public struct TokenFile: TokenStoring {
   public let path: String
   public init(path: String) { self.path = path }
 
-  /// `$CAPCOMD_HOME/app-token`, else `~/.capcomd/app-token`: capcomd's home as the daemon resolves it (a leading `~/` is
-  /// the home directory).
-  public static func defaultPath(environment: [String: String], home: String) -> String {
-    let dir: String
-    if let h = environment["CAPCOMD_HOME"], !h.isEmpty {
-      let full = h.hasPrefix("~/") ? (home as NSString).appendingPathComponent(String(h.dropFirst(2))) : h
-      dir = (full as NSString).standardizingPath
-    } else {
-      dir = (home as NSString).appendingPathComponent(".capcomd")
+  /// Where the token file is, resolved as the socket is (CapcomdUI/Connection.swift): the app's `capcomd.tokenPath`
+  /// default (`-capcomd.tokenPath PATH`, the file's full path: how a test copy of the app keeps off the real one), else
+  /// `$CAPCOMD_HOME/app-token`, else `~/.capcomd/app-token`. (`CAPCOMD_TOKEN` comes before all of them: TokenReader.) A
+  /// leading `~/` is the home directory. With the default set, no other path is ever read or written.
+  public static func defaultPath(environment: [String: String], defaults: String? = nil, home: String) -> String {
+    func expand(_ p: String) -> String {
+      let full = p.hasPrefix("~/") ? (home as NSString).appendingPathComponent(String(p.dropFirst(2))) : p
+      return (full as NSString).standardizingPath
     }
+    if let d = defaults, !d.isEmpty { return expand(d) }
+    let dir: String
+    if let h = environment["CAPCOMD_HOME"], !h.isEmpty { dir = expand(h) }
+    else { dir = (home as NSString).appendingPathComponent(".capcomd") }
     return (dir as NSString).appendingPathComponent(name)
   }
 
