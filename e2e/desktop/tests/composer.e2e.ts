@@ -48,15 +48,18 @@ test('the goal field grows with each line break', { tags: ['composer'] }, async 
   expect(after).toBeGreaterThan(before);
 });
 
-// Return alone still sends: with the remembered project the goal is submitted (the field is emptied, or the app shows
-// why it did not), and it never leaves a line break behind.
+// Return alone still sends: the goal is submitted, never a line break. The throwaway daemon has no GitHub login, so the app
+// answers with its reason under the project chips (a refusal is a send that reached the app's start path).
 test('Return without Shift still sends the goal', { tags: ['composer'] }, async ({ app, screen, desktop }) => {
   await openConnected(app, screen, { project: 'plain' });
-  const goal = appWindow(screen).getByRole('textbox', GOAL_FIELD);
+  const win = appWindow(screen);
+  const goal = win.getByRole('textbox', GOAL_FIELD);
+  const reason = win.getByText(/GitHub: no login/);
   await goal.fill('say hello');
+  await expect(reason).toHaveCount(0); // nothing was sent yet
   await desktop.keyboard.press('Enter');
-  await expect(goal).not.toHaveValue('say hello\n');
-  await expect(goal).not.toHaveValue('say hello');
+  await expect(reason).toBeVisible();
+  await expect(goal).toHaveValue('say hello'); // and no line break was left behind
 });
 
 // Needs a driver (the model menu lists the driver's models and effort levels): the throwaway daemon has none.

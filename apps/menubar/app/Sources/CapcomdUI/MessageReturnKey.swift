@@ -25,12 +25,22 @@ package enum MessageReturnAction: Equatable {
   }
 }
 
+/// The text view being typed in: the key window's first responder, else (an app driven without being active has no key
+/// window) the first visible window whose first responder is a text view.
+@MainActor private func activeFieldEditor() -> NSTextView? {
+  if let t = NSApp.keyWindow?.firstResponder as? NSTextView { return t }
+  for w in [NSApp.mainWindow].compactMap({ $0 }) + NSApp.orderedWindows where w.isVisible {
+    if let t = w.firstResponder as? NSTextView { return t }
+  }
+  return nil
+}
+
 extension View {
   /// Return in this field follows `MessageReturnAction`: ⇧Return and ⌥Return insert a line break at the caret (the
   /// field grows with it, as it does for wrapped text), the other Returns still reach `.onSubmit`.
   package func messageReturnKey() -> some View {
     onKeyPress(.return, phases: .down) { press in
-      let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+      let editor = activeFieldEditor()
       switch MessageReturnAction.decide(modifiers: press.modifiers, hasMarkedText: editor?.hasMarkedText() ?? false) {
       case .newline:
         guard let editor else { return .ignored }
