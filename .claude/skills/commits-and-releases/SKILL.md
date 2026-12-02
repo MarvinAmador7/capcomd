@@ -157,6 +157,11 @@ move/delete a published tag by hand. Fix forward with a patch.
    Release stage check runs it on the PR and the release workflow on the tag). Optional: `bun pm pack && scripts/release-smoke.sh capcomd-X.Y.Z.tgz X.Y.Z`.
 4. **Live e2e** (`scripts/mac-subagents-e2e.sh`, `E2E PASS`) needs the maintainer's boxd, GitHub and agent logins:
    ask them to run it or waive it, and say which happened in the PR body. Delete the e2e repos afterwards.
+   **Walkthrough of the built app** ([verifying-changes](../verifying-changes/SKILL.md), the walkthrough and L4/L5):
+   before tagging a beta, rc or stable that changes the desktop app, someone other than the authors installs the
+   release build over the previous one and walks the first-run flows against a real daemon, with screenshots, and the
+   PR body lists what was run and what was not. A first-run item that was not run is a known issue in the
+   changelog or it blocks the tag. The live e2e covers the daemon and agents only; it does not open the app.
 5. **Merge** the release PR once CI is green. Wait for CI on the merge commit on `main`.
 6. **Tag that exact commit, push only the tag:**
    `git tag -a vX.Y.Z -m "capcomd X.Y.Z" <sha> && git push origin vX.Y.Z`
