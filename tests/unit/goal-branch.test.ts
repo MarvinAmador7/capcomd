@@ -3,10 +3,10 @@
 // checks a name must pass, where the branch list and default branch come from (GitHub, else git, else local refs),
 // and how a run's base is decided: given, the project's target, the remote's default branch, else refused (never main).
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branchConvention, collides, goalBranchProblem, goalBranchSlug, goalSlug, goalType, isRefSafe, listBranches, resolveGoalBranch, suggestGoalBranch, type GoalType } from "../../src/merge/goal";
+import { branchConvention, collides, goalBranchProblem, goalBranchSlug, goalSlug, goalType, isRefSafe, listBranches, projectNames, resolveGoalBranch, suggestGoalBranch, type GoalType } from "../../src/merge/goal";
 import { RelayError } from "../../src/core/errors";
 
 describe("goalSlug: the whole first line", () => {
@@ -83,6 +83,78 @@ describe("goalBranchSlug: short and readable", () => {
 	});
 });
 
+describe("goalBranchSlug: named for the topic, not the way it was asked", () => {
+	const owners = "I want to work on a telemetry arch for beluna, we need to be able to see what users do aka engagement of";
+	const cases: Array<[string, string]> = [
+		// Conversational openers and filler.
+		["I want to fix the login crash", "login-crash"],
+		["we need to build an export to CSV feature", "export-csv"],
+		["I'd like to add rate limiting to the API", "rate-limiting-api"],
+		["I'm going to refactor the billing module", "billing-module"],
+		["We're working on onboarding emails for new users", "onboarding-emails-users"],
+		["Let's try to make the dashboard load faster", "dashboard-load-faster"],
+		["I want to start working on the work queue", "work-queue"],
+		["I want to optimize the search query", "search-query"],
+		["We'll need to be able to export reports", "export-reports"],
+		// The first clause only.
+		["Add dark mode to the settings page, and fix the tests", "dark-mode-settings-page"],
+		["Add retry to the uploader; the old one gives up", "retry-uploader"],
+		["Add a status page - customers keep asking", "status-page"],
+		["Add a status page \u2014 customers keep asking", "status-page"],
+		["Add rate limiting to the API because abuse is up", "rate-limiting-api"],
+		["Add caching to the loader but keep it optional", "caching-loader"],
+		["Add the export button. It should be blue", "export-button"],
+		["Add the export button, which opens a dialog", "export-button"],
+		["Add an audit log and then show it in settings", "audit-log"],
+		["Add an audit log that shows who changed what", "audit-log"],
+		// A first clause with fewer than two meaningful words: the whole line, as before.
+		["Fix login, then add logout", "login-logout"],
+		["Search: results page with filters", "search-results-page-filters"],
+		// Words that are filler only in a phrase keep their word elsewhere.
+		["Plan the billing plan page", "plan-billing-plan-page"],
+		["Help page for the like button", "help-page-like-button"],
+		["Add a work queue", "work-queue"],
+		["Update the README with install steps", "readme-install-steps"],
+		["Don't crash when the user's name is empty", "dont-crash-users-name"],
+		[owners, "telemetry-arch-beluna"],
+	];
+	for (const [goal, slug] of cases) test(`${JSON.stringify(goal)} → ${slug}`, () => expect(goalBranchSlug(goal)).toBe(slug));
+
+	test("the project's own name goes when other words remain", () => {
+		expect(goalBranchSlug(owners, "beluna")).toBe("telemetry-arch");
+		expect(goalBranchSlug("Add beluna's login page", ["Beluna"])).toBe("login-page");
+		expect(goalBranchSlug("Add capcomd desktop notifications", "capcomd-desktop")).toBe("notifications");
+		expect(goalBranchSlug("Add a capcomd plugin", ["capcomd-desktop", "capcomd"])).toBe("plugin");
+		// Only a whole word: another word that starts with it stays.
+		expect(goalBranchSlug("Add belunaweb tracking", "beluna")).toBe("belunaweb-tracking");
+		// Nothing else left: the name stays.
+		expect(goalBranchSlug("Add beluna", "beluna")).toBe("beluna");
+		expect(goalBranchSlug("I want to work on beluna", ["beluna"])).toBe("beluna");
+	});
+	test("the kind follows the first clause", () => {
+		expect(goalType("Add dark mode to the settings page, and fix the tests")).toBe("feat");
+		expect(goalType("I want to fix the login crash")).toBe("fix");
+		expect(goalType("I want to optimize the search query")).toBe("perf");
+		expect(goalType("Fix login, then add tests")).toBe("fix");
+	});
+});
+
+describe("projectNames", () => {
+	test("the repository's name from its origin, and the checkout folder's, the same from inside the checkout", () => {
+		const root = mkdtempSync(join(tmpdir(), "goal-names-"));
+		try {
+			mkdirSync(join(root, "beluna", ".git"), { recursive: true });
+			mkdirSync(join(root, "beluna", "src", "deep"), { recursive: true });
+			const want = ["web", "beluna"];
+			expect(projectNames("git@github.com:acme/web.git", join(root, "beluna"))).toEqual(want);
+			expect(projectNames("git@github.com:acme/web.git", join(root, "beluna", "src", "deep"))).toEqual(want);
+			expect(projectNames("https://github.com/acme/web.git/", join(root, "beluna"))).toEqual(want);
+			expect(projectNames("https://github.com/acme/beluna", join(root, "beluna"))).toEqual(["beluna"]);
+			expect(projectNames(null, null)).toEqual([]);
+		} finally { rmSync(root, { recursive: true, force: true }); }
+	});
+});
+
 describe("branchConvention: learned from the repository's branches", () => {
 	test("bots', agents', capcomd's, release and long-lived branches and the default branch teach nothing", () => {
 		const noise = ["main", "dev", "trunk", "capcomd/add-x", "capcomd/run-k1/agt-1", "dependabot/npm_and_yarn/foo-1.2", "renovate/all", "gh-readonly-queue/main/pr-1",
@@ -132,6 +204,18 @@ describe("suggestGoalBranch", () => {
 		expect(suggestGoalBranch(goal, typed, { defaultBranch: "main" })).toBe(b);
 		expect(suggestGoalBranch(goal, owner, { defaultBranch: "main" })).toBe(c);
 		for (const n of [a, b, c]) expect(isRefSafe(n)).toBe(true);
+	});
+
+	test("named for the topic: the opener and the later clauses are left out, and the project's name when it's given", () => {
+		const goal = "I want to work on a telemetry arch for beluna, we need to be able to see what users do aka engagement of";
+		expect(suggestGoalBranch(goal, none)).toBe("feat/telemetry-arch-beluna");
+		expect(suggestGoalBranch(goal, none, { project: ["beluna"] })).toBe("feat/telemetry-arch");
+		expect(suggestGoalBranch(goal, typed, { project: ["beluna"] })).toBe("feature/telemetry-arch");
+		expect(suggestGoalBranch("I want to fix the login crash", none)).toBe("fix/login-crash");
+		expect(suggestGoalBranch("I want to fix the login crash", typed)).toBe("bugfix/login-crash");
+		expect(suggestGoalBranch("Add dark mode to the settings page, and fix the tests", none)).toBe("feat/dark-mode-settings-page");
+		expect(suggestGoalBranch("we need to build an export to CSV feature", none)).toBe("feat/export-csv");
+		expect(suggestGoalBranch("ENG-142: I want to let users invite teammates, by email", none)).toBe("feat/eng-142-users-invite-teammates");
 	});
 	test("an owner with types after it", () => {
 		expect(suggestGoalBranch("Fix the login crash", ["marvin/feature/a", "marvin/bugfix/b", "marvin/feature/c"])).toBe("marvin/bugfix/login-crash");
@@ -232,6 +316,14 @@ describe("resolveGoalBranch: the run's base and goal branch", () => {
 		expect(await resolveGoalBranch({ ...o, base: "dev", projectTarget: "main" })).toMatchObject({ base: "dev", baseSource: "given", goalBranch: "feat/x-2" });
 		expect(await resolveGoalBranch({ ...o, projectTarget: "dev" })).toMatchObject({ base: "dev", baseSource: "project" });
 		expect(await resolveGoalBranch(o)).toMatchObject({ base: "main", baseSource: "remote" });
+	});
+
+	test("the real goal branch is the preview's: the same name, the repository's name left out", async () => {
+		const bare = await repoWith(["main"], "main");
+		const o = { goal: "I want to work on o login, we need SSO", remote: bare, cwd: tmpdir(), env: {}, base: "main" };
+		const r = await resolveGoalBranch(o);
+		expect(r.goalBranch).toBe("feat/login");
+		expect(r.goalBranch).toBe(suggestGoalBranch(o.goal, r.listing!.branches, { defaultBranch: r.listing!.defaultBranch, base: "main", project: projectNames(bare, tmpdir()) }));
 	});
 
 	test("unknown base: refused with reason base, never main", async () => {

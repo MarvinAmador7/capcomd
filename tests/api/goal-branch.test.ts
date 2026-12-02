@@ -220,6 +220,8 @@ describe("GET /v1/projects/branches", () => {
 		expect(ProjectBranches.parse(r.body)).toEqual(r.body);
 		expect(r.body).toMatchObject({ root: expect.any(String), github: "acme/app", source: "local", defaultBranch: null, suggestedBase: null, projectTarget: null,
 			branches: ["dev", "feat/x", "main"], suggestedGoalBranch: "feat/x-2", goalBranchProblem: null, baseProblem: null });
+		// Named for the topic: the opener, the later clause and the project's own name (its repository's, here app) are left out.
+		expect((await get({ path: co, goal: "I want to work on app settings, we need dark mode" })).body.suggestedGoalBranch).toBe("feat/settings");
 		// origin/HEAD known: that's the default branch and the preselected base.
 		expect((await get({ path: checkout({ head: "dev" }) })).body).toMatchObject({ defaultBranch: "dev", suggestedBase: "dev", suggestedGoalBranch: null });
 		// The project's target wins as the preselection.
