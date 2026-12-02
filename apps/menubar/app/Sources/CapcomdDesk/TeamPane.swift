@@ -15,7 +15,6 @@ import CapcomdUI
 struct TeamDeck: View {
   @Environment(DeskModel.self) private var model
   var body: some View {
-    DeskProbe.body("TeamDeck")
     let t = model.team
     let expanded = model.nav.expanded
     let panes = expanded ? t.panes.filter { $0.id == t.focused } : t.panes
@@ -40,7 +39,6 @@ struct TeamPaneView: View {
   let split: Bool
   let expanded: Bool
   var body: some View {
-    DeskProbe.body("TeamPane", id: pane.key)
     let s = model.team.slice(pane.key)
     let shape = RoundedRectangle(cornerRadius: expanded ? 0 : Theme.Desk.columnRadius, style: .continuous)
     return VStack(spacing: 0) {
@@ -74,7 +72,6 @@ struct TeamPaneHead: View {
   let split: Bool
   let expanded: Bool
   var body: some View {
-    DeskProbe.body("TeamPaneHead", id: pane.key)
     let row = slice.row
     let role = row.map(TeamRole.of) ?? .builds
     let name = row?.name ?? TeamKey.split(pane.key).name
@@ -146,7 +143,6 @@ struct TeamProfileBody: View {
   @Environment(DeskModel.self) private var model
   let slice: TeamProfileSlice
   var body: some View {
-    DeskProbe.body("TeamProfileBody", id: slice.key)
     let t = Theme.Desk.Team.self
     return ScrollView(.vertical) {
       VStack(alignment: .leading, spacing: 0) {

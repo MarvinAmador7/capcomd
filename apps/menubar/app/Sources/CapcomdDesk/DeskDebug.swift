@@ -6,37 +6,8 @@ import CapcomdStore
 /// scroll views' geometry in <dir>/scrolls.txt every 2 s. Its own window needs no screen-recording permission.
 /// With CAPCOMD_DESK_AUTOSCROLL=<seconds>, it clicks through the reel as a crew tab does (animated), to the last column
 /// and back (or first ↔ last with CAPCOMD_DESK_AUTOSCROLL_ENDS=1), every <seconds>, for Instruments. Release builds get it with -Xswiftc -DDESK_PROBE.
-/// With CAPCOMD_DESK_BODIES=<file>, it counts view bodies (DeskProbe) and appends one line per autoscroll tick: what
-/// the app itself evaluated for that step, to check the bench's hosts against the real one.
-/// With CAPCOMD_DESK_RECORD_GESTURE=<file>, it records swipes on the reel (GestureTap).
 @MainActor package enum DeskDebug {
-  final class BodyCounter: DeskProbeSink {
-    var counts: [String: Int] = [:]
-    func body(_ view: StaticString) { counts["\(view)", default: 0] += 1 }
-    func body(_ view: StaticString, id: String) { counts["\(view)", default: 0] += 1 }
-    func event(_ name: StaticString, _ value: Int) {}
-    func flush(to url: URL, tick: Int) {
-      let line = "tick \(tick) active \(NSApp.isActive) key \(NSApp.keyWindow != nil): "
-        + counts.sorted { $0.value > $1.value }.map { "\($0.key)×\($0.value)" }.joined(separator: " ") + "\n"
-      counts = [:]
-      if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
-      else { try? Data(line.utf8).write(to: url) }
-    }
-  }
-
   package static func start(_ model: DeskModel) {
-    // CAPCOMD_DESK_RECORD_GESTURE=<file>: each swipe on the reel (scroll deltas, phases, times; nothing else) to <file>,
-    // the next ones to <name>-2.json, … (perfloop.gesture/1, for `deskbench run swipe --gesture <file>`).
-    if let path = ProcessInfo.processInfo.environment["CAPCOMD_DESK_RECORD_GESTURE"], !path.isEmpty {
-      GestureTap.record(to: URL(fileURLWithPath: (path as NSString).expandingTildeInPath)) { r in
-        let line: String
-        switch r {
-        case .success(let (url, g)): line = "capcomd: recorded gesture \(g.name) (\(g.events.count) events, \(Int(g.durationMs)) ms) → \(url.path)\n"
-        case .failure(let e): line = "capcomd: couldn't write the gesture: \(e)\n"
-        }
-        FileHandle.standardError.write(Data(line.utf8))
-      }
-    }
     // CAPCOMD_DESK_THREAD_LOG=<file>: one line each time a column's thread entries change (the first, empty, when its
     // thread opens): milliseconds of uptime, the agent, how many entries, and the last one's id. For time-to-latest.
     if let path = ProcessInfo.processInfo.environment["CAPCOMD_DESK_THREAD_LOG"], !path.isEmpty {
@@ -47,13 +18,10 @@ import CapcomdStore
         else { try? Data(line.utf8).write(to: url) }
       }
     }
-    let counter = ProcessInfo.processInfo.environment["CAPCOMD_DESK_BODIES"].map { (BodyCounter(), URL(fileURLWithPath: $0)) }
-    if let counter { DeskProbe.sink = counter.0 }
     if let s = ProcessInfo.processInfo.environment["CAPCOMD_DESK_AUTOSCROLL"].flatMap(Double.init) {
-      var step = 1, tick = 0
+      var step = 1
       Timer.scheduledTimer(withTimeInterval: s, repeats: true) { _ in
         MainActor.assumeIsolated {
-          if let counter { counter.0.flush(to: counter.1, tick: tick); tick += 1 }
           let cols = model.columns
           guard cols.count > model.across else { return }
           let at = model.reelPosition.flatMap { cols.firstIndex(of: $0) } ?? 0
@@ -79,7 +47,7 @@ import CapcomdStore
   /// half second it runs the lines of <dir>/cmd (then deletes it) and writes the model's state to <dir>/state.txt.
   /// Lines: `project N`, `agent N`, `focus ±1`, `scroll <agentId>`, `follow on|off`, `steer <agentId> <text>`,
   /// `decide <approvalId> approve|deny`, `goal open|confirm|cancel|keep` (the goal card's buttons), `openrun <runId>` (a click on its notification), `swipe <dx>` (a two-finger swipe of dx points handed to the reel's scroll
-  /// view, as deskbench's swipes are; negative scrolls toward later columns), `snap <name>` (the window, now, into <dir>/<name>.png), `key <char|return|escape|delete|left|right> [cmd] [ctrl] [shift]` (a key event handed to
+  /// view; negative scrolls toward later columns), `snap <name>` (the window, now, into <dir>/<name>.png), `key <char|return|escape|delete|left|right> [cmd] [ctrl] [shift]` (a key event handed to
   /// this app's own window and menu, never posted to the system), `rename <N|agentId> tab|header` (a double-click on
   /// that agent's tab or header: its rename field opens), `type <text>` (the text typed into the focused field, as key
   /// events handed to this window; select it all first with `key a cmd`).
@@ -531,7 +499,7 @@ import CapcomdStore
     }
     if model.paletteOpen {
       let sr = model.search
-      out.append("palette \"\(model.paletteQuery)\" selection \(model.paletteSelection) items \(sr.index.count) indexMs \(String(format: "%.2f", sr.lastIndexMs)) queryMs \(String(format: "%.2f", sr.lastQueryMs)) panel \(SearchPanelController.shown.map { "\($0.frame) key \($0.isKeyWindow) visible \($0.isVisible) space \($0.isOnActiveSpace) occl \($0.occlusionState.rawValue) parent \($0.parent?.windowNumber ?? -1) number \($0.windowNumber)" } ?? "-")")
+      out.append("palette \"\(model.paletteQuery)\" selection \(model.paletteSelection) items \(sr.index.count) indexMs \(String(format: "%.2f", sr.lastIndexMs)) queryMs \(String(format: "%.2f", sr.lastQueryMs))")
       for sec in sr.sections { out.append("palette \(sec.group.title): " + sec.hits.map(\.item.title.text).joined(separator: " | ")) }
     }
     if let run = model.openRunId, let g = s.goalCard(runId: run) {

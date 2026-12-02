@@ -2,7 +2,7 @@
 // planner ("rate limit api") proposed load-checker (nothing beyond it) and whose worker proposed deployer (network to any
 // host and a secret beyond it): approvals of kind profile with `subject.proposal`, and the `question` items of kind
 // profile in the planner's thread and the worker's. POST …/decision on one answers with `profile` {name, place, edited}
-// (Create) or denied (Decline); `profile.name` "taken" is refused 409. DeskBenchKit's ProposalFixture is the same data.
+// (Create) or denied (Decline); `profile.name` "taken" is refused 409. The Swift tests' ProposalFixture (app/Tests/CapcomdDeskTests/Support/ProposalFixture.swift) is the same data.
 
 export const proposalCaps = ["profiles.propose", "profiles", "profiles.edit"];
 

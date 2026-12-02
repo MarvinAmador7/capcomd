@@ -1,8 +1,7 @@
 import XCTest
 import CapcomdStore
-@testable import DeskBenchKit
 
-/// The Team fixture answers as the daemon's profile routes do, so the bench's Team scenarios see the board's roster.
+/// The Team fixture answers as the daemon's profile routes do, so the Team screen's tests see the board's roster.
 @MainActor
 final class TeamFixtureTests: XCTestCase {
   func testTheFixtureIsTheBoardsRoster() async throws {

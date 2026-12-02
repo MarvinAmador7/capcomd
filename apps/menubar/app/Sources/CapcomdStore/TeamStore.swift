@@ -219,7 +219,7 @@ public final class TeamStore {
 }
 
 extension CapcomdStore {
-  /// The Team screen's data, on this store's daemon (the live adapter lists profiles; tests and the bench pass a port).
+  /// The Team screen's data, on this store's daemon (the live adapter lists profiles; tests pass a port).
   public var team: TeamStore {
     if let t = teamStore { return t }
     let t = TeamStore(store: self, port: profilesPort ?? (daemonInfo as? ProfilesPort))

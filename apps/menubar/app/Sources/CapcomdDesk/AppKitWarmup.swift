@@ -1,9 +1,8 @@
 #if canImport(SwiftUI) && os(macOS)
 import AppKit
 
-/// AppKit's one-time work, done ahead so the first shortcut doesn't pay for it (knob `desk.prewarm`). Two costs land on
-/// the first ⌘K in a process, on top of the palette itself (built ahead by `PaletteWarmer`), measured on DeskBench's
-/// `palette-first` (its stacks):
+/// AppKit's one-time work, done ahead so the first shortcut doesn't pay for it. Two costs land on the first ⌘K in a
+/// process, on top of the palette itself (built ahead by `PaletteWarmer`):
 /// - the menu bar's first key equivalent, ~10 ms: AppKit fills the menus before it looks for the item, and the first
 ///   time it makes the Window menu's tiling and Sidecar items (their symbol images, a fetch of the Sidecar devices);
 ///   later key equivalents fill them again in ~2 ms;
@@ -19,11 +18,9 @@ import AppKit
 
   /// Once the window has drawn and the palette is built (`PaletteWarmer`): `host` is a view in the window.
   static func start(in host: NSView) {
-    let k = DeskKnobs.prewarm.value
-    guard k != .none else { return }
     DispatchQueue.main.async {
-      if k.menu { warmMenu() }
-      DispatchQueue.main.async { [weak host] in if k.field, let host { warmField(in: host) } }
+      warmMenu()
+      DispatchQueue.main.async { [weak host] in if let host { warmField(in: host) } }
     }
   }
 
@@ -37,13 +34,10 @@ import AppKit
     menuDone = true
     guard let cg = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState), virtualKey: 0x5A, keyDown: true) else { return }
     cg.flags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
-    guard let e = NSEvent(cgEvent: cg), let key = e.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { DeskProbe.event("warm.menu.skipped", 1); return }
+    guard let e = NSEvent(cgEvent: cg), let key = e.charactersIgnoringModifiers?.lowercased(), !key.isEmpty else { return }
     func bound(_ m: NSMenu) -> Bool { m.items.contains { $0.keyEquivalent.lowercased() == key || $0.submenu.map(bound) == true } }
-    guard !bound(menu) else { DeskProbe.event("warm.menu.skipped", 2); return }
-    let t = DispatchTime.now().uptimeNanoseconds
-    let fired = menu.performKeyEquivalent(with: e)
-    DeskProbe.event("warm.menu.us", Int((DispatchTime.now().uptimeNanoseconds - t) / 1000))
-    if fired { DeskProbe.event("warm.menu.fired", 1) }
+    guard !bound(menu) else { return }
+    _ = menu.performKeyEquivalent(with: e)
   }
 
   /// A transparent one-point field takes the keyboard and gives it straight back to the window, in one turn. Only when
@@ -59,12 +53,9 @@ import AppKit
     f.drawsBackground = false
     f.setAccessibilityElement(false)
     host.addSubview(f)
-    let t = DispatchTime.now().uptimeNanoseconds
-    let took = w.makeFirstResponder(f)
+    w.makeFirstResponder(f)
     w.makeFirstResponder(nil)
-    DeskProbe.event("warm.field.us", Int((DispatchTime.now().uptimeNanoseconds - t) / 1000))
     f.removeFromSuperview()
-    if !took { DeskProbe.event("warm.field.refused", 1) }
   }
 }
 #endif

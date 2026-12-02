@@ -389,7 +389,7 @@ profile with a brief from `review.ts` `reviewBrief`, `finishReview` awaits it an
 hooks `verify.reviewing` (veto: no reviewer configured → skip) and runs the reviewer through `host.agents.spawn` with
 `review: true`, awaits it with `host.agents.await`, parses the verdict, and returns `{passed, reasons}` to the kernel,
 which keeps "both must pass for the same tree" (`reviewFits`) and fails closed on no verdict). A second gate plugin
-(a security scanner, a coverage threshold, a PerfLoop budget) is the same shape: it registers for `verify.starting`
+(a security scanner, a coverage threshold, a performance budget) is the same shape: it registers for `verify.starting`
 and returns a verdict; the kernel ANDs verdicts. The verdict format `{passed, reasons[]}` and the 20×500-char caps stay
 kernel rules. `tests/scenarios/review.test.ts` is the regression gate.
 

@@ -709,7 +709,7 @@ finished, or made by a capcomd whose `run new` wrote its own row).
 `ProfileResolved {profile: {name, version, source}, spec, overrides}`: `profile` is the resolved profile's (its
 `version`, else 1; `source`, the layer it was found in, ADR-024 §2.3). Patch: a `ProfilePatch`, validated by
 `src/profiles/v1.ts` `widenings()` exactly as a user override is; a widening is refused with `widening`. A cost
-plugin lowering `maxBudgetUsd`, PerfLoop attaching nothing here (skills go through `agent.preparing`). Fires on every
+plugin lowering `maxBudgetUsd`, a skills plugin attaching nothing here (skills go through `agent.preparing`). Fires on every
 resolution, so the patch MUST be a pure function of its inputs.
 
 #### 6.6.6 `agent.spawning` · modify · `ops.spawnAgent` after `spawnChecks`, before the scope's `spawn` transaction

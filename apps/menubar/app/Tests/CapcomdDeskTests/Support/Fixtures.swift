@@ -3,10 +3,10 @@ import CapcomdStore
 import CapcomdThread
 
 // Deterministic worlds for the desktop window: projects, agent trees, threads and asks, generated from a name and a
-// seed, fed straight into CapcomdStore. No daemon: a benchmark that fetches is measuring the daemon (and, as the old
+// seed, fed straight into CapcomdStore. No daemon: a test that fetches is testing the daemon (and, as the old
 // reel showed, can take it down). The same name always produces the same bytes, so two runs compare like for like.
 
-/// A fixture as `deskbench list` describes it.
+/// A fixture's name and shape.
 public struct FixtureSpec: Sendable, Codable, Hashable {
   public var name: String
   public var summary: String
@@ -15,15 +15,15 @@ public struct FixtureSpec: Sendable, Codable, Hashable {
   public var itemsPerThread: ClosedRange<Int>
   public var projects: Int
   public var asks: Int
-  /// The parameters `NAME@key=value,…` may set, each with the range it accepts (the manifest's `parametric`; see
-  /// FixtureParams.swift). Nil for a fixture that can't be varied (a captured one).
+  /// The parameters `NAME@key=value,…` may set, each with the range it accepts (see
+  /// FixtureParams.swift).
   public var parametric: [String: [Int]]? = nil
   /// The Needs you reel's fixtures: every project has `openAgents` agents and the asks are spread across them (merges
   /// with their files, questions, a usage limit per project at most), at shuffled times. Nil elsewhere.
   public var needs: Bool? = nil
   /// The Team screen's fixture: its store has a daemon with the profile routes (TeamFixture.swift). Nil elsewhere.
   public var team: Bool? = nil
-  /// Profile proposals (profiles.propose): the team fixture, whose daemon also has proposals; the scenario brings the
+  /// Profile proposals (profiles.propose): the team fixture, whose daemon also has proposals; a test brings the
   /// proposal itself (ProposalFixture). Nil elsewhere.
   public var proposal: Bool? = nil
 }
@@ -42,7 +42,7 @@ public struct World: Sendable {
   public var asking: [String: [String]] = [:]
   /// The highest item seq handed out, so live replays continue after it.
   public var lastSeq = 0
-  /// The asks as generated (the needs fixtures): the frames that make each, so a scenario can ask again what it answered.
+  /// The asks as generated (the needs fixtures): the frames that make each, so a test can ask again what it answered.
   public var askFrames: [NeedsFixtureAsk] = []
   /// Items exactly as a daemon served them, by item id (a captured fixture): FixtureThread serves these bytes
   /// instead of re-encoding the decoded item, so fields this client doesn't decode still reach the page.
@@ -99,11 +99,10 @@ public enum Fixtures {
   /// A named fixture, a named one with parameters (`crew@agents=24,items=100`), or nil.
   public static func spec(_ name: String) -> FixtureSpec? { resolve(name)?.spec }
 
-  /// Builds the world for a fixture: a name from `all`, one with parameters (`crew@agents=24`), or a captured file
-  /// (`file:PATH`, CapturedFixture.swift). The same name and seed always give the same world; parameters keep the
-  /// base name's seed, so the points of a sweep share their generator and differ only where the parameters do.
+  /// Builds the world for a fixture: a name from `all`, or one with parameters (`crew@agents=24`). The same name and seed
+  /// always give the same world; parameters keep the base name's seed, so worlds that differ only in parameters share
+  /// their generator and differ only where the parameters do.
   public static func make(_ name: String, seed: UInt64 = 7) -> World? {
-    if name.hasPrefix(CapturedFixture.prefix) { return try? CapturedFixture.world(name) }
     guard let (family, spec, seedOverride) = resolve(name) else { return nil }
     var g = Gen(seed: (seedOverride ?? seed) ^ UInt64(family.utf8.reduce(0) { ($0 &* 31) &+ UInt64($1) }))
     var w = World(spec: spec)
@@ -599,7 +598,7 @@ public struct NeedsFixtureAsk: Sendable, Hashable {
   public var atMs: Int
   public var repo: String
 
-  /// The frame that makes it: `approval.requested` (merge, question) or `agent.paused` with a quota limit. A scenario
+  /// The frame that makes it: `approval.requested` (merge, question) or `agent.paused` with a quota limit. A test
   /// asking again passes a fresh approval id (the store keeps ids it has seen).
   public func envelope(seq: Int, approvalId id: String?) -> Envelope {
     let project = "prj-" + runId.dropFirst(4)

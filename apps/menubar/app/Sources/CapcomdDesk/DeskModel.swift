@@ -8,53 +8,49 @@ import CapcomdClient
 import CapcomdThread
 import CapcomdBot
 import CapcomdUI
-import PerfLoopProbe
 
 // State for the desktop window (design/desktop/SPEC.md §1, §6). The store reports what each change touched; this model
 // keeps one small observable slice per agent and per thread, and assigns a slice only when its value differs. A view
 // reads only its own slice, so a thread item arriving re-renders that column's rows and nothing else.
-//
-// Each observed property that drives a body reports its sets to `Mutations` (PerfLoopProbe, CAPABILITIES.md C7), so the
-// bench can say which change preceded which bodies. With no sink attached (the app) that is a nil check per set.
 
 /// One agent as its column header and tab show it.
 @Observable @MainActor
 package final class AgentSlice {
   package let id: String
   /// Bumped by Message the planner… (⌘L): its message box takes the focus.
-  package private(set) var boxFocus = 0 { didSet { Mutations.record("AgentSlice.boxFocus", id: id) } }
+  package private(set) var boxFocus = 0
   func focusBox() { boxFocus += 1 }
-  package private(set) var header: ColumnHeader { didSet { Mutations.record("AgentSlice.header", id: id) } }
-  package private(set) var bot: BotTraits? { didSet { Mutations.record("AgentSlice.bot", id: id) } }
+  package private(set) var header: ColumnHeader
+  package private(set) var bot: BotTraits?
   /// The approval this agent waits on, if any.
-  package private(set) var approval: PendingApproval? { didSet { Mutations.record("AgentSlice.approval", id: id) } }
+  package private(set) var approval: PendingApproval?
   /// The question it asked and stopped on (capability agents.ask), as its card: asked of you or of an agent.
-  package private(set) var question: QuestionCardModel? { didSet { Mutations.record("AgentSlice.question", id: id) } }
+  package private(set) var question: QuestionCardModel?
   /// Whether the column shows its thread (DeskModel's warm set); a cold column is its header and box only.
-  package private(set) var warm = false { didSet { Mutations.record("AgentSlice.warm", id: id) } }
+  package private(set) var warm = false
   /// Its column is on screen (the tab is bracketed) / focused. Kept per agent so a scroll or a focus change re-renders
   /// the columns and tabs whose state changed, not every one that read the model's position.
-  package private(set) var onScreen = false { didSet { Mutations.record("AgentSlice.onScreen", id: id) } }
-  package private(set) var focused = false { didSet { Mutations.record("AgentSlice.focused", id: id) } }
+  package private(set) var onScreen = false
+  package private(set) var focused = false
   /// The run's goal branch, on the planner's (root) column only: its name in the header while it works, then the ready
   /// card docked at the column's foot (GoalCard).
-  package private(set) var goal: GoalCard? { didSet { Mutations.record("AgentSlice.goal", id: id) } }
+  package private(set) var goal: GoalCard?
   /// Where it is being renamed (a double-click on its tab or its column header), nil while it isn't.
-  package private(set) var renaming: RenamePlace? { didSet { Mutations.record("AgentSlice.renaming", id: id) } }
+  package private(set) var renaming: RenamePlace?
   /// Why its last rename didn't go through (the old title is back); nil once a later one does.
-  package private(set) var renameFailure: String? { didSet { Mutations.record("AgentSlice.renameFailure", id: id) } }
+  package private(set) var renameFailure: String?
   /// The usage-limit pause its run is in, when its column shows it as an ask (the Needs you reel).
-  package private(set) var limit: NeedsLimit? { didSet { Mutations.record("AgentSlice.limit", id: id) } }
+  package private(set) var limit: NeedsLimit?
   /// Getting it ready or waking it (capability agents.setup), while it has reported no step of its own: the compact
   /// line at its thread's foot (ThreadTail).
-  package private(set) var setupLine: SetupLineModel? { didSet { Mutations.record("AgentSlice.setupLine", id: id) } }
+  package private(set) var setupLine: SetupLineModel?
   /// Its last setup, done: "Set up in 1:15 · 4 steps" above the first thing its turn did. Made from the setup's trail
   /// (the agent lifecycle's `CapcomdStore.setupTrail`); nil without one.
-  package private(set) var setupRecord: SetupRecord? { didSet { Mutations.record("AgentSlice.setupRecord", id: id) } }
+  package private(set) var setupRecord: SetupRecord?
   /// Its pane composer: placeholder, working, archived, the model chip (`CapcomdStore.composerState`).
-  package private(set) var composer: PaneComposerState? { didSet { Mutations.record("AgentSlice.composer", id: id) } }
+  package private(set) var composer: PaneComposerState?
   /// Its composer's model menu is open.
-  package private(set) var modelMenuOpen = false { didSet { Mutations.record("AgentSlice.modelMenuOpen", id: id) } }
+  package private(set) var modelMenuOpen = false
   init(_ h: ColumnHeader) { id = h.agentId; header = h }
   func set(composer c: PaneComposerState?) { if composer != c { composer = c } }
   func set(modelMenuOpen o: Bool) { if modelMenuOpen != o { modelMenuOpen = o } }
@@ -76,19 +72,19 @@ package final class AgentSlice {
 /// One agent's thread as its column shows it.
 @Observable @MainActor
 package final class ThreadSlice {
-  package private(set) var entries: [ThreadEntry] = [] { didSet { Mutations.record("ThreadSlice.entries") } }
+  package private(set) var entries: [ThreadEntry] = []
   /// The entries as the thread draws them (`ThreadRow.rows`: calls in a row folded, thinking merged), made once per
   /// change of the entries, not per body.
-  package private(set) var rows: [ThreadRow] = [] { didSet { Mutations.record("ThreadSlice.rows") } }
-  package private(set) var pending: [PendingSteer] = [] { didSet { Mutations.record("ThreadSlice.pending") } }
-  package private(set) var unavailable: DetailUnavailable? { didSet { Mutations.record("ThreadSlice.unavailable") } }
+  package private(set) var rows: [ThreadRow] = []
+  package private(set) var pending: [PendingSteer] = []
+  package private(set) var unavailable: DetailUnavailable?
   @ObservationIgnored let agentId: String
   /// Development only (DeskDebug, CAPCOMD_DESK_THREAD_LOG): told each time a column's entries change. Nil otherwise.
   @ObservationIgnored package static var trace: (@MainActor (_ agentId: String, _ entries: [ThreadEntry]) -> Void)?
   /// Read newest first (`agents.thread_tail`): where the shown thread starts, nil when it shows everything; and whether
   /// the page above it is on its way.
-  package private(set) var top: Int? { didSet { Mutations.record("ThreadSlice.top") } }
-  package private(set) var loadingEarlier = false { didSet { Mutations.record("ThreadSlice.loadingEarlier") } }
+  package private(set) var top: Int?
+  package private(set) var loadingEarlier = false
   init(agentId: String) { self.agentId = agentId }
   func set(entries e: [ThreadEntry], pending p: [PendingSteer], unavailable u: DetailUnavailable?, top t: Int? = nil, loadingEarlier l: Bool = false) {
     if entries != e { rows = ThreadRow.rows(e); entries = e; Self.trace?(agentId, e) }
@@ -103,74 +99,73 @@ package final class ThreadSlice {
 /// changed; assigned only when they differ.
 @Observable @MainActor
 package final class HomeSlice {
-  package private(set) var runs: [HomeRun] = [] { didSet { Mutations.record("HomeSlice.runs") } }
+  package private(set) var runs: [HomeRun] = []
   func set(_ r: [HomeRun]) { if runs != r { runs = r } }
 }
 
 /// Media bytes loaded through the daemon; rare, so one observed dictionary is enough.
 @Observable @MainActor
-package final class MediaSlice { package var items: [MediaKey: Fetched<Data>] = [:] { didSet { Mutations.record("MediaSlice.items") } } }
+package final class MediaSlice { package var items: [MediaKey: Fetched<Data>] = [:] }
 
 @Observable @MainActor
 package final class DeskModel {
   package enum Link: Equatable { case connecting, needsToken, ready }
 
-  /// The app's one store (the session's, which the menu bar panel reads too), or the bench's.
+  /// The app's one store (the session's, which the menu bar panel reads too), or a test's.
   @ObservationIgnored package private(set) var store: CapcomdStore
-  /// The app's session (token, pairing, starting the daemon, the store), shared with the menu bar; nil for the bench
+  /// The app's session (token, pairing, starting the daemon, the store), shared with the menu bar; nil in tests
   /// and tests.
   @ObservationIgnored package let session: AppSession?
   @ObservationIgnored private var connected = false
-  package private(set) var link: Link = .connecting { didSet { Mutations.record("DeskModel.link") } }
+  package private(set) var link: Link = .connecting
   /// The daemon refused the token it was given (rather than there being none).
-  package private(set) var tokenRejected = false { didSet { Mutations.record("DeskModel.tokenRejected") } }
+  package private(set) var tokenRejected = false
   /// The daemon's feed is down (it keeps retrying): the window says so instead of showing stale state as live.
-  package private(set) var unreachable = false { didSet { Mutations.record("DeskModel.unreachable"); if !unreachable { session?.reachable() } } }
+  package private(set) var unreachable = false { didSet { if !unreachable { session?.reachable() } } }
   /// The daemon's version (`GET /v1/health`), for the version check.
-  package private(set) var daemonVersion: String? { didSet { Mutations.record("DeskModel.daemonVersion") } }
+  package private(set) var daemonVersion: String?
   /// The daemon has answered: until then an empty title bar means "not read yet", not "nothing running".
-  package private(set) var loaded = false { didSet { Mutations.record("DeskModel.loaded") } }
+  package private(set) var loaded = false
   /// Every project with something to show, oldest first (never reordered by activity).
-  package private(set) var decks: [DeckInfo] = [] { didSet { Mutations.record("DeskModel.decks") } }
+  package private(set) var decks: [DeckInfo] = []
   /// The project the reel shows, and its run.
-  package private(set) var openProjectId: String? { didSet { Mutations.record("DeskModel.openProjectId") } }
-  package private(set) var openRunId: String? { didSet { Mutations.record("DeskModel.openRunId"); publishSelection() } }
+  package private(set) var openProjectId: String?
+  package private(set) var openRunId: String? { didSet { publishSelection() } }
   /// The open run's agents, in tree order: the reel's columns and the title bar's tabs.
-  package private(set) var columns: [String] = [] { didSet { Mutations.record("DeskModel.columns") } }
+  package private(set) var columns: [String] = []
   /// The reel's leading on-screen column, as the reel reports it: once per column crossed, never per frame.
-  package private(set) var reelPosition: String? { didSet { Mutations.record("DeskModel.reelPosition") } }
+  package private(set) var reelPosition: String?
   /// A scroll the reel carries out (a tab click, Follow, the keyboard, a project switch); `serial` makes a repeat count.
-  package private(set) var reelRequest: ReelRequest? { didSet { Mutations.record("DeskModel.reelRequest") } }
+  package private(set) var reelRequest: ReelRequest?
   /// The agent whose rename field is open (one at a time): while it is, Return belongs to the field, never to a decision
   /// (`returnApproves`).
-  package private(set) var renamingAgent: String? { didSet { Mutations.record("DeskModel.renamingAgent") } }
+  package private(set) var renamingAgent: String?
   package var focusedAgent: String? {
-    didSet { Mutations.record("DeskModel.focusedAgent"); if focusedAgent != oldValue { syncFlags(); publishSelection(); placeFocusInPanes() } }
+    didSet { if focusedAgent != oldValue { syncFlags(); publishSelection(); placeFocusInPanes() } }
   }
   /// The opened window's panes for the open run (PaneSplits.swift): one, or splits. Folded, they wait as they were.
-  package internal(set) var panes = PaneLayout() { didSet { Mutations.record("DeskModel.panes") } }
+  package internal(set) var panes = PaneLayout()
   /// Other runs' panes, put away while their project isn't open (splits are kept per project).
   @ObservationIgnored var savedPanes: [String: PaneLayout] = [:]
   @ObservationIgnored var nextPaneId = 0
   /// The pane area's size, as it last laid out (a split refuses to make panes too small).
   @ObservationIgnored package var paneArea: CGSize = .zero
   /// Follow: an ask or a failure in the open project scrolls the reel to its column (SPEC §3).
-  package var follow = true { didSet { Mutations.record("DeskModel.follow") } }
+  package var follow = true
   /// Columns across the window (3, 2 or 1), set by the reel when its width crosses a step.
-  package var across = 3 { didSet { Mutations.record("DeskModel.across"); if across != oldValue { syncFlags() } } }
+  package var across = 3 { didSet { if across != oldValue { syncFlags() } } }
   /// Home (design/desktop/Home.dc.html) while it shows: its composer's model; nil: the reel shows. A draft that didn't
   /// start is kept for the next time Home shows. Home shows whenever no project is open.
-  package internal(set) var newProject: NewProjectModel? { didSet { Mutations.record("DeskModel.newProject") } }
+  package internal(set) var newProject: NewProjectModel?
   package var homeShown: Bool { newProject != nil }
-  /// With nothing open, the window opens the project that asks, else the first (the bench and older tests); false (the
+  /// With nothing open, the window opens the project that asks, else the first (older tests); false (the
   /// app): it shows Home, and a project opens only when it's picked.
   @ObservationIgnored let autoOpens: Bool
   @ObservationIgnored var newProjectDraft: NewProjectModel?
   /// The open project's menu (ReelMenu) and the ⌘K palette are open; Stop project… is asking first.
-  package internal(set) var menuOpen = false { didSet { Mutations.record("DeskModel.menuOpen") } }
+  package internal(set) var menuOpen = false
   package internal(set) var paletteOpen = false {
     didSet {
-      Mutations.record("DeskModel.paletteOpen")
       paletteByKey = NSApp?.currentEvent?.type == .keyDown
       if paletteOpen { paletteEverOpened = true }
     }
@@ -183,17 +178,17 @@ package final class DeskModel {
   /// The palette closed because a result opened (↩, ⌘↩, a click), not dismissed (Esc, a click outside): the opened place
   /// decides where the keyboard goes, so it isn't given back (`PaletteFocusReturn`).
   @ObservationIgnored var paletteOpenedResult = false
-  package internal(set) var stopAsked = false { didSet { Mutations.record("DeskModel.stopAsked") } }
+  package internal(set) var stopAsked = false
   /// Search ⌘K's query, results and index (SearchModel.swift), observed on their own.
   @ObservationIgnored package let search = SearchModel()
   /// Bumped on every unnarrowed store change, for the views that show the store's general state (the menu, the palette,
   /// the new project column) while they are open. Nothing else reads it.
-  package internal(set) var actionsRevision = 0 { didSet { Mutations.record("DeskModel.actionsRevision") } }
+  package internal(set) var actionsRevision = 0
   /// The person put every project away (⌘W, Remove from the title bar): the window doesn't open one by itself until
   /// they pick one.
   @ObservationIgnored var folded = false
   /// Finished projects removed from the title bar, by project id, with the run they showed: back once they have news (a
-  /// new run, an ask). Kept across launches in `defaults` (the app's: UserDefaults.standard; none for the bench).
+  /// new run, an ask). Kept across launches in `defaults` (the app's: UserDefaults.standard; none in tests).
   @ObservationIgnored var hidden: [String: String] = [:] { didSet { defaults?.set(hidden, forKey: Self.hiddenKey) } }
   @ObservationIgnored private var defaults: UserDefaults?
   static let hiddenKey = "desk.hiddenProjects"
@@ -211,7 +206,7 @@ package final class DeskModel {
   /// column's composer, the menu, the palette or the Stop question (SPEC §4).
   package var returnApproves: Bool { renamingAgent == nil && typingIn == nil && newProject == nil && !menuOpen && !paletteOpen && !stopAsked && !team.isOpen }
   /// The column whose message box has the keyboard (nil: none).
-  package private(set) var typingIn: String? { didSet { Mutations.record("DeskModel.typingIn") } }
+  package private(set) var typingIn: String?
   /// A message box took or gave up the keyboard: its column is the focused one while it has it.
   package func typing(in agentId: String, _ on: Bool) {
     if on { typingIn = agentId; if focusedAgent != agentId { focusedAgent = agentId } }
@@ -261,7 +256,7 @@ package final class DeskModel {
     session.onStore { [weak self] s in self?.connect(s) }
   }
 
-  /// A model on a store that is already filled and needs no socket (the bench's fixtures, previews, tests): ready at
+  /// A model on a store that is already filled and needs no socket (tests, previews): ready at
   /// once, following the store's keyed changes exactly as the connected model does.
   package init(store s: CapcomdStore, defaults d: UserDefaults? = nil, autoOpens a: Bool = true) {
     store = s; session = nil; autoOpens = a
@@ -743,7 +738,7 @@ package struct ReelRequest: Equatable {
 extension DeskModel: ThreadHost {
   /// The agent's slice only: no observed state (an `isOpen` read here re-rendered every column's rows when the Needs you
   /// reel opened or closed) and nothing computed per call (a `team(runId)` fallback cost the project reel ~9 % CPU per
-  /// step: the bench's rows name agents that have no slice).
+  /// step: a test's rows may name agents that have no slice).
   package func bot(runId: String, agentId: String) -> BotTraits? { agents[agentId]?.bot ?? needs.slice(agentId)?.bot }
   package func agentProvider(runId: String, agentId: String) -> Provider? { (agents[agentId] ?? needs.slice(agentId))?.header.provider }
   package func role(runId: String, agentId: String) -> String? { (agents[agentId] ?? needs.slice(agentId))?.header.name }

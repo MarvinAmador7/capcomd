@@ -27,7 +27,6 @@ struct TeamRosterList: View {
   @Environment(DeskModel.self) private var model
   @FocusState private var focused: Bool
   var body: some View {
-    DeskProbe.body("TeamRoster")
     let t = model.team
     let selected = t.selectedKey, visible = t.visibleKeys
     return ScrollView(.vertical) {
@@ -85,7 +84,6 @@ struct TeamRow: View, Equatable {
   @State private var hover = false
   static func == (a: Self, b: Self) -> Bool { a.member == b.member && a.selected == b.selected && a.visible == b.visible }
   var body: some View {
-    DeskProbe.body("TeamRow", id: member.id)
     let bot = model.team.bot(name: member.name, role: member.role, seed: member.avatarSeed)
     return Button {
       model.showProfile(member.id, split: NSEvent.modifierFlags.contains(.command))

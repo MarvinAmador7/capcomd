@@ -125,7 +125,7 @@ package struct DeskLayoutPrefs: Equatable, Sendable {
   }
 }
 
-/// What the bench and the tests read of the layouts' chrome (the metrics themselves are internal).
+/// What the tests read of the layouts' chrome (the metrics themselves are internal).
 package enum DeskLayoutProbe {
   /// The opened sidebar's hosting view's identifier.
   package static let sidebarID = "capcomd.desk.sidebar"

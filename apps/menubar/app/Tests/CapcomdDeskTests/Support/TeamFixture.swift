@@ -3,7 +3,7 @@ import CapcomdStore
 
 // The Team screen's fixture (design/desktop/team, CrewProfile.dc.html's roster): two projects with profiles of their
 // own and the user's two, answered as the daemon's profile routes would (GET /v1/profiles[?repo=], GET/PUT
-// /v1/profiles/{name}, …/work, …/persona), with run options for the model menu. No daemon: the bench and the tests
+// /v1/profiles/{name}, …/work, …/persona), with run options for the model menu. No daemon: the tests
 // drive the screen on it, and `capabilities` says which routes this daemon has (a part whose route is missing is left
 // out, never faked). client/mock/profiles.ts serves the same roster to the app itself.
 

@@ -10,8 +10,8 @@ first hour (an unexplained password prompt, a button ignoring the system accent,
 send that hung). Nothing in the loop had used the real build the way a user does. This skill is the loop that does.
 
 [AGENTS.md](../../../AGENTS.md) and [DEVELOPMENT.md](../../../DEVELOPMENT.md) (Testing) are the rules; the desktop
-bench is in [apps/menubar/app/DESKBENCH.md](../../../apps/menubar/app/DESKBENCH.md) (*Verifying a feature*). If this
-skill disagrees with them, they win, and fix this file in the same PR.
+window is verified with the e2e harness ([e2e/README.md](../../../e2e/README.md)). If this skill disagrees with them,
+they win, and fix this file in the same PR.
 
 ## The rules
 
@@ -60,8 +60,8 @@ accessibility tree with logical input, scoped to the test copy's window, against
 WITH the `-capcomd.tokenPath` override (never a build that reads the Keychain). Add or extend a test for what you changed
 (`e2e/README.md`, *Adding a test*): it asserts the desired behaviour, and a known bug is a `known-red` test, not a weaker
 assertion. The summary is one line per test (green, known-red, RED, skipped): report it, with the failure screenshot paths.
-It cannot see colours (the accent check needs `run --accent`, which brings the app to the front), timing or jank (PerfLoop
-is being removed and nothing replaces it yet: say so when a change is about performance), or menu bar items. Never point
+It cannot see colours (the accent check needs `run --accent`, which brings the app to the front), timing or jank (say so when a
+change is about performance; measure it with Instruments), or menu bar items. Never point
 it at the maintainer's installed app.
 
 **L3 walkthrough of the real app** (checklist below), on a build of the branch, against the second daemon. The e2e suite

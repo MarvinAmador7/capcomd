@@ -65,22 +65,40 @@ enum SearchColors {
   @MainActor private static var cache: (key: [CGFloat], color: Color)?
 }
 
+/// The keys the palette takes from its field: never while an input method is composing.
+enum SearchKey {
+  case up, down, open(split: Bool), close
+
+  static func from(_ e: NSEvent, composing: Bool) -> SearchKey? {
+    guard !composing else { return nil }
+    let mods = e.modifierFlags.intersection([.command, .control, .option, .shift])
+    switch e.keyCode {
+    case 126: return .up
+    case 125: return .down
+    case 36, 76: return mods == .command ? .open(split: true) : mods.isEmpty ? .open(split: false) : nil
+    case 53: return .close
+    default: break
+    }
+    if mods == .control, let c = e.charactersIgnoringModifiers {
+      if c == "p" { return .up }
+      if c == "n" { return .down }
+    }
+    return nil
+  }
+}
+
+/// Inside the desk window: it draws its own glass and shadow, takes its own height, and handles its keys itself.
 struct SearchView: View {
   @Environment(DeskModel.self) private var model
-  let onHeight: (CGFloat) -> Void
-  /// Inside the desk window (knob search.host=overlay): it draws its own glass and shadow, takes its own height, and
-  /// handles its keys itself; in the panel those are the panel's.
-  var inWindow = false
   @FocusState private var focused: Bool
 
   var body: some View {
-    DeskProbe.body("SearchView")
     let s = model.search
     let sections = s.sections, query = s.query
     let list = SearchMetrics.listHeight(sections, query: query)
     let height = SearchMetrics.queryHeight + 0.5 + list + SearchMetrics.footer
     return VStack(spacing: 0) {
-      SearchField(focused: $focused, handlesKeys: inWindow)
+      SearchField(focused: $focused)
       Rectangle().fill(SearchColors.separator).frame(height: 0.5)
       if !sections.isEmpty {
         SearchList(height: list)
@@ -96,14 +114,13 @@ struct SearchView: View {
         .overlay(alignment: .top) { Rectangle().fill(SearchColors.footerLine).frame(height: 0.5) }
         .accessibilityLabel("Up and down arrows move, Return opens, Command Return opens in a split, Escape closes")
     }
-    .frame(maxWidth: .infinity, maxHeight: inWindow ? height : .infinity, alignment: .top)
+    .frame(maxWidth: .infinity, maxHeight: height, alignment: .top)
     .background(SearchColors.tint)
-    .background { if inWindow { SearchGlass() } }
+    .background { SearchGlass() }
     .overlay(RoundedRectangle(cornerRadius: SearchMetrics.radius, style: .continuous).strokeBorder(SearchColors.ring, lineWidth: 0.5))
     .clipShape(RoundedRectangle(cornerRadius: SearchMetrics.radius, style: .continuous))
-    .modifier(SearchWindowChrome(on: inWindow))
+    .modifier(SearchWindowChrome())
     .environment(\.colorScheme, .dark)
-    .onChange(of: height, initial: true) { _, h in onHeight(h) }
     // Built ahead and hidden (`PaletteWarmer`), it leaves the keyboard where it is until it opens.
     .onAppear { if model.paletteOpen { focused = true } }
     .onChange(of: model.paletteOpen) { _, open in if open { focused = true } }
@@ -124,7 +141,6 @@ struct SearchField: View {
   }
   @Environment(DeskModel.self) private var model
   var focused: FocusState<Bool>.Binding
-  var handlesKeys: Bool
   var body: some View {
     let binding = Binding(get: { model.paletteQuery }, set: { model.paletteQuery = $0 })
     HStack(spacing: SearchMetrics.queryGap) {
@@ -144,48 +160,42 @@ struct SearchField: View {
         }
         .accessibilityLabel("Search agents, projects and commands")
         .accessibilityIdentifier(Self.identifier)
-        .modifier(SearchKeys(on: handlesKeys))
+        .modifier(SearchKeys())
     }
     .padding(.horizontal, SearchMetrics.queryPadding)
     .frame(height: SearchMetrics.queryHeight)
   }
 }
 
-/// In the window, the palette takes the keys the panel takes in its own `sendEvent` (SearchPanel.key: ↑ ↓ ⌃P ⌃N move, ↩
-/// opens, ⌘↩ opens in a split, Esc closes), before anything else in the window sees them, whether or not the field has
-/// the keyboard yet. Never animated.
+/// In the window, the palette takes its keys (↑ ↓ ⌃P ⌃N move, ↩ opens, ⌘↩ opens in a split, Esc closes) before anything
+/// else in the window sees them, whether or not the field has the keyboard yet. Never animated.
 private struct SearchKeys: ViewModifier {
   @Environment(DeskModel.self) private var model
-  let on: Bool
   @State private var monitor = Monitor()
   final class Monitor { var token: Any?; weak var window: NSWindow? }
   func body(content: Content) -> some View {
-    if on {
-      content
-        .onAppear {
-          guard monitor.token == nil else { return }
-          monitor.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] e in
-            guard model.paletteOpen, let w = e.window, w === monitor.window else { return e }
-            guard let k = SearchPanel.key(e, composing: (w.firstResponder as? NSTextView)?.hasMarkedText() == true) else {
-              // A character typed before the field took the keyboard (⌘K then a quick key): the field takes it first.
-              if e.modifierFlags.intersection([.command, .control]).isEmpty, !((w.firstResponder as? NSTextView)?.isFieldEditor ?? false),
-                 let field = SearchField.find(in: w) { w.makeFirstResponder(field) }
-              return e
-            }
-            switch k {
-            case .up: model.movePaletteSelection(-1)
-            case .down: model.movePaletteSelection(1)
-            case .open(let split): model.runPaletteSelection(split: split)
-            case .close: model.closePalette()
-            }
-            return nil
+    content
+      .onAppear {
+        guard monitor.token == nil else { return }
+        monitor.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [model] e in
+          guard model.paletteOpen, let w = e.window, w === monitor.window else { return e }
+          guard let k = SearchKey.from(e, composing: (w.firstResponder as? NSTextView)?.hasMarkedText() == true) else {
+            // A character typed before the field took the keyboard (⌘K then a quick key): the field takes it first.
+            if e.modifierFlags.intersection([.command, .control]).isEmpty, !((w.firstResponder as? NSTextView)?.isFieldEditor ?? false),
+               let field = SearchField.find(in: w) { w.makeFirstResponder(field) }
+            return e
           }
+          switch k {
+          case .up: model.movePaletteSelection(-1)
+          case .down: model.movePaletteSelection(1)
+          case .open(let split): model.runPaletteSelection(split: split)
+          case .close: model.closePalette()
+          }
+          return nil
         }
-        .onDisappear { if let t = monitor.token { NSEvent.removeMonitor(t) }; monitor.token = nil }
-        .background(WindowOf { monitor.window = $0 })
-    } else {
-      content
-    }
+      }
+      .onDisappear { if let t = monitor.token { NSEvent.removeMonitor(t) }; monitor.token = nil }
+      .background(WindowOf { monitor.window = $0 })
   }
 }
 
@@ -200,18 +210,13 @@ private struct WindowOf: NSViewRepresentable {
   func updateNSView(_ v: V, context: Context) { v.found = found; if let w = v.window { found(w) } }
 }
 
-/// In the window: the board's shadow (0 24 70 .55, 0 4 14 .3) and its dark outer hairline, as the panel's window has.
+/// The board's shadow (0 24 70 .55, 0 4 14 .3) and its dark outer hairline.
 private struct SearchWindowChrome: ViewModifier {
-  let on: Bool
   func body(content: Content) -> some View {
-    if on {
-      content
-        .background(RoundedRectangle(cornerRadius: SearchMetrics.radius + 0.5, style: .continuous).fill(Color.black.opacity(0.65)).padding(-0.5))
-        .shadow(color: .black.opacity(0.55), radius: 35, y: 24)
-        .shadow(color: .black.opacity(0.3), radius: 7, y: 4)
-    } else {
-      content
-    }
+    content
+      .background(RoundedRectangle(cornerRadius: SearchMetrics.radius + 0.5, style: .continuous).fill(Color.black.opacity(0.65)).padding(-0.5))
+      .shadow(color: .black.opacity(0.55), radius: 35, y: 24)
+      .shadow(color: .black.opacity(0.3), radius: 7, y: 4)
   }
 }
 

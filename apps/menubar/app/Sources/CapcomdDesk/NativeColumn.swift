@@ -5,18 +5,16 @@ import Observation
 import CapcomdStore
 import CapcomdUI
 
-/// A column as an AppKit view (`desk.column=native`; design note: LAYOUT.md). Its layer is the column's frame: fill,
+/// A column as an AppKit view (the opened window's panes). Its layer is the column's frame: fill,
 /// continuous corner, clip and stroke. Inside it, by frame, two hosting views: the head (`ColumnHead`, 40 pt) and the
 /// body (thread, then the message box or the decision). The stroke follows focus and asks through observation, so a
 /// focus change (every step) sets a layer border instead of re-rendering `Column` and laying out its whole SwiftUI
 /// tree, thread included. Text, selection and accessibility stay SwiftUI's: the head and the body are the views the
 /// SwiftUI column was made of.
 final class NativeColumnView: NSView {
-  /// The agent it shows. A reel slot (`reel.columns=reuse`) is configured with another as the reel moves.
+  /// The agent it shows.
   private(set) var agentId: String
   private let model: DeskModel
-  /// Per-agent state a slot hands from one agent to the next (the message box's draft), when it is a slot.
-  private let memory: SlotMemory?
   /// A reel column, or the opened window's one pane (PaneHead, 44 pt; no focus ring: the pane is the focus).
   private let style: ColumnStyle
   private let head: NSHostingView<AnyView>
@@ -35,17 +33,16 @@ final class NativeColumnView: NSView {
   /// In the Needs you reel: no amber ring (every column there asks).
   private let needs: Bool
 
-  init(agentId: String, model: DeskModel, memory: SlotMemory? = nil, style: ColumnStyle = .reel, needs: Bool = false, pane: PaneState? = nil) {
+  init(agentId: String, model: DeskModel, style: ColumnStyle = .reel, needs: Bool = false, pane: PaneState? = nil) {
     self.agentId = agentId
     self.model = model
-    self.memory = memory
     self.style = style
     self.needs = needs
     self.pane = pane
     let r = ThreadRows()
     rows = r
     head = NSHostingView(rootView: Self.head(agentId, model, style, needs, pane))
-    body = NSHostingView(rootView: Self.body(agentId, model, memory, style, needs, pane, r))
+    body = NSHostingView(rootView: Self.body(agentId, model, style, needs, pane, r))
     super.init(frame: .zero)
     watch(r)
     wantsLayer = true
@@ -299,17 +296,16 @@ final class NativeColumnView: NSView {
     style == .pane ? AnyView(PaneHeadHost(agentId: id).id(id).environment(model).environment(\.paneState, pane).preferredColorScheme(.dark))
                    : AnyView(ColumnHeadHost(agentId: id).id(id).environment(model).environment(\.needsReel, needs).preferredColorScheme(.dark))
   }
-  /// The body, identified by its agent: a slot configured with another agent starts its views (and their state) anew;
-  /// what must follow the agent is in `memory`.
-  private static func body(_ id: String, _ model: DeskModel, _ memory: SlotMemory?, _ style: ColumnStyle, _ needs: Bool, _ pane: PaneState?,
+  /// The body, identified by its agent: a view configured with another agent starts its views (and their state) anew.
+  private static func body(_ id: String, _ model: DeskModel, _ style: ColumnStyle, _ needs: Bool, _ pane: PaneState?,
                            _ rows: ThreadRows) -> AnyView {
     AnyView(ColumnBody(agentId: id).id(id).environment(model).environment(\.threadHost, ThreadHostBox(host: model))
-      .environment(\.slotMemory, memory).environment(\.deskPane, style == .pane).environment(\.needsReel, needs)
+      .environment(\.deskPane, style == .pane).environment(\.needsReel, needs)
       .environment(\.paneState, pane).environment(\.threadRows, style == .pane ? rows : nil).preferredColorScheme(.dark))
   }
 
-  /// A slot shows another agent: its head and body get that agent's views, its stroke that agent's state. Nothing is
-  /// removed, added or moved: the reel sets the slot's frame.
+  /// A pane shows another agent: its head and body get that agent's views, its stroke that agent's state. Nothing is
+  /// removed, added or moved: the pane deck sets the view's frame.
   func configure(_ id: String) {
     guard id != agentId else { return }
     agentId = id
@@ -318,7 +314,7 @@ final class NativeColumnView: NSView {
     rows = ThreadRows()
     watch(rows)
     head.rootView = Self.head(id, model, style, needs, pane)
-    body.rootView = Self.body(id, model, memory, style, needs, pane, rows)
+    body.rootView = Self.body(id, model, style, needs, pane, rows)
     stroke = nil
     observe()
   }
@@ -343,7 +339,7 @@ final class NativeColumnView: NSView {
     return w.makeFirstResponder(body)
   }
 
-  /// The project changed: the model made new slices for its agents, so whatever this slot shows is stale, even an
+  /// The project changed: the model made new slices for its agents, so whatever this view shows is stale, even an
   /// agent of the same id. The next `configure` rebuilds.
   func forget() { agentId = "" }
 
@@ -365,7 +361,6 @@ final class NativeColumnView: NSView {
   private struct StrokeKey: Equatable { var asks: Bool, focused: Bool, expanded: Bool }
 
   private func apply() {
-    DeskProbe.body(style == .pane ? "Pane" : "Column", id: agentId)
     let a = model.agent(agentId, inNeeds: needs)
     let expanded = pane?.expanded == true
     let asks = a?.approval != nil && !needs && !expanded
@@ -383,7 +378,7 @@ final class NativeColumnView: NSView {
 /// Where a column view is: in the reel, or the opened window's pane.
 enum ColumnStyle { case reel, pane }
 
-/// What the bench reads off a column view: whether it is the opened window's pane, and which agent it shows.
+/// What the palette's focus return reads off a column view: whether it is the opened window's pane, and which agent it shows.
 @MainActor package protocol DeskPaneProbe: AnyObject {
   var isPane: Bool { get }
   var shownAgent: String { get }
@@ -407,12 +402,6 @@ extension EnvironmentValues {
   /// The view is in the opened window's pane (not the reel kept under it): its decision takes Return and its message
   /// box takes the focus only while the sidebar is open, the reel's only while it is folded.
   @Entry var deskPane = false
-}
-
-/// What follows an agent from one reel slot to the next (`reel.columns=reuse`): its message box's draft. The thread's
-/// scroll position and unfolded thinking rows don't (a reconfigured slot shows the thread at its foot, folded).
-@MainActor final class SlotMemory {
-  var drafts: [String: String] = [:]
 }
 
 /// A pane's thread rows as SwiftUI laid them out: each row's frame in the thread's content (`space`), by entry id, and
@@ -498,8 +487,6 @@ struct VisibleRows: ViewModifier {
 extension EnvironmentValues {
   /// The pane's thread rows box; nil in the reel.
   @Entry var threadRows: ThreadRows? = nil
-  /// The reel's slot memory when the column is a reused slot; nil otherwise (the box's draft is then its own state).
-  @Entry var slotMemory: SlotMemory? = nil
 }
 
 /// The column's stroke: a shape layer over the column, never hit (clicks go to what is under it).

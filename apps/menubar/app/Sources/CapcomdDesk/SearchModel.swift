@@ -3,7 +3,6 @@ import SwiftUI
 import AppKit
 import Observation
 import CapcomdStore
-import PerfLoopProbe
 
 // Search ⌘K (design/desktop/rex/CommandK.dc.html; SPEC §2, §6): the palette's state and what it does. The index is the
 // store's `SearchIndex`; it is rebuilt per source from the store's keyed changes, and only the sources a change names:
@@ -21,9 +20,9 @@ package struct SearchRow: Identifiable, Equatable {
 @Observable @MainActor
 package final class SearchModel {
   /// What's typed, the results by group, and the selected result (an index into `hits`).
-  package internal(set) var query = "" { didSet { Mutations.record("Search.query") } }
-  package internal(set) var sections: [SearchSection] = [] { didSet { Mutations.record("Search.sections") } }
-  package internal(set) var selection = 0 { didSet { Mutations.record("Search.selection") } }
+  package internal(set) var query = ""
+  package internal(set) var sections: [SearchSection] = []
+  package internal(set) var selection = 0
   /// The results in order, and the list's lines (headers and results), made once per change of the results.
   @ObservationIgnored package private(set) var hits: [SearchHit] = []
   @ObservationIgnored package private(set) var rows: [SearchRow] = []
@@ -37,7 +36,7 @@ package final class SearchModel {
   @ObservationIgnored var last: (query: String, version: Int, matched: Set<String>)?
   /// Recently shown agents and projects (item ids), newest first.
   @ObservationIgnored package private(set) var recent: [String] = []
-  /// How long the last rebuild and the last query took (ms), for the bench and the debug state.
+  /// How long the last rebuild and the last query took (ms), for the debug state.
   @ObservationIgnored package internal(set) var lastIndexMs = 0.0
   @ObservationIgnored package internal(set) var lastQueryMs = 0.0
 
@@ -94,7 +93,6 @@ extension DeskModel {
   package func closePalette() {
     guard paletteOpen else { return }
     paletteOpen = false
-    SearchPanelController.hide(for: self)
   }
 
   // MARK: the query and the selection

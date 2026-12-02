@@ -173,8 +173,7 @@ control's frame with the model rows' extent instead. A model pick closes the men
 
 ## What it cannot see
 
-Colours (without pixel sampling), animation and performance (timing of frames, jank; PerfLoop is being removed, so there
-is no replacement yet), materials and blur, anything in a web view, the menu bar item, native menus that are not in the
+Colours (without pixel sampling), animation and performance (timing of frames, jank), materials and blur, anything in a web view, the menu bar item, native menus that are not in the
 window's tree, and anything that needs a real account or a real agent run (the throwaway daemon's drivers are fakes; Cloud needs a boxd key). Accessibility identifiers in the app would make tests sturdier: the Settings window is the model, the rest of
 the app is mostly addressed by role and label.
 

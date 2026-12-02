@@ -1,6 +1,5 @@
 import XCTest
 @testable import CapcomdStore
-import DeskBenchKit
 #if canImport(SwiftUI) && os(macOS)
 import AppKit
 @testable import CapcomdDesk

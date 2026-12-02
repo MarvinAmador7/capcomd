@@ -15,7 +15,6 @@ package struct RootView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   package var body: some View {
-    DeskProbe.body("RootView")
     let np = model.newProject
     let opened = model.nav.sidebarOpen
     let needs = model.needs.isOpen   // the Needs you reel takes the main area (NeedsYou.swift); opened, the pane's place

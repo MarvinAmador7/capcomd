@@ -8,7 +8,7 @@ import CapcomdBot
 import CapcomdDesk
 import CapcomdSettings
 
-/// The capcomd app: the window (CapcomdDesk's `DeskWindowContent`, the same views the bench hosts), the menu bar item
+/// The capcomd app: the window (CapcomdDesk's `DeskWindowContent`), the menu bar item
 /// and its panel, and Settings. They're two views of one app on one store (AppSession's): what's in focus in the window
 /// is marked in the panel, and every panel row (and notification) opens the window there. The menu bar item is the
 /// app's home; the Dock icon shows while a window is open, or always when Settings › General › Show app icon says so
