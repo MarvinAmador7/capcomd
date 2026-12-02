@@ -270,7 +270,7 @@ struct TeamLauncher: View {
         }
         .padding(4)
         .focused($focused).disabled(busy)
-        .onSubmit(submit)
+        .onSubmit(submit).messageReturnKey()
         .accessibilityLabel("Task for \(slice.title)")
       if let why = refusal { Text(verbatim: why).font(Theme.Setup.noteFont).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }
       HStack(spacing: Theme.Composer2.chipGap) {

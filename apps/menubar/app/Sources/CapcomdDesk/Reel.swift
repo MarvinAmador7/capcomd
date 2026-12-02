@@ -1271,7 +1271,7 @@ struct ColumnComposer: View {
       TextField(model.agent(agentId)?.question != nil ? "Answer \(name)…" : "Tell \(name)…", text: $draft, axis: .vertical)
         .textFieldStyle(.plain).font(.system(size: 13)).lineLimit(1...5)
         .focused($focused)
-        .onSubmit(send)
+        .onSubmit(send).messageReturnKey()
         // Typing here focuses this column, and no decision takes this field's Return.
         .onChange(of: focused) { _, f in model.typing(in: agentId, f) }
         // Message the planner… (⌘L).

@@ -39,7 +39,7 @@ struct StartProjectField: View {
           }
           .padding(.horizontal, Theme.Composer2.textInset)
           .focused($focused).disabled(starting)
-          .onSubmit(submit)
+          .onSubmit(submit).messageReturnKey()
           .onKeyPress(.escape) {
             if model.setup.isOpen { model.cancelSetup(); return .handled }   // Esc cancels the setup, the goal stays
             if !goal.isEmpty { goal = ""; model.clearStart(); return .handled }

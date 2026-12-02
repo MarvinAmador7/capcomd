@@ -535,7 +535,7 @@ private struct GoalScreen: View {
         .textFieldStyle(.plain).font(OnboardType.text(19)).foregroundStyle(OnboardColor.text)
         .lineLimit(3...3).lineSpacing(19 * 0.5 - 5)
         .focused($focused)
-        .onSubmit { model.primary() }
+        .onSubmit { model.primary() }.messageReturnKey()
         .background(alignment: .topLeading) {
           if model.flow.goal.isEmpty {
             Text(verbatim: Launch.suggestions[0]).font(OnboardType.text(19)).foregroundStyle(OnboardColor.placeholder).allowsHitTesting(false)
