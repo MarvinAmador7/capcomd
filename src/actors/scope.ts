@@ -58,7 +58,7 @@ import { handoffDraft, IMAGE_MAX_BYTES, IMAGE_TYPES, threadNote, type ItemDraft 
 import { applyTitle, normalizeTitle, renameRefusal, shownTitle, type TitleBy, type TitleState } from "../primitives/agent-title";
 import { blockers, casOk, claimable, DEFAULT_KV_MAX_BYTES, fence, findCycle, pickNext, valueBytes, type BoardTask } from "../primitives/board";
 import { fitJobRecord } from "../jobs/record";
-import { WAKES_SQL, alreadySatisfied, armedData, cancelWake, fireSlot, fireWake, matchWakes, parseFilter, recurring, wakeRow, wokenIn, type AddEvent, type WakeRow } from "./wakes";
+import { IMPLICIT_NOTE, WAKES_SQL, WAKE_MAX_MS, alreadySatisfied, armedData, cancelWake, fireSlot, fireWake, holdIn, matchWakes, parseFilter, recurring, wakeRow, wokenIn, type AddEvent, type WakeRow } from "./wakes";
 import { ASK_LIMITS, PROPOSAL_OPTIONS, QUESTIONS_SQL, QUESTION_PROPOSAL_COLUMNS, answerMessage, proposalMessage, proposalQuestion, type StoredProposal, askedState, askedData, isPerson, openQuestion, parseAsk, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
 
 function rowToTask(r: any): BoardTask & { key: string | null; createdAt: number; updatedAt: number } {
@@ -256,9 +256,15 @@ function rowToAgent(r: any) {
     nextTurn: r.next_turn ? (JSON.parse(r.next_turn as string) as NextTurn) : null,
     /** ADR-026 §4: the question it asked and stopped on, while nobody has answered it (harness.v1 Agent.asked). */
     asked: r.asked ? (JSON.parse(r.asked as string) as AskedState) : null,
+    /** An orchestrate agent whose attempt ended (done) with a wake kept armed, because agents of its own were still
+     *  working or an op it waits on was running (finish): not finished, it continues when the wake fires. Derived from
+     *  its armed wakes (listAgents, getAgent), so a row read any other way says false. */
+    held: r.status === "done" && Number(r.armed_wakes ?? 0) > 0,
   };
 }
 export type ScopeAgent = ReturnType<typeof rowToAgent>;
+/** The wakes an agent still has armed that wait for something (not its own check-ins): what makes an ended agent `held`. */
+const ARMED_WAKES = "(SELECT COUNT(*) FROM wakes w WHERE w.agent_id = a.agent_id AND w.state = 'armed' AND w.filter NOT LIKE '{\"kind\":\"timer\"%') AS armed_wakes";
 /** How a message woke an idle agent into a new attempt (agents_v2.continued). */
 export type Continued = { epoch: number; at: number; by: string; seq: number; from: "done" | "failed" | "cancelled" };
 /** A model or effort a message asked for (capability agents.messages.model). */
@@ -295,6 +301,57 @@ async function continueIfUnread(tx: RawAccess, agentId: string): Promise<boolean
   return true;
 }
 
+/** What an orchestrate agent that ended its turn has still going: its agents that work, the ops it waits on, the wakes it left armed. */
+export interface HeldWork { kids: string[]; ops: string[]; armed: number }
+const isOrchestrate = (a: Pick<ScopeAgent, "spec">) => (a.spec as { toolMode?: string } | null)?.toolMode === "orchestrate";
+
+/**
+ * ADR-026 §1, §3: does an orchestrate agent whose attempt just ended still have work going? Agents of its own that
+ * haven't ended (a reviewer a verify started counts: it is its child), or a verify, merge or check of its subtree (or
+ * one it asked for) that runs. It is then not done: it waits, and a wake continues it. A wake it armed on nothing that
+ * runs holds nothing. null: nothing is going, it finished.
+ */
+async function heldWork(tx: RawAccess, a: ScopeAgent): Promise<HeldWork | null> {
+  const rows = (await tx.execute("SELECT agent_id, parent, status, asked FROM agents_v2")) as any[];
+  const sub = new Set<string>();
+  for (let grew = true; grew; ) { grew = false; for (const r of rows) if (r.parent && (r.parent === a.agentId || sub.has(r.parent)) && !sub.has(r.agent_id)) { sub.add(r.agent_id); grew = true; } }
+  // A child that asked a question has stopped, waiting for its answer (its question reached this agent as a message).
+  const kids = rows.filter((r) => r.parent === a.agentId && !TERMINAL_AGENT.has(String(r.status)) && !r.asked).map((r) => String(r.agent_id));
+  const ops: string[] = [];
+  for (const o of (await tx.execute("SELECT op_id, data FROM ops WHERE state = 'running'")) as any[]) {
+    let d: Record<string, any> = {};
+    try { d = JSON.parse(String(o.data)); } catch { /* unreadable: not attributable */ }
+    if (d.askedBy === a.agentId || (typeof d.agentId === "string" && sub.has(d.agentId)) || (typeof d.askedBy === "string" && sub.has(d.askedBy))) ops.push(String(o.op_id));
+  }
+  const armed = Number(((await tx.execute(`SELECT COUNT(*) AS n FROM wakes w WHERE w.agent_id = ? AND w.state = 'armed' AND w.filter NOT LIKE '{"kind":"timer"%'`, a.agentId)) as any[])[0]?.n ?? 0);
+  // A wake alone (one it forgot, on nothing that still runs) holds nothing: it is cancelled as the agent ends.
+  return kids.length || ops.length ? { kids, ops, armed } : null;
+}
+
+/** The thread line for a held agent: it says what it waits on, in capcomd's words. */
+function heldNote(h: HeldWork): string {
+  const part = [h.kids.length ? `${h.kids.length} agent${h.kids.length === 1 ? "" : "s"} still working (${h.kids.slice(0, 4).join(", ")}${h.kids.length > 4 ? ", …" : ""})` : "", h.ops.length ? `${h.ops.join(", ")} still running` : ""].filter(Boolean);
+  return `Its turn ended with ${part.length ? part.join(" and ") : "a wake it armed pending"}, so it isn't finished: it continues when ${h.armed ? "what it waits for" : "one of them"} ends.`;
+}
+
+/** The wakes capcomd arms for a held agent that armed none: one on its working agents (any), one per running op. In the caller's transaction. */
+async function armImplicit(tx: RawAccess, a: ScopeAgent, h: HeldWork): Promise<Array<{ wakeId: string; at: number }>> {
+  const out: Array<{ wakeId: string; at: number }> = [];
+  const now = Date.now(), at = now + WAKE_MAX_MS();
+  const filters: Array<{ tag: string; filter: Record<string, unknown>; note: string }> = [];
+  if (h.kids.length) filters.push({ tag: "agents", filter: { kind: "agents", agents: h.kids.slice(0, 50), mode: "any" }, note: `${IMPLICIT_NOTE} while ${h.kids.length} of your agents were still working: this wakes you when one ends` });
+  for (const op of h.ops.slice(0, 5)) filters.push({ tag: op, filter: { kind: "op", op }, note: `${IMPLICIT_NOTE} while ${op} was still running: this wakes you when it ends` });
+  for (const f of filters) {
+    const key = `implicit:${a.epoch}:${f.tag}`;
+    const wakeId = stableId("job", `${a.agentId}:wake`, key).replace(/^job-/, "wk-");
+    await tx.execute("INSERT OR IGNORE INTO wakes (wake_id, agent_id, idem_key, filter, note, state, at, created_at) VALUES (?, ?, ?, ?, ?, 'armed', ?, ?)", wakeId, a.agentId, key, JSON.stringify(parseFilter(f.filter)), f.note, at, now);
+    const w = wakeRow(((await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", wakeId)) as any[])[0]);
+    await addEvent(tx, "AGENT_WAKE_ARMED", a.agentId, armedData(w), `wake-armed-${wakeId}`);
+    out.push({ wakeId, at });
+  }
+  return out;
+}
+
 /** The result of an agent's last finished attempt (its last agent.done / agent.failed), for a continued attempt's prompt. */
 function lastResultOf(rows: any[]): Record<string, unknown> | null {
   try { return rows.length ? ((JSON.parse(String(rows[0].data)) as { result?: Record<string, unknown> }).result ?? null) : null; } catch { return null; }
@@ -322,6 +379,8 @@ async function continueTx(tx: RawAccess, a: ScopeAgent, o: { by: string; seq: nu
     epoch, JSON.stringify(a.spent ?? {}), JSON.stringify(continued), spec ? JSON.stringify(spec) : null, now, now, a.agentId);
   // Its last attempt's declared result (`capcomd result`) isn't this attempt's.
   await tx.execute("UPDATE kv SET deleted = 1, version = version + 1, updated_at = ? WHERE k = ? AND deleted = 0", now, `_result/${a.agentId}`);
+  // A planner that goes on isn't stopped: the run's reason (goal_stopped) was for its last attempt's end.
+  await tx.execute("DELETE FROM scope_meta WHERE k = 'goal_stopped'");
   await addEvent(tx, "AGENT_CONTINUED", a.agentId, { epoch, from, by: o.by, messageSeq: o.seq }, `continue-${a.agentId}-e${epoch}`);
   return epoch;
 }
@@ -482,6 +541,8 @@ export type GoalState = {
   /** Ready: its planner finished (plannerId), or, in a run without one, its driver declared it done (by, summary). */
   ready: { at: number; plannerId: string | null; by?: string; summary?: string | null } | null;
   decision: GoalDecision | null;
+  /** Why the run is stopped when its planner ended without the goal being ready (a sentence the daemon wrote); null otherwise. */
+  stopped?: { at: number; plannerId: string; reason: string } | null;
   /** The run's planner agent (null: a driver's run, whose root agents are workers). Absent on records from older daemons. */
   planner?: string | null;
 };
@@ -794,9 +855,9 @@ export const scopeActor = actor({
       const unallocated = available(meta.budget, {}, all.filter((a) => !a.parent).map((a) => ({ ...a, tree: tree.get(a.agentId) })));
       const ended = await c.db.execute("SELECT v FROM scope_meta WHERE k = 'ended'");
       const g = await goalOf(c.db);
-      const meta2 = g ? await c.db.execute("SELECT k, v FROM scope_meta WHERE k IN ('goal_ready', 'goal_decision')") : [];
+      const meta2 = g ? await c.db.execute("SELECT k, v FROM scope_meta WHERE k IN ('goal_ready', 'goal_decision', 'goal_stopped')") : [];
       const pick = (k: string) => { const row = meta2.find((x: any) => x.k === k); return row ? JSON.parse(row.v as string) : null; };
-      const goalBranch: GoalState | null = g ? { ...g, ready: pick("goal_ready"), decision: pick("goal_decision"), planner: await plannerOf(c.db, runIdOf(c)) } : null;
+      const goalBranch: GoalState | null = g ? { ...g, ready: pick("goal_ready"), decision: pick("goal_decision"), stopped: pick("goal_stopped"), planner: await plannerOf(c.db, runIdOf(c)) } : null;
       const rt = await c.db.execute("SELECT v FROM scope_meta WHERE k = 'run_title'");
       const agentTitle = rt.length ? (({ title, setBy, at }: RunAgentTitle) => ({ title, setBy, at }))(JSON.parse(rt[0]!.v as string) as RunAgentTitle) : null;
       return { budget: meta.budget as Budget, label: meta.label as string | null, goal: (meta.goal as string | undefined) ?? null, createdAt: meta.createdAt as number, spent, unallocated,
@@ -1113,34 +1174,69 @@ export const scopeActor = actor({
       // while an attempt runs: the time it was idle in between is in none of them.
       const spent = params.spent ? addSpent(a.spentBase, params.spent) : a.spent;
       let continued = false;
+      // An orchestrate agent whose attempt ended while agents of its own still work, or an op it waits on runs, hasn't
+      // finished (held): its wakes stay armed (capcomd arms one for it when it armed none) and the wake that fires
+      // continues it. Nothing below ends the run's work for it: no goal ready, no orphans reaped, no hand-back.
+      let held = null as HeldWork | null;
+      const implicit: Array<{ wakeId: string; at: number }> = [];
+      let stopReason = null as string | null;
+      const goalMod = params.status === "done" && !a.parent && !a.asked ? await import("../primitives/goal") : null;
       await txn(c, async (tx: RawAccess) => {
+        if (params.status === "done" && !a.asked && params.readsMessages !== false && isOrchestrate(a) && !(await archivedOf(tx))) held = await heldWork(tx, a);
+        if (held) holdIn(tx, params.agentId);
         await tx.execute("UPDATE agents_v2 SET status = ?, result = ?, spent = ?, notice = NULL, driver = NULL, driver_until = 0, updated_at = ? WHERE agent_id = ?",
           params.status, JSON.stringify(params.result), JSON.stringify(spent), Date.now(), params.agentId);
+        // Its wake first: the lifecycle feed reads an agent that ended with a wake armed as still going.
+        if (held && !held.armed) implicit.push(...(await armImplicit(tx, a, held)));
         await addEvent(tx, params.status === "done" ? "AGENT_DONE" : "AGENT_FAILED", params.agentId, { result: params.result, spent, budget: a.budget }, perEpoch(`finish-${params.agentId}`, a.epoch));
+        if (held) await putItemTx(tx, params.agentId, noteDraft(`itm-${params.agentId}-held-${a.epoch}`, heldNote(held)));
+        // ADR-026 §1: a message its CLI never took (sent while this attempt was ending, or held back for a model change)
+        // starts its next attempt now: nothing sent to an agent of a run that isn't archived goes unread. An agent that
+        // goes on has not finished either.
+        if (params.readsMessages !== false) continued = await continueIfUnread(tx, params.agentId);
+        const ended = !held && !continued;
         // A goal-branch run is ready when its planner finished its work and no other planner is still at it: the user
         // then sees the goal branch against its base and opens a pull request (or keeps the branch). Once per run. A
-        // planner that asked a question and stopped (ADR-026 §4) hasn't finished.
-        if (params.status === "done" && !a.parent && !a.asked && (await plannerOf(tx, runIdOf(c))) === params.agentId) {
+        // planner that asked a question and stopped (ADR-026 §4) hasn't finished, nor has one whose agents' finished
+        // work is still on its way to the goal branch (never verified, never merged, a merge waiting for a person): the
+        // run is then stopped, and says why (scope_meta goal_stopped).
+        if (ended && goalMod && (await plannerOf(tx, runIdOf(c))) === params.agentId) {
           const g = await goalOf(tx);
           if (g) {
             const at = Date.now();
-            await tx.execute("INSERT OR IGNORE INTO scope_meta (k, v) VALUES ('goal_ready', ?)", JSON.stringify({ at, plannerId: params.agentId }));
-            await addEvent(tx, "RUN_GOAL_COMPLETED", params.agentId, { branch: g.branch, base: g.base, plannerId: params.agentId }, "goal-ready");
+            const agents = ((await tx.execute("SELECT * FROM agents_v2")) as any[]).map(rowToAgent);
+            const ops = ((await tx.execute("SELECT * FROM ops")) as any[]).map(opRow);
+            const open = goalMod.landedOf({ branch: g.branch, planner: params.agentId }, agents, ops).notLanded.filter((n) => goalMod.UNSETTLED.has(n.reason));
+            if (open.length) {
+              stopReason = goalMod.stoppedReason(open);
+              await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at, plannerId: params.agentId, reason: stopReason }));
+            } else {
+              await tx.execute("DELETE FROM scope_meta WHERE k = 'goal_stopped'");
+              await tx.execute("INSERT OR IGNORE INTO scope_meta (k, v) VALUES ('goal_ready', ?)", JSON.stringify({ at, plannerId: params.agentId }));
+              await addEvent(tx, "RUN_GOAL_COMPLETED", params.agentId, { branch: g.branch, base: g.base, plannerId: params.agentId }, "goal-ready");
+            }
           }
         }
         await tx.execute("DELETE FROM awaits WHERE waiter = ?", params.agentId);
         // The parent's thread gets a hand-back card: the child's summary, its artifacts as links and media (one per attempt).
-        // Not for an attempt that ended on a question (ADR-026 §4): it handed nothing back, it asked.
-        if (a.parent && !a.asked) await putItemTx(tx, a.parent, handoffOf(a.parent, params.agentId, params.status, params.result, a.epoch));
-        // ADR-026 §1: a message its CLI never took (sent while this attempt was ending, or held back for a model change)
-        // starts its next attempt now: nothing sent to an agent of a run that isn't archived goes unread.
-        if (params.readsMessages !== false) continued = await continueIfUnread(tx, params.agentId);
+        // Not for an attempt that ended on a question (ADR-026 §4): it handed nothing back, it asked. Nor one that goes on.
+        if (a.parent && !a.asked && ended) await putItemTx(tx, a.parent, handoffOf(a.parent, params.agentId, params.status, params.result, a.epoch));
       }, { name: "scopeFinish" });
-      // An agent that asked and stopped (ADR-026 §4) is waiting for its answer, not finished: its children work on.
-      const orphans = a.asked ? { reaped: [], adopted: [] } : await reapOrphans(c, { ...a, status: params.status });
+      // An agent that asked and stopped (ADR-026 §4) is waiting for its answer, not finished: its children work on. So is
+      // one that goes on (held, or continued by a message it hadn't read).
+      const orphans = a.asked || held || continued ? { reaped: [], adopted: [] } : await reapOrphans(c, { ...a, status: params.status });
+      // A planner that failed or ended while agents of its own still worked: they were stopped, and the run says so.
+      if (orphans.reaped.length && !a.parent) {
+        await txn(c, async (tx: RawAccess) => {
+          if ((await plannerOf(tx, runIdOf(c))) !== params.agentId || !(await goalOf(tx))) return;
+          const n = orphans.reaped.length;
+          await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at: Date.now(), plannerId: params.agentId, reason: `Stopped: the planner ${params.status === "failed" ? "failed" : "ended"} while ${n} agent${n === 1 ? " was" : "s were"} still working, so ${n === 1 ? "it was" : "they were"} stopped` }));
+        }, { name: "scopeGoalStopped" });
+      }
+      for (const w of implicit) await c.schedule.at(w.at, "wakeTimer", { wakeId: w.wakeId });
       agentsChanged(c);
       if (continued) await startDriver(runIdOf(c) ?? a.runId, params.agentId).catch(() => {});
-      return { changed: true, orphans, ...(continued ? { continued: true } : {}), agent: rowToAgent((await c.db.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId))[0]) };
+      return { changed: true, orphans, ...(held ? { held: true } : {}), ...(continued ? { continued: true } : {}), ...(stopReason ? { stopped: stopReason } : {}), agent: rowToAgent((await c.db.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId))[0]) };
     },
 
     /** ADR-019 §3: the supervisor checkpointed the agent's workspace and the engine pushed it to `ref`. */
@@ -1990,12 +2086,12 @@ export const scopeActor = actor({
     },
 
     async getAgent(c, params: { agentId: string }) {
-      const r = await c.db.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId);
+      const r = await c.db.execute(`SELECT a.*, ${ARMED_WAKES} FROM agents_v2 a WHERE a.agent_id = ?`, params.agentId);
       return r.length ? rowToAgent(r[0]) : null;
     },
 
     async listAgents(c, _p: Record<string, never>) {
-      return (await c.db.execute("SELECT * FROM agents_v2 ORDER BY created_at, agent_id")).map(rowToAgent);
+      return (await c.db.execute(`SELECT a.*, ${ARMED_WAKES} FROM agents_v2 a ORDER BY a.created_at, a.agent_id`)).map(rowToAgent);
     },
 
     /**

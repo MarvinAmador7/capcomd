@@ -2390,6 +2390,29 @@ tool limits (`src/config/project-setup.ts` `planProject`: `planner` has `childre
    gave up) ends `failed` (`result.errorKind: "orchestrate_no_children"`, with its last words), never a silent `done`:
    nothing it did can land, so a run whose planner did that doesn't report ok. Its final message is its `summary` when
    it declared none.
+   **An orchestrate agent whose attempt ends while work of its own is going is not finished** (held). Work going: an agent
+   of its own that hasn't ended (a reviewer a verify started included; one that asked a question and stopped isn't), a
+   verify, merge or check of its subtree (or one it asked for) that runs; a wake it armed on nothing that runs holds
+   nothing. It then ends `done` as an attempt (its thread says so in a note) but keeps its wakes armed (`agent.wake_cancelled
+   reason: "ended"` is for an agent that is over), and when it armed none the kernel arms one for it: `agents` (any) on its
+   working agents, an `op` wake per running op, the note starting "capcomd armed this when your turn ended". What fires
+   continues it (ADR-026 §1: a new attempt, its session resumed) with the wake-up as its message. Meanwhile nothing ends for
+   it: its agents aren't reaped (`agent.reaped`), no hand-back goes to its parent, `run.goal_completed` isn't emitted, and
+   the lifecycle feed counts it as live (no `run.completed` while its wake is armed). `Agent.activity` is `wait` (with
+   `wake`) as for a running agent that waits. Stopping the run or the agent cancels its wakes first, so nothing wakes it. A
+   message it hadn't read when its attempt ended continues it at once, with its agents left alone (before, they were
+   reaped and the goal marked ready under it). A failed or cancelled agent, and any agent that isn't an orchestrate agent,
+   end as before (their live agents are reaped).
+   **A planner's end is a ready goal only when its work is on the goal branch** (`run.goal_completed`): a child of the run
+   that finished and was never verified, never merged, or whose merge waits for a person (`notLanded` reasons
+   `not_verified`, `not_merged`, `awaiting_approval`; `verifying` and `still_working` can't remain, it would be held) leaves
+   the run `stopped` (`Run.goalBranch.state`) with a `reason` (`Run.goalBranch.reason`, `GET /v1/runs/{runId}/goal` `reason`,
+   additive, only with state `stopped`: "Stopped: the planner ended with the work of 2 agents not on the goal branch
+   (agt-…: never verified; …)"), and no `run.goal_completed`. A failed check or agent that the planner saw and left is its
+   choice, listed in `notLanded` with the goal still `ready`, as before. A planner that failed or ended while agents
+   of its own worked (they were reaped) reads `stopped` with "the planner failed while N agents were still working, so they
+   were stopped". A run whose agents were reaped because their parent ended while they worked ends `run.cancelled` (cause
+   `parent_ended`, `reason` "Stopped: N agents were still working when their parent ended"), not `run.completed`.
 4. Everyone who hands an orchestrate agent work is told what the mode means: the profile's `description` and `does`
    (`capcomd_profiles`, `capcomd profiles list`, which also show `toolMode`), the MCP server's instructions, the driver
    skill, the planner's brief and the orchestration skill an orchestrate agent gets. They say: it sees everything and

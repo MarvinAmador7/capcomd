@@ -1,0 +1,257 @@
+// An orchestrate agent (a planner or lead) never ends while its agents still work, or an op it waits on runs, or a wake it
+// armed is pending (ADR-026 §1, §3; plugin API §16.1): found in a live run, where a planner ended `done` 5 s after its last
+// message while a verification ran and two agents (one sent back for rework) still worked; its run read as finished, its
+// agents were stopped ("its parent ended") and nothing was merged.
+//
+// The cause: the supervisor closed the CLI's input when a turn's result came with a message still unread in the pipe (the
+// wake-up an `await --wake` fired at once, mid-turn). The CLI answered it after that result, armed a wake in that turn, and
+// exited at the end of it (its input was closed), so the agent ended `done` with the wake armed (cancelled "ended").
+//
+// Here: that race through a real agent CLI (fake claude, the supervisor, the in-VM capcomd); then, on the scope actor, what
+// finishing an orchestrate agent does with agents, ops and wakes pending, with mail unread, and with nothing pending; what
+// a goal says when its planner ended with work not on the goal branch; and a cancel of the held agent.
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { Engine } from "../helpers/test-engine";
+import { capcomd, testPort } from "../helpers/engine";
+import { bareRepo } from "../merge/gitfixture";
+
+let engine: Engine;
+let repo: Awaited<ReturnType<typeof bareRepo>>;
+let env: Record<string, string>;
+let dir = "";
+const runs: string[] = [];
+const saved = { ...process.env };
+
+beforeAll(async () => {
+  // The run's checks take a few seconds: the second wake of the race test waits on one.
+  const r = (repo = await bareRepo({ mode: "direct", test: "sleep 3; echo checked-ok" }));
+  dir = mkdtempSync(join(tmpdir(), "capcomd-planner-end-"));
+  const agentsFile = join(dir, "agents.json");
+  writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: {
+    lead: { provider: "claude", auth: "apikey", maxTurns: 20, children: { allowSpawn: true, maxDepth: 1, maxChildren: 3, allowedChildProfiles: ["lead"] } },
+    orch: { provider: "claude", auth: "apikey", maxTurns: 20, toolMode: "orchestrate", children: { allowSpawn: true, maxDepth: 1, maxChildren: 3, allowedChildProfiles: ["lead"] } },
+  } }));
+  env = {
+    ...r.env,
+    CAPCOMD_HOME: join(dir, "home"),
+    CAPCOMD_AGENTS_FILE: agentsFile,
+    CAPCOMD_SANDBOX: "fake-host",
+    CAPCOMD_AGENT_CLAUDE_BIN: new URL("../agents/fake-claude.sh", import.meta.url).pathname,
+    CAPCOMD_AGENT_WORKDIR: join(dir, "vm"),
+    CAPCOMD_AGENT_POLL_MS: "100",
+    CAPCOMD_VM_RPC_POLL_MS: "200",
+    CAPCOMD_SKIP_PREFLIGHT: "1",
+    CAPCOMD_TRACE_DIR: join(dir, "traces"),
+    CAPCOMD_AUTH_LEDGER: join(dir, "auths.json"),
+    CAPCOMD_ENV_LEDGER: join(dir, "envs.json"),
+    ANTHROPIC_API_KEY: "sk-ant-api03-PLANNEREND-abcdefghijklmnopqrstuvwxyz0123456789",
+    CAPCOMD_ENV: "image",
+    CAPCOMD_MESSAGE_FALLBACK_MS: "600000",
+  };
+  Object.assign(process.env, env); // the engine (actors) inherits process.env
+  const port = await testPort();
+  engine = new Engine("planner-end", { port, dataDir: join(dir, "engine") });
+  await engine.start(null);
+  env.CAPCOMD_ENDPOINT = `http://127.0.0.1:${port}`;
+  process.env.CAPCOMD_ENDPOINT = env.CAPCOMD_ENDPOINT;
+}, 120_000);
+
+afterAll(async () => {
+  const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => (dir && l.includes(dir)) || runs.some((r) => l.includes(`/${r}/`))).map((l) => Number(l.trim().split(/\s+/)[0]));
+  for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  await engine?.stop();
+  for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+});
+
+const cj = async (args: string[]) => {
+  const x = await capcomd([...args, "--json"], env);
+  let j: any = null;
+  try { j = JSON.parse(x.stdout.trim().split("\n").pop()!); } catch {}
+  return { ...x, j };
+};
+const O = () => import("../../src/primitives/ops");
+const scope = async (run: string) => (await import("../../src/core/relay")).client().scope.getOrCreate([run]);
+const events = async (run: string, type: string) => ((await (await scope(run)).getEvents({})) as any[]).filter((e) => e.type === type);
+const newRun = async () => { const run = (await cj(["run", "new"])).j?.runId as string; runs.push(run); return run; };
+/** An agent that isn't started (no CLI): the scope's record of it, to finish by hand. */
+const spawn = async (run: string, key: string, profile: string, parent?: string) =>
+  (await O()).spawnAgent({ runId: run, task: `[steady] ${key}`, key, profile, start: false, ...(parent ? { parent } : {}) }).then((x) => x.agentId as string);
+const CHECK = (id: string, askedBy: string, agentId: string | null = null) => ({ ref: "main", branch: "main", sha: "0000000", agentId, askedBy, id });
+const stop = async (run: string) => { await (await O()).cancelAgents(run, undefined, "test over"); };
+
+test("a message unread when a turn's result comes doesn't end the agent: the wake armed in the turn that answers it still wakes it", async () => {
+  const run = await newRun();
+  const id = (await cj(["spawn", run, "--profile", "lead", "--task", "[wake-mid] build it", "--key", "race"])).j?.agentId;
+  expect(id).toMatch(/^agt-/);
+  const agent = (await cj(["await", run, id, "--timeout-ms", "90000"])).j?.agents?.[0];
+  expect(agent?.status).toBe("done");
+  const heard = await repo.show(agent.result.branch, "messages.txt");
+  // Both wake-ups reached it: the check-in that fired mid-turn, and the check it armed answering that one.
+  expect(heard.split("Wake-up ").length - 1).toBe(2);
+  expect(heard).toMatch(/Wake-up wk-\S+: check chk-\S+ passed/);
+  expect(heard).toContain("second");
+  // It ended after both: no wake of its was cancelled because it ended.
+  expect((await events(run, "AGENT_WAKE_CANCELLED")).filter((e: any) => e.agentId === id)).toHaveLength(0);
+  expect((await events(run, "AGENT_WOKEN")).filter((e: any) => e.agentId === id)).toHaveLength(2);
+}, 120_000);
+
+test("an orchestrate agent whose turn ended with an agent of its own still working is held: no orphan is reaped, a wake is armed, and the agent's end is a wake away", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "p1", "orch"), C = await spawn(run, "c1", "lead", P), D = await spawn(run, "d1", "lead", P);
+  const fin: any = await s.finish({ agentId: P, status: "done", result: { summary: "the infra task is done, verification is running" } });
+  expect(fin).toMatchObject({ changed: true, held: true, orphans: { reaped: [], adopted: [] } });
+  expect(fin.continued).toBeUndefined();
+  const p = await s.getAgent({ agentId: P });
+  expect(p).toMatchObject({ status: "done", held: true });
+  // Its agents work on: neither was stopped.
+  expect((await s.getAgent({ agentId: C }))?.status).toBe("pending");
+  expect((await s.getAgent({ agentId: D }))?.status).toBe("pending");
+  expect(await events(run, "AGENT_REAPED")).toHaveLength(0);
+  // capcomd armed a wake on them for it, and said so in its thread.
+  const wakes = (await s.wakeList({ agentId: P, state: "armed" }));
+  expect(wakes).toHaveLength(1);
+  expect(wakes[0]).toMatchObject({ filter: { kind: "agents", agents: [C, D], mode: "any" } });
+  expect(wakes[0]!.note).toContain("capcomd armed this when your turn ended");
+  expect((await events(run, "AGENT_WAKE_ARMED")).filter((e: any) => e.agentId === P)).toHaveLength(1);
+  const items = ((await s.getItems({ agentId: P })) as any).items ?? (await s.getItems({ agentId: P }));
+  expect(JSON.stringify(items)).toContain("so it isn't finished");
+  // One of them ends: it wakes the agent, which continues (a new attempt), its wake-up naming what happened.
+  await s.finish({ agentId: C, status: "done", result: { summary: "c done" } });
+  const woken = await s.getAgent({ agentId: P });
+  expect(woken).toMatchObject({ status: "running", held: false, epoch: 2 });
+  expect((await events(run, "AGENT_CONTINUED")).filter((e: any) => e.agentId === P)).toHaveLength(1);
+  const mail = await s.inbox({ agentId: P });
+  expect(mail.at(-1)!.body).toContain(`${C} ended: done`);
+  expect(mail.at(-1)!.body).toContain("capcomd armed this when your turn ended");
+  expect((await s.getAgent({ agentId: D }))?.status).not.toBe("cancelled");
+  await stop(run);
+}, 60_000);
+
+test("a running op of its subtree holds it too (a verify, merge or check), and the op's end continues it", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "p2", "orch"), C = await spawn(run, "c2", "lead", P);
+  await s.finish({ agentId: C, status: "done", result: { summary: "c done" } }); // nothing of its own works now
+  await s.startOp({ opId: "vfy-held", kind: "verify", paramsHash: "h", data: { ...CHECK("vfy-held", P, C) } });
+  const fin: any = await s.finish({ agentId: P, status: "done", result: { summary: "verification is running" } });
+  expect(fin).toMatchObject({ changed: true, held: true });
+  expect((await s.wakeList({ agentId: P, state: "armed" })).map((w: any) => w.filter)).toEqual([{ kind: "op", op: "vfy-held" }]);
+  expect(await s.getAgent({ agentId: P })).toMatchObject({ status: "done", held: true });
+  await s.finishOp({ opId: "vfy-held", state: "passed", result: { pass: true, branch: "main", commit: "0000000", checks: { passed: true, status: "passed" } } });
+  expect(await s.getAgent({ agentId: P })).toMatchObject({ status: "running", held: false });
+  expect((await s.inbox({ agentId: P })).at(-1)!.body).toContain("verify vfy-held passed");
+  await stop(run);
+}, 60_000);
+
+test("a wake it armed itself is kept when its attempt ends (it isn't cancelled as ended), and it continues the agent", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "p3", "orch");
+  await s.startOp({ opId: "chk-own", kind: "check", paramsHash: "o", data: { ...CHECK("chk-own", P) } });
+  const w = (await s.wakeArm({ agentId: P, filter: { kind: "op", op: "chk-own" }, at: Date.now() + 60_000, key: "own" })).wake;
+  const fin: any = await s.finish({ agentId: P, status: "done", result: { summary: "waiting on the check" } });
+  expect(fin).toMatchObject({ held: true });
+  // Its own wake, not a second one of capcomd's.
+  expect((await s.wakeList({ agentId: P, state: "armed" })).map((x: any) => x.wakeId)).toEqual([w.wakeId]);
+  expect((await events(run, "AGENT_WAKE_CANCELLED")).filter((e: any) => e.agentId === P)).toHaveLength(0);
+  await s.finishOp({ opId: "chk-own", state: "passed", result: { pass: true, branch: "main", commit: "0000000", checks: { passed: true, status: "passed" } } });
+  expect(await s.getAgent({ agentId: P })).toMatchObject({ status: "running" });
+  await stop(run);
+}, 60_000);
+
+test("nothing pending: an orchestrate agent finishes, as before (its ended agents aren't work)", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "p4", "orch"), C = await spawn(run, "c4", "lead", P);
+  await s.finish({ agentId: C, status: "done", result: { summary: "c done" } });
+  const fin: any = await s.finish({ agentId: P, status: "done", result: { summary: "all done" } });
+  expect(fin).toMatchObject({ changed: true, orphans: { reaped: [], adopted: [] } });
+  expect(fin.held).toBeUndefined();
+  expect(await s.getAgent({ agentId: P })).toMatchObject({ status: "done", held: false });
+  expect(await s.wakeList({ agentId: P, state: "armed" })).toHaveLength(0);
+}, 60_000);
+
+test("an agent that isn't an orchestrate agent still reaps its live agents when it ends, and a failed planner does too", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const L = await spawn(run, "l5", "lead"), LC = await spawn(run, "lc5", "lead", L);
+  const fin: any = await s.finish({ agentId: L, status: "done", result: { summary: "done" } });
+  expect(fin.held).toBeUndefined();
+  expect(fin.orphans.reaped).toEqual([LC]);
+  expect((await s.getAgent({ agentId: LC }))?.status).toBe("cancelled");
+  const P = await spawn(run, "p5", "orch"), PC = await spawn(run, "pc5", "lead", P);
+  const failed: any = await s.finish({ agentId: P, status: "failed", result: { error: "crashed" } });
+  expect(failed.held).toBeUndefined();
+  expect(failed.orphans.reaped).toEqual([PC]);
+}, 60_000);
+
+test("a message it hadn't read continues the agent instead of ending it: its agents aren't reaped, no goal is ready", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "p6", "orch"), C = await spawn(run, "c6", "lead", P);
+  await (await import("../../src/primitives/state")).kvWrite(run, { k: "_goal", value: { branch: "feat/x", base: "main" }, writer: "operator" });
+  await (await import("../../src/primitives/state")).kvWrite(run, { k: "_planner", value: { agentId: P }, writer: "operator" });
+  await s.sendMessage({ to: P, from: "operator", body: "one more thing" });
+  // (sent to a pending agent: unread when it ends)
+  const fin: any = await s.finish({ agentId: P, status: "done", readsMessages: true, result: { summary: "done" } });
+  expect(fin).toMatchObject({ continued: true, orphans: { reaped: [], adopted: [] } });
+  expect((await s.getAgent({ agentId: C }))?.status).toBe("pending");
+  expect(await events(run, "RUN_GOAL_COMPLETED")).toHaveLength(0);
+  await stop(run);
+}, 60_000);
+
+test("the goal: a planner that ended with finished work never verified or merged leaves the run stopped, with the reason; with nothing left, ready", async () => {
+  const { goalSummary } = await import("../../src/primitives/goal");
+  const State = await import("../../src/primitives/state");
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "p7", "orch"), C = await spawn(run, "c7", "lead", P);
+  await State.kvWrite(run, { k: "_goal", value: { branch: "feat/x", base: "main" }, writer: "operator" });
+  await State.kvWrite(run, { k: "_planner", value: { agentId: P }, writer: "operator" });
+  // A child that finished with a commit nobody verified, then its planner ends.
+  await s.finish({ agentId: C, status: "done", result: { summary: "c done", branch: `capcomd/${run}/${C}`, commit: "abc1234" } });
+  const fin: any = await s.finish({ agentId: P, status: "done", result: { summary: "I'm done" } });
+  expect(fin.held).toBeUndefined();
+  expect(fin.stopped).toContain(`${C}: never verified`);
+  expect(await events(run, "RUN_GOAL_COMPLETED")).toHaveLength(0);
+  const meta = (await s.getScope({})) as any;
+  const agents = await s.listAgents({});
+  expect(goalSummary(meta.goalBranch, agents, !!meta.ended)).toMatchObject({ state: "stopped", readyAt: null, reason: expect.stringContaining("not on the goal branch") });
+  // The same planner, its child's work now merged: ready (a verified and merged child isn't open work).
+  const run2 = await newRun();
+  const s2 = await scope(run2);
+  const P2 = await spawn(run2, "p8", "orch"), C2 = await spawn(run2, "c8", "lead", P2);
+  await State.kvWrite(run2, { k: "_goal", value: { branch: "feat/x", base: "main" }, writer: "operator" });
+  await State.kvWrite(run2, { k: "_planner", value: { agentId: P2 }, writer: "operator" });
+  // A report agent has no work of its own to land: nothing is open.
+  await s2.finish({ agentId: C2, status: "done", result: { summary: "found it" } });
+  const ok: any = await s2.finish({ agentId: P2, status: "done", result: { summary: "all done" } });
+  expect(ok.stopped).toBeUndefined();
+  expect(await events(run2, "RUN_GOAL_COMPLETED")).toHaveLength(1);
+  const m2 = (await s2.getScope({})) as any;
+  expect(goalSummary(m2.goalBranch, await s2.listAgents({}), !!m2.ended)).toMatchObject({ state: "ready", reason: null });
+}, 60_000);
+
+test("a held planner is still at its goal (not stopped), the run still reads as live, and stopping the run cancels its wakes without waking it", async () => {
+  const { goalSummary } = await import("../../src/primitives/goal");
+  const State = await import("../../src/primitives/state");
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "p9", "orch"), C = await spawn(run, "c9", "lead", P);
+  await State.kvWrite(run, { k: "_goal", value: { branch: "feat/x", base: "main" }, writer: "operator" });
+  await State.kvWrite(run, { k: "_planner", value: { agentId: P }, writer: "operator" });
+  await s.finish({ agentId: P, status: "done", result: { summary: "waiting" } });
+  const meta = (await s.getScope({})) as any;
+  expect(goalSummary(meta.goalBranch, await s.listAgents({}), false)).toMatchObject({ state: "working", reason: null });
+  expect(await events(run, "RUN_GOAL_COMPLETED")).toHaveLength(0);
+  // Stop: the planner's wake goes first, so the child's end doesn't wake it.
+  await (await O()).cancelAgents(run, undefined, "the user stopped it");
+  expect((await s.getAgent({ agentId: P }))).toMatchObject({ status: "done", held: false });
+  expect((await s.getAgent({ agentId: C }))?.status).toBe("cancelled");
+  expect((await events(run, "AGENT_CONTINUED")).filter((e: any) => e.agentId === P)).toHaveLength(0);
+  expect((await s.wakeList({ agentId: P, state: "armed" }))).toHaveLength(0);
+}, 60_000);
