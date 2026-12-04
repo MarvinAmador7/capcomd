@@ -509,7 +509,7 @@ export const EventData = {
 		mode: z.string().describe("pr or direct"),
 		target: z.string().describe("The target branch"),
 		check: z.string().describe("The check command (\"\" for none), as the user typed it"),
-		agents: z.array(z.string()).describe("claude and/or codex"),
+		agents: z.array(z.string()).describe("claude, codex and/or fx"),
 		budgetUsd: z.number().nullable().describe("The spend cap per run in USD; null for none"),
 		gitignored: z.boolean().optional().describe("`.capcomd/` was added to the checkout's .gitignore (the body asked for `gitignore`)"),
 		clientId: z.string().describe("The API client that set it up (cli-…)"),
@@ -1276,13 +1276,13 @@ export const ACTION_DOC = "Capability sandboxes.actions. Act on one machine; tod
 export const RESOURCE_DOC = "Capability sandboxes.resources. One machine (as in …/resources, from the same cached list) and `terminalCommand`, the command that opens a shell in it. 404 `not_found` when capcomd doesn't list it at this place (only ids with capcomd's prefix are ever looked up).";
 
 /** GET /v1/projects/inspect, POST /v1/projects (capability projects.setup): set up a folder as a capcomd project. */
-export const SetupAgentName = z.enum(["claude", "codex"]);
+export const SetupAgentName = z.enum(["claude", "codex", "fx"]);
 export const ProjectSettings = z.object({
 	repo: z.string().nullable().describe("CAPCOMD_REPO: the repository agents work on"),
 	mode: z.string().nullable().describe("pr (a pull request merged by capcomd) or direct (pushed to the target)"),
 	target: z.string().nullable().describe("The branch work merges into"),
 	check: z.string().describe("The check every change must pass (`run.checks.unit`); \"\" for none"),
-	agents: z.array(z.string()).describe("The agents it has workers for: claude and/or codex"),
+	agents: z.array(z.string()).describe("The agents it has workers for: claude, codex and/or fx"),
 	budgetUsd: z.number().nullable().describe("The spend cap per run in USD (driver.maxRunBudget); null for none"),
 });
 export const ProjectProblemCode = z.enum(["not_found", "not_git", "home", "no_origin", "not_github"]);
@@ -1292,7 +1292,7 @@ export const ProjectProblem = z.object({
 });
 export const ProjectAgentInfo = z.object({
 	provider: SetupAgentName,
-	label: z.string().describe("\"Claude Code\" or \"Codex\""),
+	label: z.string().describe("\"Claude Code\", \"Codex\" or \"fx\""),
 	loggedIn: z.boolean().describe("It has a login in at least one place (GET /v1/logins)"),
 	auth: z.enum(["subscription", "apikey"]).describe("How its profiles would log in: subscription (a plan login, or none yet) or apikey (only an API key: it bills per use, so setup asks for a spend cap)"),
 	places: z.array(z.object({ sandbox: z.string(), loggedIn: z.boolean(), how: z.enum(["plan", "api_key"]).nullable() })).describe("Its login in each place, as GET /v1/logins"),
@@ -1319,8 +1319,8 @@ export const ProjectInspect = z.object({
 	branches: z.array(z.string()).describe("origin's branches from the local refs (no fetch), the default one included"),
 	suggestedCheck: z.string().describe("The check `capcomd setup project` would suggest (package.json's test script: `bun run test`, `npm test`); \"\" for none"),
 	suggestedMode: z.enum(["pr", "direct"]).describe("pr when ghReady, else direct (as the wizard suggests)"),
-	suggestedAgents: z.array(SetupAgentName).describe("The agents with a login (claude when neither has one)"),
-	agents: z.array(ProjectAgentInfo).describe("claude, then codex"),
+	suggestedAgents: z.array(SetupAgentName).describe("The agents with a login (claude when none has one). fx is suggested only with a login of its own (a Vercel or Grok plan login, or AI_GATEWAY_API_KEY), like the others"),
+	agents: z.array(ProjectAgentInfo).describe("claude, then codex, then fx (fx: a plan login with `capcomd auth login fx`, or AI_GATEWAY_API_KEY, which bills per use)"),
 	budgetAsked: z.boolean().describe("One of suggestedAgents would bill an API key, so the form asks for a spend cap per run. For another choice: any chosen agent whose `auth` is apikey"),
 	problems: z.array(ProjectProblem).describe("What blocks setting it up; empty when it can be set up. POST /v1/projects refuses with the first one's message"),
 });
@@ -1331,7 +1331,7 @@ export const ProjectSetupBody = z.object({
 	mode: z.enum(["pr", "direct"]).describe("pr: verified work lands as a pull request capcomd merges (needs `ghReady`); direct: pushed to the target branch"),
 	target: BranchName.describe("The branch work merges into, e.g. main (merges into protected branches wait for an approval)"),
 	check: z.string().max(2000).refine((c) => !/[\n\r\u0000]/.test(c), "check is one line").optional().describe("The command every change must pass, e.g. `bun run test`; \"\" for none (an existing check is kept). Omitted (capability projects.git): the project's current check when it's set up, else inspect's `suggestedCheck` (possibly none)"),
-	agents: z.array(SetupAgentName).min(1).max(2).describe("claude, codex or both (each once): a worker profile per agent; the reviewer and planner use Claude Code when it's chosen"),
+	agents: z.array(SetupAgentName).min(1).max(3).describe("claude, codex and/or fx (each once): a worker profile per agent; the reviewer and planner use the first of claude, codex, fx that is chosen"),
 	budgetUsd: z.number().positive().optional().describe("A spend cap per run in USD, only when `budgetAsked` for these agents (one bills an API key); omitted: no limit"),
 	expect: z.object({ repo: z.string().nullable().optional().describe("The `repo` inspect returned") }).optional().describe("What the form was filled from: when the folder's origin isn't `expect.repo` any more, 409 `conflict` and nothing is written. Send it"),
 	gitignore: z.boolean().optional().describe("Capability projects.git. true: make sure git ignores `.capcomd/` in the checkout (one line appended to its .gitignore, which is created when missing; nothing when git already ignores it). Default false"),
