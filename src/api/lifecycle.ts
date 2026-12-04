@@ -76,6 +76,10 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 	let run: "new" | "running" | "paused" | "ended" = "new";
 	// runCancel: a run-wide cancel (agent.cancelled with by "run", the operator's Stop) ended the run, whatever ended before.
 	let anyFailed = false, anyDone = false, runCancel = false;
+	// reaped: agents stopped because their parent ended while they still worked (agent.reaped); armed: the wakes an agent
+	// waits on that outlive its attempt (wake id → agent).
+	let reaped = 0;
+	const armed = new Map<string, string>();
 	const runEvt = (e: RawEvent, type: keyof typeof RunLifecycleData, cause: LifecycleCause) => {
 		const env = toEnvelope(runId, { ...e, type, agentId: null, data: { cause, agentId: e.agentId } }, next(runId), projectId);
 		env.agentId = e.agentId; env.entity = runId; env.id = `evt_${runId}_${e.seq}_${type}`; env.text = RUN_TEXT[type]!;
@@ -105,7 +109,17 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 		// events, passed through with a cause; they don't move the run's state above (its agents do).
 		if (t in GOAL_CAUSE) { out.push(toEnvelope(runId, { ...e, data: { ...e.data, cause: GOAL_CAUSE[t]! } }, next(k), projectId)); continue; }
 		if (t in TITLE_CAUSE) { out.push(toEnvelope(runId, { ...e, data: { ...e.data, cause: TITLE_CAUSE[t]! } }, next(k), projectId)); continue; }
-		if (t in WAKE_CAUSE) { if (e.agentId) out.push(toEnvelope(runId, { ...e, data: { ...e.data, cause: WAKE_CAUSE[t]! } }, next(k), projectId)); continue; }
+		if (t in WAKE_CAUSE) {
+			if (e.agentId) {
+				// An agent that ended its turn with a wake kept armed (an orchestrate agent whose agents still worked) hasn't
+				// finished: it counts as live until the wake fires or is cancelled (its own check-ins don't hold anything).
+				const d = e.data as { wakeId?: string; kind?: string };
+				if (t === "AGENT_WAKE_ARMED" && d.kind !== "timer" && d.wakeId) armed.set(d.wakeId, e.agentId);
+				else if ((t === "AGENT_WOKEN" || t === "AGENT_WAKE_CANCELLED") && d.wakeId && d.kind !== "timer") armed.delete(d.wakeId);
+				out.push(toEnvelope(runId, { ...e, data: { ...e.data, cause: WAKE_CAUSE[t]! } }, next(k), projectId));
+			}
+			continue;
+		}
 		if (t in ASK_CAUSE) {
 			if (!e.agentId) continue;
 			out.push(toEnvelope(runId, { ...e, data: { ...e.data, cause: ASK_CAUSE[t]! } }, next(k), projectId));
@@ -165,16 +179,24 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 		else if (t === "AGENT_DONE") { status.set(a, "done"); anyDone = true; }
 		else if (t === "AGENT_FAILED") { status.set(a, "failed"); anyFailed = true; }
 		else if (TERMINAL.has(t)) { status.set(a, "cancelled"); if (t === "AGENT_CANCELLED" && (e.data as any)?.by === "run") runCancel = true; }
-		const live = [...status.values()].filter((s) => s === "pending" || s === "running" || s === "paused");
+		if (t === "AGENT_REAPED") reaped++;
+		const live = [...status].filter(([id, s]) => s === "pending" || s === "running" || s === "paused" || (s === "done" && [...armed.values()].includes(id))).map(([, s]) => s);
 		if ((t === "AGENT_STARTED" || t === "AGENT_RESUMED" || t === "AGENT_CONTINUED") && (run === "new" || run === "ended")) { runEvt(e, "run.started", t === "AGENT_CONTINUED" ? "continued" : "started"); run = "running"; }
 		else if (t === "AGENT_RESUMED" && run === "paused") { runEvt(e, "run.resumed", "resumed"); run = "running"; }
 		else if (isPause && run === "running" && live.length && live.every((s) => s === "paused")) { runEvt(e, "run.paused", "all_agents_paused"); run = "paused"; }
 		else if (TERMINAL.has(t) && run !== "new" && run !== "ended" && live.length === 0) {
 			if (runCancel && (anyFailed || anyDone)) runEvt(e, "run.cancelled", "cancelled");
 			else if (anyFailed) runEvt(e, "run.failed", "agent_failed");
+			// Agents were stopped mid-work because their parent ended: the run was cut short, not completed.
+			else if (anyDone && reaped) {
+				runEvt(e, "run.cancelled", "parent_ended");
+				const env = out.at(-1)!;
+				env.data = { ...env.data, reason: `Stopped: ${reaped} agent${reaped === 1 ? " was" : "s were"} still working when their parent ended` };
+				env.text = "The run was stopped: its parent ended while agents still worked.";
+			}
 			else if (anyDone) runEvt(e, "run.completed", "all_agents_done");
 			else runEvt(e, "run.cancelled", "all_agents_cancelled");
-			run = "ended"; anyFailed = false; anyDone = false; runCancel = false;
+			run = "ended"; anyFailed = false; anyDone = false; runCancel = false; reaped = 0;
 		}
 	}
 	return out;
