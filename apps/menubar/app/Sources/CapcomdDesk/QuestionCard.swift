@@ -5,9 +5,11 @@ import CapcomdUI
 import CapcomdBot
 
 /// A question an agent asked and stopped on (capability agents.ask), docked at its column's foot above its message box
-/// (DurableAsked-v3, which wins on measurements): who asked whom, the question, then what waits on it (or that its work
-/// is saved), the numbered options with the recommended one tagged and its reason under it (one muted line, two then
-/// "more"), "Something else…" (the box below takes a free answer), and Answer ↵. Keys 1…n pick an option and Return
+/// (DurableAsked-v3, which wins on measurements): who asked whom, the question (markdown, in a region that scrolls past
+/// about 40 % of the window), then what waits on it (or that its work is saved) as a quiet block of its own, the numbered
+/// options (a label wraps to three lines, the whole one in its tooltip) with the recommended one tagged and its reason under
+/// it (in full when short, else four lines then "Show more"), "Something else…" (the box below takes a free answer), and
+/// Answer ↵. Keys 1…n pick an option and Return
 /// answers, only while its column has focus and no text field takes the keys (`DeskModel.returnApproves`), as the
 /// decision bar's Return. Asked of an agent, the card is neutral and says the agent may answer; asked of you, the
 /// column's amber ring says so. Once answered it goes, and the thread keeps its one line (AnsweredLine).
@@ -32,6 +34,10 @@ struct QuestionCard: View {
   /// The option picked (0: the recommended one, first); `options.count`: Something else….
   @State private var picked = 0
   @State private var whyOpen = false
+  /// The window's height: the question's region scrolls past 40 % of it, and never grows past 360 pt (a popover has a window of
+  /// its own: a fixed cap).
+  @State private var windowHeight: CGFloat = 0
+  private var questionCap: CGFloat { placement.isPopover ? 260 : min(360, max(160, (windowHeight > 0 ? windowHeight : 800) * 0.4)) }
 
   var body: some View {
     let expanded = inPane && pane?.expanded == true
@@ -39,14 +45,12 @@ struct QuestionCard: View {
     let keys = !card.sending && (placement.isPopover || focused && model.returnApproves && (model.needs.isOpen ? inNeeds : !inNeeds && model.nav.sidebarOpen == inPane))
     return VStack(alignment: .leading, spacing: 6) {
       who
-      Text(verbatim: card.question.plain).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.AskCard.t1)
-        .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+      CappedScroll(cap: questionCap) { AskMarkdownText(card.question.plain, size: 13.5, color: Theme.AskCard.t1, lineSpacing: 4) }
+        .accessibilityLabel(card.question.plain)
       if let h = card.holds {
-        (Text(verbatim: "Waiting on this: ").foregroundStyle(Theme.AskCard.t3) + Text(verbatim: h.plain).foregroundStyle(Theme.AskCard.t2))
-          .font(.system(size: 12)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+        AskAside(symbol: "hourglass", label: "Waiting on this", words: h.plain).padding(.top, 6)
       } else {
-        Text(verbatim: QuestionCardModel.saved).font(.system(size: 12)).foregroundStyle(Theme.AskCard.t2).lineSpacing(4)
-          .fixedSize(horizontal: false, vertical: true)
+        AskAside(symbol: "checkmark.circle", label: QuestionCardModel.savedLabel, words: QuestionCardModel.savedBody).padding(.top, 6)
       }
       VStack(alignment: .leading, spacing: 4) {
         ForEach(Array(card.options.enumerated()), id: \.offset) { i, o in
@@ -68,6 +72,7 @@ struct QuestionCard: View {
       }
       .padding(.top, 8)
     }
+    .background(WindowHeightReader { windowHeight = $0 })
     // Keys 1…n (and n+1, Something else…) pick an option.
     .background {
       if keys {
@@ -103,36 +108,35 @@ struct QuestionCard: View {
       HStack(spacing: 10) {
         Text(verbatim: "\(i + 1)").font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(Theme.AskCard.t2)
           .frame(minWidth: 18, minHeight: 18).background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.AskCard.kbdFill))
-        Text(verbatim: label).font(.system(size: 13)).foregroundStyle(muted ? Theme.AskCard.t3 : Theme.AskCard.t1).lineLimit(1).truncationMode(.tail)
-        Spacer(minLength: 0)
+        Text(verbatim: label).font(.system(size: 13)).foregroundStyle(muted ? Theme.AskCard.t3 : Theme.AskCard.t1).lineSpacing(2)
+          .lineLimit(3).truncationMode(.tail).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
         if recommended {
           Text("Recommended").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.AskCard.t2)
             .padding(.horizontal, 6).frame(height: 18).background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.AskCard.kbdFill))
         }
       }
-      .padding(.horizontal, 10).frame(height: 40)
+      .padding(.horizontal, 10).padding(.vertical, 9).frame(minHeight: 40)
       .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(sel ? Theme.AskCard.selected : .clear))
       .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(sel ? Theme.AskCard.strong : Theme.AskCard.line, lineWidth: 0.5))
       .contentShape(Rectangle())
     }
     .buttonStyle(PressableStyle())
+    .help(label)   // the whole label, when three lines cut it
     .accessibilityLabel(recommended ? "\(label), recommended" : label)
     .accessibilityHint(card.why.flatMap { recommended ? $0.plain : nil } ?? "")
     .accessibilityAddTraits(sel ? .isSelected : [])
   }
 
-  /// The recommended option's reason: one muted line under it, two lines then "more".
+  /// The recommended option's reason, as markdown: in full when it is short (about four lines), else four lines and "Show more".
   private func why(_ text: String) -> some View {
-    HStack(alignment: .lastTextBaseline, spacing: 6) {
-      Text(verbatim: text).font(.system(size: 12)).foregroundStyle(Theme.AskCard.t2).lineSpacing(5)
-        .lineLimit(whyOpen ? nil : 2).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-      if !whyOpen && text.count > 120 {
-        Button("more") { whyOpen = true }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.AskCard.t3)
-          .accessibilityLabel("Show the whole reason")
+    let long = text.count > 230
+    return VStack(alignment: .leading, spacing: 2) {
+      AskMarkdownText(text, size: 12.5, color: Theme.AskCard.t2, lineSpacing: 4).lineLimit(whyOpen || !long ? nil : 4)
+      if long {
+        Button(whyOpen ? "Show less" : "Show more") { whyOpen.toggle() }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Theme.AskCard.t3)
       }
     }
     .padding(.leading, 38).padding(.trailing, 10).padding(.top, 2).padding(.bottom, 4)
-    .accessibilityHidden(true)
   }
 
   /// Answer with the picked option; Something else… hands over to the message box below (its message is the answer).
