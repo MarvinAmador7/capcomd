@@ -68,3 +68,42 @@ test("a slow source never gets overlapping daemon-stream ticks", async () => {
 	await stream(app, "/v1/streams/daemon/events", 400);
 	expect(maxInRuns()).toBe(1);
 });
+
+// 0.15.0-beta.2 (2026-12-03): the daemon's log filled with 937,000 "TypeError: Invalid state: Controller is already closed"
+// from stream heartbeats that outlived their stream. A stream that is cancelled while it is still starting must leave no timer
+// behind, and a write to a closed controller must end the stream instead of throwing on every tick.
+test("a stream cancelled while it starts leaves no timer running", async () => {
+	const live = new Set<unknown>();
+	const [si, ci] = [globalThis.setInterval, globalThis.clearInterval];
+	globalThis.setInterval = ((fn: () => void, ms: number) => { const t = si(fn, ms); live.add(t); return t; }) as typeof setInterval;
+	globalThis.clearInterval = ((t: never) => { live.delete(t); ci(t); }) as typeof clearInterval;
+	try {
+		let release!: () => void;
+		const gate = new Promise<void>((r) => { release = r; });
+		const src = memorySource({ runs: [run("run-a")] });
+		const runs = src.runs;
+		src.runs = async () => { await gate; return runs(); };
+		const app = harnessApp({ source: src, clients: () => loadClients(cpath), state: harnessState(null), pollMs: 10, heartbeatMs: 10 });
+		const res = await app.request("/v1/streams/daemon/events", { headers: { authorization: `Bearer ${tok}` } });
+		await res.body!.getReader().cancel();
+		release();
+		await sleep(60);
+		expect(live.size).toBe(0);
+	} finally { globalThis.setInterval = si; globalThis.clearInterval = ci; }
+});
+
+test("a heartbeat that finds its controller closed ends the stream quietly", async () => {
+	const errors: unknown[] = [];
+	const onErr = (e: unknown) => errors.push(e);
+	process.on("uncaughtException", onErr);
+	try {
+		const app = harnessApp({ source: memorySource({ runs: [run("run-a")] }), clients: () => loadClients(cpath), state: harnessState(null), pollMs: 10, heartbeatMs: 10 });
+		const res = await app.request("/v1/streams/daemon/events", { headers: { authorization: `Bearer ${tok}` } });
+		const reader = res.body!.getReader();
+		await reader.read();
+		reader.releaseLock();
+		await res.body!.cancel().catch(() => {});
+		await sleep(80);
+		expect(errors.filter((e) => String(e).includes("already closed"))).toEqual([]);
+	} finally { process.off("uncaughtException", onErr); }
+});

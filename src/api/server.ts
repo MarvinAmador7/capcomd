@@ -1130,13 +1130,15 @@ export function harnessApp(o: ServerOptions) {
 		let closed = false, hb: ReturnType<typeof setInterval> | undefined, detach: (() => void) | undefined;
 		const end = () => { if (closed) return; closed = true; clearInterval(hb); detach?.(); };
 		const stream = new ReadableStream<Uint8Array>({ start: (k) => { ctl = k; }, cancel: end });
+		// A write to a controller that is already closed ends the stream instead of throwing on every heartbeat (see the events stream).
+		const push = (chunk: string) => { if (closed) return; try { ctl.enqueue(enc.encode(chunk)); } catch { end(); } };
 		const sink: FrameSink = {
-			frame: (f) => { if (!closed) ctl.enqueue(enc.encode(`id: ${f.seq}\nevent: ${f.frame}\ndata: ${JSON.stringify(f)}\n\n`)); },
+			frame: (f) => push(`id: ${f.seq}\nevent: ${f.frame}\ndata: ${JSON.stringify(f)}\n\n`),
 			close: () => { if (closed) return; end(); try { ctl.close(); } catch { /* already closed */ } },
 		};
-		ctl.enqueue(enc.encode(": connected\n\n"));
+		push(": connected\n\n");
 		try { detach = host.protocol.attach(c.req.param("name"), caller(c), c.req.query("session") ?? "", last, sink); } catch (e) { closed = true; return refusedBy(c, e); }
-		hb = setInterval(() => { if (!closed) ctl.enqueue(enc.encode(": heartbeat\n\n")); }, heartbeatMs);
+		hb = setInterval(() => push(": heartbeat\n\n"), heartbeatMs);
 		c.req.raw.signal?.addEventListener?.("abort", end);
 		return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } });
 	});
@@ -1198,9 +1200,14 @@ export function harnessApp(o: ServerOptions) {
 		const last = lastRaw && /^\d+$/.test(lastRaw) ? Number(lastRaw) : null;
 		const enc = new TextEncoder();
 		let timer: ReturnType<typeof setInterval> | undefined, hb: ReturnType<typeof setInterval> | undefined, threadTimer: ReturnType<typeof setInterval> | undefined, closed = false;
+		const stop = () => { closed = true; clearInterval(timer); clearInterval(hb); clearInterval(threadTimer); };
 		const stream = new ReadableStream<Uint8Array>({
 			start: async (ctl) => {
-				const send = (event: string, data: unknown, id?: number) => { if (!closed) ctl.enqueue(enc.encode(`${id !== undefined ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); };
+				// Every write goes through push: a controller that is already closed (the client went away and the runtime closed the
+				// stream before, or without, calling cancel) ends the stream and its timers instead of throwing on every tick forever
+				// (0.15.0-beta.2, 2026-12-03: leaked heartbeats wrote 937,000 "Controller is already closed" errors, 640 MB of log).
+				const push = (chunk: string) => { if (closed) return; try { ctl.enqueue(enc.encode(chunk)); } catch { stop(); } };
+				const send = (event: string, data: unknown, id?: number) => push(`${id !== undefined ? `id: ${id}\n` : ""}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 				// Frames sharing a seq (an agent event + the run.* event it caused) form a group: only the LAST frame carries `id: N`
 				// and each group is written in one enqueue, so a cut mid-group resumes from N-1 and the group is resent
 				// (clients dedupe by envelope id). Every stream path writes through here.
@@ -1210,12 +1217,12 @@ export function harnessApp(o: ServerOptions) {
 					fs.forEach((f, i) => {
 						const lastOfGroup = fs[i + 1]?.seq !== f.seq;
 						buf += `${lastOfGroup ? `id: ${f.seq}\n` : ""}event: ${f.event}\ndata: ${JSON.stringify(f.data)}\n\n`;
-						if (lastOfGroup) { ctl.enqueue(enc.encode(buf)); buf = ""; }
+						if (lastOfGroup) { push(buf); buf = ""; }
 					});
 				};
 				const frame = (name: keyof typeof StreamFrames, data: unknown, id?: number) => send(name, data, id);
-				hb = setInterval(() => { if (!closed) ctl.enqueue(enc.encode(": heartbeat\n\n")); }, heartbeatMs);
-				ctl.enqueue(enc.encode(": connected\n\n"));
+				hb = setInterval(() => push(": heartbeat\n\n"), heartbeatMs);
+				push(": connected\n\n");
 				if (!scope.startsWith("run-")) {
 					// daemon and project scopes: run.created per run; seq is the run's persisted seq (stable across deletes/ties).
 					let seen = last ?? 0, busy = false;
@@ -1253,7 +1260,7 @@ export function harnessApp(o: ServerOptions) {
 						seen = top;
 					};
 					await tick();
-					timer = setInterval(() => { tick().catch(() => {}); }, pollMs);
+					if (!closed) timer = setInterval(() => { tick().catch(() => {}); }, pollMs);
 					return;
 				}
 				const runId = scope;
@@ -1275,6 +1282,7 @@ export function harnessApp(o: ServerOptions) {
 				const startThread = async () => {
 					if (!wantThread || closed) return;
 					let tcur = await src.threadHead(runId).catch(() => 0), tbusy = false;
+					if (closed) return;
 					threadTimer = setInterval(async () => {
 						if (tbusy || closed) return;
 						tbusy = true;
@@ -1381,9 +1389,9 @@ export function harnessApp(o: ServerOptions) {
 				await startThread();
 				timer = setInterval(() => { tick().catch(() => {}); }, pollMs);
 			},
-			cancel: () => { closed = true; clearInterval(timer); clearInterval(hb); clearInterval(threadTimer); },
+			cancel: () => stop(),
 		});
-		c.req.raw.signal?.addEventListener?.("abort", () => { closed = true; clearInterval(timer); clearInterval(hb); clearInterval(threadTimer); });
+		c.req.raw.signal?.addEventListener?.("abort", () => stop());
 		return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" } });
 	});
 
