@@ -13,6 +13,9 @@ rules an agent must follow in this repository; `CLAUDE.md` imports it.
   also verified by using it, on the real build, against a real daemon: follow
   [.claude/skills/verifying-changes/SKILL.md](.claude/skills/verifying-changes/SKILL.md). Say what you ran and what you
   did not; a change with an unverified item on the first-run path is not done, and nobody merges around it.
+- A change to the desktop app (`apps/menubar/`) is also run in the e2e loop: follow
+  [.claude/skills/verify-desktop/SKILL.md](.claude/skills/verify-desktop/SKILL.md) (`bun run e2e:desktop`, never the
+  maintainer's installed app or daemon), and add or extend a test for what you changed.
 - Anything a user would notice (a command, a flag, output, behavior, a fix, a removal) gets a change note: a new
   file `changes/<slug>.md` that starts with its kind (`Kind: feature`, `Kind: fix` or `Kind: breaking`) and has a
   `# CHANGELOG` list, in the same commit or PR ([changes/README.md](changes/README.md)). The kind decides which

@@ -2,7 +2,9 @@
 
 capcomd's end-to-end checks drive the BUILT desktop app through the macOS accessibility tree, against a throwaway daemon,
 with [e2e](https://github.com/e2e-inc/e2e) (`e2e` + `@e2e-dev/desktop`, Apache-2.0). It is a fast loop for coding agents to
-iterate with, not a CI gate: nothing here runs in `test:fast`, `test:scenarios` or CI.
+iterate with, not a CI gate: nothing here runs in `test:fast`, `test:scenarios` or CI. Coding agents: the loop and the rules are the
+project skill [verify-desktop](../.claude/skills/verify-desktop/SKILL.md); the upstream tool's own skill is vendored at
+[.agents/skills/e2e](../.agents/skills/e2e/SKILL.md).
 
 ```sh
 bun install --frozen-lockfile   # in e2e/ (its own lockfile)
