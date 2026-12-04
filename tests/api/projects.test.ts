@@ -66,10 +66,13 @@ function checkout(o: { origin?: string | null } = {}): string {
 	return realpathSync(co);
 }
 
-type Login = { provider: "claude" | "codex"; sandbox: string; loggedIn: boolean; how: "plan" | "api_key" | null; detail: string | null; hostBound: boolean; boundTo: string | null; command: string };
-const login = (provider: "claude" | "codex", sandbox: string, how: "plan" | "api_key" | null): Login => ({ provider, sandbox, loggedIn: how !== null, how, detail: null, hostBound: false, boundTo: null, command: `capcomd auth login ${provider} --sandbox ${sandbox}` });
-const PLAN = [login("claude", "docker", null), login("claude", "boxd", "plan"), login("codex", "docker", null), login("codex", "boxd", null)];
-const APIKEY = [login("claude", "docker", "api_key"), login("claude", "boxd", null), login("codex", "docker", null), login("codex", "boxd", null)];
+type Login = { provider: "claude" | "codex" | "fx"; sandbox: string; loggedIn: boolean; how: "plan" | "api_key" | null; detail: string | null; hostBound: boolean; boundTo: string | null; command: string };
+const login = (provider: "claude" | "codex" | "fx", sandbox: string, how: "plan" | "api_key" | null): Login => ({ provider, sandbox, loggedIn: how !== null, how, detail: null, hostBound: false, boundTo: null, command: `capcomd auth login ${provider} --sandbox ${sandbox}` });
+const NO_FX = [login("fx", "docker", null), login("fx", "boxd", null)];
+const PLAN = [login("claude", "docker", null), login("claude", "boxd", "plan"), login("codex", "docker", null), login("codex", "boxd", null), ...NO_FX];
+const APIKEY = [login("claude", "docker", "api_key"), login("claude", "boxd", null), login("codex", "docker", null), login("codex", "boxd", null), ...NO_FX];
+/** Claude Code with a plan login in boxd, fx with the login `how` in docker (a plan login or AI_GATEWAY_API_KEY). */
+const WITH_FX = (how: "plan" | "api_key") => [...PLAN.filter((l) => l.provider !== "fx"), login("fx", "docker", how), login("fx", "boxd", null)];
 
 function world(o: { gh?: boolean; logins?: Login[]; runOptions?: Record<string, string> } = {}) {
 	const home = realpathSync(mkdtempSync(join(dir, "user-")));
@@ -108,6 +111,8 @@ describe("GET /v1/projects/inspect", () => {
 			agents: [
 				{ provider: "claude", label: "Claude Code", loggedIn: true, auth: "subscription", places: [{ sandbox: "docker", loggedIn: false, how: null }, { sandbox: "boxd", loggedIn: true, how: "plan" }] },
 				{ provider: "codex", label: "Codex", loggedIn: false, auth: "subscription", places: [{ sandbox: "docker", loggedIn: false, how: null }, { sandbox: "boxd", loggedIn: false, how: null }] },
+				// fx is offered like the others, and not suggested without a login of its own.
+				{ provider: "fx", label: "fx", loggedIn: false, auth: "subscription", places: [{ sandbox: "docker", loggedIn: false, how: null }, { sandbox: "boxd", loggedIn: false, how: null }] },
 			],
 			budgetAsked: false, problems: [],
 		});
@@ -123,6 +128,20 @@ describe("GET /v1/projects/inspect", () => {
 		const r = await world({ logins: APIKEY }).inspect(checkout());
 		expect(r.body.agents[0]).toMatchObject({ provider: "claude", loggedIn: true, auth: "apikey" });
 		expect(r.body).toMatchObject({ suggestedAgents: ["claude"], budgetAsked: true });
+	});
+
+	test("fx: suggested with its own login (a plan login, or only an AI Gateway key: apikey, so a spend cap is asked), never without one", async () => {
+		const plan = await world({ logins: WITH_FX("plan") }).inspect(checkout());
+		expect(plan.body.agents.map((a: any) => a.provider)).toEqual(["claude", "codex", "fx"]);
+		expect(plan.body.agents[2]).toMatchObject({ provider: "fx", label: "fx", loggedIn: true, auth: "subscription", places: [{ sandbox: "docker", loggedIn: true, how: "plan" }, { sandbox: "boxd", loggedIn: false, how: null }] });
+		expect(plan.body).toMatchObject({ suggestedAgents: ["claude", "fx"], budgetAsked: false });
+		const key = await world({ logins: WITH_FX("api_key") }).inspect(checkout());
+		expect(key.body.agents[2]).toMatchObject({ provider: "fx", loggedIn: true, auth: "apikey" });
+		expect(key.body).toMatchObject({ suggestedAgents: ["claude", "fx"], budgetAsked: true });
+		// Not logged in to anything: Claude Code is suggested, as before.
+		const none = await world({ logins: [...NO_FX, login("claude", "docker", null), login("codex", "docker", null)] }).inspect(checkout());
+		expect(none.body).toMatchObject({ suggestedAgents: ["claude"] });
+		expect(ProjectInspect.parse(plan.body)).toEqual(plan.body);
 	});
 
 	test("already configured: its current values", async () => {
@@ -201,6 +220,30 @@ describe("POST /v1/projects", () => {
 		expect(JSON.parse(read(join(viaApi, ".capcomd", "config.json"))).driver).toEqual({ maxRunBudget: "usd=20" });
 	});
 
+	test("fx workers: fx-worker beside the Claude Code worker, or alone (then the reviewer, lead, planner and consolidator run on fx); inspect reads them back", async () => {
+		const w = world({ logins: WITH_FX("api_key") });
+		const both = checkout();
+		expect((await w.post(answers(both, { agents: ["claude", "fx"] }))).status).toBe(200);
+		for (const f of SETUP_FILES(["worker", "fx-worker"])) expect(existsSync(join(both, ".capcomd", f))).toBe(true);
+		expect(read(join(both, ".capcomd", "profiles", "fx-worker.yaml"))).toMatch(/provider: fx\n\s+auth: apikey/);
+		expect(read(join(both, ".capcomd", "profiles", "planner.yaml"))).toContain("allowedChildProfiles:\n    - worker\n    - fx-worker\n    - lead\n    - context-consolidator\n");
+		expect((await w.inspect(both)).body).toMatchObject({ configured: true, values: { agents: ["claude", "fx"] } });
+		const alone = checkout();
+		const r = await w.post(answers(alone, { agents: ["fx"], budgetUsd: 10 }));
+		expect(r.status).toBe(200);
+		expect(r.body.project.values).toMatchObject({ agents: ["fx"], budgetUsd: 10 });
+		for (const f of SETUP_FILES(["worker"])) expect(existsSync(join(alone, ".capcomd", f))).toBe(true);
+		expect(read(join(alone, ".capcomd", "profiles", "worker.yaml"))).toMatch(/provider: fx\n\s+auth: apikey/);
+		expect(read(join(alone, ".capcomd", "profiles", "context-consolidator.yaml"))).toMatch(/provider: fx\n\s+auth: apikey/);
+		// The profiles resolve (the loader accepts an fx worker with its extending reviewer, lead and planner).
+		const set = readProfiles(join(alone, ".capcomd", "agents.json"), { HOME: w.home, CAPCOMD_HOME: join(w.home, ".capcomd") });
+		expect(Object.values(set.profiles).filter((p) => p.source === "project").map((p) => p.spec.provider)).toEqual(expect.arrayContaining(["fx"]));
+		expect(set.profiles.reviewer!.spec.provider).toBe("fx");
+		// A budget is only asked when an agent bills a key: with fx on a plan login there is none to cap.
+		const plan = world({ logins: WITH_FX("plan") });
+		expect((await plan.post(answers(checkout(), { agents: ["fx"], budgetUsd: 10 }))).body).toMatchObject({ field: "budgetUsd" });
+	});
+
 	test("pull requests with gh logged in; merged into an existing config; existing profiles kept; a setup that changes nothing says so", async () => {
 		const co = checkout();
 		mkdirSync(join(co, ".capcomd"));
@@ -231,7 +274,7 @@ describe("POST /v1/projects", () => {
 		expect(await no(answers(co, { mode: "pr" }))).toEqual({ code: "invalid", field: "mode", message: "Pull requests need the GitHub CLI logged in on this Mac (run `gh auth login` in Terminal), so choose direct merges or log in first." });
 		expect(await no(answers(co, { target: "bad..branch" }))).toMatchObject({ field: "target" });
 		expect(await no(answers(co, { target: "-x" }))).toMatchObject({ field: "target" });
-		expect(await no(answers(co, { agents: ["claude", "claude"] }))).toEqual({ code: "invalid", field: "agents", message: "Choose Claude Code, Codex or both, once each." });
+		expect(await no(answers(co, { agents: ["claude", "claude"] }))).toEqual({ code: "invalid", field: "agents", message: "Choose Claude Code, Codex and/or fx, once each." });
 		expect(await no(answers(co, { agents: ["gemini"] }))).toMatchObject({ field: "agents" });
 		expect(await no(answers(co, { agents: [] }))).toMatchObject({ field: "agents" });
 		expect(await no(answers(co, { budgetUsd: 20 }))).toEqual({ code: "invalid", field: "budgetUsd", message: "None of these agents bills an API key, so there's no spend to cap: leave the budget out." });

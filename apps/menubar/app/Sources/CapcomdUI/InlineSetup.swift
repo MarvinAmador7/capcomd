@@ -261,7 +261,8 @@ package struct SetupAgentChipView: View {
   package var body: some View {
     Toggle(isOn: Binding(get: { chip.on }, set: { _ in toggle() })) {
       HStack(spacing: Theme.Setup.agentGap) {
-        if let p = Provider(wire: chip.provider) {
+        // fx's mark is the letters "fx": beside its name it would read "fx fx", so the name stands alone.
+        if let p = Provider(wire: chip.provider), p != .fx {
           // Claude's spark keeps its coral; Codex's glyph takes the text colour.
           ProviderMark(provider: p, size: Theme.Setup.agentMark).foregroundStyle(p == .claude ? ProviderMarks.badgeTint(p) : Color.primary)
         }

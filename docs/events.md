@@ -4495,7 +4495,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
       "items": {
         "type": "string"
       },
-      "description": "claude and/or codex"
+      "description": "claude, codex and/or fx"
     },
     "budgetUsd": {
       "description": "The spend cap per run in USD; null for none",
