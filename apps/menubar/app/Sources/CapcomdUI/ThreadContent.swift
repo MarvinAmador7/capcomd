@@ -389,7 +389,9 @@ package struct ThreadItemRow: View {
           if !tail.prose.isEmpty { BlocksView(runId: runId, agentId: agentId, blocks: tail.prose, leadingMargin: above, proseWidth: proseWidth) }
           VerdictCard(runId: runId, agentId: agentId, verdict: tail.verdict).modifier(ProseColumn(proseWidth))
         } else { blocks }
-      case "thinking": ThinkingRunRow(runId: runId, agentId: agentId, run: ThinkingRun([item], next: next)).modifier(ProseColumn(proseWidth))
+      case "thinking":
+        let run = ThinkingRun([item], next: next)
+        if run.shows { ThinkingRunRow(runId: runId, agentId: agentId, run: run).modifier(ProseColumn(proseWidth)) }
       case "tool": ToolCallRow(item: item, proseWidth: proseWidth)
       case "plan":
         Text("Plan").font(Theme.Content.headingFont).foregroundStyle(Theme.Content.headingText)

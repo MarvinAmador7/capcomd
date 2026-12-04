@@ -89,10 +89,9 @@ struct StartProjectField: View {
       line(state, branches: showBranches)
     }
     .task { await model.refreshDaemonInfo() }   // capabilities and drivers, for the driver chip
-    // The goal branch rows' checkout and goal; their question goes to the daemon when it changes: at once for a new
-    // checkout, else 400 ms after the last keystroke.
-    .task(id: branches ? model.startRepo : nil) { model.goalSetup.open(path: branches ? model.startRepo : nil); model.goalSetup.setGoal(goal) }
-    .onChange(of: goal) { _, g in model.goalSetup.setGoal(g) }
+    // The goal branch rows' checkout; their question goes to the daemon when it changes (the checkout, a picked base, a typed
+    // name): at once for a new checkout, else 400 ms after. Typing the goal asks nothing: the daemon names the branch at Start.
+    .task(id: branches ? model.startRepo : nil) { model.goalSetup.open(path: branches ? model.startRepo : nil) }
     #if DEBUG
     .onReceive(NotificationCenter.default.publisher(for: MenuBarDebug.goal)) { goal = $0.object as? String ?? "" }
     .onReceive(NotificationCenter.default.publisher(for: MenuBarDebug.start)) { _ in submit() }

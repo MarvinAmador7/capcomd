@@ -75,7 +75,7 @@ final class RowsTests: XCTestCase {
     XCTAssertEqual(run.seconds, 5)   // 1 + 3 + the gap to the next item (1)
     XCTAssertEqual(run.label, "Thinking · 5s")
     XCTAssertEqual(run.spoken, "Thought for 5 seconds")
-    XCTAssertTrue(run.hidden)   // "hidden by the CLI" goes inside, not on the line
+    XCTAssertTrue(run.visible.isEmpty); XCTAssertFalse(run.shows)   // nothing to read, not open: no line (ThreadRow.rows leaves it out)
     XCTAssertFalse(run.label.contains("hidden"))
   }
 

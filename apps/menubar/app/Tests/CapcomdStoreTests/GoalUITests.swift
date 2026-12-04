@@ -11,45 +11,30 @@ final class GoalSetupTests: XCTestCase {
     return a
   }
 
-  func testTheGoalBranchFollowsTheSuggestionUntilTyped() {
+  /// The question never carries the goal (a half-typed goal makes lame branch names): the row says "named when you start" until
+  /// the person types a name, which is checked against the base and sent; the daemon names the branch at Start otherwise.
+  func testTheGoalBranchIsNamedAtStartUnlessTyped() {
     var s = GoalBranchSetup(); s.open(path: "/src/app")
     XCTAssertTrue(s.awaitingFirstAnswer)
-    s.setGoal("Add x")
-    XCTAssertEqual(s.query, .init(path: "/src/app", goal: "Add x"))
-    s.receive(.loaded(answer()), for: s.query!)
-    XCTAssertEqual(s.goalBranch, "feat/x"); XCTAssertTrue(s.followsSuggestion)
-    // The goal changes: the name follows the new suggestion.
-    s.setGoal("Add x and y"); s.receive(.loaded(answer(suggested: "feat/x-and-y")), for: s.query!)
-    XCTAssertEqual(s.goalBranch, "feat/x-and-y")
-    // Typed: it stays, whatever the daemon suggests next; the name is checked against the base.
-    s.typeBranch("feature/mine")
-    XCTAssertEqual(s.query, .init(path: "/src/app", goal: "Add x and y", goalBranch: "feature/mine", base: "dev"))
-    s.setGoal("Something else"); s.receive(.loaded(answer(suggested: "feat/something-else")), for: s.query!)
-    XCTAssertEqual(s.goalBranch, "feature/mine"); XCTAssertFalse(s.followsSuggestion)
-    XCTAssertEqual(s.choice.goalBranch, "feature/mine")
-    // Emptied: back to the suggestion, which it follows again; the name isn't sent to be checked.
-    s.typeBranch("  ")
-    XCTAssertTrue(s.followsSuggestion); XCTAssertNil(s.typedBranch)
-    XCTAssertEqual(s.goalBranch, "feat/something-else"); XCTAssertEqual(s.shownBranch, s.suggestion)
-    XCTAssertEqual(s.choice.goalBranch, "feat/something-else"); XCTAssertNil(s.query?.goalBranch)
-    s.setGoal("Fix y"); s.receive(.loaded(answer(suggested: "fix/y")), for: s.query!)
-    XCTAssertEqual(s.goalBranch, "fix/y")
-  }
-
-  func testNoNameBeforeAGoal() {
-    // A folder is chosen, no goal yet: the base menu fills, and there is no name to show (no placeholder shape).
-    var s = GoalBranchSetup(); s.open(path: "/src/app")
     XCTAssertEqual(s.query, .init(path: "/src/app"))
-    s.receive(.loaded(answer(suggested: nil)), for: s.query!)
-    XCTAssertEqual(s.base, "dev"); XCTAssertNil(s.shownBranch); XCTAssertNil(s.suggestion); XCTAssertEqual(s.goalBranch, "")
-    XCTAssertNil(s.choice.goalBranch)
-    // Then the goal: the name is the suggestion.
-    s.setGoal("Add x"); s.receive(.loaded(answer()), for: s.query!)
-    XCTAssertEqual(s.shownBranch, "feat/x"); XCTAssertTrue(s.followsSuggestion)
+    s.receive(.loaded(answer(suggested: nil)), for: s.query!)       // no goal asked: the daemon suggests no name
+    XCTAssertEqual(s.base, "dev"); XCTAssertNil(s.shownBranch); XCTAssertEqual(s.goalBranch, ""); XCTAssertNil(s.choice.goalBranch)
+    XCTAssertEqual(GoalBranchSetup.namedLater, "named when you start")
+    // Even an answer that carries a suggestion (an older daemon, a goal asked elsewhere) shows no name.
+    s.receive(.loaded(answer()), for: s.query!)
+    XCTAssertNil(s.shownBranch); XCTAssertNil(s.choice.goalBranch)
+    // Typed: it is the person's, checked against the base it would be cut from, and sent.
+    s.typeBranch("feature/mine")
+    XCTAssertEqual(s.query, .init(path: "/src/app", goalBranch: "feature/mine", base: "dev"))
+    s.receive(.loaded(answer()), for: s.query!)
+    XCTAssertEqual(s.goalBranch, "feature/mine"); XCTAssertEqual(s.choice.goalBranch, "feature/mine")
+    // Emptied: back to "named when you start"; the name isn't sent to be checked.
+    s.typeBranch("  ")
+    XCTAssertNil(s.typedBranch); XCTAssertNil(s.shownBranch); XCTAssertNil(s.choice.goalBranch); XCTAssertNil(s.query?.goalBranch)
   }
 
   func testARefusedNameShowsItsProblemUntilRenamedOrCleared() {
-    var s = GoalBranchSetup(); s.open(path: "/src/app"); s.setGoal("Add x")
+    var s = GoalBranchSetup(); s.open(path: "/src/app")
     s.receive(.loaded(answer()), for: s.query!)
     s.typeBranch("main")
     XCTAssertEqual(s.query?.goalBranch, "main")
@@ -57,13 +42,13 @@ final class GoalSetupTests: XCTestCase {
     XCTAssertEqual(s.shownBranch, "main")
     XCTAssertEqual(s.branchLine(refusedField: nil, refusal: nil), GoalSetupLine("main is a protected branch", warn: true))
     XCTAssertFalse(s.canStart)
-    // Cleared: the suggestion again, and no problem.
+    // Cleared: "named when you start" again, and no problem.
     s.typeBranch("")
-    XCTAssertEqual(s.shownBranch, "feat/x"); XCTAssertNil(s.branchLine(refusedField: nil, refusal: nil)); XCTAssertTrue(s.canStart)
+    XCTAssertNil(s.shownBranch); XCTAssertNil(s.branchLine(refusedField: nil, refusal: nil)); XCTAssertTrue(s.canStart)
   }
 
   func testNeverMainByItselfAndStartWaitsForAPick() {
-    var s = GoalBranchSetup(); s.open(path: "/src/app"); s.setGoal("Add x")
+    var s = GoalBranchSetup(); s.open(path: "/src/app")
     XCTAssertFalse(s.canStart)                                  // still reading: nothing starts on a guess
     // The remote's default branch is main, but the daemon suggests no base: nothing is picked for the person.
     s.receive(.loaded(answer(base: nil)), for: s.query!)
@@ -78,7 +63,7 @@ final class GoalSetupTests: XCTestCase {
   }
 
   func testTheDaemonsProblemsShowWhileTheyStillApply() {
-    var s = GoalBranchSetup(); s.open(path: "/src/app"); s.setGoal("Add x")
+    var s = GoalBranchSetup(); s.open(path: "/src/app")
     s.receive(.loaded(answer()), for: s.query!)
     s.typeBranch("dev")
     let why = "The goal branch can't be the base (dev) itself: work lands on the goal branch, and the pull request goes from it into the base."
@@ -95,7 +80,7 @@ final class GoalSetupTests: XCTestCase {
   }
 
   func testARefusedStartShowsUnderItsField() {
-    var s = GoalBranchSetup(); s.open(path: "/src/app"); s.setGoal("Add x"); s.receive(.loaded(answer()), for: s.query!)
+    var s = GoalBranchSetup(); s.open(path: "/src/app"); s.receive(.loaded(answer()), for: s.query!)
     XCTAssertEqual(s.baseLine(refusedField: "base", refusal: "base dev isn't a branch of acme/app"), GoalSetupLine("base dev isn't a branch of acme/app", warn: true))
     XCTAssertNil(s.branchLine(refusedField: "base", refusal: "base dev isn't a branch of acme/app"))
     XCTAssertEqual(s.branchLine(refusedField: "goalBranch", refusal: "capcomd/add-x exists on the remote")?.text, "capcomd/add-x exists on the remote")
@@ -103,7 +88,7 @@ final class GoalSetupTests: XCTestCase {
   }
 
   func testTheNoteAndAnotherCheckout() {
-    var s = GoalBranchSetup(); s.open(path: "/src/app"); s.setGoal("Add x")
+    var s = GoalBranchSetup(); s.open(path: "/src/app")
     s.receive(.loaded(answer(source: "git", note: "GitHub: no login (GITHUB_TOKEN, GH_TOKEN or `gh auth login`)")), for: s.query!)
     XCTAssertEqual(s.note, GoalSetupLine("GitHub: no login (GITHUB_TOKEN, GH_TOKEN or `gh auth login`)", warn: false))
     s.receive(.loaded(answer(source: "github", note: "ignored")), for: s.query!)
@@ -118,7 +103,7 @@ final class GoalSetupTests: XCTestCase {
     s.receive(.loaded(answer(base: "other")), for: .init(path: "/src/other"))
     XCTAssertEqual(s.base, "main")
     s.open(path: "/src/app"); XCTAssertEqual(s.base, "main")
-    s.open(path: "/src/other"); XCTAssertNil(s.base); XCTAssertTrue(s.awaitingFirstAnswer); XCTAssertEqual(s.goal, "")
+    s.open(path: "/src/other"); XCTAssertNil(s.base); XCTAssertTrue(s.awaitingFirstAnswer)
     // Reading failed: say so, and leave the base to the daemon.
     s.receive(.unavailable(.failed("Couldn't read the repository's branches just now")), for: .init(path: "/src/other"))
     XCTAssertEqual(s.note?.text, "Couldn't read the repository's branches just now"); XCTAssertTrue(s.canStart)

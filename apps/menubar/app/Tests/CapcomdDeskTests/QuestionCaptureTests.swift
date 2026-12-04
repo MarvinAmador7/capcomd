@@ -17,19 +17,24 @@ final class QuestionCaptureTests: XCTestCase {
   static let question = "Ship the limiter at 100 or 500 req/min?"
   static let longWhy = "docs/api/limits.md sets the free tier at 100 a minute, and the gateway shares one pool across every key. At 500, four busy keys would take the whole pool and starve the rest, which is the thing the goal asks to prevent. Paid tiers can raise their own limit later."
 
-  @MainActor func store(why: String?, holds: String?, toPlanner: Bool = true) -> CapcomdStore {
+  /// `question` and `options` (the first recommended) default to the short ones the cards were first drawn with; any text is
+  /// JSON-escaped, so the worst cases (long, multi-script, quotes) can be drawn too.
+  @MainActor func store(why: String?, holds: String?, toPlanner: Bool = true, question: String = QuestionCaptureTests.question,
+                        options: [String] = ["100 req/min", "500 req/min"]) -> CapcomdStore {
     let s = CapcomdStore()
     let to = toPlanner ? #""agt-p""# : "null"
-    let j = { (v: String?) in v.map { #""\#($0)""# } ?? "null" }
-    let asked = #"{"questionId":"qst-1","approvalId":"apr-1","question":"\#(Self.question)","recommend":"100 req/min","options":["100 req/min","500 req/min"],"why":\#(j(why)),"holds":\#(j(holds)),"to":\#(to),"at":"2026-11-20T11:40:00.000Z"}"#
+    let j = { (v: String?) in v.map { Self.json($0) } ?? "null" }
+    let q = Self.json(question), opts = options.map(Self.json).joined(separator: ","), rec = Self.json(options[0])
+    let asked = #"{"questionId":"qst-1","approvalId":"apr-1","question":\#(q),"recommend":\#(rec),"options":[\#(opts)],"why":\#(j(why)),"holds":\#(j(holds)),"to":\#(to),"at":"2026-11-20T11:40:00.000Z"}"#
     let agent = { (id: String, profile: String, parent: String, status: String, asked: String, title: String) in
       #"{"id":"\#(id)","runId":"run-q","parent":\#(parent),"depth":\#(parent == "null" ? 0 : 1),"profile":"\#(profile)","status":"\#(status)","text":"x","task":"Rate limit the public API per key","taskAttachment":null,"result":null,"updatedAt":null,"createdAt":"2026-11-20T11:30:00.000Z","provider":"claude","title":"\#(title)","asked":\#(asked)}"#
     }
     let agents = toPlanner
       ? [agent("agt-p", "planner", "null", "running", "null", "rate limit api"), agent("agt-w", "worker", #""agt-p""#, "done", asked, "request limiter")]
       : [agent("agt-w", "planner", "null", "done", asked, "request limiter")]
-    let subject = #"{"questionId":"qst-1","options":[{"label":"100 req/min","recommended":true},{"label":"500 req/min","recommended":false}],"recommend":"100 req/min","why":\#(j(why)),"holds":\#(j(holds)),"to":\#(to)}"#
-    let approvals = #"[{"approvalId":"apr-1","kind":"question","status":"pending","question":"\#(Self.question)","requestedBy":{"agentId":"agt-w","runId":"run-q"},"subject":\#(subject),"requestedAt":"2026-11-20T11:40:00.000Z"}]"#
+    let optionObjects = options.enumerated().map { #"{"label":\#(Self.json($1)),"recommended":\#($0 == 0)}"# }.joined(separator: ",")
+    let subject = #"{"questionId":"qst-1","options":[\#(optionObjects)],"recommend":\#(rec),"why":\#(j(why)),"holds":\#(j(holds)),"to":\#(to)}"#
+    let approvals = #"[{"approvalId":"apr-1","kind":"question","status":"pending","question":\#(q),"requestedBy":{"agentId":"agt-w","runId":"run-q"},"subject":\#(subject),"requestedAt":"2026-11-20T11:40:00.000Z"}]"#
     for (e, d) in [("snapshot.run", #"{"run":{"id":"run-q","projectId":"prj-q","label":null,"state":"running","goal":"Rate limit the public API per key","sandbox":"boxd"}}"#),
                    ("snapshot.agents", #"{"agents":[\#(agents.joined(separator: ","))]}"#), ("snapshot.approvals", #"{"approvals":\#(approvals)}"#), ("snapshot.end", #"{"snapshotSeq":3}"#)] {
       s.receive(StreamFrame.parse(event: e, data: d), scope: scope)
@@ -38,6 +43,8 @@ final class QuestionCaptureTests: XCTestCase {
     s.changed()
     return s
   }
+  /// A JSON string literal (quotes included) for any text.
+  static func json(_ s: String) -> String { String(decoding: try! JSONEncoder().encode(s), as: UTF8.self) }
 
   @MainActor func testTheCardFollowsTheBoard() throws {
     let m = DeskModel(store: store(why: "The docs set the free tier at 100; at 500 a few busy keys use up the shared pool.", holds: nil))
@@ -73,6 +80,38 @@ final class QuestionCaptureTests: XCTestCase {
     // The asker's whole pane: its thread, the card, then the box whose message is its answer.
     let m = DeskModel(store: store(why: "The docs set the free tier at 100; at 500 a few busy keys use up the shared pool.", holds: "write tests"))
     try Self.drawPane("agt-w", m, name: "question-pane", into: dir, size: CGSize(width: 760, height: 640))
+  }
+
+  /// The daemon's limits on an ask: question 1,500, an option 300, why 1,200, holds 400 (newlines are folded to spaces, so a
+  /// plan is one paragraph with inline markdown).
+  static let planQuestion = "**Telemetry analytics plan.** The goal asks for anonymous usage events from the desktop app. I propose: (1) the app sends batched events to a `/v1/events` route on a Cloudflare Worker; (2) the Worker validates them against the `contract` package and writes **Parquet** files to `R2` under `events/dt=YYYY-MM-DD/`; (3) DuckDB reads those files for the dashboards, with no server of our own; (4) nothing leaves the Mac unless Settings › Privacy › *Share anonymous usage* is on, and the install id is a random UUID that is never tied to a login, a repository name or a path. Open points: retention (I would keep 13 months), whether crashes ride the same pipe, and whether the CLI should report too. Each child task reads the `contract` package first, so the package has to land before any of them starts, and changing it later means redoing the worker instrumentation, the browser ingest, the infra and the DuckDB queries. Approve this shape, pick another storage, or tell me what to drop. "
+  static func filled(_ base: String, to n: Int) -> String { var t = base; while t.count < n { t += " " + base }; return String(t.prefix(n)) }
+  static let worstCases: [(name: String, question: String, options: [String], why: String?, holds: String?)] = [
+    ("worst-long-question", filled(planQuestion, to: 1_500), ["Approve as proposed (Pipelines → R2 Parquet → DuckDB; anonymous events; no dashboards server; 13 months of retention)", "Change the storage", "Drop the browser ingest"],
+     filled("The docs set the free tier at 100 a minute and the gateway shares one pool across every key; at 500 a few busy keys would take it all.", to: 1_200),
+     filled("Every implementation child (contract package first, then worker instrumentation, browser ingest, infra, DuckDB queries).", to: 400)),
+    ("worst-long-options", "Which of these should ship first?", (1...3).map { filled("Option \($0): the longest label the daemon accepts, which runs to three hundred characters and says what it would do, why, and what it leaves for later, so that a one line cut shows half a sentence", to: 300) },
+     "The first one is the smallest change that unblocks the rest.", "write tests · open PR"),
+    ("worst-one-letter", "Which?", ["A", "B", "C"], nil, nil),
+    ("worst-non-latin", "我们应该先发布限速器吗？请在两个方案中选择一个。这个决定会影响所有子任务的顺序，以及我们在发布前需要完成的测试数量。", ["先发布，再补测试（推荐）", "日本語のオプション：まずテストを書く", "Ответ по-русски: сначала проверить"], "推荐方案风险最小：文档里写明免费层为每分钟 100 次。", "写测试 · 打开 PR"),
+    ("worst-five-options", "Pick one of five?", ["Alpha: the recommended one", "Beta", "Gamma", "Delta", "Epsilon"], "Alpha is the smallest change.", "tests"),
+  ]
+
+  @MainActor func testDrawsTheWorstCases() throws {
+    let dir = ProcessInfo.processInfo.environment["PANE_CAPTURE_DIR"].map { URL(fileURLWithPath: $0) }
+    if let dir { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    for c in Self.worstCases {
+      let m = DeskModel(store: store(why: c.why, holds: c.holds, question: c.question, options: c.options))
+      let card = try XCTUnwrap(m.agent("agt-w")?.question, c.name)
+      XCTAssertEqual(card.options.count, c.options.count, c.name)
+      let size = try Self.draw(AnyView(QuestionCard(card: card, focused: true)), model: m, width: 432, name: c.name, into: dir)
+      // The longest asks the daemon allows make a card of a few hundred points, not a wall: the question scrolls past its cap.
+      XCTAssertLessThan(size.height, 1_250, c.name)
+    }
+    // The longest one in a pane, where the asker's thread, the card and the box share the height.
+    let long = Self.worstCases[0]
+    let m = DeskModel(store: store(why: long.why, holds: long.holds, question: long.question, options: long.options))
+    try Self.drawPane("agt-w", m, name: "worst-long-question-pane", into: dir, size: CGSize(width: 760, height: 640))
   }
 
   @MainActor func testDrawsTheAnsweredLine() throws {
@@ -237,20 +276,27 @@ final class QuestionCaptureTests: XCTestCase {
   }
 
   /// Draws a view on the column's ground at `width`, offscreen; with `dir`, writes it to <dir>/<name>.png.
-  @MainActor static func draw(_ view: AnyView, model: DeskModel, width: CGFloat, name: String, into dir: URL?) throws {
+  @MainActor @discardableResult static func draw(_ view: AnyView, model: DeskModel, width: CGFloat, name: String, into dir: URL?) throws -> CGSize {
     let host = NSHostingView(rootView: view.padding(.vertical, 16).frame(width: width, alignment: .topLeading).background(Theme.Desk.column)
       .environment(model).environment(\.colorScheme, .dark))
-    let size = host.fittingSize
+    var size = host.fittingSize
     let w = NSWindow(contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
     w.appearance = NSAppearance(named: .darkAqua)
     host.frame = CGRect(origin: .zero, size: size)
     w.contentView = host
-    for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    // A view that measures itself (the question's region) changes size after its first layout: fit again until it settles.
+    for _ in 0..<3 {
+      for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+      let fit = host.fittingSize
+      if fit == size { break }
+      size = fit; w.setContentSize(size); host.frame = CGRect(origin: .zero, size: size)
+    }
     XCTAssertGreaterThan(size.height, 30, name)
     let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: rep)
     if let dir { try rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png")) }
     w.contentView = nil
+    return size
   }
   #endif
 }

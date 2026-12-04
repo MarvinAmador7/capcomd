@@ -196,8 +196,10 @@ public struct QuestionCardModel: Sendable, Hashable {
   public var docks: Bool = true
   /// "Answer as you, or let the planner answer." (asked of an agent); nil when it is yours.
   public var hint: String? { askedOf.map { "Answer as you, or let the \($0) answer." } }
-  /// The line under the question when nothing waits on it: what happens to the asker.
-  public static let saved = "Its work is saved. It carries on by itself once this is answered."
+  /// The block under the question when nothing waits on it: what happens to the asker (a label, and its words).
+  public static let savedLabel = "Its work is saved"
+  public static let savedBody = "It carries on by itself once this is answered."
+  public static let saved = savedLabel + ". " + savedBody
 }
 
 extension CapcomdStore {

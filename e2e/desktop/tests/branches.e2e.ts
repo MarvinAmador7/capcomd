@@ -1,10 +1,8 @@
 import { test } from '@e2e-dev/desktop';
 import { expect } from 'e2e';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
-import { deskControlDir } from '../harness/paths.ts';
 import { readState } from '../harness/state.ts';
-import { appWindow, branchesLine, deskCommand, deskState, GOAL_FIELD, maybeShot, openConnected, rememberProject } from './support.ts';
+import { appWindow, branchesLine, deskCommand, deskState, GOAL_FIELD, maybeShot, openConnected, rememberProject, resetDeskControl } from './support.ts';
 
 // The owner's report (2026-12-04): "If I reopen capcomd the branches load, but if I remove the selected folder and open it again
 // it gets stuck again": the base chip stayed on "Pick a branch" with a spinner, and its menu on "Reading the branches…", for good.
@@ -54,7 +52,7 @@ const signal = (pids: number[], sig: 'SIGSTOP' | 'SIGCONT') =>
 
 test('a daemon that is not answering when the app opens still ends with the branches read', { tags: ['composer'] }, async ({ app, screen }) => {
   rememberProject('plain');
-  mkdirSync(deskControlDir(), { recursive: true });
+  resetDeskControl();
   const pids = daemonPids();
   signal(pids, 'SIGSTOP');
   try {
@@ -68,4 +66,22 @@ test('a daemon that is not answering when the app opens still ends with the bran
   await appWindow(screen).getByRole('textbox', GOAL_FIELD).waitFor({ timeout: 30_000 });
   await expect.poll(branchesLine, { timeout: 30_000 }).toMatch(READ);
   await maybeShot(app, 'branches-after-a-late-daemon');
+});
+
+// The owner's report (2026-12-04): typing "I need to" showed "→ feat/i-need-to" next to the base branch: a name made from a half-typed
+// goal ("it generates lame names"). The row now says "named when you start" and the app asks the daemon nothing about the goal while
+// it is typed; the daemon names the branch from the whole goal when the run starts (`resolveGoalBranch`), unless the person typed one.
+test('typing the goal does not name the branch: the row says it is named when you start', { tags: ['composer'] }, async ({ app, screen }) => {
+  await openConnected(app, screen, { project: 'plain' });
+  const win = appWindow(screen);
+  await expect.poll(branchesLine).toMatch(READ);
+  await win.getByRole('textbox', GOAL_FIELD).fill('I need to');
+  // The old suggestion arrived 400 ms after the last keystroke plus the daemon's answer: wait past it (the fault is a delay, so
+  // this one wait is on a clock; the positive assertions below are on the tree).
+  await new Promise((done) => setTimeout(done, 1500));
+  expect(branchesLine()).toMatch(/goalBranch - /);
+  const chip = win.getByRole('button', 'Goal branch');
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveValue('named when you start');
+  await maybeShot(app, 'branch-named-when-you-start');
 });

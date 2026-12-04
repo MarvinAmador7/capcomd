@@ -5,10 +5,11 @@ import CapcomdThread
 /// Thread v2: the entries as the thread draws them. Calls in a row fold into one line, thinking in a row merges,
 /// anything else stays itself and ends a run; nothing is dropped or moved.
 final class ThreadRowsTests: XCTestCase {
+  /// `hidden`: a thought the CLI doesn't share (redacted); `text`: what it says ("" and no blocks: nothing to read).
   func item(_ id: String, kind: String = "tool", status: String = "done", at: String = "2026-10-27T00:00:00Z", durationMs: Int? = nil,
-            error: [String: Any]? = nil, diff: Bool = false) throws -> CapcomdThread.Item {
+            error: [String: Any]? = nil, diff: Bool = false, hidden: Bool = false, text: String = "x") throws -> CapcomdThread.Item {
     var o: [String: Any] = ["id": id, "rev": 1, "seq": 1, "order": 0, "agentId": "agt-p", "kind": kind, "status": status, "at": at,
-                            "text": "x", "blocks": [], "format": "blocks/1", "redacted": kind == "thinking"]
+                            "text": text, "blocks": [], "format": "blocks/1", "redacted": hidden]
     if let durationMs { o["durationMs"] = durationMs }
     if kind == "tool" {
       var t: [String: Any] = ["callId": "c-\(id)", "name": "Bash", "kind": "run", "summary": "Run ls", "isError": error != nil, "files": []]
@@ -79,6 +80,46 @@ final class ThreadRowsTests: XCTestCase {
     XCTAssertEqual(run.next?.id, "c")
   }
 
+  // Thinking the CLI doesn't share has nothing to show, so it has no row (the owner, 2026-12-04: "Thinking · 1s", opened:
+  // "Hidden by the CLI: it doesn't share this reasoning"): redacted, empty, and redacted with text are all nothing to read.
+  func testClosedThinkingWithNothingToReadHasNoRow() throws {
+    let hidden = try item("h", kind: "thinking", hidden: true), empty = try item("e", kind: "thinking", text: ""), both = try item("b", kind: "thinking", hidden: true, text: "secret")
+    let say = try item("s", kind: "say")
+    XCTAssertEqual(shape(ThreadRow.rows(entries([say, hidden, empty, both, try item("s2", kind: "say")]))), ["s", "s2"])
+    XCTAssertEqual(shape(ThreadRow.rows(entries([hidden]))), [])
+    XCTAssertEqual(shape(ThreadRow.rows(entries([try item("w", kind: "thinking", text: "  \n ")]))), [])   // whitespace only
+  }
+
+  // The agent is thinking now: its line has the clock, whether or not anything can be read. It goes when it closes with nothing.
+  func testAnOpenThoughtKeepsItsLineAndLosesItWhenItClosesEmpty() throws {
+    let open = try item("t", kind: "thinking", status: "open", text: "")
+    let live = ThreadRow.rows(entries([try item("s", kind: "say"), open]))
+    XCTAssertEqual(shape(live), ["s", "think(t)"])
+    guard case .thinking(let run) = live[1] else { return XCTFail() }
+    XCTAssertTrue(run.open); XCTAssertEqual(run.label, "Thinking")
+    let closed = try item("t", kind: "thinking", hidden: true)   // the same item, finished: the CLI didn't share it
+    XCTAssertEqual(shape(ThreadRow.rows(entries([try item("s", kind: "say"), closed]))), ["s"])
+    // And one that closes with something to read keeps its line, under the same key.
+    let read = try item("t", kind: "thinking", text: "I should check the retry path.")
+    let rows = ThreadRow.rows(entries([try item("s", kind: "say"), read]))
+    XCTAssertEqual(shape(rows), ["s", "think(t)"]); XCTAssertEqual(rows[1].id, live[1].id)
+  }
+
+  // A run with some thoughts to read keeps its row and shows only those; the hidden ones neither show nor split anything.
+  func testAMixedRunShowsOnlyWhatCanBeRead() throws {
+    let a = try item("a", kind: "thinking", durationMs: 1_000, hidden: true), b = try item("b", kind: "thinking", durationMs: 2_000, text: "Check the cache key.")
+    let c = try item("c", kind: "thinking", durationMs: 4_000, text: ""), d = try item("d", kind: "thinking", durationMs: 3_000, text: "Then the ttl.")
+    let rows = ThreadRow.rows(entries([a, b, c, d, try item("s", kind: "say")]))
+    XCTAssertEqual(shape(rows), ["think(b,d)", "s"])
+    guard case .thinking(let run) = rows[0] else { return XCTFail() }
+    XCTAssertEqual(run.visible.map(\.id), ["b", "d"]); XCTAssertEqual(run.label, "Thinking · 5s")
+  }
+
+  // Calls on either side of a thought nobody can read are still one run of calls.
+  func testAHiddenThoughtBetweenCallsDoesNotSplitThem() throws {
+    XCTAssertEqual(shape(ThreadRow.rows(entries([try item("a"), try item("b"), try item("h", kind: "thinking", hidden: true), try item("c"), try item("d")]))), ["tools(a,b,c,d)"])
+  }
+
   func testAThoughtsTimeRunsToTheNextItem() throws {
     let t = try item("t", kind: "thinking", at: "2026-10-27T00:00:00Z")
     let rows = ThreadRow.rows(entries([t, try item("s", kind: "say", at: "2026-10-27T00:00:08Z")]))
@@ -94,7 +135,7 @@ final class ThreadRowsTests: XCTestCase {
 
   func testNothingIsDroppedOrMoved() throws {
     let xs: [Any] = [try item("s", kind: "say"), try item("t", kind: "thinking"), try item("a"), try item("b", status: "open"),
-                     try item("h", kind: "handoff"), try item("c"), try item("d"), try item("e", kind: "error")]
+                     try item("h", kind: "handoff"), try item("c"), try item("d"), try item("e", kind: "error")]   // everything here can be read
     let rows = ThreadRow.rows(entries(xs))
     let flat = rows.flatMap { r -> [String] in
       switch r {

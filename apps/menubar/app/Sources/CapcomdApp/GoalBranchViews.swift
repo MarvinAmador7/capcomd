@@ -7,8 +7,8 @@ import CapcomdStore
 // work lands on, and the base it's cut from), and the run's compact "Ready" bar once the planner is done. What they
 // say comes from GoalBranchSetup and GoalCard (CapcomdStore); these only lay it out.
 
-/// The composer's goal branch row: ⎇ feat/csv-export from [base ▾] (the name is the daemon's for the goal, renamed with
-/// a click; before a goal only "Starts from [base ▾]"), then a line under it when there is something to say (the
+/// The composer's goal branch row: ⎇ named when you start from [base ▾] (the daemon names the branch from the whole goal
+/// at Start; a click types a name of one's own), then a line under it when there is something to say (the
 /// daemon's sentence about the name or the base, "Pick the branch this work starts from", where the branches came from).
 struct GoalBranchRows: View {
   @Environment(AppModel.self) private var model
@@ -20,11 +20,9 @@ struct GoalBranchRows: View {
     let branchLine = s.branchLine(refusedField: field, refusal: refusal), baseLine = s.baseLine(refusedField: field, refusal: refusal)
     VStack(alignment: .leading, spacing: Theme.Goal.lineGap) {
       HStack(spacing: Theme.Goal.rowGap) {
-        if s.shownBranch != nil {
-          GoalBranchChip(name: s.shownBranch, suggestion: s.suggestion, refused: branchLine?.warn == true) { v in edit { model.goalSetup.typeBranch(v) } }
-            .layoutPriority(1)
-        }
-        Text(s.shownBranch == nil ? "Starts from" : "from").font(Theme.Setup.labelFont).foregroundStyle(Theme.Setup.labelText).fixedSize()
+        GoalBranchChip(name: s.shownBranch, refused: branchLine?.warn == true) { v in edit { model.goalSetup.typeBranch(v) } }
+          .layoutPriority(1)
+        Text("from").font(Theme.Setup.labelFont).foregroundStyle(Theme.Setup.labelText).fixedSize()
         SetupPopup(text: s.baseTitle, accessibility: s.base.map { "Starts from \($0)" } ?? "Pick the branch this work starts from") {
           if s.branches.isEmpty {
             Button(s.failure ?? (s.awaitingFirstAnswer ? "Reading the branches…" : "No branches")) {}.disabled(true)

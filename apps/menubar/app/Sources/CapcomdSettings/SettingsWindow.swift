@@ -246,6 +246,13 @@ struct SettingsPane: View {
     }
     .background(shape.fill(ST.panel))
     .overlay(shape.strokeBorder(ST.panelStroke, lineWidth: 0.5))
+    // Back and Forward, clicked: see NavClickPad (the page's scroll view covers the toolbar for AppKit's hit-testing).
+    .overlay(alignment: .topLeading) {
+      NavClickPad(back: { model.goBack() }, forward: { model.goForward() })
+        .frame(width: ST.navButton * 2 + 0.5, height: ST.navHeight)
+        .padding(.leading, ST.toolbarPadding).padding(.top, (ST.toolbar - ST.navHeight) / 2)
+        .accessibilityHidden(true)
+    }
     .clipShape(shape)
   }
 

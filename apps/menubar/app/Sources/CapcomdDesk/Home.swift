@@ -106,7 +106,7 @@ struct HomeMark: View {
 
 /// The new-project composer with Home's lift: the folder and branch chips, the goal (15 pt), then the menu bar
 /// composer's tool row (+ , Local / Cloud, the model chip, the mic and Start). A folder that isn't set up swaps the tool
-/// row for its next steps (the menu bar's inline setup). The goal is the field's own state, handed to the model as it changes (the branch suggestion).
+/// row for its next steps (the menu bar's inline setup). The goal is the field's own state, handed to the model as it changes.
 struct HomeComposer: View {
   @Environment(DeskModel.self) private var model
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
