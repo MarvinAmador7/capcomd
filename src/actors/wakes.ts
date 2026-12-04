@@ -186,6 +186,15 @@ const WOKEN = Symbol("capcomd.woken");
 export function wokenIn(tx: RawAccess): string[] { return ((tx as any)[WOKEN] as string[] | undefined) ?? []; }
 const noteWoken = (tx: RawAccess, agentId: string) => { ((tx as any)[WOKEN] ??= [] as string[]).push(agentId); };
 
+/** Agents whose attempt this transaction ends while they stay (held): an orchestrate agent whose turn ended with agents
+ *  of its own still working or an op it waits on running keeps its wakes armed, and one that fires continues it. */
+const HELD = Symbol("capcomd.held");
+export function holdIn(tx: RawAccess, agentId: string): void { ((tx as any)[HELD] ??= [] as string[]).push(agentId); }
+const isHeld = (tx: RawAccess, agentId: string) => (((tx as any)[HELD] as string[] | undefined) ?? []).includes(agentId);
+
+/** The note of a wake capcomd armed for an agent (it ended its turn with work still going): worded as capcomd's. */
+export const IMPLICIT_NOTE = "capcomd armed this when your turn ended";
+
 /** agent.wake_armed's data: what it waits for, in the contract's terms (dotted event types). */
 export function armedData(w: WakeRow): Record<string, unknown> {
   const f = w.filter;
@@ -214,7 +223,7 @@ export async function fireWake(tx: RawAccess, w: WakeRow, why: Why, seq: number 
   let m = dup.length ? Number(dup[0].seq) : 0;
   if (!m) {
     m = Number(((await tx.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM messages")) as any[])[0]?.m ?? 0) + 1;
-    const body = [`Wake-up ${w.wakeId}: ${why.text}${why.detail ? `: ${why.detail}` : ""}.`, w.note ? `Your note when you asked for it: ${w.note}` : "", await nextHint(tx, w.filter, why)].filter(Boolean).join("\n");
+    const body = [`Wake-up ${w.wakeId}: ${why.text}${why.detail ? `: ${why.detail}` : ""}.`, w.note ? (w.note.startsWith(IMPLICIT_NOTE) ? `Note: ${w.note}` : `Your note when you asked for it: ${w.note}`) : "", await nextHint(tx, w.filter, why)].filter(Boolean).join("\n");
     await tx.execute("INSERT INTO messages (seq, to_agent, from_agent, body, at, idem_key, skills) VALUES (?, ?, ?, ?, ?, ?, NULL)", m, w.agentId, `wake-${w.wakeId}`, body, now, key);
   }
   await tx.execute("UPDATE wakes SET message_seq = ? WHERE wake_id = ?", m, w.wakeId);
@@ -299,7 +308,7 @@ export async function matchWakes(tx: RawAccess, ev: { seq: number; type: string;
   // An agent's end cancels what it waited on (nothing would read it), but not its check-ins (schedules): a turn that ended
   // idle keeps them, and one that fires continues it. Cancelled or reaped, it keeps nothing.
   const gone = ev.type === "AGENT_CANCELLED" || ev.type === "AGENT_REAPED";
-  if (AGENT_END.has(ev.type) && ev.agentId) for (const w of armed) if (w.agentId === ev.agentId && (gone || w.filter.kind !== "timer")) await cancelWake(tx, w, "ended", addEvent);
+  if (AGENT_END.has(ev.type) && ev.agentId) for (const w of armed) if (w.agentId === ev.agentId && (gone || w.filter.kind !== "timer") && (gone || !isHeld(tx, ev.agentId))) await cancelWake(tx, w, "ended", addEvent);
   return n;
 }
 

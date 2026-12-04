@@ -263,7 +263,7 @@ export async function runOfRow(r: ReturnType<typeof recentRuns>[number]) {
 	const s = await existingScope(r.runId).catch(() => null);
 	const meta = (s ? await s.getScope({}).catch(() => null) : null) as { goal?: string | null; ended?: { state: string } | null; goalBranch?: import("../actors/scope").GoalState | null; agentTitle?: { title: string } | null; archived?: { at: number; by: string } | null } | null;
 	const agents = s && meta ? await s.listAgents({}).catch(() => []) : [];
-	const live = (agents as Array<{ status: string }>).some((a) => a.status === "running" || a.status === "pending" || a.status === "paused");
+	const live = (agents as Array<{ status: string; held?: boolean }>).some((a) => a.status === "running" || a.status === "pending" || a.status === "paused" || a.held === true);
 	// A run that ended by itself (it couldn't start its planner, or was stopped before any agent ran): failed / cancelled.
 	const goal = meta?.goal ?? null;
 	return { id: r.runId, projectId: projectIdOf(r.repo), label: r.label, state: !meta ? "unknown" : live ? "running" : meta.ended ? meta.ended.state : agents.length ? "idle" : "new", goal, ...runTitle({ label: r.label, goal, agentTitle: meta?.agentTitle?.title ?? null, agents: (agents as TitleAgent[]).map((a) => ({ ...a, task: a.task ? redactShapes(String(a.task)) : null })) }), repo: r.repo, createdAt: isoTs(r.createdAt),
@@ -381,7 +381,7 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 			const waits = new Map<string, any>();
 			for (const w of armed) if (!waits.has(w.agentId)) waits.set(w.agentId, w);
 			const activityOf = (a: any) => {
-				const w = a.status === "running" ? waits.get(a.agentId) : undefined;
+				const w = a.status === "running" || a.held ? waits.get(a.agentId) : undefined;
 				return w ? waitActivity({ wakeId: w.wakeId, ...armedData(w), armedAt: w.createdAt } as any) : agentActivity(a.activity, a.status);
 			};
 			// Agents spawned before the workspace was recorded: the run's repository, where every agent works today.
