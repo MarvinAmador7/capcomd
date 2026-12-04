@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { homedir, userInfo } from "os";
-import { capcomdHome } from "../utils/home";
+import { capcomdHome, withProcessHome } from "../utils/home";
 
 export interface CapcomdConfig {
   /** CAPCOMD_* (and BOXD_*) defaults, e.g. CAPCOMD_SANDBOX, CAPCOMD_REPO, CAPCOMD_MERGE_TARGET. */
@@ -78,7 +78,7 @@ export const DRIVER_APPROVALS: DriverApprovals[] = ["human", "elicit", "client-c
 export interface ProjectEntry { name: string; path: string }
 
 type Source = Record<string, string | undefined>;
-export const userConfigPath = (source: Source = process.env) => join(capcomdHome(source), "config.json");
+export const userConfigPath = (source: Source = process.env) => join(capcomdHome(withProcessHome(source)), "config.json");
 
 const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
 
@@ -91,9 +91,11 @@ export function projectConfigPath(cwd = process.cwd(), env: Source = process.env
   const homes = new Set([env.HOME || homedir(), userInfo().homedir].map(real));
   const userConfigs = new Set([userConfigPath(env), ...[...homes].map((h) => join(h, ".capcomd", "config.json"))].map(real));
   for (let d = resolve(cwd); ; d = dirname(d)) {
+    // At a home the walk ends without looking: its .capcomd/config.json is the user's, never a project's.
+    if (homes.has(real(d))) return null;
     const p = join(d, ".capcomd", "config.json");
     if (existsSync(p) && !userConfigs.has(real(p))) return p;
-    if (homes.has(real(d)) || dirname(d) === d) return null;
+    if (dirname(d) === d) return null;
   }
 }
 
