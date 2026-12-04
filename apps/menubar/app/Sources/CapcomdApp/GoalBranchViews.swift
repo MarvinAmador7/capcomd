@@ -25,9 +25,9 @@ struct GoalBranchRows: View {
             .layoutPriority(1)
         }
         Text(s.shownBranch == nil ? "Starts from" : "from").font(Theme.Setup.labelFont).foregroundStyle(Theme.Setup.labelText).fixedSize()
-        SetupPopup(text: s.base ?? "Pick a branch", accessibility: s.base.map { "Starts from \($0)" } ?? "Pick the branch this work starts from") {
+        SetupPopup(text: s.baseTitle, accessibility: s.base.map { "Starts from \($0)" } ?? "Pick the branch this work starts from") {
           if s.branches.isEmpty {
-            Button(s.awaitingFirstAnswer ? "Reading the branches…" : "No branches") {}.disabled(true)
+            Button(s.failure ?? (s.awaitingFirstAnswer ? "Reading the branches…" : "No branches")) {}.disabled(true)
           } else {
             Section("Starts from") {
               ForEach(s.branches, id: \.self) { b in
@@ -35,6 +35,7 @@ struct GoalBranchRows: View {
               }
             }
           }
+          if s.canRetry { Button("Try again") { model.retryBranches() } }
         }
         .overlay(alignment: .trailing) {
           if s.awaitingFirstAnswer { ProgressView().controlSize(.mini).offset(x: Theme.Goal.spinnerOffset).accessibilityLabel("Reading the branches") }

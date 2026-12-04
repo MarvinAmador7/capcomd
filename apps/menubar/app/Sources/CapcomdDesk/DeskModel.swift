@@ -198,6 +198,8 @@ package final class DeskModel {
   @ObservationIgnored package internal(set) var setupFlow: ProjectSetupFlow
   @ObservationIgnored var branchTask: Task<Void, Never>?
   @ObservationIgnored var branchesAsked: GoalBranchSetup.Query?
+  /// Whether the branch row was shown at the last change: when it turns on, its question is asked.
+  @ObservationIgnored var branchesOffered = false
   /// What the app does outside the window, replaceable in tests: open a link, copy text, ask for a project folder.
   @ObservationIgnored package var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
   @ObservationIgnored package var copyText: (String) -> Void = { t in NSPasteboard.general.clearContents(); NSPasteboard.general.setString(t, forType: .string) }
@@ -330,7 +332,13 @@ package final class DeskModel {
     searchStoreChanged(keys)
     let all = keys.contains(.all)
     if all {
-      if unreachable != store.daemonUnreachable { unreachable = store.daemonUnreachable }
+      if unreachable != store.daemonUnreachable {
+        unreachable = store.daemonUnreachable
+        // The daemon is back: a branch read that failed (or never got an answer) while it was away is asked again.
+        if !unreachable, let g = newProject?.form.goalSetup, g.canRetry || g.awaitingFirstAnswer { retryBranches() }
+      }
+      // The row's capability arrived after Home opened (the daemon was still starting): ask now, not at the next keystroke.
+      if branchesOffered != newProjectBranches { branchesOffered = newProjectBranches; syncBranches() }
       if daemonVersion != store.daemonVersion { daemonVersion = store.daemonVersion }
       if !loaded, store.daemonLoaded { loaded = true }
       actionsRevision &+= 1

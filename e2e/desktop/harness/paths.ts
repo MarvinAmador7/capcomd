@@ -27,6 +27,9 @@ export const sessionPaths = (dir = SESSION_DIR) => ({
   lock: `${dir}.lock`,
 });
 
+/** The folder the app's debug control reads `cmd` from and writes `state.txt` to (DeskDebug; the test copy is a debug build). */
+export const deskControlDir = (dir = SESSION_DIR) => join(dir, "desk-control");
+
 /** One GUI run at a time on a Mac (one screen, one pointer, one accessibility tree). */
 export const GUI_LOCK = "/tmp/capcomd-e2e-gui.lock";
 /** One Swift build at a time on a Mac, for every agent (a parallel build starves everything: the skill's rule 6). */

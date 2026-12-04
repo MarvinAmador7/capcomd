@@ -22,6 +22,8 @@ public struct GoalBranchSetup: Sendable, Hashable {
   }
 
   public static let pickBase = "Pick the branch this work starts from"
+  /// A capcomd whose capabilities lack `runs.goal_branch`: it can't list branches.
+  public static let needsUpdate = "Update capcomd to use goal branches."
 
   /// The project checkout the run starts in; nil: no setup (the daemon's default project, or an older daemon).
   public private(set) var path: String?
@@ -36,6 +38,8 @@ public struct GoalBranchSetup: Sendable, Hashable {
   public private(set) var answered: Query?
   /// The branches couldn't be read (the daemon's or the app's sentence); Start is left to the daemon then.
   public private(set) var failure: String?
+  /// Asking again could work (the daemon was busy or away), as opposed to a capcomd that has no branch listing.
+  public private(set) var canRetry = false
 
   public init() {}
 
@@ -64,15 +68,27 @@ public struct GoalBranchSetup: Sendable, Hashable {
   public mutating func receive(_ f: Fetched<ProjectBranches>, for q: Query) {
     guard q.path == path else { return }
     switch f {
-    case .loaded(let a): answer = a; answered = q; failure = nil
-    case .unavailable(.failed(let why)): failure = why
-    case .unavailable(.unsupported): failure = nil; answer = nil
+    case .loaded(let a): answer = a; answered = q; failure = nil; canRetry = false
+    case .unavailable(.failed(let why)): failure = why; canRetry = true
+    // An older capcomd: say so (never leave the row reading), and leave the base to the daemon.
+    case .unavailable(.unsupported): failure = Self.needsUpdate; canRetry = false; answer = nil
     case .loading: break
     }
   }
 
-  /// The first answer for this checkout hasn't come yet: ask at once rather than after the debounce.
-  public var awaitingFirstAnswer: Bool { answer == nil && failure == nil }
+  /// Try again: the failure is put away and the row reads again (the caller asks the daemon).
+  public mutating func retry() { failure = nil; canRetry = false }
+
+  /// A question is out and nothing has answered it yet: ask at once rather than after the debounce. Never without a
+  /// checkout (nothing to ask), and never after a failure (the row says so instead).
+  public var awaitingFirstAnswer: Bool { path != nil && answer == nil && failure == nil }
+
+  /// The base chip's words when no base is chosen: what is happening, never a bare "Pick a branch" over a spinner.
+  public var baseTitle: String {
+    if let b = base { return b }
+    if failure != nil { return canRetry ? "Couldn't read the branches" : "Can't list branches" }
+    return "Pick a branch"
+  }
 
   /// The base the run starts from: the person's pick, else the daemon's suggestion; nil: they must pick.
   public var base: String? { pickedBase ?? answer?.suggestedBase }
@@ -124,7 +140,7 @@ public struct GoalBranchSetup: Sendable, Hashable {
   /// Start can go: a base is chosen and neither name has a known problem. Without an answer (still reading, or reading
   /// failed) the base is the daemon's call; while the first read is out it waits, so nothing starts on a guess.
   public var canStart: Bool {
-    if failure != nil && answer == nil { return true }
+    if answer == nil && (failure != nil || path == nil) { return true }
     return base != nil && branchProblem == nil && baseProblem == nil
   }
 
