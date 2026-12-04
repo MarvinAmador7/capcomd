@@ -195,6 +195,7 @@ docs/           - design documents and ADRs
 ```bash
 bun run typecheck
 bun run test:fast              # unit, CLI, setup/config, state machines, tracing, auth, env, MCP, plugins, packages/*: no engine
+bun run test:poisoned          # test:fast with HOME pointing at a decoy ~/.capcomd (scripts/test-poisoned.sh)
 bun run test:apps              # apps/canvas and apps/tui
 bun run test:scenarios         # the regression suite: scenarios, sub-agents, primitives, agent adapters, merges
 bun run test:scenarios:timings # the same, then refresh tests/scenario-timings.json from this machine's times
@@ -206,7 +207,7 @@ What CI runs, and where (`.github/workflows/`):
 
 | Job | Runs |
 |---|---|
-| `ci.yml` test | contract and title-shim checks, typecheck, `test:fast`, `test:apps` |
+| `ci.yml` test | contract and title-shim checks, typecheck, `test:fast`, `test:poisoned`, `test:apps` |
 | `ci.yml` scenarios (7 shards) | `test:scenarios`, balanced by `tests/scenario-timings.json` |
 | `ci.yml` evals | both evals above (the primitives eval with `--report-latency`: its baseline is a developer machine's, so on a shared runner a slow case is printed, not failed), and the context eval on the fake sandbox (`--seed 1 --expect` with every runnable arm, below); on a PR, only when something they run changed (src/, packages/, evals/, `scripts/eval-*`, tests/helpers/, plugins/, the dependencies, `ci.yml`) |
 | `ci.yml` install-smoke | what a user installs, installed and driven (`scripts/release-smoke.sh`): the npm package (`bun pm pack`), installed with `bun add -g` and no lockfile, as a user installs it (every `@rivet-dev/services` resolved is the pinned version, and the engine runs rivet-services as on the default port); the Linux single executable; and `@capcomd/plugin` packed (`packages/plugin/scripts/pack.ts`), installed into a fresh project and used from Node 20, typechecked by a TypeScript 5 consumer (`packages/plugin/scripts/smoke.sh`) |
@@ -220,6 +221,12 @@ when the machine is busy. `test:scenarios` starts the slowest files first, by `t
 The Apple app scenario (`tests/scenarios/host-apple-app.test.ts`: This Mac, Xcode and the iOS Simulator) runs only with
 `CAPCOMD_TEST_XCODE=1`, on its own: it boots a simulator and runs xcodebuild for minutes, which starves the files run
 beside it. The release workflow runs it alone in its own macOS job.
+Tests are hermetic against a developer's home: the preload (`tests/helpers/isolate-config.ts`) gives each file a scratch
+`CAPCOMD_HOME`, and the guard (`tests/helpers/guard.ts`) makes a read or write of the real `~/.capcomd` throw and fail the
+file. User-level discovery (the user's profiles and agents file, `src/utils/home.ts`) follows the process's
+`CAPCOMD_HOME` even for an env object that doesn't carry it. `bun run test:poisoned` proves it: the fast suite with `HOME` set
+to a temp dir holding a decoy `~/.capcomd` (config with `CAPCOMD_SANDBOX=docker`, a profile, auth state); it must pass
+with zero failures, and CI runs it after `test:fast`.
 `test:fast` starts no engine: a test that does (`capcomd serve`, `tests/helpers/test-engine.ts`, the scenarios'
 `world()`) goes in a `test:scenarios` directory, and a pure unit test goes in `test:fast` (`tests/unit`) even when
 what it tests lives under sub-agents, primitives, agents or merge. An engine a test helper starts writes its output to

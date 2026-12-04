@@ -6,8 +6,8 @@
 // before it happens, and is also appended to CAPCOMD_TEST_GUARD_LOG: code that swallows the error (a probe that treats
 // any failure as "down") can't hide it, because the preload's afterAll fails the test file on any line there.
 //
-// Covered: fetch, WebSocket, net and everything over it (node:http), Bun.connect; the fs module's write calls (sync,
-// callback and promises) and Bun.write. In the test process the named imports (`import { writeFileSync } from "fs"`)
+// Covered: fetch, WebSocket, net and everything over it (node:http), Bun.connect; the fs module's write and read calls
+// (sync, callback and promises), Bun.write and Bun.file. In the test process the named imports (`import { writeFileSync } from "fs"`)
 // are covered too (mock.module); in a child only the module objects are, so a capcomd child also checks at startup that
 // its home isn't the real ~/.capcomd (every path it writes there comes from that home).
 import fs from "node:fs";
@@ -78,13 +78,18 @@ const FS_WRITES: Record<string, number[]> = {
   cp: [1], copyFile: [1], symlink: [1], link: [1], truncate: [0], chmod: [0], chown: [0], utimes: [0], lchown: [0],
 };
 
+// The fs calls that read or look (the path is the first argument): a test that reads the real ~/.capcomd (profiles, config,
+// state) depends on the machine it runs on.
+const FS_READS = ["readFile", "readdir", "stat", "lstat", "access", "exists", "readlink", "opendir", "statfs", "createReadStream", "watch", "watchFile"];
+
 function wrapFs(target: Record<string, any>, names: string[], via: string, promises = false) {
   for (const name of names) {
     const orig = target[name];
     if (typeof orig !== "function" || orig[GUARDED]) continue;
     const base = name.replace(/Sync$/, "");
     const check = (args: any[]) => {
-      if (base === "open") { if (writes(args[1])) checkPath(args[0], `${via}.${name}`); }
+      if (base === "open") checkPath(args[0], `${via}.${name}`); // read or write
+      else if (FS_READS.includes(base)) checkPath(args[0], `${via}.${name}`);
       else if (name === "createWriteStream") checkPath(args[0], `${via}.${name}`);
       else for (const i of FS_WRITES[base] ?? []) checkPath(args[i], `${via}.${name}`);
     };
@@ -99,7 +104,7 @@ function wrapFs(target: Record<string, any>, names: string[], via: string, promi
   }
 }
 
-const fsNames = [...Object.keys(FS_WRITES).flatMap((n) => [n, `${n}Sync`]), "open", "openSync", "createWriteStream"];
+const fsNames = [...Object.keys(FS_WRITES).concat(FS_READS).flatMap((n) => [n, `${n}Sync`]), "open", "openSync", "createWriteStream", "createReadStream"];
 
 /** Install the guard in this process (idempotent). Returns the patched fs and fs.promises, for the test process's mock.module. */
 export function installGuard(): { fs: typeof fs; promises: typeof fs.promises } {
@@ -149,8 +154,17 @@ export function installGuard(): { fs: typeof fs; promises: typeof fs.promises } 
       }, { [GUARDED]: true });
     } catch {}
   }
+  if (B?.file && !B.file[GUARDED]) {
+    const orig = B.file;
+    try {
+      B.file = Object.assign(function (path: any, ...rest: any[]) {
+        checkPath(path, "Bun.file");
+        return orig.call(B, path, ...rest);
+      }, { [GUARDED]: true });
+    } catch {}
+  }
   wrapFs(fs as any, fsNames, "fs");
-  wrapFs(fs.promises as any, Object.keys(FS_WRITES).concat("open"), "fs.promises", true);
+  wrapFs(fs.promises as any, Object.keys(FS_WRITES).concat(FS_READS, "open"), "fs.promises", true);
   return { fs, promises: fs.promises };
 }
 
