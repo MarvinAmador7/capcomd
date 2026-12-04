@@ -254,6 +254,38 @@ test("one open question per agent; what it may answer; a person's answer wins; a
   expect(await s.getQuestion({ questionId: lq })).toMatchObject({ state: "answered", answeredBy: P, answer: "yes, merge it" });
 }, 60_000);
 
+test("an ask over a limit is refused to the agent as a failed call, never cut short; at the limit it is kept whole", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const { W } = await tree(run);
+  const { ASK_LIMITS } = await import("../../src/actors/questions");
+  // The plan an agent put in its question: refused with the length, the limit and what to do; nothing is recorded, so it can ask again.
+  const plan = "(1) Store: add a table. (2) API: a route. (3) Query: a 'bun scripts/x.ts' reads it. ".repeat(20);
+  const refused = await rpc(run, W, "ask", { ...ASK, question: plan });
+  expect(refused.ok).toBe(false);
+  expect(refused.error.code).toBe("usage");
+  expect(refused.error.message).toMatch(new RegExp(`^the question is ${plan.trim().length.toLocaleString("en-US")} characters; the limit is 1,500\\. Nothing was sent\\. Ask ONE short question`));
+  expect(await s.listQuestions({ agentId: W })).toEqual([]);
+  expect((await s.getAgent({ agentId: W }))!.asked).toBeNull();
+  // Each other part is refused the same way.
+  for (const [over, what] of [[{ recommend: "r".repeat(ASK_LIMITS.option + 1) }, "--recommend"], [{ options: ["o".repeat(ASK_LIMITS.option + 1)] }, "--option"],
+    [{ why: "w".repeat(ASK_LIMITS.why + 1) }, "--why"], [{ holds: "h".repeat(ASK_LIMITS.holds + 1) }, "--holds"]] as const) {
+    const r = await rpc(run, W, "ask", { ...ASK, ...over });
+    expect(r).toMatchObject({ ok: false, error: { code: "usage" } });
+    expect(r.error.message).toContain(what);
+    expect(r.error.message).toContain("the limit is");
+  }
+  expect(await s.listQuestions({ agentId: W })).toEqual([]);
+  // At exactly the limits it is taken whole: the same text on the agent, in the question and in its thread item.
+  const full = { question: "q".repeat(ASK_LIMITS.question), recommend: "r".repeat(ASK_LIMITS.option), options: ["o".repeat(ASK_LIMITS.option)], why: "w".repeat(ASK_LIMITS.why), holds: "h".repeat(ASK_LIMITS.holds) };
+  const ok = await rpc(run, W, "ask", full);
+  expect(ok.ok).toBe(true);
+  const a = (await s.getAgent({ agentId: W }))!.asked!;
+  expect([a.question.length, a.recommend.length, a.options[1]!.length, a.why!.length, a.holds!.length]).toEqual([ASK_LIMITS.question, ASK_LIMITS.option, ASK_LIMITS.option, ASK_LIMITS.why, ASK_LIMITS.holds]);
+  const q = (await s.getQuestion({ questionId: ok.result.asked }))!;
+  expect(q).toMatchObject({ question: full.question, why: full.why, holds: full.holds });
+}, 60_000);
+
 test("a blocking await returns on a question; a cancelled agent's question is withdrawn", async () => {
   const run = await newRun();
   const s = await scope(run);
