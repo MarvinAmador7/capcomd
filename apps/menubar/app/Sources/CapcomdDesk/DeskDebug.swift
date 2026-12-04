@@ -139,6 +139,10 @@ import CapcomdStore
         case "press": if w.count > 1 { press(String(line.dropFirst(6)), dir) }
         case "hit": if w.count > 1 { hit(String(line.dropFirst(4)), dir) }
         case "click": if w.count > 1 { click(String(line.dropFirst(6)), dir) }
+        case "hitclick": if w.count > 1 { hitClick(String(line.dropFirst(9))) }
+        // `target settings|main`: the window the window commands (`press`, `hit`, `click`, `hitclick`, `key`, `type`, `ax`) act on:
+        // the Settings window, or (the default) the desk's.
+        case "target": targetTitle = w.dropFirst().first.flatMap { $0 == "main" ? nil : $0.capitalized }
         case "close": deskWindow?.performClose(nil)   // the window's close button
         // The sidebar (design/desktop/rex): `sidebar open|fold|toggle`, `row <agentId|N>` (a click on that row: N counts
         // the rows as shown), `cursor up|down|left|right|return` (the list's keys), `needs` (the hand: the Needs you reel), `nextask` (⌘J),
@@ -254,7 +258,12 @@ import CapcomdStore
     if let w = deskWindow, let p = center(label), let frame = w.contentView?.superview {
       var chain: [String] = []
       var v = frame.hitTest(frame.convert(p, from: nil))
-      while let x = v, chain.count < 12 { chain.append(String(describing: Swift.type(of: x))); v = x.superview }
+      while let x = v, chain.count < 12 {
+        // Each view's frame, in the window's points from its top left: a view that covers a control takes its clicks.
+        let top = x.convert(x.bounds, to: nil)
+        chain.append("\(String(describing: Swift.type(of: x)).prefix(60)) [\(Int(top.minX)),\(Int(w.frame.height - top.maxY)) \(Int(top.width))x\(Int(top.height))]")
+        v = x.superview
+      }
       line += "at \(p) → " + chain.joined(separator: " < ")
     } else { line += "not found" }
     try? (line + "\n").write(to: dir.appendingPathComponent("hit.txt"), atomically: true, encoding: .utf8)
@@ -272,6 +281,24 @@ import CapcomdStore
     DispatchQueue.main.async {
       if let d = event(.leftMouseDown) { w.sendEvent(d) }
       if let u = event(.leftMouseUp) { w.sendEvent(u) }
+    }
+  }
+
+  /// `hitclick <label|@X,Y>`: a click as a window the person is using delivers it: AppKit hit-tests the point and hands the
+  /// mouse-down and mouse-up to that view, and the view's own responder chain takes it from there (a view that does not handle
+  /// it passes it up). `click` goes through `NSWindow.sendEvent`, which also applies the window's key and first-mouse rules: the
+  /// test copy runs behind everything and is never the key window, so it swallows the first click of an AppKit view that a person
+  /// would not lose. A click on a control a covering view takes is lost here, as it is for a person.
+  static func hitClick(_ label: String) {
+    guard let w = deskWindow, let p = center(label), let frame = w.contentView?.superview else { return }
+    func event(_ type: NSEvent.EventType) -> NSEvent? {
+      NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                         context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
+    }
+    DispatchQueue.main.async {
+      guard let v = frame.hitTest(frame.convert(p, from: nil)), let d = event(.leftMouseDown), let u = event(.leftMouseUp) else { return }
+      v.mouseDown(with: d)
+      v.mouseUp(with: u)
     }
   }
 
@@ -343,8 +370,11 @@ import CapcomdStore
 
   /// The desk's window: the app also has the menu bar's status item and panel (and, in development, the panel's
   /// off-screen host), so it's the visible one with the `main` id, else the first visible on-screen one.
+  /// `target settings`: the window commands act on the window whose title contains this (the Settings window), not the desk's.
+  static var targetTitle: String?
   static var deskWindow: NSWindow? {
     let shown = NSApp.windows.filter { $0.isVisible && $0.contentView != nil && $0.frame.minX > -10_000 }
+    if let t = targetTitle, let w = shown.first(where: { $0.title.contains(t) }) { return w }
     return shown.first { $0.identifier?.rawValue.hasPrefix("main") == true }
       ?? shown.first { w in
         let kind = String(describing: Swift.type(of: w))

@@ -326,7 +326,8 @@ package struct GroupTileStack<Tile: View>: View {
 // MARK: - Thinking
 
 /// `.think`: thoughts in a row as one line, "› Thinking · 5s". While the agent thinks: its bot twinkling, "Thinking"
-/// shimmering, the seconds running. A click opens the thoughts under a hairline; a thought the CLI hid says so there.
+/// shimmering, the seconds running. A click opens the thoughts that have content under a hairline (a thought the CLI doesn't
+/// share is not shown: ThreadRow.rows leaves it out).
 package struct ThinkingRunRow: View {
   @Environment(\.threadHost) private var host
   package let runId: String
@@ -357,10 +358,8 @@ package struct ThinkingRunRow: View {
       .accessibilityLabel(run.spoken).accessibilityHint(open ? "Hides the reasoning" : "Shows the reasoning")
       if open && !run.open {
         VStack(alignment: .leading, spacing: Theme.Content.thoughtSpacing) {
-          ForEach(run.items, id: \.id) { i in
-            if i.redacted || (i.blocks.isEmpty && i.text.isEmpty) {
-              Text(verbatim: Theme.Rows.hiddenNote).font(Theme.Content.thoughtFont).foregroundStyle(Theme.Rows.thinkText)
-            } else if i.blocks.isEmpty {
+          ForEach(run.visible, id: \.id) { i in
+            if i.blocks.isEmpty {
               Text(verbatim: i.text).font(Theme.Content.thoughtFont).foregroundStyle(Theme.Content.thoughtText).textSelection(.enabled)
             } else {
               BlocksView(runId: runId, agentId: agentId, blocks: i.blocks, font: Theme.Content.thoughtFont, color: Theme.Content.thoughtText, spacing: Theme.Content.thoughtSpacing)

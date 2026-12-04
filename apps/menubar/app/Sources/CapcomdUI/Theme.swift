@@ -463,7 +463,6 @@ package enum Theme {
     // Thinking (.think): 24 pt, 12/16 at 46 %; open, the thoughts under a hairline.
     package static let thinkHeight: CGFloat = 24, thinkGap: CGFloat = 6, thinkFont = Affect.small, thinkText = Affect.t3
     package static let thinkBot: CGFloat = 16
-    package static let hiddenNote = "Hidden by the CLI: it doesn't share this reasoning."
     // Hand-back and verdict cards (.card .who, .clamp, .more, .verdict, .seal).
     package static let whoFont = Affect.small, whoText = Affect.t3, whoName = Affect.bodyMedium, whoNameText = Affect.t1
     package static let whoGap: CGFloat = 8, whoBot: CGFloat = 16, whoChevron = Affect.t4
@@ -525,7 +524,6 @@ package enum Theme {
     package static let fadeIn = 0.22
     // Waiting (.wait): a 44 pt card, a 16 pt clock icon, the line at 62 % (names at 90 %), the clock on the right.
     package static let wait: CGFloat = 44, waitPadding: CGFloat = 14, waitGap: CGFloat = 10, waitIcon: CGFloat = 16
-    package static let waitSub = Affect.small, waitSubText = Affect.t3, waitSubIndent: CGFloat = 14
   }
 
   /// Composer v2 (canvas "Composer and container v2", after the owner's reference).

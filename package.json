@@ -44,8 +44,8 @@
     "bun": ">=1.4.0"
   },
   "scripts": {
-    "setup": "bun install && cd apps/canvas && bun install && cd ../tui && bun install",
-    "typecheck": "bun check --build tsconfig.check.json",
+    "setup": "bun install --frozen-lockfile --silent && (cd apps/canvas && bun install --frozen-lockfile --silent) && (cd apps/tui && bun install --frozen-lockfile --silent)",
+    "typecheck": "bun scripts/check-deps.ts && bun check --build tsconfig.check.json",
     "test": "bun test",
     "test:fast": "bun test --isolate --parallel=${CAPCOMD_TEST_JOBS:-8} --timeout=20000 packages/agent-thread packages/bot-avatar packages/plugin tests/api tests/machines tests/config tests/unit tests/cli tests/tracing tests/core tests/auth tests/env tests/mcp tests/providers tests/plugins",
     "test:poisoned": "scripts/test-poisoned.sh",

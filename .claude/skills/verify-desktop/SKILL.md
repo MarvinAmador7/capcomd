@@ -74,5 +74,12 @@ A desktop change that adds or alters behavior adds or extends a test in the same
 - **Telemetry stays off** (`E2E_TELEMETRY_DISABLED=1`; the harness sets it, set it on any by-hand `e2e` call). Never run
   `e2e feedback`, `init`, `upgrade` or `login`; tell the maintainer about an e2e bug instead.
 - **Clean up.** `down` when you are finished, then `ps` for a leftover test copy, daemon or `watch`. Kill only your own pids.
+- **An accessibility press does not prove a click works.** `tap`/`press` perform the control's action without AppKit's hit-test,
+  so a button covered by another view (the Settings Back button, 2026-12-04: the page's scroll view sat over the toolbar) passes
+  while a person's click does nothing. For a control that matters, also ask which view a click lands on: the debug control's
+  `hit @X,Y` (innermost view first, with frames) and `hitclick @X,Y` (a click handed to the view found; `target settings` aims the
+  window commands at Settings), as `tests/settings-back.e2e.ts` does. A real mouse event cannot be delivered to the test copy
+  (it runs behind everything and is never key; CGEventPostToPid mouse events do not reach it), so say that a person's click in a
+  window they are using was not run.
 - It cannot see colours, animation, performance, materials, web views, the menu bar item, or a real agent run. Say so, and
   use the walkthrough in verifying-changes for those.

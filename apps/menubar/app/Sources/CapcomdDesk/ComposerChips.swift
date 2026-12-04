@@ -74,7 +74,7 @@ struct GoalBranchName: View {
   let form: NewProjectForm
   var body: some View {
     let s = form.goalSetup
-    GoalBranchChip(name: s.shownBranch, suggestion: s.suggestion, refused: form.branchLine?.warn == true, icon: "arrow.right") { model.typeBranch($0) }
+    GoalBranchChip(name: s.shownBranch, refused: form.branchLine?.warn == true, icon: "arrow.right") { model.typeBranch($0) }
   }
 }
 

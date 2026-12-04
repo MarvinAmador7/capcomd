@@ -73,7 +73,7 @@ export const RunTrigger = z.object({
 	at: Timestamp,
 });
 /** Where a run's goal branch stands (Run.goalBranch.state, GET /v1/runs/{runId}/goal `state`). */
-export const GoalBranchState = z.enum(["working", "ready", "stopped", "pr_opened", "kept"]).describe("working: the planner is at it (reviewed work lands as it goes); ready: the planner finished, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled (the branch keeps what landed; a pull request can still be opened); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working");
+export const GoalBranchState = z.enum(["working", "ready", "stopped", "pr_opened", "kept"]).describe("working: the planner is at it (reviewed work lands as it goes); ready: the planner finished, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled, or ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), `reason` says which (the branch keeps what landed; a pull request can still be opened); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working");
 export const GoalPullRequest = z.object({
 	number: z.number().int().positive(),
 	url: z.string().nullable().describe("Its page on GitHub; null when the daemon can't tell (a GitHub Enterprise API without html_url)"),
@@ -84,6 +84,7 @@ export const GoalBranchSummary = z.object({
 	state: GoalBranchState,
 	readyAt: Timestamp.nullable().describe("When the planner finished (run.goal_completed); null before"),
 	pullRequest: GoalPullRequest.nullable().describe("The pull request opened from it (run.pr_opened); null before"),
+	reason: z.string().nullable().optional().describe("Only with state stopped: why, in a sentence the daemon wrote (trusted), to show next to \"Stopped\": the planner failed or was cancelled, it ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), or it ended while agents of its own still worked and they were stopped. null with any other state. Older daemons don't send it"),
 });
 /** A project groups runs on one repo toward one goal; a project holds any number of runs. */
 export const Project = z.object({
@@ -114,7 +115,7 @@ export const AgentActivity = z.object({
 		types: z.array(z.string()).optional().describe("kind events: the event types it waits for"),
 		armedAt: Timestamp.describe("When it started waiting: a client's elapsed clock (\"waiting for verify vfy-… · 4:12\") counts from here"),
 		at: Timestamp.nullable().describe("When it is woken at the latest: a timer's time, else its deadline"),
-	}).optional().describe("Capability agents.wake. Only with kind wait, while the agent waits between turns for what it armed a wake on (its turn ended; its status stays running): show it as waiting, not as a running tool call. Replaced by its own activity when it is woken. Older daemons don't send it"),
+	}).optional().describe("Capability agents.wake. Only with kind wait, while the agent waits between turns for what it armed a wake on (its turn ended; its status stays running, or is done for an orchestrate agent whose turn ended while its agents still worked: it is not finished, its wake continues it): show it as waiting, not as a running tool call. Replaced by its own activity when it is woken. Older daemons don't send it"),
 });
 export const Agent = z.object({
 	id: z.string(),
@@ -1437,6 +1438,7 @@ export const GoalView = z.object({
 	branch: z.string(),
 	base: z.string(),
 	state: GoalBranchState,
+	reason: z.string().nullable().optional().describe("Only with state stopped: why (the same sentence as Run.goalBranch.reason); null with any other state"),
 	goal: UntrustedText.nullable().describe("The run's goal, as the user wrote it"),
 	readyAt: Timestamp.nullable(),
 	plannerId: z.string().nullable().describe("The planner agent (the run's root); null in a run its driver runs itself (an MCP or CLI driver, no planner agent)"),

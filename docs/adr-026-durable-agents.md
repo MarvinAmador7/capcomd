@@ -263,6 +263,17 @@ Capabilities: `agents.wake`, `agents.idle`, `agents.messages.model`, `runs.archi
 - A worker whose machine took more than 90 s to get ready the first time is still deleted (or parked) when it ends;
   before the fix it was left `failed` and its machine ran until its idle lifetime.
 
+- A planner or lead is never done while its work is (2026-12-04, from a live run where a planner ended `done` 5 s after its
+  last message, with a verification running and two agents working, one sent back for rework: the run read as finished and
+  those agents were reaped). Two causes, both fixed. The supervisor closed the CLI's input when a turn's result came with a
+  message still unread in the pipe (a wake-up that fired mid-turn): the turn answering it armed a wake, and the CLI exited at
+  the end of that turn, `done`, with the wake cancelled "ended". It now keeps the input open until every message has its
+  result (or the CLI has been silent for 6 s). And whatever ends such an agent's CLI, `finish` holds an orchestrate agent
+  whose agents or ops still run: `done` as an attempt, its wakes kept (capcomd arms one on its agents and ops when it armed
+  none), no reaping, hand-back or goal-ready, counted live by the run; the wake that fires continues it (§5). A planner's end
+  is a ready goal only when no finished work is unverified, unmerged or waiting for approval; else the goal is `stopped`
+  with a `reason`. Plugin API §16.1 item 3.
+
 **Not built:**
 
 - Session replicas beyond iCloud Drive (§2): the S3-compatible store (S3, R2, MinIO) and Vercel Blob, and plugins

@@ -121,11 +121,11 @@ extension DeskModel {
     return ids.compactMap { t[$0] }
   }
 
-  /// The goal field changed: the bot wakes up at the first word, and the goal branch suggestion follows the goal.
+  /// The goal field changed: the bot wakes up at the first word. The goal branch row is not asked anything: the daemon
+  /// names the branch from the whole goal when the run starts.
   package func typeGoal(_ g: String) {
     guard let np = newProject, np.form.goal != g else { return }
     np.form.type(g)
-    syncBranches()
   }
 
   /// The branch row shows: a daemon with goal branches, a project folder chosen, and no folder setup open.
@@ -163,7 +163,7 @@ extension DeskModel {
     branchTask = Task { [weak self, weak np] in
       if !now { try? await Task.sleep(for: .milliseconds(400)) }
       guard !Task.isCancelled, let self else { return }
-      let f = await self.store.loadProjectBranches(path: q.path, goal: q.goal, goalBranch: q.goalBranch, base: q.base)
+      let f = await self.store.loadProjectBranches(path: q.path, goalBranch: q.goalBranch, base: q.base)
       // Filed on the column that asked (a draft put away and brought back is the same column), unless a newer question took over.
       if let f, !Task.isCancelled { np?.form.goalSetup.receive(f, for: q) }
     }

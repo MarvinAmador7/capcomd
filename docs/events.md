@@ -2801,7 +2801,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
           ]
         },
         "wake": {
-          "description": "Capability agents.wake. Only with kind wait, while the agent waits between turns for what it armed a wake on (its turn ended; its status stays running): show it as waiting, not as a running tool call. Replaced by its own activity when it is woken. Older daemons don't send it",
+          "description": "Capability agents.wake. Only with kind wait, while the agent waits between turns for what it armed a wake on (its turn ended; its status stays running, or is done for an orchestrate agent whose turn ended while its agents still worked: it is not finished, its wake continues it): show it as waiting, not as a running tool call. Replaced by its own activity when it is woken. Older daemons don't send it",
           "type": "object",
           "properties": {
             "id": {
@@ -5537,7 +5537,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                 "pr_opened",
                 "kept"
               ],
-              "description": "working: the planner is at it (reviewed work lands as it goes); ready: the planner finished, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled (the branch keeps what landed; a pull request can still be opened); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working"
+              "description": "working: the planner is at it (reviewed work lands as it goes); ready: the planner finished, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled, or ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), `reason` says which (the branch keeps what landed; a pull request can still be opened); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working"
             },
             "readyAt": {
               "description": "When the planner finished (run.goal_completed); null before",
@@ -5577,6 +5577,13 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               "required": [
                 "number",
                 "url"
+              ]
+            },
+            "reason": {
+              "description": "Only with state stopped: why, in a sentence the daemon wrote (trusted), to show next to \"Stopped\": the planner failed or was cancelled, it ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), or it ended while agents of its own still worked and they were stopped. null with any other state. Older daemons don't send it",
+              "type": [
+                "string",
+                "null"
               ]
             }
           },
@@ -5829,7 +5836,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                 ]
               },
               "wake": {
-                "description": "Capability agents.wake. Only with kind wait, while the agent waits between turns for what it armed a wake on (its turn ended; its status stays running): show it as waiting, not as a running tool call. Replaced by its own activity when it is woken. Older daemons don't send it",
+                "description": "Capability agents.wake. Only with kind wait, while the agent waits between turns for what it armed a wake on (its turn ended; its status stays running, or is done for an orchestrate agent whose turn ended while its agents still worked: it is not finished, its wake continues it): show it as waiting, not as a running tool call. Replaced by its own activity when it is woken. Older daemons don't send it",
                 "type": "object",
                 "properties": {
                   "id": {
