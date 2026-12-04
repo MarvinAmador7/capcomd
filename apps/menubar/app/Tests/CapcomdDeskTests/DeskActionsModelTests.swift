@@ -96,6 +96,27 @@ final class DeskActionsModelTests: XCTestCase {
     XCTAssertEqual(s.driverChoices.unavailable.first?.reason, "Not logged in to Claude Code for Local")
   }
 
+  /// A start that got no answer in time: the column stays with the goal and says the run may still start; when the
+  /// feed lists the run the daemon made after all, the column becomes its project.
+  @MainActor func testAStartThatTimedOutOpensTheRunWhenItShowsUp() async throws {
+    let st = Starter(); st.outcomes = [.failure(StartTransportFailure.timedOut)]
+    let (m, s) = model(starter: st)
+    m.openNewProject()
+    m.typeGoal("Backfill addriva_id")
+    await m.startNewProject()
+    let np = try XCTUnwrap(m.newProject)
+    XCTAssertEqual(np.form.phase, .editing)
+    XCTAssertTrue(np.form.unconfirmed)
+    XCTAssertEqual(np.form.goal, "Backfill addriva_id")
+    XCTAssertEqual(np.form.goalLine(branches: false), StartProgress.timedOut)
+    XCTAssertTrue(m.newProjectCanStart)                  // Return asks again
+    let now = Int(Date().timeIntervalSince1970 * 1000)
+    project(s, "run-late", goal: "Backfill addriva_id", at: now + 1_000)
+    m.newProjectChanged()
+    XCTAssertNil(m.newProject)                           // the late run opened
+    XCTAssertEqual(m.openRunId, "run-late")
+  }
+
   /// A refused start: the column stays, with the daemon's sentence, and Start can go again.
   @MainActor func testARefusedStartKeepsTheColumn() async throws {
     let st = Starter(); st.outcomes = [.failure(StartRefused("codex can't drive this run: codex isn't logged in"))]

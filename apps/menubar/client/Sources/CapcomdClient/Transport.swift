@@ -5,6 +5,49 @@ import NIOHTTP1
 
 public struct HTTPStatusError: Error, Equatable { public let status: Int; public init(status: Int) { self.status = status } }
 
+/// Which way a request to the daemon failed without an answer (`classifyTransportError`): it never got there, it got
+/// there and no answer came in time, or the connection closed after it was sent. A caller that must not say "failed"
+/// about a request that may have been acted on (starting a run) needs the difference.
+public enum TransportFailureKind: Sendable, Hashable { case unreachable, timedOut, connectionLost }
+
+/// Sorts an error thrown by a request on `UnixSocketTransport` (AsyncHTTPClient, NIO, or Foundation's URLError); nil for
+/// an error that isn't a transport failure.
+public func classifyTransportError(_ error: Error) -> TransportFailureKind? {
+  if let e = error as? HTTPClientError {
+    switch e {
+    case .deadlineExceeded, .readTimeout, .writeTimeout: return .timedOut
+    case .remoteConnectionClosed, .uncleanShutdown, .requestStreamCancelled: return .connectionLost
+    case .connectTimeout, .getConnectionFromPoolTimeout: return .unreachable
+    default: return nil
+    }
+  }
+  // NIOPosix's connection failure (every address refused; its module isn't one this package depends on directly).
+  if String(describing: type(of: error)) == "NIOConnectionError" { return .unreachable }
+  if let e = error as? IOError {
+    switch e.errnoCode {
+    case ECONNREFUSED, ENOENT, ENOTSOCK, EACCES: return .unreachable
+    case ECONNRESET, EPIPE, ECONNABORTED: return .connectionLost
+    default: return nil
+    }
+  }
+  if let e = error as? ChannelError {
+    switch e {
+    case .connectTimeout: return .unreachable
+    case .ioOnClosedChannel, .alreadyClosed, .eof, .outputClosed, .inputClosed: return .connectionLost
+    default: return nil
+    }
+  }
+  if let e = error as? URLError {
+    switch e.code {
+    case .timedOut: return .timedOut
+    case .networkConnectionLost: return .connectionLost
+    case .cannotConnectToHost, .cannotFindHost, .notConnectedToInternet, .fileDoesNotExist: return .unreachable
+    default: return nil
+    }
+  }
+  return nil
+}
+
 /// HTTP over a Unix domain socket via AsyncHTTPClient (URLSession cannot do AF_UNIX).
 /// Seam for swift-openapi-generator: wrap `send` in a ClientTransport later.
 public final class UnixSocketTransport: @unchecked Sendable {
@@ -52,6 +95,11 @@ public final class UnixSocketTransport: @unchecked Sendable {
   /// `timeout`: how long to wait for the answer (30 s; longer for a route that waits on the network, like publishing).
   public func post(_ path: String, headers extra: [(String, String)] = [], json: Data? = nil, timeout: TimeAmount = .seconds(30)) async throws -> (Int, Data) {
     try await send(.POST, path, headers: extra, json: json, timeout: timeout)
+  }
+
+  /// `post`, waiting up to `seconds` for the answer (for a route that can take most of a minute, like starting a run).
+  public func post(_ path: String, headers extra: [(String, String)] = [], json: Data? = nil, waiting seconds: Double) async throws -> (Int, Data) {
+    try await send(.POST, path, headers: extra, json: json, timeout: .milliseconds(Int64(seconds * 1000)))
   }
 
   /// PATCH with a JSON body; returns the status and body, as `post`.

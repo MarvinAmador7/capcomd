@@ -202,6 +202,8 @@ extension DeskModel {
 
   /// The run started from Home is listed with its planner: its project opens in the reel on the planner's column.
   func adoptStartedRun() {
+    // A start that got no answer in time may still have made its run: when the list has it, this column becomes it.
+    if let np = newProject, let a = np.form.awaiting, let id = store.startedRun(matching: a.goal, since: a.since) { np.form.adopt(runId: id) }
     guard let np = newProject, case .started(let runId) = np.form.phase,
           let deck = decks.first(where: { $0.runId == runId }), !store.reelColumns(runId: runId).isEmpty else { return }
     newProjectDraft = nil

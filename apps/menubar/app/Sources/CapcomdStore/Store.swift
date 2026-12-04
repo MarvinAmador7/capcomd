@@ -53,6 +53,8 @@ public final class CapcomdStore {
   /// Pause / resume of one agent (and its subtree), keyed by agent id; settles on agent.paused / agent.resumed.
   public internal(set) var agentControlState: [String: ControlState] = [:]
   public internal(set) var startState: StartState = .idle
+  /// When the latest start was sent: the composer's "still starting" lines count from it.
+  public internal(set) var startBeganAt: Date?
   /// With `startState` `.failed`: the field the daemon's refusal is about (`runs.goal_branch`: "base" or "goalBranch"),
   /// so the setup screen shows the sentence under that field. Nil otherwise.
   public internal(set) var startRefusedField: String?

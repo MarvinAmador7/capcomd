@@ -53,6 +53,8 @@ export const agentProfiles = () => ({
   agents: {
     planner: { provider: "claude", auth: "apikey", children: { allowSpawn: true, allowedChildProfiles: ["worker", "codex-worker"] } },
     worker: { provider: "claude", auth: "apikey" },
+    // The fixture projects name `reviewer` (run.reviewer): without it a started run fails in its own process, right after the daemon accepted it.
+    reviewer: { provider: "claude", auth: "apikey" },
     "codex-worker": { provider: "codex", auth: "apikey" },
   },
 });

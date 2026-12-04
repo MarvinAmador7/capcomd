@@ -48,24 +48,49 @@ package struct SendCircle: View {
   let stop: Bool
   let label: String
   var size = Theme.Composer2.send
+  /// A start is on its way: the arrow gives way to a spinner and the button can't be pressed again.
+  var busy = false
   let action: () -> Void
-  package init(ready: Bool, stop: Bool, label: String, size: CGFloat = Theme.Composer2.send, action: @escaping () -> Void) {
-    self.ready = ready; self.stop = stop; self.label = label; self.size = size; self.action = action
+  package init(ready: Bool, stop: Bool, label: String, size: CGFloat = Theme.Composer2.send, busy: Bool = false, action: @escaping () -> Void) {
+    self.ready = ready; self.stop = stop; self.label = label; self.size = size; self.busy = busy; self.action = action
   }
   package var body: some View {
     Button(action: action) {
       ZStack {
         // Always a white surface (owner's call); with nothing to send only the arrow dims.
         Circle().fill(Color.white)
-        if stop { RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(Color.black).frame(width: 9, height: 9) }
+        if busy { ProgressView().controlSize(.small).colorScheme(.light).scaleEffect(0.7) }
+        else if stop { RoundedRectangle(cornerRadius: 1.5, style: .continuous).fill(Color.black).frame(width: 9, height: 9) }
         else { Image(systemName: "arrow.up").font(Theme.Composer2.sendIcon).foregroundStyle(Color.black.opacity(ready ? 1 : Theme.Composer2.sendArrowIdle)) }
       }
       .frame(width: size, height: size)
       .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
     }
     .buttonStyle(PressableStyle())
-    .disabled(!(ready || stop))
-    .accessibilityLabel(label)
+    .disabled(busy || !(ready || stop))
+    .accessibilityLabel(busy ? "Starting" : label)
+  }
+}
+
+/// What the composer says while a start is on its way: "Starting your run…", and after a few seconds a second line (what
+/// is true of a start capcomd reports no phases for: it is still going, then that it is taking longer than usual). It
+/// counts from `since`, redrawn once a second.
+package struct StartProgressLine: View {
+  let since: Date
+  var font: Font
+  var color: Color
+  /// The run was made and the composer waits for its agents to show (the second half of a start).
+  var opening = false
+  package init(since: Date, font: Font, color: Color, opening: Bool = false) { self.since = since; self.font = font; self.color = color; self.opening = opening }
+  package var body: some View {
+    TimelineView(.periodic(from: since, by: 1)) { ctx in
+      let elapsed = ctx.date.timeIntervalSince(since)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(verbatim: opening ? StartProgress.opening : StartProgress.title).fontWeight(.medium)
+        if let more = opening ? StartProgress.openingDetail(elapsed: elapsed) : StartProgress.detail(elapsed: elapsed) { Text(verbatim: more) }
+      }
+      .font(font).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+    }
   }
 }
 

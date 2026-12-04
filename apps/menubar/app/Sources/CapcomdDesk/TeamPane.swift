@@ -268,7 +268,12 @@ struct TeamLauncher: View {
         .focused($focused).disabled(busy)
         .onSubmit(submit).messageReturnKey()
         .accessibilityLabel("Task for \(slice.title)")
-      if let why = refusal { Text(verbatim: why).font(Theme.Setup.noteFont).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4) }
+      if busy {
+        StartProgressLine(since: s.startBeganAt ?? Date(), font: Theme.Setup.noteFont, color: Theme.Desk.secondary).padding(.horizontal, 4)
+      } else if let why = refusal {
+        Text(verbatim: why).font(Theme.Setup.noteFont).foregroundStyle(unconfirmed ? Theme.Desk.secondary : Theme.red)
+          .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+      }
       HStack(spacing: Theme.Composer2.chipGap) {
         if repo == nil {
           ComposerAddMenu(label: "Add a project folder") {
@@ -279,10 +284,9 @@ struct TeamLauncher: View {
         DeskPlaceSwitch(state: s.placeSwitch, store: s) { model.actionsRevision &+= 1 }
         Spacer(minLength: 0)
         TeamModelChip(slice: slice)
-        if busy { ProgressView().controlSize(.small).accessibilityLabel("Starting") }
         ComposerMicButton { focused = true }.disabled(busy)
         if canStart {
-          SendCircle(ready: !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !busy, stop: false, label: "Start \(slice.title)") { submit() }
+          SendCircle(ready: !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !busy, stop: false, label: "Start \(slice.title)", busy: busy) { submit() }
             .help("Start (Return)")
         }
       }
@@ -299,10 +303,12 @@ struct TeamLauncher: View {
 
   private var refusal: String? {
     switch slice.start {
-    case .failed(let m)?, .needsRepo(let m)?: m
+    case .failed(let m)?, .needsRepo(let m)?, .unconfirmed(let m)?: m
     default: nil
     }
   }
+  /// The run may still start: the sentence is not a failure.
+  private var unconfirmed: Bool { if case .unconfirmed? = slice.start { true } else { false } }
 
   @ViewBuilder private func projectChip(_ repo: String?) -> some View {
     if let repo {

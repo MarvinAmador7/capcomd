@@ -132,9 +132,8 @@ struct StartProjectField: View {
       }
       Spacer(minLength: 0)
       driverChip
-      if starting { ProgressView().controlSize(.small).accessibilityLabel("Starting") }
       ComposerMicButton { focused = true }.disabled(starting)
-      SendCircle(ready: ready, stop: false, label: "Start project", action: submit)
+      SendCircle(ready: ready, stop: false, label: "Start project", busy: starting, action: submit)
     }
   }
 
@@ -196,6 +195,14 @@ struct StartProjectField: View {
       EmptyView()   // shown under its field (GoalBranchRows)
     case .failed(let m), .needsRepo(let m):
       Text(verbatim: m).font(Theme.Composer.errorFont).foregroundStyle(Theme.red).lineLimit(3).help(m)   // the daemon's whole sentence on hover
+        .padding(.horizontal, Theme.Composer.panelPadding).padding(.top, 6)
+        .transition(.opacity)
+    case .unconfirmed(let m):   // the run may still start: not a failure, and the goal stays
+      Text(verbatim: m).font(Theme.Composer.errorFont).foregroundStyle(Theme.Composer.kbdText).lineLimit(4).help(m)
+        .padding(.horizontal, Theme.Composer.panelPadding).padding(.top, 6)
+        .transition(.opacity)
+    case .starting:
+      StartProgressLine(since: model.store.startBeganAt ?? Date(), font: Theme.Composer.errorFont, color: Theme.Composer.kbdText)
         .padding(.horizontal, Theme.Composer.panelPadding).padding(.top, 6)
         .transition(.opacity)
     case .started:
