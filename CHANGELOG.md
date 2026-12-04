@@ -5,6 +5,33 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.15.0-beta.3 (2026-12-04)
+
+<!-- kinds: fix-setup-card-fx=fix fix-sse-heartbeat-leak=fix fix-start-feedback=fix -->
+
+Beta: fixes found while using beta.2. A daemon that could fill its log and pin a CPU is fixed, starting a run says what it is doing instead of a bare spinner, and fx is offered in the project setup card.
+
+### Behavior to watch for
+
+- **Update the daemon too.** The stream fix is in the daemon (`capcomd`), not the app: after `bun add -g capcomd@next` restart it (`launchctl kickstart -k gui/$(id -u)/dev.capcomd.engine` if you run it under launchd). A daemon that already has a large `~/.capcomd/engine.log` keeps it; delete it after the restart.
+- Starting a run can now wait up to 75 seconds for the answer (it was 30) before the app says capcomd is taking longer than expected.
+
+### Known issues
+
+- The accent colour is checked in a frontmost window under Blue and Red for the Follow button and the setup card's Set Up button; your own accent (for example Graphite) and the menu bar popover have not been looked at.
+- The Effort pop-up in the agent pane's narrower menu, with fx's eight levels, and in the Team pane hasn't been exercised.
+- Connect boxd has not been run end to end through the app with a fresh boxd account.
+- Settings › Accounts still calls the Docker place "Local · Docker" in one list; Runs and the composer say Isolated.
+- A project that is registered but not set up shows a plainer composer (no driver chip, no Apple badge) until it is set up.
+- When the app has to pair, the `capcomd` command it runs can still read the boxd key from the Keychain, which can raise a macOS prompt.
+- `capcomd setup project --agents` still takes only `claude` and `codex`; fx is chosen in the app's setup card.
+- Only macOS 27 has been run on; macOS 26 should look the same but hasn't been checked.
+
+### Fixes
+
+- Desktop app: Starting a run now says what is happening. The composer shows "Starting your run…" (with a spinner in the Start button, which can't be pressed twice) and, after a few seconds, that it is still starting and then that it is taking longer than usual. The app waits up to 75 seconds for capcomd's answer instead of 30, and when a start still gets no answer it no longer says "Couldn't reach capcomd": it says capcomd is taking longer than expected, that the run may still start, and opens the run if it shows up. A start capcomd itself fails shows capcomd's reason. "Couldn't reach capcomd" is left for when nothing is listening, and your goal text stays in the field in every case.
+- Desktop app: the project setup card now offers fx next to Claude Code and Codex. fx is on when it has a login on this Mac (`capcomd auth login fx`, or an `AI_GATEWAY_API_KEY`), like the other two, and dimmed with "isn't logged in" until then. Choosing it writes an `fx-worker` profile (or, with fx alone, makes fx the project's worker, reviewer, planner and lead); an fx key bills per use, so the spend cap row appears for it. `POST /v1/projects` and `GET /v1/projects/inspect` accept and list `fx` as an agent.
+- The daemon no longer fills its log and the CPU when an event stream's client goes away. A stream that was closed while it was still starting, or whose controller the runtime had already closed, kept its heartbeat timer and threw "Controller is already closed" on every tick: on one Mac that was 937,000 errors, a 640 MB `~/.capcomd/engine.log` and the engine at 600% CPU. Streams now end their timers on the first failed write. If your `engine.log` is large, restart the daemon and delete it.
 
 ## 0.15.0-beta.2 (2026-12-02)
 
