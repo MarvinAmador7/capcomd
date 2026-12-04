@@ -9,11 +9,7 @@ A fresh clone has three package roots: the CLI/engine, the canvas UI and the ter
 Install all three, or `bun run typecheck` fails (it checks apps/canvas and apps/tui too):
 
 ```bash
-bun install
-(cd apps/canvas && bun install)
-(cd apps/tui && bun install)
-# or, equivalently:
-bun run setup
+bun run setup   # first command in a fresh checkout or worktree: frozen-lockfile installs of all three, quiet when done
 ```
 
 Run the CLI from the checkout with `bun capcomd …` (or `bun src/cli/index.ts …`).
