@@ -2389,7 +2389,12 @@ tool limits (`src/config/project-setup.ts` `planProject`: `planner` has `childre
    (`agent.orchestrate_failed: true`). An orchestrate agent that finishes having spawned no agents (its tools refused, or it
    gave up) ends `failed` (`result.errorKind: "orchestrate_no_children"`, with its last words), never a silent `done`:
    nothing it did can land, so a run whose planner did that doesn't report ok. Its final message is its `summary` when
-   it declared none.
+   it declared none. The exception is an agent whose turn ended because it asked a question that is still open
+   (`capcomd ask`, ADR-026 §4: ask and stop, e.g. a planner asking for its plan's approval before it spawns anyone): it
+   has not given up, it waits for the answer, so it ends as any agent that asked does (`done`, `result.asked` the
+   question's id, `Agent.asked` set, the question the user's approval of kind `question`), with no `agent.failed` and no
+   `run.failed`, and its answer continues it. The rule applies again to the attempt that follows the answer (or after the
+   question is withdrawn): one that then ends with no children fails as above.
 4. Everyone who hands an orchestrate agent work is told what the mode means: the profile's `description` and `does`
    (`capcomd_profiles`, `capcomd profiles list`, which also show `toolMode`), the MCP server's instructions, the driver
    skill, the planner's brief and the orchestration skill an orchestrate agent gets. They say: it sees everything and

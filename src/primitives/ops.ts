@@ -1197,10 +1197,14 @@ async function settlePushed(runId: string, a: ScopeAgent, w: any, out: Extract<A
   const limitOf = limit ? { limit, error: `${stoppedAt(limit)}; its work so far is on ${branch}${pushed.sha ? ` (${String(pushed.sha).slice(0, 12)})` : ""}` } : {};
   const reportOf = report ? { ...(reportText ? { report: reportText } : {}), ...(!declared.summary && reportText ? { summary: reportText.slice(0, 2000) } : {}) } : {};
   // Plugin API §16.1: an orchestrate agent's work is the agents it spawns. One that spawned none (its tools refused,
-  // or it gave up) did nothing that can land: it failed, with its own last words, never a silent "done".
+  // or it gave up) did nothing that can land: it failed, with its own last words, never a silent "done". Not one whose
+  // turn ended because it asked a question that is still open (ADR-026 §4, ask and stop: a planner asking for its plan's
+  // approval before it spawns anyone): it hasn't given up, it waits for the answer, and ends as any agent that asked
+  // does (done, `result.asked`, its question open). Once the question is answered or withdrawn the rule applies again.
   const orchestrate = (a.spec as { toolMode?: string } | null)?.toolMode === "orchestrate";
   const lastWords = typeof rec.resultText === "string" && rec.resultText.trim() ? rec.resultText.trim().slice(0, 2000) : null;
-  const blocked = orchestrate && !limit && !(await s.listAgents({})).some((x: ScopeAgent) => x.parent === agentId)
+  const waiting = orchestrate && !limit ? (await s.getAgent({ agentId }))?.asked ?? null : null;
+  const blocked = orchestrate && !limit && !waiting && !(await s.listAgents({})).some((x: ScopeAgent) => x.parent === agentId)
     ? { error: `${agentId} is an orchestrate agent and spawned no agents, so nothing it did can land${lastWords ? `. It said: ${lastWords.slice(0, 500)}` : ""}`, errorKind: "orchestrate_no_children" } : {};
   // An agent that declared no summary (`capcomd result --summary`) has its final message as one, so its parent reads
   // what it said it did (a reviewer's summary is its verdict: verdictOf).
@@ -1209,7 +1213,7 @@ async function settlePushed(runId: string, a: ScopeAgent, w: any, out: Extract<A
   const consolidated = !limit && !review && !report ? await consolidatedOf(runId, a, declared, rec) : null;
   // A consolidator's work is only what was staged: no list, nothing to stage or a staging that failed is no branch.
   const work = consolidated ? { branch: consolidated.staged?.sha ? branch : null, commit: consolidated.staged?.sha ?? null } : { branch: review || report || (!pushed.sha && out.vmRpc) ? null : branch, commit: pushed.sha || null };
-  const fin = await s.finish({ agentId, status: limit || "error" in blocked || consolidated?.error ? "failed" : "done", ...(exec ? {} : { readsMessages: false }), spent, result: { ...declared, ...said, ...blocked, ...verdictOf, ...reportOf, ...limitOf, ...consolidated?.result, verification: null, ...work, costUsd, turns: spent.turns, wallSeconds: spent.wallSeconds, billing: rec.billing ?? (costUsd ? "api" : "subscription-or-fake"), ...(Number(rec.notionalCostUsd) > 0 ? { notionalCostUsd: Number(rec.notionalCostUsd) } : {}), ...(pushed.adopted ? { adopted: true } : {}) } });
+  const fin = await s.finish({ agentId, status: limit || "error" in blocked || consolidated?.error ? "failed" : "done", ...(exec ? {} : { readsMessages: false }), spent, result: { ...declared, ...said, ...blocked, ...(waiting ? { asked: waiting.questionId } : {}), ...verdictOf, ...reportOf, ...limitOf, ...consolidated?.result, verification: null, ...work, costUsd, turns: spent.turns, wallSeconds: spent.wallSeconds, billing: rec.billing ?? (costUsd ? "api" : "subscription-or-fake"), ...(Number(rec.notionalCostUsd) > 0 ? { notionalCostUsd: Number(rec.notionalCostUsd) } : {}), ...(pushed.adopted ? { adopted: true } : {}) } });
   return fin.agent;
 }
 

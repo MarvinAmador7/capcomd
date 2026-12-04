@@ -13,7 +13,7 @@
 //     an agent can't answer once the user has.
 //   - Its agent cancelled (or reaped): the question is withdrawn.
 import type { RawAccess } from "rivetkit/db";
-import { questionDraft, type ItemDraft } from "../../packages/agent-thread/src/index";
+import { ASK_LIMITS, questionDraft, type ItemDraft } from "../../packages/agent-thread/src/index";
 
 export interface QuestionRow {
   questionId: string; agentId: string; epoch: number; to: string | null; question: string; recommend: string; options: string[];
@@ -74,31 +74,51 @@ export const questionRow = (r: any): QuestionRow => ({
 });
 
 /** Most a question, an option, a reason and "what waits on it" may be (characters), and how many options besides the
- *  recommended one. The card shows a reason as one line under the recommended option (two, then "more"). */
-export const ASK_LIMITS = { question: 500, option: 200, why: 600, holds: 300, options: 5, note: 2000 } as const;
+ *  recommended one: one constant, defined beside the thread item that records them (packages/agent-thread). An ask over
+ *  a limit is refused, never cut short. The card shows a reason as one line under the recommended option (two, then "more"). */
+export { ASK_LIMITS };
 
-/** One line of agent-written text: trimmed, inner whitespace folded, cut to `max`. */
-const line = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+/** The guidance every refusal of a too-long ask ends with: what to do instead. */
+const ASK_BRIEFLY = "Ask ONE short question (a sentence or two), put the plan or the details in your own reply first (it shows in the thread as markdown), then ask again. Options are short labels: put the reasoning in --why.";
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+/** One line of agent-written text: trimmed, inner whitespace folded (a thread item says it in one line). Over `max`
+ *  characters it is refused, saying which part, how long it is and what to do: never silently cut. */
+function line(v: unknown, max: number, what: string, hint = ASK_BRIEFLY): string {
+  const t = String(v ?? "").replace(/\s+/g, " ").trim();
+  const n = [...t].length;
+  if (n > max) throw new Error(`${what} is ${count(n)} characters; the limit is ${count(max)}. Nothing was sent. ${hint}`);
+  return t;
+}
 
 /** Validate what an agent asks (from the RPC): a question, its recommended answer, other options, an optional reason and
- *  what waits on it. The recommended answer is the first option; the others follow, without repeats. */
+ *  what waits on it. The recommended answer is the first option; the others follow, without repeats. Anything over a
+ *  limit throws (the asker is told and asks again): the text is never cut short. */
 export function parseAsk(v: any): { question: string; recommend: string; options: string[]; why: string | null; holds: string | null } {
-  const question = line(v?.question, ASK_LIMITS.question);
+  const question = line(v?.question, ASK_LIMITS.question, "the question");
   if (!question) throw new Error("ask needs the question");
-  const recommend = line(v?.recommend, ASK_LIMITS.option);
+  const recommend = line(v?.recommend, ASK_LIMITS.option, "your recommended answer (--recommend)");
   if (!recommend) throw new Error("ask needs your recommended answer (--recommend): the answer you would pick, so whoever answers can just take it");
   const raw = Array.isArray(v?.options) ? v.options : v?.options !== undefined ? [v.options] : [];
   const seen = new Set([recommend.toLowerCase()]);
   const options = [recommend];
-  for (const o of raw.map((x: unknown) => line(x, ASK_LIMITS.option)).filter(Boolean)) {
-    if (seen.has(o.toLowerCase())) continue;
+  raw.forEach((x: unknown, i: number) => {
+    const o = line(x, ASK_LIMITS.option, `option ${i + 1} (--option)`);
+    if (!o || seen.has(o.toLowerCase())) return;
     seen.add(o.toLowerCase());
     options.push(o);
-  }
-  if (options.length > ASK_LIMITS.options + 1) throw new Error(`at most ${ASK_LIMITS.options} options besides the recommended one`);
-  const why = line(v?.why, ASK_LIMITS.why) || null;
-  const holds = line(v?.holds, ASK_LIMITS.holds) || null;
+  });
+  if (options.length > ASK_LIMITS.options + 1) throw new Error(`at most ${ASK_LIMITS.options} options besides the recommended one (you gave ${options.length - 1}): keep the ones that matter and put the rest in --why`);
+  const why = line(v?.why, ASK_LIMITS.why, "--why") || null;
+  const holds = line(v?.holds, ASK_LIMITS.holds, "--holds") || null;
   return { question, recommend, options, why, holds };
+}
+
+/** A profile proposal's reason and "what waits on it" (agent-written): refused over the same limits instead of cut. */
+export function parseWhyHolds(v: { why?: unknown; holds?: unknown }): { why: string | null; holds: string | null } {
+  const hint = "Say it in a line or two.";
+  return { why: line(v.why, ASK_LIMITS.why, "--why", hint) || null, holds: line(v.holds, ASK_LIMITS.holds, "--holds", hint) || null };
 }
 
 /** Whether an answer is the recommended one (the card says when it wasn't). */
