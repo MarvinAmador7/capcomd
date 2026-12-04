@@ -3,10 +3,11 @@ import Foundation
 // The run setup's goal branch (capability `runs.goal_branch`): under the goal in the composer, the branch the run's
 // work lands on and the base it's cut from. The base menu lists the repository's branches with the daemon's
 // suggestion preselected (the project's target, else the remote's default branch); when the daemon knows none, nothing
-// is selected and Start waits for a pick: never a guessed main. The goal branch is named for the person: it follows the
-// daemon's suggestion for the goal (in the repository's own branch convention) until they rename it, and an emptied
-// name goes back to the suggestion. Before a goal there is no name to show. `GoalBranchSetup` holds those choices and what the daemon last said; the view
-// only draws it and asks `query` (debounced) whenever it changes.
+// is selected and Start waits for a pick: never a guessed main. The goal branch is named by the daemon when the run
+// starts, from the whole goal (in the repository's own branch convention): the row says "named when you start" and never
+// suggests a name from a half-typed goal. A name the person types is theirs: it is checked against the base and sent.
+// `GoalBranchSetup` holds those choices and what the daemon last said; the view only draws it and asks `query` whenever
+// it changes (the question never carries the goal).
 
 /// A sentence under a field: orange when it's something to fix, dimmed when it only informs.
 public struct GoalSetupLine: Sendable, Hashable {
@@ -17,8 +18,8 @@ public struct GoalSetupLine: Sendable, Hashable {
 public struct GoalBranchSetup: Sendable, Hashable {
   /// `GET /v1/projects/branches`'s question: nil fields aren't sent.
   public struct Query: Sendable, Hashable {
-    public var path: String; public var goal: String?; public var goalBranch: String?; public var base: String?
-    public init(path: String, goal: String? = nil, goalBranch: String? = nil, base: String? = nil) { self.path = path; self.goal = goal; self.goalBranch = goalBranch; self.base = base }
+    public var path: String; public var goalBranch: String?; public var base: String?
+    public init(path: String, goalBranch: String? = nil, base: String? = nil) { self.path = path; self.goalBranch = goalBranch; self.base = base }
   }
 
   public static let pickBase = "Pick the branch this work starts from"
@@ -27,11 +28,9 @@ public struct GoalBranchSetup: Sendable, Hashable {
 
   /// The project checkout the run starts in; nil: no setup (the daemon's default project, or an older daemon).
   public private(set) var path: String?
-  public private(set) var goal = ""
   /// The base the person picked; nil: the daemon's suggestion.
   public private(set) var pickedBase: String?
-  /// The goal branch as renamed by the person; nil: the daemon's suggestion. Never empty: an emptied name follows the
-  /// suggestion again.
+  /// The goal branch name the person typed; nil: the daemon names it when the run starts. Never empty.
   public private(set) var typedBranch: String?
   /// The daemon's latest answer, and the question it answered (its problems are about that question's names).
   public private(set) var answer: ProjectBranches?
@@ -48,20 +47,19 @@ public struct GoalBranchSetup: Sendable, Hashable {
     guard p != path else { return }
     self = GoalBranchSetup(); path = p
   }
-  public mutating func setGoal(_ g: String) { goal = g }
   public mutating func pickBase(_ b: String) { pickedBase = b }
-  /// The person renamed the goal branch; an empty name goes back to the daemon's suggestion.
+  /// The person typed a goal branch name; an empty one goes back to "named when you start".
   public mutating func typeBranch(_ t: String) {
     let name = t.trimmingCharacters(in: .whitespaces)
     typedBranch = name.isEmpty ? nil : name
   }
 
-  /// What to ask the daemon now. A typed name is checked against the base it would be cut from, and a picked base is
-  /// checked too; otherwise only the goal goes, so the daemon suggests both.
+  /// What to ask the daemon now: the checkout (its branches and the base to preselect), a typed name checked against the base
+  /// it would be cut from, and a picked base checked too. Never the goal: it is half typed, and the daemon names the goal's
+  /// branch from the whole goal when the run starts.
   public var query: Query? {
     guard let path else { return nil }
-    let g = goal.trimmingCharacters(in: .whitespacesAndNewlines)
-    return Query(path: path, goal: g.isEmpty ? nil : g, goalBranch: typedBranch, base: pickedBase ?? (typedBranch != nil ? base : nil))
+    return Query(path: path, goalBranch: typedBranch, base: pickedBase ?? (typedBranch != nil ? base : nil))
   }
 
   /// The daemon answered `q` (or reading failed). An answer about another checkout is dropped.
@@ -98,13 +96,11 @@ public struct GoalBranchSetup: Sendable, Hashable {
     if let p = pickedBase, !b.contains(p) { return [p] + b }
     return b
   }
-  /// The daemon's name for the goal's branch; nil before a goal (or before it answered).
-  public var suggestion: String? { answer?.suggestedGoalBranch }
-  /// The name the run's work lands on: as renamed, else the suggestion; nil: nothing to show yet (no goal).
-  public var shownBranch: String? { typedBranch ?? suggestion }
+  /// The name the person typed; nil: the row says "named when you start" (the daemon names it from the whole goal then).
+  public var shownBranch: String? { typedBranch }
   /// `shownBranch`, "" without one.
   public var goalBranch: String { shownBranch ?? "" }
-  public var followsSuggestion: Bool { typedBranch == nil }
+  public static let namedLater = "named when you start"
 
   /// The daemon's sentence about the typed name, while it's still the name in the field.
   var branchProblem: String? {
@@ -144,8 +140,8 @@ public struct GoalBranchSetup: Sendable, Hashable {
     return base != nil && branchProblem == nil && baseProblem == nil
   }
 
-  /// What Start sends: the base and the goal branch as shown (nil: the daemon picks; it refuses with field base when it
-  /// can't tell).
+  /// What Start sends: the base (nil: the daemon picks; it refuses with field base when it can't tell) and the goal branch only
+  /// when the person typed one (nil: the daemon names it from the goal).
   public var choice: (base: String?, goalBranch: String?) {
     let b = goalBranch
     return (base, b.isEmpty ? nil : b)

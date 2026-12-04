@@ -214,7 +214,7 @@ final class AppModel {
   var startRefusedField: String? { _ = revision; return store.startRefusedField }
   /// Asks the daemon about the rows' question and files its answer against it (an older question's answer is dropped).
   func loadBranches(_ q: GoalBranchSetup.Query) async {
-    if let f = await store.loadProjectBranches(path: q.path, goal: q.goal, goalBranch: q.goalBranch, base: q.base), !Task.isCancelled { goalSetup.receive(f, for: q) }
+    if let f = await store.loadProjectBranches(path: q.path, goalBranch: q.goalBranch, base: q.base), !Task.isCancelled { goalSetup.receive(f, for: q) }
   }
   /// Try again (the base menu's item): the rows' question is asked once more.
   var branchesRetry = 0

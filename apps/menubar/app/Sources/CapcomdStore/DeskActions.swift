@@ -42,7 +42,6 @@ public struct NewProjectForm: Sendable, Hashable {
   public mutating func type(_ g: String) {
     goal = g
     if !isEmpty { smiling = true }
-    goalSetup.setGoal(g)
   }
   /// An edit to a branch field puts away the last Start's refusal when it was about that field.
   public mutating func editedBranchField() { if refusedField != nil { refusal = nil; refusedField = nil } }

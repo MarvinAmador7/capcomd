@@ -6,7 +6,7 @@
 import type { DesktopFixtures } from '@e2e-dev/desktop';
 import type { TestFixtures } from 'e2e';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deskControlDir } from '../harness/paths.ts';
 
@@ -41,7 +41,7 @@ export function rememberProject(name: 'plain' | 'apple' | 'unset'): void {
 /** Launch (fresh) and wait until the app has connected and shows the goal field. */
 export async function openConnected(app: AppFixture, screen: Screen, o: { project?: 'plain' | 'apple' | 'unset' } = {}): Promise<void> {
   if (o.project) rememberProject(o.project);
-  mkdirSync(deskControlDir(), { recursive: true }); // the debug control writes its state.txt here once the app is up
+  resetDeskControl(); // the debug control writes its state.txt here once the app is up
   await app.open();
   await appWindow(screen).getByRole('textbox', GOAL_FIELD).waitFor();
 }
@@ -68,6 +68,13 @@ export function deskCommand(...lines: string[]): void {
   const dir = deskControlDir();
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'cmd'), lines.join('\n') + '\n');
+}
+
+/** An empty control folder for a new launch: the last test's state.txt must not be read as this app's (it is rewritten every half second). */
+export function resetDeskControl(): void {
+  const dir = deskControlDir();
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
 }
 
 /** The model's state as the app last wrote it (every half second); '' before the first write. */
