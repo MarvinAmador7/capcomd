@@ -168,6 +168,15 @@ case "$prompt" in *"[wake-every:"*)
   capcomd wake --every "${n}s" --times 2 --note "look at CI" > ../every-start.txt 2>&1
   emit '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w2","content":"booked"}]}}';;
 esac
+# [wake-mid]: a wake that fires while its turn is still running (a check-in 1 s from now; the turn goes on for 3 s), so its
+# message is on stdin before the turn's result; the turn answering that message then arms a second wake (`capcomd check
+# --wake`, answered in ../wake2.txt): the CLI must still be reading stdin when it fires (see the loop at the end)
+case "$prompt" in *"[wake-mid]"*)
+  emit '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"wm","name":"Bash","input":{"command":"capcomd wake --in-ms 1000"}}]}}'
+  capcomd wake --in-ms 1000 --note "first" > ../wake1.txt 2>&1
+  sleep 3
+  emit '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"wm","content":"armed"}]}}';;
+esac
 # [title-chained:WORDS]: a Bash call that names the tab and does something else too (never run): not a rename
 case "$prompt" in *"[title-chained:"*)
   t=$(printf '%s' "$prompt" | sed -n 's/.*\[title-chained:\([^]]*\)\].*/\1/p')
@@ -318,6 +327,9 @@ if [ "$stream" = 1 ]; then
         *) capcomd answer "$qid" --recommended --note "the docs win" >> ../answer-out.txt 2>&1; capcomd await "$kid" --wake --note "verify it" > ../rewait.txt 2>&1;; esac; fi;;
     esac
     [ -n "$sfile" ] && printf '%s\n' "$line" >> "$sfile"
+    # [wake-mid]: the turn that answers the first wake-up arms the second wake
+    # (it works a while first, as a turn does: long enough for a supervisor that closed the input at the first result to have done so)
+    case "$prompt" in *"[wake-mid]"*) [ -f ../wake2.txt ] || { sleep 2.5; capcomd check --wake --note "second" > ../wake2.txt 2>&1; };; esac
     emit '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"result":"answered"}'
   done
 fi
