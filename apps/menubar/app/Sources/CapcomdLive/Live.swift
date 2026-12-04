@@ -196,9 +196,27 @@ public struct LiveControls: RunControlling {
 /// means it has no default repository, so the app asks for a project folder.
 public struct LiveStarter: RunStarting {
   let transport: UnixSocketTransport
-  public init(transport: UnixSocketTransport) { self.transport = transport }
+  /// How long to wait for capcomd's answer (`StartProgress.answerTimeout`; a test passes a short one).
+  let answerTimeout: TimeInterval
+  public init(transport: UnixSocketTransport, answerTimeout: TimeInterval = StartProgress.answerTimeout) {
+    self.transport = transport; self.answerTimeout = answerTimeout
+  }
   public func start(goal: String, choice c: RunChoice, idempotencyKey: String) async throws -> String {
-    let (status, data) = try await transport.post("/v1/runs", headers: [("Idempotency-Key", idempotencyKey)], json: try StartWire.body(goal: goal, choice: c))
+    let status: Int, data: Data
+    // capcomd takes up to a minute to start a run (it gives up on its own at 60 s and says why): wait a little longer than
+    // that, so its answer, a refusal included, reaches the app before this does.
+    do {
+      (status, data) = try await transport.post("/v1/runs", headers: [("Idempotency-Key", idempotencyKey)], json: try StartWire.body(goal: goal, choice: c),
+                                                waiting: answerTimeout)
+    } catch {
+      // Told apart for the composer: never got there, no answer in time (the run may still start), connection dropped.
+      switch classifyTransportError(error) {
+      case .timedOut?: throw StartTransportFailure.timedOut
+      case .connectionLost?: throw StartTransportFailure.connectionLost
+      case .unreachable?: throw StartTransportFailure.unreachable
+      case nil: throw error
+      }
+    }
     let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     let message = obj?["message"] as? String ?? "capcomd refused"
     switch status {
@@ -207,6 +225,8 @@ public struct LiveStarter: RunStarting {
     case 403: throw StartRefused("This app's capcomd token can't start runs (needs the steer scope)")
     case 404: throw DetailUnavailable.unsupported
     case 409, 422: throw StartRefused(message, needsRepo: message.hasPrefix("repo is required"), field: obj?["field"] as? String)
+    // capcomd answered, with an error of its own (it couldn't start the run): its words, not "couldn't reach".
+    case 500...599: throw StartFailed(obj?["message"] as? String ?? "HTTP \(status)")
     default: throw DetailUnavailable.failed("HTTP \(status)")
     }
   }

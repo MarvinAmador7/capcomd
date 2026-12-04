@@ -46,6 +46,30 @@ final class DeskActionsTests: XCTestCase {
     XCTAssertEqual(f.phase, .started(runId: "run-9"))
   }
 
+  /// A start capcomd didn't answer keeps the column and the goal, says the run may still start (not a failure), and
+  /// remembers what to look for: the run that shows up for this goal opens here.
+  func testAnUnansweredStartKeepsTheGoalAndWatchesForTheRun() {
+    var f = NewProjectForm()
+    f.type("Ship it")
+    let t = Date(timeIntervalSince1970: 1_000)
+    f.starting(at: t)
+    XCTAssertEqual(f.startedAt, t)
+    f.finished(.unconfirmed("It may still start."), field: nil)
+    XCTAssertEqual(f.phase, .editing)
+    XCTAssertEqual(f.goal, "Ship it")
+    XCTAssertTrue(f.unconfirmed)
+    XCTAssertEqual(f.goalLine(branches: false), "It may still start.")
+    XCTAssertTrue(f.canStart(branches: false, setupShowing: false))      // Return asks again
+    XCTAssertEqual(f.awaiting, NewProjectForm.Awaiting(goal: "Ship it", since: t))
+    f.adopt(runId: "run-5")
+    XCTAssertEqual(f.phase, .started(runId: "run-5"))
+    XCTAssertNil(f.awaiting); XCTAssertFalse(f.unconfirmed); XCTAssertNil(f.goalLine(branches: false))
+    // Asking again clears the note.
+    var g = NewProjectForm()
+    g.type("Ship it"); g.starting(); g.finished(.unconfirmed("x"), field: nil); g.starting()
+    XCTAssertFalse(g.unconfirmed); XCTAssertNil(g.awaiting); XCTAssertNil(g.goalLine(branches: false))
+  }
+
   /// A refused start keeps the column and puts the daemon's sentence under the field it names: the goal branch row's
   /// field when it shows, else under the goal. Editing that field puts it away.
   func testARefusedStartSaysWhyUnderItsField() {

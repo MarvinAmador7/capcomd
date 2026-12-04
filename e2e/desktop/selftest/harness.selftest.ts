@@ -193,7 +193,7 @@ describe("the daemon's drivers", () => {
     const file = JSON.parse(readFileSync(join(dir, "agents.json"), "utf8"));
     expect(file).toEqual(agentProfiles());
     expect(file.agents.planner.children.allowSpawn).toBe(true);
-    expect(Object.values(file.agents).map((a: any) => a.provider).sort()).toEqual(["claude", "claude", "codex"]);
+    expect(Object.values(file.agents).map((a: any) => a.provider).sort()).toEqual(["claude", "claude", "claude", "codex"]);
     const env = driverEnv(dir);
     expect(env.CAPCOMD_AGENTS_FILE).toBe(join(dir, "agents.json"));
     for (const k of ["CAPCOMD_AGENT_CLAUDE_BIN", "CAPCOMD_AGENT_BIN"]) expect(existsSync(env[k]!)).toBe(true); // the repository's fake CLIs

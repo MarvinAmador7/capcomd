@@ -107,8 +107,39 @@ extension CapcomdStore {
   }
 }
 
-/// Where a "Start a project…" submission stands.
-public enum StartState: Sendable, Hashable { case idle, starting, started(runId: String), needsRepo(String), failed(String) }
+/// Where a "Start a project…" submission stands. `unconfirmed`: capcomd has the request and didn't answer (it timed out,
+/// or the connection dropped), so the run may still start: the sentence says so, and the goal stays.
+public enum StartState: Sendable, Hashable { case idle, starting, started(runId: String), needsRepo(String), failed(String), unconfirmed(String) }
+
+/// What the composer says while a start is on its way. Only what is true: capcomd reports no phases for a start (the run
+/// has no id yet), so the second line only says it is still going, and the third that it is taking longer than usual.
+public enum StartProgress {
+  public static let title = "Starting your run…"
+  /// A start that has gone this long gets its second line, and this long its third.
+  public static let stillAfter: TimeInterval = 4
+  public static let longAfter: TimeInterval = 20
+  public static func detail(elapsed: TimeInterval) -> String? {
+    if elapsed >= longAfter { return "This is taking longer than usual. capcomd is still working on it, and will say here if it can't start." }
+    if elapsed >= stillAfter { return "Still starting. capcomd is setting the run up, which can take a little while." }
+    return nil
+  }
+  /// The run was created; the composer waits for its planner to show.
+  public static let opening = "Run started. Opening it…"
+  /// …and after this long since Start was pressed it hasn't shown, which is worth saying (the daemon accepted it; the
+  /// run's agents come from its own process, which can be slow or can fail).
+  public static let openingLongAfter: TimeInterval = 15
+  public static func openingDetail(elapsed: TimeInterval) -> String? {
+    elapsed >= openingLongAfter ? "capcomd accepted it, but its agents haven't shown up yet. This is taking longer than usual: it will open here when they do, and the sidebar lists it." : nil
+  }
+  /// How long the live starter waits for capcomd's answer: longer than capcomd's own 60 s limit on starting a run, so
+  /// its answer (a refusal included) arrives before this does.
+  public static let answerTimeout: TimeInterval = 75
+
+  public static let unreachable = "Couldn't reach capcomd"
+  public static let timedOut = "capcomd is taking longer than expected to start your run. It may still start: it opens here if it does, and shows in the sidebar. Return checks again."
+  public static let connectionLost = "capcomd closed the connection while starting your run. The run may have started: look in the sidebar, or press Return to check again."
+  public static func failed(_ message: String) -> String { "capcomd couldn't start the run: \(message)" }
+}
 
 extension CapcomdStore {
   /// Start a run on `goal`. One Idempotency-Key per submission, reused if the same goal is retried after a transport
@@ -123,6 +154,8 @@ extension CapcomdStore {
     guard let starter, !goal.isEmpty else { return .idle }
     let key = pendingStartKey.flatMap { $0.goal == goal && $0.choice == choice ? $0.key : nil } ?? makeKey()
     pendingStartKey = (goal, choice, key)
+    let began = Date()
+    startBeganAt = began
     startState = .starting; startRefusedField = nil; changed()
     do {
       let id = try await starter.start(goal: goal, choice: choice, idempotencyKey: key)
@@ -131,9 +164,24 @@ extension CapcomdStore {
       pendingStartKey = nil; startState = e.needsRepo ? .needsRepo(e.message) : .failed(e.message); startRefusedField = e.field
     } catch is Unauthorized { unauthorized = true; startState = .failed("capcomd rejected the token") }
     catch DetailUnavailable.unsupported { pendingStartKey = nil; startState = .failed("This capcomd can't start runs from here yet") }
-    catch { startState = .failed("Couldn't reach capcomd") }   // key kept: a retry replays instead of starting twice
+    catch let e as StartFailed { pendingStartKey = nil; startState = .failed(StartProgress.failed(e.message)) }
+    // capcomd has the request and didn't answer: the run may exist. If the list already has it, it started; else say so
+    // and keep the key, so asking again replays it instead of starting a second one.
+    catch StartTransportFailure.timedOut { startState = startedRun(matching: goal, since: began).map { .started(runId: $0) } ?? .unconfirmed(StartProgress.timedOut) }
+    catch StartTransportFailure.connectionLost { startState = startedRun(matching: goal, since: began).map { .started(runId: $0) } ?? .unconfirmed(StartProgress.connectionLost) }
+    catch { startState = .failed(StartProgress.unreachable) }   // key kept: a retry replays instead of starting twice
     changed()
     return startState
   }
   public func clearStart() { startState = .idle; startRefusedField = nil; changed() }
+
+  /// The run a start with this goal made, if the list has it: the newest run with exactly this goal that began at or after
+  /// `since` (a start that timed out may still have created it; the daemon's feed delivers it when it did).
+  public func startedRun(matching goal: String, since: Date) -> String? {
+    let want = goal.trimmingCharacters(in: .whitespacesAndNewlines)
+    let from = Int(since.timeIntervalSince1970 * 1000) - 2000
+    return runs.values
+      .filter { ($0.startedAtMs ?? 0) >= from && $0.goal?.plain.trimmingCharacters(in: .whitespacesAndNewlines) == want }
+      .max { ($0.startedAtMs ?? 0) < ($1.startedAtMs ?? 0) }?.id
+  }
 }

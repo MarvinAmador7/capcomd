@@ -502,6 +502,9 @@ Bun.serve({
       if (!req.headers.get("idempotency-key")) return err(422, "invalid", "Idempotency-Key header (8-200 chars) is required");
       const body: any = await req.json().catch(() => null);
       if (!body?.goal?.trim()) return err(422, "invalid", "goal is empty");
+      // A start that is slow (START_DELAY_MS: the answer comes after that long) or that capcomd fails (START_ERROR: a 500 with this message).
+      if (process.env.START_DELAY_MS) await new Promise((r) => setTimeout(r, Number(process.env.START_DELAY_MS)));
+      if (process.env.START_ERROR) return err(500, "internal", process.env.START_ERROR);
       if (body.driver !== undefined && !["claude", "codex"].includes(body.driver)) return err(422, "invalid", `unknown driver ${JSON.stringify(body.driver)}`);
       if (body.driver === "codex" && process.env.NO_CODEX) return err(422, "invalid", "codex can't drive this run: codex isn't logged in");
       if (body.sandbox !== undefined && !["docker", "boxd"].includes(body.sandbox)) return err(422, "invalid", `unknown sandbox ${JSON.stringify(body.sandbox)}`);

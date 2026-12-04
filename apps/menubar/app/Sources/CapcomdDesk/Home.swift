@@ -142,10 +142,7 @@ struct HomeComposer: View {
         .onSubmit(submit).messageReturnKey()
         .onKeyPress(.escape) { model.newProjectEscape(); return .handled }
         .accessibilityLabel("Describe a project for your agents")
-      if let line = form.goalLine(branches: branches) {
-        Text(verbatim: line).font(Theme.Setup.noteFont).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
-          .textSelection(.enabled).padding(.horizontal, 4)
-      }
+      startLine(form: form, branches: branches)
       if let setup {
         InlineSetupSection(screen: setup, flow: model.setupFlow, defaultKey: !focused, cardInset: Theme.Desk.Home.cardPadding.leading,
                            onPrimary: { model.setupAction($0) }, onChooseAnother: { model.chooseProjectFolder() },
@@ -203,12 +200,39 @@ struct HomeComposer: View {
       DeskPlaceSwitch(state: s.placeSwitch, store: s) { model.newProjectChanged() }
       Spacer(minLength: 0)
       ModelButton(np: np)
-      if busy { ProgressView().controlSize(.small).accessibilityLabel("Starting") }
       ComposerMicButton { focused = true }.disabled(busy)
-      SendCircle(ready: model.newProjectCanStart, stop: false, label: "Start the project") { submit() }
-        .help("Start (Return)")
+      SendCircle(ready: model.newProjectCanStart, stop: false, label: "Start the project", busy: busy) { submit() }
+        .help(busy ? "Starting…" : "Start (Return)")
     }
     .frame(height: Theme.Desk.Home.toolRow)
+  }
+
+  /// Under the goal: what the start is doing (it says so in words, then that it is slow), what it did, or why not. A
+  /// refusal is the daemon's sentence in red; a start that may still happen says so in a quiet colour with a way to ask
+  /// again; the goal stays in the field through all of it.
+  @ViewBuilder private func startLine(form: NewProjectForm, branches: Bool) -> some View {
+    switch form.phase {
+    case .starting:
+      StartProgressLine(since: model.store.startBeganAt ?? form.startedAt ?? Date(), font: Theme.Setup.noteFont, color: Theme.Desk.secondary)
+        .padding(.horizontal, 4)
+    case .started:
+      StartProgressLine(since: model.store.startBeganAt ?? form.startedAt ?? Date(), font: Theme.Setup.noteFont, color: Theme.Desk.secondary, opening: true)
+        .padding(.horizontal, 4)
+    case .editing:
+      if let line = form.goalLine(branches: branches) {
+        if form.unconfirmed {
+          VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: line).font(Theme.Setup.noteFont).foregroundStyle(Theme.Desk.secondary).fixedSize(horizontal: false, vertical: true)
+              .textSelection(.enabled)
+            Button("Check again") { submit() }.buttonStyle(.link).font(Theme.Setup.noteFont)
+          }
+          .padding(.horizontal, 4)
+        } else {
+          Text(verbatim: line).font(Theme.Setup.noteFont).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled).padding(.horizontal, 4)
+        }
+      }
+    }
   }
 
   private func submit() {

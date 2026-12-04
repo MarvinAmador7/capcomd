@@ -26,6 +26,14 @@ public struct NewProjectForm: Sendable, Hashable {
   /// The daemon's sentence about the last Start, and the field it names ("base", "goalBranch"; nil: the goal itself).
   public private(set) var refusal: String?
   public private(set) var refusedField: String?
+  /// With `refusal`: capcomd has the request and didn't answer, so the run may still start. The sentence is then not a
+  /// failure: it says so, and the run opens here if it shows up.
+  public private(set) var unconfirmed = false
+  /// The goal a start that may still happen was sent with, and when: the column adopts the run the list gets for it.
+  public struct Awaiting: Sendable, Hashable { public var goal: String; public var since: Date }
+  public private(set) var awaiting: Awaiting?
+  /// When Start was pressed (the "still starting" lines count from it).
+  public private(set) var startedAt: Date?
   /// The goal branch row's choices for the checkout the run starts in.
   public var goalSetup = GoalBranchSetup()
 
@@ -49,13 +57,16 @@ public struct NewProjectForm: Sendable, Hashable {
     phase == .editing && !isEmpty && !setupShowing && (!branches || goalSetup.canStart)
   }
 
-  public mutating func starting() { phase = .starting; refusal = nil; refusedField = nil }
+  public mutating func starting(at now: Date = Date()) { phase = .starting; refusal = nil; refusedField = nil; unconfirmed = false; awaiting = nil; startedAt = now }
+  /// The run a start that didn't answer made showed up in the list: this column becomes its project.
+  public mutating func adopt(runId: String) { phase = .started(runId: runId); refusal = nil; refusedField = nil; unconfirmed = false; awaiting = nil }
   /// How Start ended: started (the column waits for its planner) or refused, with the daemon's sentence under the field
   /// it names.
   public mutating func finished(_ s: StartState, field: String?) {
     switch s {
     case .started(let id): phase = .started(runId: id)
     case .failed(let m), .needsRepo(let m): phase = .editing; refusal = m; refusedField = field
+    case .unconfirmed(let m): phase = .editing; refusal = m; refusedField = nil; unconfirmed = true; awaiting = Awaiting(goal: goal, since: startedAt ?? Date())
     case .idle, .starting: phase = .editing
     }
   }

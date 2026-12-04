@@ -385,7 +385,7 @@ final class OnboardingModel {
     launching = false
     switch state {
     case .started(let id): flow.runId = id; followCrew(id)
-    case .failed(let m), .needsRepo(let m): flow.launchFailure = m
+    case .failed(let m), .needsRepo(let m), .unconfirmed(let m): flow.launchFailure = m
     case .idle, .starting: flow.launchFailure = "The run didn't start. Try again."
     }
   }

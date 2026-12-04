@@ -85,7 +85,7 @@ keeps one for every test. Everything lands in `e2e/.e2e/run-<time>/` (the newest
 
 - **known-red**: a test tagged `known-red` asserts the DESIRED behaviour of a known bug, and is expected to fail until it is
   fixed (the tag names the bug in a comment). It never weakens the assertion.
-- **Tags** pick tests by the screen they cover: `@connect`, `@composer`, `@place`, `@settings`, `@setup`, `@model`, `@accent`, `@smoke`
+- **Tags** pick tests by the screen they cover: `@connect`, `@composer`, `@start`, `@place`, `@settings`, `@setup`, `@model`, `@accent`, `@smoke`
   (`run @composer`, `run @place,@settings`). `run --changed` reads `git diff --name-only` (and untracked files) and maps them to tags
   through `desktop/changed-map.json` (a glob per row; `*` means everything; unmapped Swift files fall back to `smoke`).
 

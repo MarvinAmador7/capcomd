@@ -201,6 +201,21 @@ public struct StartRefused: Error, Sendable, Hashable {
   public var field: String?
   public init(_ m: String, needsRepo: Bool = false, field: String? = nil) { message = m; self.needsRepo = needsRepo; self.field = field }
 }
+/// Why a start got no answer from capcomd (the live starter maps its transport's errors to these), so the composer can
+/// say which: nothing reached capcomd, or capcomd has the request and the run may still start.
+public enum StartTransportFailure: Error, Sendable, Hashable {
+  /// The request never got to capcomd (nothing is listening, the connect timed out): nothing was started.
+  case unreachable
+  /// capcomd took the request and didn't answer in time: the run may still start.
+  case timedOut
+  /// The connection closed after the request went out (capcomd restarted or dropped it): the run may have started.
+  case connectionLost
+}
+/// capcomd answered a start with a server error (5xx): it tried and couldn't, and says why.
+public struct StartFailed: Error, Sendable, Hashable {
+  public var message: String
+  public init(_ m: String) { message = m }
+}
 /// `POST /v1/runs`'s body: only the fields chosen (a daemon without `runs.goal_branch` never sees base or goalBranch).
 public enum StartWire {
   public static func body(goal: String, choice c: RunChoice) throws -> Data {
