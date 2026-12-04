@@ -33,7 +33,8 @@ import CapcomdStore
         }
       }
     }
-    if let dir = ProcessInfo.processInfo.environment["CAPCOMD_DESK_CONTROL"], !dir.isEmpty {
+    // The e2e harness hands the folder over as a launch argument (`-capcomd.deskControl <dir>`: it launches with no environment).
+    if let dir = ProcessInfo.processInfo.environment["CAPCOMD_DESK_CONTROL"] ?? UserDefaults.standard.string(forKey: "capcomd.deskControl"), !dir.isEmpty {
       let d = URL(fileURLWithPath: dir)
       Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { control(model, d) } }
     }
@@ -486,7 +487,7 @@ import CapcomdStore
         out.append("home run \(n + 1) \(r.runId) \"\(r.title)\" · \"\(r.phrase)\" place \(r.sandbox ?? "-") heads \(r.agentIds.count) ask \(r.ask.map { "\($0.approvalId) \"\($0.question)\" \($0.evidence ?? "-")" } ?? "-")")
       }
       out.append("new \(f.phase) bot \(np.name) smiling \(f.smiling) goal \"\(f.goal)\" canStart \(model.newProjectCanStart) escCloses \(f.escCloses) refusal \(f.refusal ?? "-") field \(f.refusedField ?? "-")")
-      out.append("new repo \(s.prefs.startRepo ?? "-") branches \(model.newProjectBranches) base \(g.base ?? "-") goalBranch \(g.goalBranch.isEmpty ? "-" : g.goalBranch) baseLine \(f.baseLine?.text ?? "-") branchLine \(f.branchLine?.text ?? "-")")
+      out.append("new repo \(s.prefs.startRepo ?? "-") branches \(model.newProjectBranches) reading \(g.awaitingFirstAnswer) base \(g.base ?? "-") failure \(g.failure ?? "-") goalBranch \(g.goalBranch.isEmpty ? "-" : g.goalBranch) baseLine \(f.baseLine?.text ?? "-") branchLine \(f.branchLine?.text ?? "-")")
       out.append("new place \(s.startSandbox?.name ?? "-") driver \(s.startDriver?.provider ?? "-") effort \(s.startEffort ?? "-") setup \(model.newProjectSetup().map { "\($0.phase) \($0.header)" } ?? (model.setupFlow.isOpen ? "loading" : "-"))")
     }
     if model.menuOpen || model.openRunId != nil, let m = model.projectMenu {

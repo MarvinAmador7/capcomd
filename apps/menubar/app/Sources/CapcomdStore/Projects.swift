@@ -460,8 +460,14 @@ extension CapcomdStore {
   }
 
   /// Capabilities come with the first daemon read; a window opened before it asks for them itself.
-  func ensureCapabilities() async {
-    guard capabilities.isEmpty, let daemonInfo, let h = try? await daemonInfo.health() else { return }
+  /// False only when the daemon couldn't be asked just now (it was starting, busy or away): a read that depends on a
+  /// capability then says "couldn't ask yet" and may try again, and never "this capcomd can't". True: they are known
+  /// (or nothing can be asked, so what the store has is all there is).
+  @discardableResult
+  func ensureCapabilities() async -> Bool {
+    guard capabilities.isEmpty, let daemonInfo else { return true }
+    guard let h = try? await daemonInfo.health() else { return false }
     capabilities = h.capabilities; daemonVersion = h.version
+    return true
   }
 }

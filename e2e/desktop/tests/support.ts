@@ -6,8 +6,9 @@
 import type { DesktopFixtures } from '@e2e-dev/desktop';
 import type { TestFixtures } from 'e2e';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { deskControlDir } from '../harness/paths.ts';
 
 export type Screen = TestFixtures['screen'];
 export type DesktopFixture = DesktopFixtures['desktop'];
@@ -34,12 +35,13 @@ export const TEST_DOMAIN = 'dev.capcomd.app.e2e';
 export function rememberProject(name: 'plain' | 'apple' | 'unset'): void {
   const path = projects[name];
   if (!path) throw new Error(`no fixture project "${name}" (E2E_PROJECTS_JSON is empty: run through bun run e2e:desktop)`);
-  execFileSync('defaults', ['write', TEST_DOMAIN, 'capcomd.startRepo', path]);
+  execFileSync('defaults', ['write', TEST_DOMAIN, 'capcomd.startRepo', realpathSync(path)]); // as the app keeps it: a project's root, symlinks resolved
 }
 
 /** Launch (fresh) and wait until the app has connected and shows the goal field. */
 export async function openConnected(app: AppFixture, screen: Screen, o: { project?: 'plain' | 'apple' | 'unset' } = {}): Promise<void> {
   if (o.project) rememberProject(o.project);
+  mkdirSync(deskControlDir(), { recursive: true }); // the debug control writes its state.txt here once the app is up
   await app.open();
   await appWindow(screen).getByRole('textbox', GOAL_FIELD).waitFor();
 }
@@ -56,3 +58,23 @@ export function writeSample(dir: string, file: string, value: unknown): void {
 }
 
 export const samplesDir = process.env.E2E_SAMPLES_DIR ?? '';
+
+/**
+ * The app's debug control (DeskDebug, debug builds only; the harness launches the test copy with `-capcomd.deskControl <dir>`):
+ * the way to do what logical input cannot reach, such as picking a folder (the macOS folder panel). A command is a line in
+ * `<dir>/cmd`, which the app runs and deletes; `<dir>/state.txt` is the model's state. Files only: nothing is typed or clicked.
+ */
+export function deskCommand(...lines: string[]): void {
+  const dir = deskControlDir();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'cmd'), lines.join('\n') + '\n');
+}
+
+/** The model's state as the app last wrote it (every half second); '' before the first write. */
+export function deskState(): string {
+  const f = join(deskControlDir(), 'state.txt');
+  return existsSync(f) ? readFileSync(f, 'utf8') : '';
+}
+
+/** The new project column's line about its branches: `new repo <path> branches <on> reading <spinner> base <branch> ...`. */
+export const branchesLine = (): string => deskState().split('\n').find((l) => l.startsWith('new repo ')) ?? '';

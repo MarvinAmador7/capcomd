@@ -107,6 +107,11 @@ keeps one for every test. Everything lands in `e2e/.e2e/run-<time>/` (the newest
    (`settings-page-accounts`, `settings-title`).
 5. A bug found: tag the test `known-red` and say which bug. Something unreachable: `skip: true` with the reason (never a
    passing placeholder).
+6. What logical input cannot reach (the macOS folder panel: picking a project folder) goes through the app's **debug control**:
+   the test copy is launched with `-capcomd.deskControl <session>/desk-control` (a debug build only: `DeskDebug`), and
+   `tests/support.ts` has `deskCommand('folder <path>')` (a file the app reads: nothing is typed or clicked), `deskState()` and
+   `branchesLine()` (the model's state, written every half second). `openConnected` creates the folder. Its commands are listed
+   in `DeskDebug.swift`.
 
 ## Accent check (`run --accent`, not in a default run)
 

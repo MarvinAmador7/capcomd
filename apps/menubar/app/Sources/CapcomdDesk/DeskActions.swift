@@ -153,17 +153,28 @@ extension DeskModel {
   func syncBranches() {
     guard let np = newProject else { return }
     np.form.goalSetup.open(path: newProjectBranches ? store.prefs.startRepo : nil)
-    guard let q = np.form.goalSetup.query, q != branchesAsked else { return }
+    // No question (the folder was removed, or its row is hidden): what was asked is forgotten with the setup it filled, so
+    // the same folder picked again asks again (it must not read as "already asked" and spin for good).
+    guard let q = np.form.goalSetup.query else { branchesAsked = nil; branchTask?.cancel(); return }
+    guard q != branchesAsked else { return }
     branchesAsked = q
     let now = np.form.goalSetup.awaitingFirstAnswer
     branchTask?.cancel()
-    branchTask = Task { [weak self] in
+    branchTask = Task { [weak self, weak np] in
       if !now { try? await Task.sleep(for: .milliseconds(400)) }
       guard !Task.isCancelled, let self else { return }
-      if let f = await self.store.loadProjectBranches(path: q.path, goal: q.goal, goalBranch: q.goalBranch, base: q.base) {
-        self.newProject?.form.goalSetup.receive(f, for: q)
-      }
+      let f = await self.store.loadProjectBranches(path: q.path, goal: q.goal, goalBranch: q.goalBranch, base: q.base)
+      // Filed on the column that asked (a draft put away and brought back is the same column), unless a newer question took over.
+      if let f, !Task.isCancelled { np?.form.goalSetup.receive(f, for: q) }
     }
+  }
+
+  /// Try again (the base menu's item, a daemon that came back): ask the daemon once more, whatever was asked before.
+  package func retryBranches() {
+    guard let np = newProject else { return }
+    np.form.goalSetup.retry()
+    branchesAsked = nil
+    syncBranches()
   }
 
   /// The store or the folder's setup changed: the open column redraws what it shows from them, and a project that

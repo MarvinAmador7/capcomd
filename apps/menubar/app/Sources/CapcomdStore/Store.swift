@@ -134,6 +134,10 @@ public final class CapcomdStore {
   /// Runs whose goal notice was raised (or is on its way): once per run, whatever the feed sends again.
   public internal(set) var goalNoticed: Set<String> = []
   var branchesAsked: String?
+  /// A branch read that couldn't ask the daemon (or got no answer) tries again after each of these (~10 s in all), and
+  /// gives up with a sentence and a retry after `branchesCap` altogether: the picker never reads for good.
+  var branchRetryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(3), .seconds(4)]
+  var branchesCap: Duration = .seconds(40)
   /// Renaming agents (`agents.title`; AgentTitle.swift): a rename on its way or why the last one failed, per agent.
   let titler: AgentTitling?
   /// The profile routes (Team.swift): the live daemon adapter's, or a port of a test's own.
@@ -362,6 +366,9 @@ public final class CapcomdStore {
         daemonLoaded = true
         Task { [weak self] in try? await Task.sleep(for: .milliseconds(300)); self?.changed() }
       }
+      // Up, with nothing known of what the daemon can do: its first reads timed out while it was busy or starting, and the
+      // link never went down to say "back" below. Read them again, or the composer keeps hiding what depends on them.
+      if up, capabilities.isEmpty, !daemonUnreachable { Task { await refreshDaemonInfo() } }
       guard daemonUnreachable == up else { return }
       daemonUnreachable = !up
       // Back: what the daemon can do and offers may have changed (a restart, an upgrade), and a first read made while it
