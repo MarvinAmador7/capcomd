@@ -40,6 +40,7 @@ struct ProposalCard: View {
       face
       attachment
       meta
+      if let h = p.holds { AskAside(symbol: "hourglass", label: "Waiting on this", words: h.plain) }
       if !p.powers.isEmpty { beyond }
       if let r = card.refusal {
         Text(verbatim: r).font(.system(size: 12)).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
@@ -202,11 +203,7 @@ struct ProposalCard: View {
         model.store.setProposalDraft(card.approvalId) { $0.place = place }
       }
       .disabled(card.busy)
-      Spacer(minLength: 8)
-      if let h = p.holds {
-        (Text(verbatim: "Waiting on this: ").foregroundColor(Theme.AskCard.t3) + Text(verbatim: h.firstLine).foregroundColor(Theme.AskCard.t2))
-          .lineLimit(1).truncationMode(.tail)
-      }
+      Spacer(minLength: 0)
     }
     .font(.system(size: 12))
   }
