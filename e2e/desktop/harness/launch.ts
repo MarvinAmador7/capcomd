@@ -5,12 +5,19 @@ import type { State } from "./state.ts";
 
 export type LaunchArguments = Record<string, string | number>;
 
-/** What a test copy needs to reach the throwaway daemon and skip onboarding. */
+/**
+ * What a test copy needs to reach the throwaway daemon and skip onboarding, and to stay out of the way: `-capcomd.backdrop YES`
+ * makes the app run behind everything (it never activates itself and keeps every window at the desktop's level, so the person
+ * at the Mac is never interrupted by the window that tests drive; BackdropMode in the app). The accent targets are launched
+ * without it: an inactive or covered window paints grey, so those need the window in front (`--headed`).
+ */
 export function launchArguments(s: Pick<State, "socket" | "tokenPath">, extra: LaunchArguments = {}): LaunchArguments {
+  const accent = Object.keys(extra).some((k) => k.startsWith("Apple") && k.includes("Accent"));
   return {
     "capcomd.socketPath": s.socket,
     ...tokenLaunchArguments(s.tokenPath),
     "capcomd.onboarding.finished": "YES",
+    ...(accent ? {} : { "capcomd.backdrop": "YES" }),
     ...extra,
   };
 }

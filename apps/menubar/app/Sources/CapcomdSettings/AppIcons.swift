@@ -36,7 +36,7 @@ import CapcomdBot
   /// A window is about to show: be a regular app first, so it can come to the front with ⌘-Tab and the Dock icon.
   package static func windowOpening() {
     if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular); DockIcon.reapply() }
-    NSApp.activate()
+    BackdropMode.activate()   // never, in a test copy launched behind everything
   }
 
   package static func observe() {

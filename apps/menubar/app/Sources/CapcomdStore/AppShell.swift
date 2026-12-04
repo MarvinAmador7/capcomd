@@ -81,8 +81,11 @@ public enum Presence {
   /// isn't active is ordered behind the frontmost app's windows (a click in the window while another app is in front
   /// gets there), and one in an accessory app is cancelled by the first click in it. So the app becomes regular when
   /// it isn't, asks to be active when it isn't, and the panel is ordered to the front either way.
-  public static func beforeOpenPanel(regular: Bool, active: Bool) -> OpenPanelSteps {
-    OpenPanelSteps(becomeRegular: !regular, activate: !regular || !active, orderFront: true)
+  /// `backdrop` (BackdropMode, a test launch): the app stays regular but is never activated and the panel never ordered
+  /// to the front.
+  public static func beforeOpenPanel(regular: Bool, active: Bool, backdrop: Bool = BackdropMode.isOn) -> OpenPanelSteps {
+    if backdrop { return OpenPanelSteps(becomeRegular: !regular, activate: false, orderFront: false) }
+    return OpenPanelSteps(becomeRegular: !regular, activate: !regular || !active, orderFront: true)
   }
 }
 

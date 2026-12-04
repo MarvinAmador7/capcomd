@@ -73,12 +73,12 @@ final class OnboardingPanel: NSWindow {
 
   /// Settings › General › Show onboarding again: from the welcome screen, with the intro.
   func showAgain() {
-    if let w = window { w.makeKeyAndOrderFront(nil); return }
+    if let w = window { BackdropMode.bringForward(w); return }
     show(step: .welcome, intro: Gate.playsIntro(record, asked: true, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
   }
 
   func show(step: OnboardStep, intro: Bool) {
-    guard window == nil else { window?.makeKeyAndOrderFront(nil); return }
+    guard window == nil else { window.map { BackdropMode.bringForward($0) }; return }
     OnboardFonts.register()
     let m = OnboardingModel(session: session, app: app, desk: desk, step: step, intro: intro)
     // Back at boot without the intro: the earlier steps were done once, so it opens on the step that's needed.
@@ -125,7 +125,7 @@ final class OnboardingPanel: NSWindow {
     }
     window = w; model = m
     AppPresence.windowOpening()
-    w.makeKeyAndOrderFront(nil)
+    BackdropMode.bringForward(w)
     OnboardingDebug.attach(self)
   }
 
@@ -165,6 +165,7 @@ struct MainWindowHold: NSViewRepresentable {
   final class Probe: NSView {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
+      if let w = window { BackdropMode.lower(w) }   // the main window of a test copy launched behind everything
       guard let w = window, OnboardingController.holdsMainWindow else { return }
       w.alphaValue = 0
       DispatchQueue.main.async {

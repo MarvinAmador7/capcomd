@@ -364,6 +364,7 @@ struct Toolbar: View {
   }
 
   private static func bringFront(_ w: NSWindow) {
+    if BackdropMode.isOn { BackdropMode.bringForward(w); return }   // a test copy: on screen, behind every other app's windows
     NSApp.activate()
     w.makeKeyAndOrderFront(nil)
     w.orderFrontRegardless()
