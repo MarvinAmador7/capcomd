@@ -50,7 +50,7 @@ build` + `swift test` in `apps/menubar/app`. CI runs these; run them once locall
 lacked six effort levels, and the client's OpenAPI copy was far behind the daemon. The mock is for fast UI states;
 every route the change uses is also exercised against a real daemon (recipe below).
 
-**L2 the window under the e2e harness** (a desktop change that adds or alters a feature): `bun run e2e:desktop up` once
+**L2 the window under the e2e harness** (a desktop change that adds or alters a feature; the loop, its rules and how to read a failure are in [verify-desktop](../verify-desktop/SKILL.md), the commands below are the summary): `bun run e2e:desktop up` once
 (a second daemon, fixture projects and a persistent test copy of the app, a few seconds), then `bun run e2e:desktop run`
 (the suite, under a minute) or `run @composer` / `run --changed` for the screens you touched (one file takes about 2 s),
 `swap <executable>` to put a new build into the test copy without copying the app (under a second), `watch <test>` for the
