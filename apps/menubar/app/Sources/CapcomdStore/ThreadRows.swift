@@ -3,7 +3,7 @@ import CapcomdThread
 
 /// A line of the thread as it is drawn (thread v2, ThreadPolish-v2 on the design canvas): an entry as itself, finished
 /// tool calls in a row folded into one "Used N tools" line, thinking in a row merged into one "Thinking · 5s" line.
-/// Pure presentation of `[ThreadEntry]`, in their order: nothing is dropped or moved.
+/// Pure presentation of `[ThreadEntry]`, in their order: nothing is moved, and only thinking with nothing to read is left out.
 public enum ThreadRow: Sendable, Hashable, Identifiable {
   case entry(ThreadEntry)
   /// Two or more finished tool calls in a row.
@@ -40,6 +40,10 @@ public enum ThreadRow: Sendable, Hashable, Identifiable {
     for e in entries {
       if case .item(let i, let next) = e {
         if i.kind == "thinking" {
+          // A closed thought with nothing to read (the CLI doesn't share its reasoning, or it was empty) is left out as if it were
+          // not there: it neither makes a row nor splits the calls or the thoughts around it. An open one stays (the agent is
+          // thinking now: its line has the clock) and goes when it closes with nothing to show.
+          if !i.open && !i.hasThoughts { continue }
           flushTools()
           thoughts.append(i); afterThoughts = next
           continue

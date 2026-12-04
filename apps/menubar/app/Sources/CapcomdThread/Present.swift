@@ -274,7 +274,8 @@ public struct ToolRun: Sendable, Hashable {
 }
 
 /// Thinking items in a row, as one line: "Thinking · 5s" (their times added up); "Thinking" while the last one runs.
-/// What the CLI hid is said inside, when the line is opened, not on it.
+/// A thought with nothing to read (the CLI doesn't share its reasoning, or it was empty) is not in a run once it is closed
+/// (`ThreadRow.rows` leaves it out), so a closed run with none has no line at all.
 public struct ThinkingRun: Sendable, Hashable {
   public var items: [Item]
   /// The item after the run (the last thought's duration is the gap to it when the CLI reported none).
@@ -282,8 +283,10 @@ public struct ThinkingRun: Sendable, Hashable {
   public init(_ items: [Item], next: Item?) { self.items = items; self.next = next }
 
   public var open: Bool { items.last?.open == true }
-  /// Every thought in it was hidden by the CLI.
-  public var hidden: Bool { items.allSatisfy(\.redacted) }
+  /// The thoughts with something to read, in order: what the line shows when it is opened.
+  public var visible: [Item] { items.filter(\.hasThoughts) }
+  /// The line is worth drawing: the agent is thinking now (its clock runs), or something in it can be read.
+  public var shows: Bool { open || items.contains(where: \.hasThoughts) }
   /// The thoughts' times added up; nil when none can be told.
   public var seconds: Int? {
     var total = 0, any = false
@@ -335,6 +338,9 @@ extension Handback.Result {
 }
 
 extension Item {
+  /// A thinking item with reasoning to read: not redacted by the CLI, and not empty.
+  public var hasThoughts: Bool { !redacted && !(blocks.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+
   /// A handoff's typed hand-back (handback@1), when the child gave one: its card is drawn from it, not from the blocks
   /// (which say the same in prose for clients that don't read `child.handback`, then its artifacts).
   public var typedHandback: Handback? { kind == "handoff" ? child?.handback : nil }
