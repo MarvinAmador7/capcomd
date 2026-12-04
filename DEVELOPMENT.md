@@ -196,6 +196,7 @@ docs/           - design documents and ADRs
 ```bash
 bun run typecheck
 bun run test:fast              # unit, CLI, setup/config, state machines, tracing, auth, env, MCP, plugins, packages/*: no engine
+bun run test:vm                # test:fast for a clean VM (below): the same suite, then the skipped tests listed
 bun run test:apps              # apps/canvas and apps/tui
 bun run test:scenarios         # the regression suite: scenarios, sub-agents, primitives, agent adapters, merges
 bun run test:scenarios:timings # the same, then refresh tests/scenario-timings.json from this machine's times
@@ -225,6 +226,15 @@ beside it. The release workflow runs it alone in its own macOS job.
 `world()`) goes in a `test:scenarios` directory, and a pure unit test goes in `test:fast` (`tests/unit`) even when
 what it tests lives under sub-agents, primitives, agents or merge. An engine a test helper starts writes its output to
 `serve-<label>.log` in that engine's own data dir.
+
+In a clean Linux VM (bun, no Docker daemon, no `~/.capcomd`) run `bun run test:vm`: it is `test:fast` itself (same files,
+same flags, nothing filtered out) and then lists every test that skipped and the file it is in. What skips there is what
+needs something the VM lacks and gates itself: the Docker provider conformance (`CAPCOMD_TEST_DOCKER=1`), the live boxd
+and GitHub tests, the Ruby check of the Homebrew cask. A `test:fast` test never needs a Docker daemon, a real engine,
+a fixed port or a tool of the machine it runs on: the fake-VM tests (`FakeProvider({ hostExec: true })`) that model an
+image without bun or codex pass `hideTools: ["bun", "codex"]`, so the host's own `bun` or `codex` on `PATH` isn't found.
+And no assertion waits on the clock: wait for the condition (a loop with a deadline), never a fixed sleep or a
+wall-clock limit.
 
 A PR that changes only the macOS app, design/, site/ or docs/ (other than the files a job reads) doesn't run `ci.yml`.
 
