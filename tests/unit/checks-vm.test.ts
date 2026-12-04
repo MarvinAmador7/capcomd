@@ -22,7 +22,7 @@ beforeAll(async () => {
   writeFileSync(join(repo, "README.md"), "# t\n");
   await git.ok(["add", "."]);
   await git.ok(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "seed"]);
-  provider = new FakeProvider({ hostExec: true, log });
+  provider = new FakeProvider({ hostExec: true, log, hideTools: ["bun", "codex"] });
   initDependencies({ provider });
   // No engine: a run's own sandbox is looked up on CAPCOMD_ENDPOINT, which must never be the user's daemon (:6420).
   Object.assign(process.env, { CAPCOMD_ENDPOINT: "http://127.0.0.1:9", CAPCOMD_CHECKS: "vm", CAPCOMD_AGENT_WORKDIR: mkdtempSync(join(tmpdir(), "capcomd-checks-vm-")), CAPCOMD_ENV: "image", CAPCOMD_CHECKS_HOST_SECRET: "sk-ant-api03-must-not-leak-0123456789" });

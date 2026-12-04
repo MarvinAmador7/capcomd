@@ -9,6 +9,7 @@ rules an agent must follow in this repository; `CLAUDE.md` imports it.
   push to `main`. Never force-push `main`.
 - Before you say a change is done: `bun run typecheck`, `bun run test:fast`, and the suites for what you touched
   (`bun run test:scenarios` for anything under `src/`; see DEVELOPMENT.md → Testing). Report failures as failures.
+  In a clean VM (no Docker, no `~/.capcomd`) run `bun run test:vm` instead of `test:fast`: it lists what skipped.
 - Anything a user can see or feel (the desktop app, the composer, Settings, a command's output, daemon behavior) is
   also verified by using it, on the real build, against a real daemon: follow
   [.claude/skills/verifying-changes/SKILL.md](.claude/skills/verifying-changes/SKILL.md). Say what you ran and what you
