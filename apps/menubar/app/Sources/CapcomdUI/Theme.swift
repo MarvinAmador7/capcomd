@@ -524,7 +524,6 @@ package enum Theme {
     package static let fadeIn = 0.22
     // Waiting (.wait): a 44 pt card, a 16 pt clock icon, the line at 62 % (names at 90 %), the clock on the right.
     package static let wait: CGFloat = 44, waitPadding: CGFloat = 14, waitGap: CGFloat = 10, waitIcon: CGFloat = 16
-    package static let waitSub = Affect.small, waitSubText = Affect.t3, waitSubIndent: CGFloat = 14
   }
 
   /// Composer v2 (canvas "Composer and container v2", after the owner's reference).
