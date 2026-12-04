@@ -5,7 +5,7 @@ import type {
   ExecResult,
   VmInfo,
 } from "./sandbox";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "fs";
 import { SandboxAuthError, SandboxNotFoundError, SandboxNotReadyError, SandboxTimeoutError, SandboxUnavailableError } from "./boxd-errors";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -38,7 +38,32 @@ exec perl -MPOSIX=:sys_wait_h -e '
   for (const f of ["setsid", "timeout"]) chmodSync(join(d, f), 0o755);
   return (shimDir = d);
 }
-function withHostShims(env: Record<string, string>): Record<string, string> {
+/**
+ * PATH entry `dir` without `hide`'s tools. Decided once per directory, the first time it is seen: a tool the "VM" itself
+ * installs into a directory later (an npm prefix) is not the host's, and stays visible.
+ */
+const pathEntries = new Map<string, string>();
+function visibleDir(dir: string, hide: string[]): string {
+  const key = `${dir}\0${hide.join(",")}`;
+  const have = pathEntries.get(key);
+  if (have) return have;
+  let out = dir;
+  try {
+    const names = readdirSync(dir);
+    if (names.some((f) => hide.includes(f))) {
+      out = mkdtempSync(join(tmpdir(), "capcomd-pathmirror-"));
+      for (const f of names) if (!hide.includes(f)) try { symlinkSync(join(dir, f), join(out, f)); } catch { /* raced */ }
+    }
+  } catch { /* no such directory */ }
+  pathEntries.set(key, out);
+  return out;
+}
+function hidePathTools(env: Record<string, string>, hide: string[] | undefined): Record<string, string> {
+  if (!hide?.length || !env.PATH) return env;
+  return { ...env, PATH: env.PATH.split(":").map((dir) => visibleDir(dir, hide)).join(":") };
+}
+function withHostShims(env: Record<string, string>, hide?: string[]): Record<string, string> {
+  env = hidePathTools(env, hide);
   const d = hostShimDir();
   if (!d) return env;
   // VM scripts call node (and npm next to it); the host's may live outside the minimal PATH (Homebrew, nvm):
@@ -79,6 +104,9 @@ export interface FakeProviderOptions {
   hostExec?: boolean;
   /** Host env names passed through in hostExec mode (e.g. GIT_* fixtures). */
   inheritEnv?: string[];
+  /** Tools of this host (e.g. `bun`, `codex`) a hostExec "VM" must not find on PATH, whatever the machine running the
+   *  test has installed: an image "without bun" is then one on every machine. */
+  hideTools?: string[];
   /** Records every exec (cmd + env names, never values) for assertions. */
   log?: Array<{ cmd: string[]; envKeys: string[]; env?: Record<string, string> }>;
   /** Test hook: make ensure() fail like boxd does for a bad key ("auth"). */
@@ -188,7 +216,7 @@ export class FakeProvider implements SandboxProvider {
     const env: Record<string, string> = {};
     for (const k of this.opts.inheritEnv ?? []) if (process.env[k] !== undefined) env[k] = process.env[k]!;
     Object.assign(env, this.machineEnv(), opts.env ?? {});
-    const proc = Bun.spawn(cmd, { env: withHostShims(env), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(cmd, { env: withHostShims(env, this.opts.hideTools), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     async function* merged() { for await (const c of proc.stdout as any) yield c as Uint8Array; }
     return {
       write: (d: string | Uint8Array) => { proc.stdin.write(d); proc.stdin.flush(); },
@@ -273,7 +301,7 @@ export class FakeProvider implements SandboxProvider {
       const env: Record<string, string> = {};
       for (const k of this.opts.inheritEnv ?? []) if (process.env[k] !== undefined) env[k] = process.env[k]!;
       Object.assign(env, this.machineEnv(), opts?.env ?? {});
-      const proc = Bun.spawn(cmd, { cwd: opts?.cwd, env: withHostShims(env), stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+      const proc = Bun.spawn(cmd, { cwd: opts?.cwd, env: withHostShims(env, this.opts.hideTools), stdout: "pipe", stderr: "pipe", stdin: "ignore" });
       const timer = opts?.timeoutMs ? setTimeout(() => proc.kill("SIGKILL"), opts.timeoutMs) : null;
       const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       if (timer) clearTimeout(timer);

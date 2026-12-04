@@ -33,7 +33,7 @@ name=$(echo "$pkg" | sed -E 's#^@[^/]+/##; s#@.*$##'); ver=\${pkg##*@}; [ "$name
 mkdir -p "$prefix/bin"; printf '#!/bin/sh\\necho "%s-cli %s"\\n' "$name" "$ver" > "$prefix/bin/$name"; chmod +x "$prefix/bin/$name"`);
   sh(join(home, "npm/bin/claude"), `echo "2.1.290 (Claude Code)"`);
   stubFx(home);
-  const provider = new FakeProvider({ hostExec: true });
+  const provider = new FakeProvider({ hostExec: true, hideTools: ["bun", "codex"] });
   const cfg = loadAgentConfig({ CAPCOMD_AGENT_WORKDIR: workdir });
   return { r, provider, cfg, home, workdir, ledger: join(workdir, "envs.json") };
 }
@@ -188,7 +188,7 @@ describe("a warm template (Docker)", () => {
     expect(logs.join("\n")).toContain("warm template: main at");
     expect(logs.join("\n")).toContain("scrub: clean");
     // The commit is part of the image's name: a rebuild after main moved is a new image, not "up to date".
-    const shallow = await envBuild(new FakeProvider({ hostExec: true }), { repoUrl: f.r.bare, cfg: f.cfg, ledgerPath: join(f.workdir, "other.json"), pollMs: 1 });
+    const shallow = await envBuild(new FakeProvider({ hostExec: true, hideTools: ["bun", "codex"] }), { repoUrl: f.r.bare, cfg: f.cfg, ledgerPath: join(f.workdir, "other.json"), pollMs: 1 });
     expect(shallow.name).not.toBe(res.name);
     await f.r.pushToMain("later.txt", "later\n");
     const moved = await envBuild(f.provider, { repoUrl: f.r.bare, cfg: f.cfg, ledgerPath: f.ledger, pollMs: 1, warm: true, target: "main" });
