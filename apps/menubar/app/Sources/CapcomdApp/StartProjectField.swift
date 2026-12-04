@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import CapcomdStore
 import CapcomdSettings
+import CapcomdUI
 
 /// v5-a-final `.in`: "Start a project…" at the top of the panel (⌘K). Return starts a run on the goal (POST /v1/runs);
 /// Esc clears, then leaves the field.
@@ -243,13 +244,13 @@ enum ProjectFolderPicker {
     let p = NSOpenPanel()
     p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false
     p.prompt = "Use This Project"; p.message = prompt
-    p.level = NSWindow.Level(NSWindow.Level.popUpMenu.rawValue + 1)   // above other apps' windows and the menu bar panel
+    BackdropMode.lowerPanel(p, normal: NSWindow.Level(NSWindow.Level.popUpMenu.rawValue + 1))   // above other apps' windows and the menu bar panel (a test copy: the backdrop level)
     if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-    NSApp.activate()
+    BackdropMode.activate()
     let fromMenuBar = MenuBarPanel.isOpen
     let path: String? = await withCheckedContinuation { done in
       p.begin { r in done.resume(returning: r == .OK ? p.url?.path : nil) }
-      p.makeKeyAndOrderFront(nil)
+      BackdropMode.bringForward(p)
     }
     // The first click in the Open panel closed the menu bar panel: open it again on the picked folder's next steps.
     if fromMenuBar && path != nil { MenuBarPanel.open() }

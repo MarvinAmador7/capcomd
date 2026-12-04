@@ -78,7 +78,10 @@ describe("token (a file, never the Keychain)", () => {
     expect(tokenFileText("abc123")).toBe("abc123\n");
     expect(removeTokenFile(f)).toBe(true);
   });
-  test("the launch arguments name the file and skip onboarding, in one place", () => {
+  test("the launch arguments name the file, skip onboarding and keep the app behind everything, in one place", () => {
+    expect(launchArguments({ socket: "/s", tokenPath: "/t" })).toEqual({ "capcomd.socketPath": "/s", [TOKEN_ARG]: "/t", "capcomd.onboarding.finished": "YES", "capcomd.backdrop": "YES" });
+  });
+  test("an accent target is launched in front: no backdrop", () => {
     const a = launchArguments({ socket: "/s", tokenPath: "/t" }, { AppleAccentColor: 4 });
     expect(a).toEqual({ "capcomd.socketPath": "/s", [TOKEN_ARG]: "/t", "capcomd.onboarding.finished": "YES", AppleAccentColor: 4 });
   });

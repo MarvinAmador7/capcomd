@@ -62,6 +62,10 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
 - **Logical input only.** The default of the desktop engine: keys and typing go to the app's own event queue, never the real
   keyboard or pointer, and the app starts in the background. Do not enable `physicalInput`. The one exception is
   `run --accent` (below), which brings the copy to the front: only when the Mac is yours.
+- **Behind everything.** The copy is launched with `-capcomd.backdrop YES` (`BackdropMode` in the app; `launchArguments` in
+  `desktop/harness/launch.ts`): it never activates itself or orders a window to the front, and every window it makes sits one
+  level under a normal window (not at the desktop's own levels: the engine can't screenshot those), so whatever you are doing
+  is never covered or interrupted. The accent targets are launched without it (`run --accent` needs the window in front).
 - **Scoped to the app's window.** Tests query through `appWindow(screen)` (`getByTestId('main')`). `screen` reads the
   active window of the test copy only.
 - **One at a time.** `/tmp/capcomd-e2e-gui.lock` (one GUI run: one screen), the session lock for `up`/`down`, the Swift
