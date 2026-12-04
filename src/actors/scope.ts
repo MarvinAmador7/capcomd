@@ -59,7 +59,7 @@ import { applyTitle, normalizeTitle, renameRefusal, shownTitle, type TitleBy, ty
 import { blockers, casOk, claimable, DEFAULT_KV_MAX_BYTES, fence, findCycle, pickNext, valueBytes, type BoardTask } from "../primitives/board";
 import { fitJobRecord } from "../jobs/record";
 import { WAKES_SQL, alreadySatisfied, armedData, cancelWake, fireSlot, fireWake, matchWakes, parseFilter, recurring, wakeRow, wokenIn, type AddEvent, type WakeRow } from "./wakes";
-import { ASK_LIMITS, PROPOSAL_OPTIONS, QUESTIONS_SQL, QUESTION_PROPOSAL_COLUMNS, answerMessage, proposalMessage, proposalQuestion, type StoredProposal, askedState, askedData, isPerson, openQuestion, parseAsk, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
+import { ASK_LIMITS, PROPOSAL_OPTIONS, QUESTIONS_SQL, QUESTION_PROPOSAL_COLUMNS, answerMessage, proposalMessage, proposalQuestion, type StoredProposal, askedState, askedData, isPerson, openQuestion, parseAsk, parseWhyHolds, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
 
 function rowToTask(r: any): BoardTask & { key: string | null; createdAt: number; updatedAt: number } {
   return {
@@ -1519,6 +1519,8 @@ export const scopeActor = actor({
       }
       const questionId = stableId("job", `${params.agentId}:propose`, idem ?? undefined).replace(/^job-/, "prp-");
       const name = params.proposal.name;
+      // The reason and "what waits on it" are the proposer's words: over a limit it is refused, never cut short.
+      const { why, holds } = (() => { try { return parseWhyHolds(params); } catch (e) { return fail("usage", (e as Error).message); } })();
       await txn(c, async (tx: RawAccess) => {
         const a = ((await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[]).map(rowToAgent)[0];
         if (!a) fail("not_found", `agent ${params.agentId} not found`);
@@ -1528,8 +1530,6 @@ export const scopeActor = actor({
         const made = Number(((await tx.execute("SELECT COUNT(*) AS n FROM questions WHERE kind = 'profile'")) as any[])[0]!.n);
         if (made >= params.max) fail("limit", `this run has made ${made} profile proposal${made === 1 ? "" : "s"}, the most it may (${params.max}): don't propose another; carry on with the profiles you have, or ask the user`);
         const now = Date.now();
-        const why = params.why ? String(params.why).replace(/\s+/g, " ").trim().slice(0, ASK_LIMITS.why) || null : null;
-        const holds = params.holds ? String(params.holds).replace(/\s+/g, " ").trim().slice(0, ASK_LIMITS.holds) || null : null;
         await tx.execute(`INSERT INTO questions (question_id, agent_id, epoch, idem_key, to_agent, question, recommend, options, why, holds, state, asked_at, kind, proposal)
           VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'open', ?, 'profile', ?)`, questionId, params.agentId, a!.epoch, idem, proposalQuestion(name), PROPOSAL_OPTIONS[0], JSON.stringify(PROPOSAL_OPTIONS), why, holds, now, JSON.stringify(params.proposal));
         const q = questionRow(((await tx.execute("SELECT * FROM questions WHERE question_id = ?", questionId)) as any[])[0]);

@@ -5,6 +5,7 @@
 // (capability agents.title) and a local `capcomd` that can do just that (src/primitives/title-rules.mjs).
 import type { Limits, Budget } from "../primitives/policy";
 import { CONSOLIDATOR_PROFILE } from "../context/consolidate";
+import { ASK_LIMITS } from "../../packages/agent-thread/src/index";
 
 export const VM_RPC_DIR = "/tmp/capcomd-rpc";
 
@@ -184,7 +185,12 @@ with real trade-offs), don't guess and don't wait for it: ask and stop. \`capcom
 answer you would pick>" [--option "<another>"]… --why "<one line: why you recommend it>" --holds "<what waits on it>"\`${tool},
 then end your turn at once. It goes to your parent (the user, if you have none); your work is saved as your turn ends,
 and the answer comes to you as a message that starts your next turn, in this same conversation. Ask one clear question
-with a recommendation, never a list of open questions, and first do everything that doesn't depend on the answer.`;
+with a recommendation, never a list of open questions, and first do everything that doesn't depend on the answer.
+Keep it short: the question is a sentence or two (at most ${ASK_LIMITS.question.toLocaleString("en-US")} characters), each option a short label (at most
+${ASK_LIMITS.option}), --why a line or two (at most ${ASK_LIMITS.why.toLocaleString("en-US")}), --holds a few words (at most ${ASK_LIMITS.holds}), and at most ${ASK_LIMITS.options} options besides
+your recommendation. A longer ask is refused, never cut short: if you have a plan or details to approve, write them in
+your own reply first (it shows in the thread as markdown), then ask a short question about them ("Approve the plan
+above?"), and put the reasoning in --why.`;
 }
 
 export function wakeRules(mcp: boolean): string {
