@@ -19,7 +19,7 @@ import { join, resolve } from "node:path";
 import { RelayError } from "../core/errors";
 import { readManifest } from "../../packages/plugin/src/load";
 import { SEMVER_PATTERN, type PluginManifest } from "../../packages/plugin/src/manifest";
-import { capcomdHome, stateDir } from "../utils/home";
+import { capcomdHome, stateDir, withProcessHome } from "../utils/home";
 import { VERSION } from "../utils/self";
 import { projectConfigPath, readConfig, writeConfig } from "../config/store";
 import { projectDirOf } from "../config/projects";
@@ -34,7 +34,7 @@ type Env = Record<string, string | undefined>;
 const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
 
 /** <home>/plugins: the user's plugins (§4.8 step 2). */
-export const userPluginsDir = (env: Env = process.env) => join(capcomdHome(env), "plugins");
+export const userPluginsDir = (env: Env = process.env) => join(capcomdHome(withProcessHome(env)), "plugins");
 /** Where a project's `plugins.use` entries are fetched to: the user's home, keyed by the project's directory. */
 export const projectCacheDir = (project: string, env: Env = process.env) => join(userPluginsDir(env), ".project", keyOf(project));
 /** The project the daemon (or this command) works in: the checkout with the nearest .capcomd/config.json. */
