@@ -4,6 +4,8 @@
   "apps/menubar/app/Sources/CapcomdDesk/{PaneComposer,GoalDock,ComposerChips}.swift": ["composer"],
   "apps/menubar/app/Sources/CapcomdDesk/{Home,TeamPane}.swift": ["model", "start"],
   "apps/menubar/app/Sources/CapcomdStore/{StoreDetail,DeskActions,Ports}.swift": ["start", "composer"],
+  "apps/menubar/app/Sources/CapcomdStore/{GoalBranch,GoalSetup,Projects,Store}.swift": ["composer", "smoke"],
+  "apps/menubar/app/Sources/CapcomdDesk/DeskActions.swift": ["composer", "start"],
   "apps/menubar/app/Sources/CapcomdUI/ComposerParts.swift": ["start", "composer"],
   "apps/menubar/app/Sources/CapcomdLive/Live.swift": ["start"],
   "apps/menubar/client/Sources/**": ["start", "smoke"],

@@ -97,7 +97,7 @@ struct StartProjectField: View {
     .onReceive(NotificationCenter.default.publisher(for: MenuBarDebug.goal)) { goal = $0.object as? String ?? "" }
     .onReceive(NotificationCenter.default.publisher(for: MenuBarDebug.start)) { _ in submit() }
     #endif
-    .task(id: model.goalSetup.query) {
+    .task(id: BranchAsk(query: model.goalSetup.query, retry: model.branchesRetry)) {
       guard let q = model.goalSetup.query else { return }
       if !model.goalSetup.awaitingFirstAnswer { try? await Task.sleep(for: .milliseconds(400)) }
       guard !Task.isCancelled else { return }
@@ -296,6 +296,9 @@ enum MenuBarPanel {
 }
 
 /// Composer board: the 20 pt composer card (glass), its inner hairline and the soft blue focus ring.
+/// What the rows' branch question depends on: the question itself, and how many times the person asked again.
+struct BranchAsk: Hashable { var query: GoalBranchSetup.Query?; var retry: Int }
+
 struct ComposerCard: View {
   let focused: Bool
   var body: some View {

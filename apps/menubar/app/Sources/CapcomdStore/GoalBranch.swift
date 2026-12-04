@@ -320,7 +320,7 @@ public enum GoalActionState: Sendable, Hashable {
 }
 
 extension CapcomdStore {
-  public static let goalBranchNeedsUpdate = "Update capcomd to use goal branches."
+  public static let goalBranchNeedsUpdate = GoalBranchSetup.needsUpdate
   /// The daemon has goal branches (`runs.goal_branch`).
   public var goalBranchSupported: Bool { capabilities.contains(Capability.runsGoalBranch) }
 
@@ -394,25 +394,59 @@ extension CapcomdStore {
     return next
   }
 
+  public static let branchesCouldntRead = "Couldn't read the branches. Try again."
+
   /// Reads the setup screen's branches for a project checkout (`GET /v1/projects/branches`) into `projectBranches`:
   /// the base menu, what to preselect, the suggested goal branch for `goal`, and the daemon's checks of a typed
   /// `goalBranch` / `base`. An answer to an older question than the latest asked is dropped (and nil returned); else it is
   /// returned too, for the setup screen to file against what it asked.
+  ///
+  /// It always ends: a daemon that can't be asked yet (starting, busy, away) is tried again a few times over ~10 s, and
+  /// after `branchesCap` the outcome is `.failed("Couldn't read the branches. Try again.")`. Only a capcomd whose
+  /// capabilities were read and lack `runs.goal_branch` is `.unsupported`.
   @discardableResult
   public func loadProjectBranches(path: String, goal: String? = nil, goalBranch: String? = nil, base: String? = nil) async -> Fetched<ProjectBranches>? {
-    await ensureCapabilities()
-    guard let goalActor, goalBranchSupported else { projectBranches = .unavailable(.unsupported); changed(); return projectBranches }
     let ask = [path, goal ?? "", goalBranch ?? "", base ?? ""].joined(separator: "\u{0}")
     branchesAsked = ask
     if projectBranches?.value?.path != path { projectBranches = .loading; changed() }
+    enum Outcome { case read(Fetched<ProjectBranches>?), capped }
+    let outcome: Outcome = await withTaskGroup(of: Outcome?.self) { group in
+      group.addTask { @MainActor in .read(await self.readBranches(path: path, goal: goal, goalBranch: goalBranch, base: base, ask: ask)) }
+      group.addTask { @MainActor in (try? await Task.sleep(for: self.branchesCap)) == nil ? nil : .capped }
+      var first: Outcome?
+      for await o in group { if let o { first = o; break } }
+      group.cancelAll()
+      return first ?? .read(nil)
+    }
     let next: Fetched<ProjectBranches>
-    do { next = .loaded(try await goalActor.projectBranches(path: path, goal: goal, goalBranch: goalBranch, base: base)) }
-    catch is Unauthorized { unauthorized = true; next = .unavailable(.failed(Self.tokenRejected)) }
-    catch let e as DetailUnavailable { next = .unavailable(e) }
-    catch { next = .unavailable(.failed("Couldn't read the repository's branches just now")) }
-    guard branchesAsked == ask else { return nil }
+    switch outcome {
+    case .read(let f?): next = f
+    case .read(nil): return nil
+    case .capped: next = .unavailable(.failed(Self.branchesCouldntRead))
+    }
+    guard branchesAsked == ask, !Task.isCancelled else { return nil }
     projectBranches = next; changed()
     return next
+  }
+
+  /// One read of the branches, with the retries for a daemon that couldn't be asked; nil when a newer question (or a
+  /// cancellation) made it moot.
+  private func readBranches(path: String, goal: String?, goalBranch: String?, base: String?, ask: String) async -> Fetched<ProjectBranches>? {
+    var attempt = 0
+    while true {
+      if await ensureCapabilities() {
+        guard let goalActor, goalBranchSupported else { return .unavailable(.unsupported) }
+        do { return .loaded(try await goalActor.projectBranches(path: path, goal: goal, goalBranch: goalBranch, base: base)) }
+        catch is Unauthorized { unauthorized = true; return .unavailable(.failed(Self.tokenRejected)) }
+        catch let e as GoalActionRefused { return .unavailable(.failed(e.message)) }     // the daemon said no: asking again won't change it
+        catch DetailUnavailable.unsupported { return .unavailable(.unsupported) }
+        catch { /* the daemon didn't answer (busy, restarting): try again below */ }
+      }
+      if Task.isCancelled || branchesAsked != ask { return nil }
+      guard attempt < branchRetryDelays.count else { return .unavailable(.failed(Self.branchesCouldntRead)) }
+      try? await Task.sleep(for: branchRetryDelays[attempt]); attempt += 1
+      if Task.isCancelled || branchesAsked != ask { return nil }
+    }
   }
 
   /// run.goal_completed / run.pr_opened / run.branch_kept: the run's goal branch moves on, and an open goal view is read again.

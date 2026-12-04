@@ -40,7 +40,8 @@ struct BaseChip: View {
     let s = form.goalSetup
     Menu {
       if s.branches.isEmpty {
-        Button(s.awaitingFirstAnswer ? "Reading the branches…" : "No branches") {}.disabled(true)
+        // Never a menu that only says it is reading: what happened, and (when asking again could work) a way to.
+        Button(s.failure ?? (s.awaitingFirstAnswer ? "Reading the branches…" : "No branches")) {}.disabled(true)
       } else {
         Section("Starts from") {
           ForEach(s.branches, id: \.self) { b in
@@ -48,10 +49,11 @@ struct BaseChip: View {
           }
         }
       }
+      if s.canRetry { Button("Try again") { model.retryBranches() } }
     } label: {
       HStack(spacing: 4) {
         Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .medium))
-        Text(verbatim: s.base ?? "Pick a branch").font(Theme.Desk.Home.chipFont).lineLimit(1)
+        Text(verbatim: s.baseTitle).font(Theme.Desk.Home.chipFont).lineLimit(1)
         if s.awaitingFirstAnswer { ProgressView().controlSize(.mini).frame(width: 10, height: 10) }
         Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold))
       }
