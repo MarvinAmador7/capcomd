@@ -64,6 +64,9 @@ export function logins(source: Env = process.env, only?: SettingsSandbox, provid
 export const driverLogins = (source: Env = process.env): Array<LoginState & { provider: "claude" | "codex" }> =>
 	logins(source).filter((l): l is LoginState & { provider: "claude" | "codex" } => l.provider !== "fx");
 
+/** Every AI's logins, fx's included: what project setup offers workers for (GET /v1/projects/inspect). */
+export const projectLogins = (source: Env = process.env): LoginState[] => PROVIDERS.flatMap((p) => logins(source, undefined, p));
+
 const SNAPSHOT_NAME = /^[A-Za-z0-9._-]{1,128}$/;
 const VERSION = /^[A-Za-z0-9.+_-]{1,64}$/;
 /** The tool versions in an environment: its manifest pins, with what the build actually found or installed on top. */

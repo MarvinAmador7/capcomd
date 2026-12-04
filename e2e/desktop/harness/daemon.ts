@@ -76,6 +76,18 @@ export function driverEnv(sessionDir: string): Record<string, string> {
   };
 }
 
+/**
+ * A plan login for fx in the throwaway daemon's own state (the auth ledger of the Local place, `auths-docker.json`), or none:
+ * what `capcomd auth login fx` leaves, without a login machine. Only the ledger is written; nothing is ever sent anywhere, and
+ * the real one is never touched (this daemon's CAPCOMD_HOME is the session's). `reset` removes it.
+ */
+export function setFxLogin(sessionDir: string, on: boolean): void {
+  const file = join(sessionPaths(sessionDir).data, "state", "auths-docker.json");
+  if (!on) { rmSync(file, { force: true }); return; }
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ fx: { agent: "fx", store: "snapshot", method: "device-auth", login: "vercel", env: "e2e-fake", createdAt: new Date().toISOString() } }, null, 2) + "\n", { mode: 0o600 });
+}
+
 export function writeAgentProfiles(sessionDir: string): void {
   const p = sessionPaths(sessionDir);
   mkdirSync(dirname(p.agents), { recursive: true });
@@ -167,6 +179,7 @@ export function resetFixtures(sessionDir: string): void {
   markSetUp(f.apple, "apple");
   writeUserConfig(sessionDir, f);
   writeAgentProfiles(sessionDir);
+  setFxLogin(sessionDir, false);
 }
 
 // ── the daemon ──────────────────────────────────────────────────────────────────────────────

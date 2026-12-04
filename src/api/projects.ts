@@ -22,10 +22,11 @@ type Env = Record<string, string | undefined>;
 /** contract.ts BranchName's pattern (importing contract.ts from here makes an import cycle through source.ts). */
 const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*[./]$)[A-Za-z0-9._/-]{1,200}$/;
 /** A row of GET /v1/logins (src/api/settings.ts LoginState). */
-type LoginState = { provider: "claude" | "codex"; sandbox: string; loggedIn: boolean; how: "plan" | "api_key" | null };
-export const SETUP_AGENTS = ["claude", "codex"] as const;
+type LoginState = { provider: "claude" | "codex" | "fx"; sandbox: string; loggedIn: boolean; how: "plan" | "api_key" | null };
+/** The AIs a project can have workers for. fx (capability projects.setup lists it): a Vercel or Grok plan login, or AI_GATEWAY_API_KEY, as GET /v1/logins?provider=fx says. */
+export const SETUP_AGENTS = ["claude", "codex", "fx"] as const;
 export type SetupAgent = (typeof SETUP_AGENTS)[number];
-const AGENT_LABEL: Record<SetupAgent, string> = { claude: "Claude Code", codex: "Codex" };
+const AGENT_LABEL: Record<SetupAgent, string> = { claude: "Claude Code", codex: "Codex", fx: "fx" };
 export type ProblemCode = "not_found" | "not_git" | "home" | "no_origin" | "not_github";
 export interface ProjectProblem { code: ProblemCode; message: string }
 export interface ProjectAgent {
@@ -176,7 +177,7 @@ export async function setUpProject(input: ProjectSetupInput, deps: ProjectDeps):
 		return bad("Pull requests need the GitHub CLI logged in on this Mac (run `gh auth login` in Terminal), so choose direct merges or log in first.", "mode");
 	if (!BRANCH.test(input.target)) return bad(`"${input.target.slice(0, 80)}" isn't a branch name capcomd can merge into (letters, digits, ".", "_", "-" and "/").`, "target");
 	const agents = SETUP_AGENTS.filter((a) => input.agents.includes(a));
-	if (!agents.length || agents.length !== input.agents.length) return bad("Choose Claude Code, Codex or both, once each.", "agents");
+	if (!agents.length || agents.length !== input.agents.length) return bad("Choose Claude Code, Codex and/or fx, once each.", "agents");
 	const asked = asks(i.agents, agents);
 	if (input.budgetUsd !== undefined && !asked) return bad("None of these agents bills an API key, so there's no spend to cap: leave the budget out.", "budgetUsd");
 	if (input.budgetUsd !== undefined && !(Number.isFinite(input.budgetUsd) && input.budgetUsd > 0)) return bad("The spend cap is an amount in USD over 0, or none for no limit.", "budgetUsd");

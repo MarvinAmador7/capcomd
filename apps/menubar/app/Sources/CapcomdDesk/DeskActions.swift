@@ -368,6 +368,7 @@ extension DeskModel {
     let p = NSOpenPanel()
     p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false
     p.prompt = "Use This Project"; p.message = "Choose the project's folder."
+    BackdropMode.lowerPanel(p)   // a test copy launched behind everything: behind every other app's windows
     let steps = Presence.beforeOpenPanel(regular: NSApp.activationPolicy() == .regular, active: NSApp.isActive)
     if steps.becomeRegular { NSApp.setActivationPolicy(.regular) }
     if steps.activate { NSApp.activate() }

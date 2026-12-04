@@ -427,7 +427,7 @@ export function memorySource(seed: Partial<{
 		return out;
 	};
 	controlOf = control;
-	const projectDeps: ProjectDeps = { env: process.env, logins: driverLoginsOf, ghReady: async () => false, ...seed.projects };
+	const projectDeps: ProjectDeps = { env: process.env, logins: async () => [...(await driverLoginsOf()), ...(await loginsOf("fx"))], ghReady: async () => false, ...seed.projects };
 	const goals = seed.goals ?? {};
 	// Run.goalBranch follows the seeded goal as it changes (a pull request opened, the branch kept).
 	const syncGoal = (runId: string) => {

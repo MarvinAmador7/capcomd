@@ -118,7 +118,7 @@ export interface ProjectAnswers {
   target: string | null;
   /** The check every change must pass ("" for none). */
   check: string;
-  /** claude and/or codex, in the order chosen. */
+  /** claude, codex and/or fx, in the order chosen. */
   agents: string[];
   /** How each agent logs in: subscription or apikey. */
   authOf: (agent: string) => string;
@@ -141,6 +141,9 @@ export interface ProjectPlan {
    *  may spawn the rest. Each written at version 1; the first worker is the default when the project has none. */
   profiles: Array<[string, ProfileDoc]>;
 }
+
+/** The AIs a project has workers for, in the order the first one is picked from (Claude Code, then Codex, then fx). */
+export const SETUP_PROVIDERS = ["claude", "codex", "fx"] as const;
 
 /** What the orchestrate profiles `capcomd setup` writes are for (their `description`; plugin API §16.1). */
 export const LEAD_DESCRIPTION = "Leads a part: splits it among its worker helpers, then verifies and merges their work. Orchestrates: sees everything (code, git history, every agent's logs and check output) and runs nothing (no edits, commits, installs, builds or tests), so give it no task that needs it to run code itself (its helpers write and test the code); its helpers' checks run at verify and merge (and on the combined code with capcomd check), and it reads their results.";
@@ -168,7 +171,8 @@ const HEADER = "Written by `capcomd setup project`; yours to change (`capcomd pr
 /** The two files' contents for these answers. No turn, time or money limits on the profiles (ADR-019). */
 export function planProject(a: ProjectAnswers): ProjectPlan {
   const gh = githubRepoOf(a.repo);
-  const provider = a.agents.includes("claude") ? "claude" : "codex";
+  // The first worker (what reviewer, lead, planner and the consolidator extend or run on): Claude Code when chosen, else Codex, else fx.
+  const provider = SETUP_PROVIDERS.find((x) => a.agents.includes(x)) ?? "claude";
   const auth = a.authOf(provider);
   const workers = a.agents.map((x) => (x === provider ? "worker" : `${x}-worker`));
   const v2 = (name: string, doc: ProfileDoc): [string, ProfileDoc] => [name, { schema: PROFILE_SCHEMA, name, version: 1, ...doc }];
@@ -328,7 +332,7 @@ export function projectValues(dir: string, env: Env = process.env): ProjectValue
     // The workers setup made: "worker" (the first agent) and "<agent>-worker", in the project's own profiles.
     const set = readProfiles(join(dir, ".capcomd", "agents.json"), env);
     const ws = Object.values(set.profiles).filter((p) => p.source === "project" && (p.name === "worker" || p.name.endsWith("-worker"))).map((p) => p.spec.provider);
-    agents = (["claude", "codex"] as const).filter((p) => ws.includes(p));
+    agents = SETUP_PROVIDERS.filter((p) => ws.includes(p));
   } catch { /* unreadable: none */ }
   const m = /^usd=([0-9.]+)/.exec(cfg.driver?.maxRunBudget ?? "");
   return {

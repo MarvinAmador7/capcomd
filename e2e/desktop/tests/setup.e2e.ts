@@ -1,8 +1,12 @@
 import { test } from '@e2e-dev/desktop';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect } from 'e2e';
+import { resetFixtures, setFxLogin } from '../harness/daemon.ts';
 import { medianColor, readPng } from '../harness/pixels.ts';
+import { readState } from '../harness/state.ts';
 import { openSetupCard } from './screens.ts';
-import { appWindow, GOAL_FIELD, maybeShot } from './support.ts';
+import { appWindow, GOAL_FIELD, maybeShot, projects } from './support.ts';
 
 // The setup card: what the composer shows for a folder that is not set up (Repository, Target branch, Changes land as,
 // Agents, and the buttons Cancel and Set Up). The card appears only for a folder the user PICKS in the macOS Open panel:
@@ -18,17 +22,47 @@ test('a project that is not set up shows the setup card with its four rows and S
   await expect(win.getByRole('button', 'Cancel')).toBeEnabled();
 });
 
-test('the setup card offers both agents, on, as toggles', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+test('the setup card offers three agents as toggles: Claude Code and Codex on, fx off until it has a login', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
   await openSetupCard(app, screen, desktop);
   const win = appWindow(screen);
+  await maybeShot(app, 'setup-card-agents');
   for (const agent of ['Claude Code', 'Codex']) {
     const toggle = win.getByRole('switch', agent);
     await expect(toggle).toBeVisible();
     await expect(toggle).toBeChecked();
   }
+  // fx is offered like the other two, but the throwaway daemon has no login for it: off, and it can't be chosen.
+  const fx = win.getByRole('switch', 'fx');
+  await expect(fx).toBeVisible();
+  await expect(fx).not.toBeChecked();
+  await expect(fx).toBeDisabled();
   await win.getByRole('switch', 'Codex').tap();
   await expect(win.getByRole('switch', 'Codex')).not.toBeChecked();
   await expect(win.getByRole('switch', 'Claude Code')).toBeChecked();
+  await expect(win.getByRole('button', 'Set Up')).toBeEnabled();
+});
+
+// With fx logged in on the daemon (its plan login: `capcomd auth login fx`; here the throwaway daemon's own ledger) the
+// daemon suggests it, like the other two, and it can be switched off.
+test('with an fx login the setup card has fx on, and it can be switched off', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+  const session = readState()!.sessionDir;
+  setFxLogin(session, true);
+  try {
+    await openSetupCard(app, screen, desktop);
+    const win = appWindow(screen);
+    for (const agent of ['Claude Code', 'Codex', 'fx']) {
+      const toggle = win.getByRole('switch', agent);
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toBeChecked();
+      await expect(toggle).toBeEnabled();
+    }
+    await maybeShot(app, 'setup-card-fx-on');
+    await win.getByRole('switch', 'fx').tap();
+    await expect(win.getByRole('switch', 'fx')).not.toBeChecked();
+    await expect(win.getByRole('switch', 'Claude Code')).toBeChecked();
+  } finally {
+    setFxLogin(session, false);
+  }
 });
 
 test('Cancel closes the setup card and gives the composer back', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
@@ -79,4 +113,25 @@ test('Return activates Set Up, the default action', { tags: ['setup'] }, async (
   await desktop.keyboard.press('Enter');
   // The card goes away when the folder is set up (or shows the daemon's refusal under a row: either way it was pressed).
   await expect(win.getByRole('button', 'Set Up')).toHaveCount(0);
+});
+
+// Set Up with fx chosen writes its worker into the project's own profiles (the daemon's POST /v1/projects, on the real fixture
+// folder, which the test puts back).
+test('Set Up with fx chosen writes an fx worker profile', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+  const session = readState()!.sessionDir;
+  resetFixtures(session); // an earlier test may have set the folder up
+  setFxLogin(session, true);
+  try {
+    await openSetupCard(app, screen, desktop);
+    const win = appWindow(screen);
+    await expect(win.getByRole('switch', 'fx')).toBeChecked();
+    await win.getByRole('button', 'Set Up').tap();
+    await expect(win.getByRole('button', 'Set Up')).toHaveCount(0);
+    const profile = join(projects.unset, '.capcomd', 'profiles', 'fx-worker.yaml');
+    await expect.poll(() => existsSync(profile)).toBe(true);
+    expect(readFileSync(profile, 'utf8')).toMatch(/provider: fx/);
+  } finally {
+    setFxLogin(session, false);
+    resetFixtures(session); // the folder is a set-up project now: the next test needs the unset one again
+  }
 });

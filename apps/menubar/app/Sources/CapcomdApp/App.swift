@@ -7,6 +7,7 @@ import CapcomdClient
 import CapcomdBot
 import CapcomdDesk
 import CapcomdSettings
+import CapcomdUI
 
 /// The capcomd app: the window (CapcomdDesk's `DeskWindowContent`), the menu bar item
 /// and its panel, and Settings. They're two views of one app on one store (AppSession's): what's in focus in the window
@@ -92,7 +93,7 @@ struct CapcomdApp: App {
     OnboardingController.holdsMainWindow = false
     AppPresence.windowOpening()
     if let w = NSApp.windows.first(where: { $0.identifier?.rawValue == id || $0.identifier?.rawValue.hasPrefix("\(id)-") == true }) {
-      w.makeKeyAndOrderFront(nil)
+      BackdropMode.bringForward(w)
     } else {
       opener?(id: id)
     }

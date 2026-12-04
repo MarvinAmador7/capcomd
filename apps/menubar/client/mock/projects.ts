@@ -64,6 +64,8 @@ export function inspect(path: string, s: ProjectsScene) {
     { provider: "claude", label: "Claude Code", loggedIn: true, auth: apikey ? "apikey" : "subscription",
       places: [place("docker", apikey ? "api_key" : null), place("boxd", apikey ? null : "plan")] },
     { provider: "codex", label: "Codex", loggedIn: false, auth: "subscription", places: [place("docker", null), place("boxd", null)] },
+    // fx is offered like the others (a plan login, or AI_GATEWAY_API_KEY), and suggested only with a login of its own.
+    { provider: "fx", label: "fx", loggedIn: false, auth: "subscription", places: [place("docker", null), place("boxd", null)] },
   ];
   const base = { path, root: null as string | null, name: null as string | null, configured: false, values: null as any, repo: null as string | null, github: null as string | null,
     ghReady: false, defaultBranch: "main", branches: [] as string[], suggestedCheck: "", suggestedMode: "direct", suggestedAgents: ["claude"], agents, budgetAsked: apikey,
@@ -100,8 +102,8 @@ async function setUp(s: ProjectsScene, req: Request): Promise<Response> {
   if (b.mode === "pr" && !i.ghReady) return no("Pull requests need the GitHub CLI logged in on this Mac (run `gh auth login` in Terminal), so choose direct merges or log in first.", "mode");
   if (typeof b.target !== "string" || !/^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*[./]$)[A-Za-z0-9._/-]{1,200}$/.test(b.target)) return no(`"${String(b.target).slice(0, 80)}" isn't a branch name capcomd can merge into (letters, digits, ".", "_", "-" and "/").`, "target");
   if (b.check !== undefined && (typeof b.check !== "string" || /[\n\r]/.test(b.check))) return no("check: check is one line", "check");
-  const agents = ["claude", "codex"].filter((a) => Array.isArray(b.agents) && b.agents.includes(a));
-  if (!agents.length || agents.length !== b.agents.length) return no("Choose Claude Code, Codex or both, once each.", "agents");
+  const agents = ["claude", "codex", "fx"].filter((a) => Array.isArray(b.agents) && b.agents.includes(a));
+  if (!agents.length || agents.length !== b.agents.length) return no("Choose Claude Code, Codex and/or fx, once each.", "agents");
   const asked = i.agents.some((a) => agents.includes(a.provider) && a.auth === "apikey");
   if (b.budgetUsd !== undefined && !asked) return no("None of these agents bills an API key, so there's no spend to cap: leave the budget out.", "budgetUsd");
   if (b.budgetUsd !== undefined && !(typeof b.budgetUsd === "number" && b.budgetUsd > 0)) return no("The spend cap is an amount in USD over 0, or none for no limit.", "budgetUsd");

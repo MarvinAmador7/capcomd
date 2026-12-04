@@ -191,15 +191,16 @@
                   "agents": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": 2,
+                    "maxItems": 3,
                     "items": {
                       "enum": [
                         "claude",
-                        "codex"
+                        "codex",
+                        "fx"
                       ],
                       "type": "string"
                     },
-                    "description": "claude, codex or both (each once): a worker profile per agent; the reviewer and planner use Claude Code when it's chosen"
+                    "description": "claude, codex and/or fx (each once): a worker profile per agent; the reviewer and planner use the first of claude, codex, fx that is chosen"
                   },
                   "budgetUsd": {
                     "type": "number",
@@ -293,7 +294,7 @@
                               "items": {
                                 "type": "string"
                               },
-                              "description": "The agents it has workers for: claude and/or codex"
+                              "description": "The agents it has workers for: claude, codex and/or fx"
                             },
                             "budgetUsd": {
                               "description": "The spend cap per run in USD (driver.maxRunBudget); null for none",
@@ -567,7 +568,7 @@
                           "items": {
                             "type": "string"
                           },
-                          "description": "The agents it has workers for: claude and/or codex"
+                          "description": "The agents it has workers for: claude, codex and/or fx"
                         },
                         "budgetUsd": {
                           "description": "The spend cap per run in USD (driver.maxRunBudget); null for none",
@@ -635,11 +636,12 @@
                       "items": {
                         "enum": [
                           "claude",
-                          "codex"
+                          "codex",
+                          "fx"
                         ],
                         "type": "string"
                       },
-                      "description": "The agents with a login (claude when neither has one)"
+                      "description": "The agents with a login (claude when none has one). fx is suggested only with a login of its own (a Vercel or Grok plan login, or AI_GATEWAY_API_KEY), like the others"
                     },
                     "agents": {
                       "type": "array",
@@ -649,13 +651,14 @@
                           "provider": {
                             "enum": [
                               "claude",
-                              "codex"
+                              "codex",
+                              "fx"
                             ],
                             "type": "string"
                           },
                           "label": {
                             "type": "string",
-                            "description": "\"Claude Code\" or \"Codex\""
+                            "description": "\"Claude Code\", \"Codex\" or \"fx\""
                           },
                           "loggedIn": {
                             "type": "boolean",
@@ -709,7 +712,7 @@
                           "places"
                         ]
                       },
-                      "description": "claude, then codex"
+                      "description": "claude, then codex, then fx (fx: a plan login with `capcomd auth login fx`, or AI_GATEWAY_API_KEY, which bills per use)"
                     },
                     "budgetAsked": {
                       "type": "boolean",
@@ -906,7 +909,7 @@
                           "items": {
                             "type": "string"
                           },
-                          "description": "The agents it has workers for: claude and/or codex"
+                          "description": "The agents it has workers for: claude, codex and/or fx"
                         },
                         "budgetUsd": {
                           "description": "The spend cap per run in USD (driver.maxRunBudget); null for none",
@@ -974,11 +977,12 @@
                       "items": {
                         "enum": [
                           "claude",
-                          "codex"
+                          "codex",
+                          "fx"
                         ],
                         "type": "string"
                       },
-                      "description": "The agents with a login (claude when neither has one)"
+                      "description": "The agents with a login (claude when none has one). fx is suggested only with a login of its own (a Vercel or Grok plan login, or AI_GATEWAY_API_KEY), like the others"
                     },
                     "agents": {
                       "type": "array",
@@ -988,13 +992,14 @@
                           "provider": {
                             "enum": [
                               "claude",
-                              "codex"
+                              "codex",
+                              "fx"
                             ],
                             "type": "string"
                           },
                           "label": {
                             "type": "string",
-                            "description": "\"Claude Code\" or \"Codex\""
+                            "description": "\"Claude Code\", \"Codex\" or \"fx\""
                           },
                           "loggedIn": {
                             "type": "boolean",
@@ -1048,7 +1053,7 @@
                           "places"
                         ]
                       },
-                      "description": "claude, then codex"
+                      "description": "claude, then codex, then fx (fx: a plan login with `capcomd auth login fx`, or AI_GATEWAY_API_KEY, which bills per use)"
                     },
                     "budgetAsked": {
                       "type": "boolean",
@@ -1438,7 +1443,7 @@
                           "items": {
                             "type": "string"
                           },
-                          "description": "The agents it has workers for: claude and/or codex"
+                          "description": "The agents it has workers for: claude, codex and/or fx"
                         },
                         "budgetUsd": {
                           "description": "The spend cap per run in USD (driver.maxRunBudget); null for none",
@@ -1506,11 +1511,12 @@
                       "items": {
                         "enum": [
                           "claude",
-                          "codex"
+                          "codex",
+                          "fx"
                         ],
                         "type": "string"
                       },
-                      "description": "The agents with a login (claude when neither has one)"
+                      "description": "The agents with a login (claude when none has one). fx is suggested only with a login of its own (a Vercel or Grok plan login, or AI_GATEWAY_API_KEY), like the others"
                     },
                     "agents": {
                       "type": "array",
@@ -1520,13 +1526,14 @@
                           "provider": {
                             "enum": [
                               "claude",
-                              "codex"
+                              "codex",
+                              "fx"
                             ],
                             "type": "string"
                           },
                           "label": {
                             "type": "string",
-                            "description": "\"Claude Code\" or \"Codex\""
+                            "description": "\"Claude Code\", \"Codex\" or \"fx\""
                           },
                           "loggedIn": {
                             "type": "boolean",
@@ -1580,7 +1587,7 @@
                           "places"
                         ]
                       },
-                      "description": "claude, then codex"
+                      "description": "claude, then codex, then fx (fx: a plan login with `capcomd auth login fx`, or AI_GATEWAY_API_KEY, which bills per use)"
                     },
                     "budgetAsked": {
                       "type": "boolean",
@@ -21395,7 +21402,7 @@
             "items": {
               "type": "string"
             },
-            "description": "claude and/or codex"
+            "description": "claude, codex and/or fx"
           },
           "budgetUsd": {
             "description": "The spend cap per run in USD; null for none",
