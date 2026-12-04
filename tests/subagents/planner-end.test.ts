@@ -255,3 +255,27 @@ test("a held planner is still at its goal (not stopped), the run still reads as 
   expect((await events(run, "AGENT_CONTINUED")).filter((e: any) => e.agentId === P)).toHaveLength(0);
   expect((await s.wakeList({ agentId: P, state: "armed" }))).toHaveLength(0);
 }, 60_000);
+
+test("an open question is not 'nothing going': an asking planner with nothing running ends done with its question open, and one with an agent still working is held until it ends", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const ask = (agentId: string) => s.ask({ agentId, question: "Ship it at 100 or 500?", recommend: "100", key: "q" });
+  // Asked, no agents, nothing running: not held, not continued, not failed; the question stays open.
+  const P1 = await spawn(run, "pa", "orch");
+  const q1 = (await ask(P1)).question;
+  const f1: any = await s.finish({ agentId: P1, status: "done", result: { summary: "asked", asked: q1.questionId } });
+  expect(f1.held).toBeUndefined();
+  expect(f1.continued).toBeUndefined();
+  expect(await s.getAgent({ agentId: P1 })).toMatchObject({ status: "done", held: false, asked: { questionId: q1.questionId } });
+  expect(await s.wakeList({ agentId: P1, state: "armed" })).toHaveLength(0);
+  // Asked, with an agent of its own still working: held (its agent isn't reaped), question still open, and the agent's end continues it.
+  const P2 = await spawn(run, "pb", "orch"), C2 = await spawn(run, "cb", "lead", P2);
+  const q2 = (await ask(P2)).question;
+  const f2: any = await s.finish({ agentId: P2, status: "done", result: { summary: "asked", asked: q2.questionId } });
+  expect(f2).toMatchObject({ held: true, orphans: { reaped: [], adopted: [] } });
+  expect(await s.getAgent({ agentId: P2 })).toMatchObject({ status: "done", held: true, asked: { questionId: q2.questionId } });
+  expect((await s.getAgent({ agentId: C2 }))?.status).toBe("pending");
+  await s.finish({ agentId: C2, status: "done", result: { summary: "c done" } });
+  expect(await s.getAgent({ agentId: P2 })).toMatchObject({ status: "running", held: false });
+  await stop(run);
+}, 60_000);

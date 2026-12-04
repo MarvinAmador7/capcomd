@@ -143,6 +143,12 @@ pushed, it becomes **asked**, its slot frees, and the question goes to its paren
 approval of a new `question` kind. The answer is appended to the thread and wakes the same conversation (§5). A parent's
 `await` returns on asked, as it does on notices.
 
+An ask is one short question and is never cut short: the question may be 1,500 characters, an option or the
+recommended answer 300, `--why` 1,200, `--holds` 400, with at most 5 options besides the recommended one (`ASK_LIMITS`,
+one constant). An ask over a limit is refused, telling the agent which part, how long it is and what to do (put a plan or
+details in its own reply first, where the thread renders markdown, then ask briefly), so a question a person is asked to
+approve is always whole. Whitespace is folded to single spaces (a thread item says it in one line).
+
 The card (canvas board DurableAsked-v3): numbered options with keys, "Recommended" on the advised one, and the optional
 reason as one muted line under that option only (about 120 characters, two lines then "more"); no reason sent, no
 empty slot. "Waiting on this" names what the asker can't do until it's answered. Once answered the card becomes one
