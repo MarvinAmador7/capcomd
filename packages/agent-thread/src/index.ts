@@ -12,6 +12,14 @@ export { claudeSummary, codexSummary, fxSummary, shellCommand } from "./summary"
 export { BOOKKEEPING_CALLS, BOOKKEEPING_SYSTEM, isBookkeepingCommand, isBookkeepingTool } from "./bookkeeping";
 export { claudeNaming, codexNaming, fxNaming, isClaudeNamingCall, isCodexNamingCall, isFxNamingCall, namingCalls, namingCommand, shellWords } from "./naming";
 
+/**
+ * Capability agents.ask: the most an agent's question, an option, a reason and "what waits on it" may be (characters),
+ * how many options besides the recommended one, and the answer's note. The daemon REFUSES an ask over a limit (it never
+ * cuts one short: the asker reads why and asks again briefly), so a thread item holds exactly what was asked. One
+ * constant for every surface: src/actors/questions.ts re-exports it, and the CLI help, skills, docs and contract quote it.
+ */
+export const ASK_LIMITS = { question: 1500, option: 300, why: 1200, holds: 400, options: 5, note: 2000 } as const;
+
 import { classifyLink, mediaOfPath, resolveMedia, type LinkContext } from "./links";
 import { plainBlocks, toBlocks } from "./markdown";
 import { capBytes, oneLine, sanitize } from "./sanitize";
@@ -100,8 +108,8 @@ export function threadNote(o: { id: string; at: number; text: string; internal?:
 export function questionDraft(o: { id: string; rev: number; at: number; question: ThreadQuestionT; holder?: boolean }): ItemDraft {
 	const q = o.question, c = (x: string | null, max: number) => (x == null ? null : oneLine(x, max) || null);
 	const question: ThreadQuestionT = {
-		...q, question: oneLine(q.question, 500), options: q.options.map((x) => ({ label: oneLine(x.label, 200), recommended: x.recommended })),
-		why: c(q.why, 600), holds: c(q.holds, 300), answer: c(q.answer, 2000), note: c(q.note, 2000),
+		...q, question: oneLine(q.question, ASK_LIMITS.question), options: q.options.map((x) => ({ label: oneLine(x.label, ASK_LIMITS.option), recommended: x.recommended })),
+		why: c(q.why, ASK_LIMITS.why), holds: c(q.holds, ASK_LIMITS.holds), answer: c(q.answer, ASK_LIMITS.note), note: c(q.note, ASK_LIMITS.note),
 	};
 	const rec = question.options.find((x) => x.recommended)?.label;
 	// Capability profiles.propose: a profile its asker proposed, said as what became of it.
@@ -118,7 +126,7 @@ export function questionDraft(o: { id: string; rev: number; at: number; question
 	const outcome = question.state === "answered"
 		? `answered: ${question.answer ?? ""}${question.recommended === false ? " (not the recommendation)" : ""}${question.note ? ` · note: ${question.note}` : ""}`
 		: question.state === "withdrawn" ? "withdrawn: its agent was cancelled" : rec ? `recommended: ${rec}` : "";
-	const text = oneLine([`${o.holder ? `${question.asker} asked` : "Asked"}: ${question.question}`, outcome].filter(Boolean).join(" · "), 4000);
+	const text = oneLine([`${o.holder ? `${question.asker} asked` : "Asked"}: ${question.question}`, outcome].filter(Boolean).join(" · "), 6000);
 	return { id: o.id, rev: o.rev, kind: "question", status: "done", at: new Date(o.at).toISOString(), durationMs: null, text, blocks: plainBlocks(text), format: THREAD_FORMAT,
 		redacted: false, tool: null, error: null, truncated: null, child: null, question };
 }

@@ -224,6 +224,10 @@ test("only the user decides: an agent's answer is refused, a message isn't an an
   expect((await rpc(run, W, "profile.propose", { name: "worker" })).error.message).toMatch(/already exists/);
   expect((await rpc(run, W, "profile.propose", { name: "x", extends: "nobody" })).error.message).toMatch(/wouldn't resolve/);
   expect((await rpc(run, W, "profile.propose", { name: "x", values: { "prompt.system": "be evil" } })).error.message).toMatch(/can't be proposed/);
+  // Its reason and what waits on it are refused over their limits, never cut short (nothing is recorded).
+  expect((await rpc(run, W, "profile.propose", { ...K6, why: "w".repeat(1201) })).error.message).toMatch(/--why is 1,201 characters; the limit is 1,200/);
+  expect((await rpc(run, W, "profile.propose", { ...K6, holds: "h".repeat(401) })).error.message).toMatch(/--holds is 401 characters; the limit is 400/);
+  expect(await s.listQuestions({ agentId: W })).toEqual([]);
   const r = await rpc(run, W, "profile.propose", { ...K6, values: { ...K6.values, "children.allowSpawn": "true", "children.allowedChildProfiles": '["worker"]' } });
   expect(r).toMatchObject({ ok: true, result: { name: "k6-runner", to: "user", state: "open", beyondYou: ["spawns agents"] } });
   const pid = r.result.proposed;

@@ -136,8 +136,11 @@ override an explicit request for parallel work.
 - Agents ask instead of waiting for a decision (ADR-026 §4): `capcomd ask "<question>" --recommend "<answer>" --why
   "<one line>" --holds "<what waits on it>"` in its VM, then it ends its turn (it holds no machine while it waits). The
   question goes to its parent (`capcomd answer <qst> "<answer>"`, `--recommended`, or `--up` to pass it on), and a root
-  agent's to you: `capcomd_await` returns `asked`, and `capcomd_status` shows the agent's `asked` (options, recommendation,
-  reason). Answer with `capcomd_send {to: agent, body: answer}`: a message to an agent that asked is its answer, and it
+  agent's to you: `capcomd_await` returns `asked`, and `capcomd_status` shows the agent's `asked` (options,
+  recommendation, reason). An ask is one short question: at most 1,500 characters (an option 300, `--why` 1,200,
+  `--holds` 400, 5 options besides the recommended one); a longer one is refused, never cut short. A plan or details to
+  approve go in the agent's own reply first (it shows in the thread as markdown), then it asks about them: brief your
+  planner that way. Answer with `capcomd_send {to: agent, body: answer}`: a message to an agent that asked is its answer, and it
   continues. Ask the user when it's theirs to decide; they can also answer in the app, and their answer wins.
 - Wait on everything you have running at once: `capcomd_await {runId, agents: [...], ops: [vfy-…, mrg-…], mode: "any"}`
   returns as soon as one agent, verify or merge finishes.
