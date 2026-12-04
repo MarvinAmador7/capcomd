@@ -28,21 +28,46 @@ const plannerTest = (planner: string | null | undefined) => (a: Who) => planner 
 const LIVE = new Set(["pending", "running", "paused"]);
 
 /** The goal branch's state from what the scope records and how its planners stand. */
-export function goalStateOf(g: GoalState, agents: Array<Pick<ScopeAgent, "parent" | "contract" | "status"> & { agentId?: string }>, ended: boolean): GoalBranchState {
+export function goalStateOf(g: GoalState, agents: Array<Pick<ScopeAgent, "parent" | "contract" | "status"> & { agentId?: string; held?: boolean }>, ended: boolean): GoalBranchState {
   if (g.decision?.choice === "pull_request") return "pr_opened";
   if (g.decision?.choice === "keep") return "kept";
   if (g.ready) return "ready";
   // A driver's run (no planner) is ready only when its driver says so (capcomd_goal done); it stops when the run ends.
   const planners = agents.filter(plannerTest(g.planner));
-  if (ended || (planners.length > 0 && planners.every((a) => TERMINAL_AGENT.has(a.status)))) return "stopped";
+  // A planner that ended its turn while its agents still work (held) is still at it.
+  if (ended || (planners.length > 0 && planners.every((a) => TERMINAL_AGENT.has(a.status) && !a.held))) return "stopped";
   return "working";
 }
 
 /** Run.goalBranch: the light summary GET /v1/runs carries. */
-export function goalSummary(g: GoalState | null | undefined, agents: Array<Pick<ScopeAgent, "parent" | "contract" | "status"> & { agentId?: string }>, ended: boolean) {
+export function goalSummary(g: GoalState | null | undefined, agents: Array<Pick<ScopeAgent, "parent" | "contract" | "status"> & { agentId?: string; held?: boolean }>, ended: boolean) {
   if (!g) return null;
   const pr = g.decision?.choice === "pull_request" && g.decision.pr ? { number: g.decision.pr.number, url: g.decision.pr.url } : null;
-  return { branch: g.branch, base: g.base, state: goalStateOf(g, agents, ended), readyAt: g.ready ? new Date(g.ready.at).toISOString() : null, pullRequest: pr };
+  const state = goalStateOf(g, agents, ended);
+  return { branch: g.branch, base: g.base, state, readyAt: g.ready ? new Date(g.ready.at).toISOString() : null, pullRequest: pr, reason: state === "stopped" ? stoppedWhy(g, agents) : null };
+}
+
+/** Why a goal is `stopped`, in a sentence the app can show: the reason the daemon recorded when the planner ended with work
+ *  not landed or cut, else how the planner ended (it failed, it was cancelled). null when nothing says. */
+export function stoppedWhy(g: GoalState, agents: Array<Pick<ScopeAgent, "parent" | "contract" | "status"> & { agentId?: string }>): string | null {
+  if (g.stopped?.reason) return g.stopped.reason;
+  const planner = agents.filter(plannerTest(g.planner)).at(-1);
+  if (planner?.status === "failed") return "Stopped: the planner failed";
+  if (planner?.status === "cancelled") return "Stopped: the planner was cancelled";
+  return planner ? "Stopped: the planner ended before the goal was ready" : null;
+}
+
+/** Work a planner leaves behind that could still land, or that waits on a person: its end isn't a finished goal. A failed
+ *  verification or a failed agent isn't here: the planner saw it and chose, and the run lists it among what didn't land. */
+export const UNSETTLED: ReadonlySet<NotLandedReason> = new Set<NotLandedReason>(["still_working", "verifying", "awaiting_approval", "not_verified", "not_merged"]);
+
+const REASON_TEXT: Record<string, string> = {
+  still_working: "still working", verifying: "still being verified", awaiting_approval: "waiting for a merge approval", not_verified: "never verified", not_merged: "verified but never merged",
+};
+/** "Stopped: the planner ended with the work of 2 agents not on the goal branch (agt-…: never verified; …)". */
+export function stoppedReason(open: Array<{ agentId: string; reason: NotLandedReason }>): string {
+  const n = open.length;
+  return `Stopped: the planner ended with the work of ${n} agent${n === 1 ? "" : "s"} not on the goal branch (${open.slice(0, 4).map((o) => `${o.agentId}: ${REASON_TEXT[o.reason] ?? o.reason}`).join("; ")}${n > 4 ? "; …" : ""})`;
 }
 
 const firstLine = (t: unknown, max = 200) => {
@@ -198,7 +223,7 @@ export async function goalView(runId: string) {
   const pr = g.decision?.pr ? { number: g.decision.pr.number, url: g.decision.pr.url } : null;
   const pres = (await import("../api/run-files")).summarizeDiff;
   return {
-    runId, branch: g.branch, base: g.base, state, goal: (meta.goal as string | null) ?? null,
+    runId, branch: g.branch, base: g.base, state, reason: state === "stopped" ? stoppedWhy(g, agents) : null, goal: (meta.goal as string | null) ?? null,
     readyAt: g.ready ? new Date(g.ready.at).toISOString() : null, plannerId: planner?.agentId ?? null,
     summary: planner && typeof (planner.result as any)?.summary === "string" ? String((planner.result as any).summary).slice(0, 64 * 1024) : g.ready?.summary ?? null,
     // A driver's run: it says the goal is done itself (capcomd_goal done: true), its summary is the driver's.

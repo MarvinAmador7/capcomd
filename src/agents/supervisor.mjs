@@ -154,6 +154,7 @@ function jobs() {
 // wake's job, ADR-026 phase 2: the CLI ends, and capcomd starts it again on the message).
 const WAKE_WARM_MAX_MS = Number(process.env.CAPCOMD_WAKE_WARM_MAX_MS || 2 * 3600_000);
 const WAKE_GRACE_MS = 60_000;
+const ANSWER_WAIT_MS = Number(process.env.CAPCOMD_ANSWER_WAIT_MS || 6000);
 const deliveredWakes = new Set();
 function pendingWakes() {
   if (!cfg.wakes) return 0;
@@ -184,7 +185,9 @@ if (cfg.input) {
   const say = (text) => { try { child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: text } }) + "\n"); } catch {} };
   child.stdin.on("error", () => {});
   say(readFileSync(cfg.input.prompt, "utf8"));
-  let inboxRead = 0, outRead = 0, sentAt = Date.now(), resultAt = 0, closed = false;
+  // sentN: user messages handed to the CLI (its prompt first), resultN: the results it gave; lastIsResult: the newest line
+  // of its output is a result (it is waiting for input, not working on the next message).
+  let inboxRead = 0, outRead = 0, sentAt = Date.now(), resultAt = 0, closed = false, sentN = 1, resultN = 0, lastIsResult = false, lastOutAt = Date.now();
   // Complete lines appended to `file` since `from`; returns [lines, new offset].
   const tail = (file, from) => {
     let size = 0;
@@ -210,17 +213,29 @@ if (cfg.input) {
       try { m = JSON.parse(l); } catch { continue; }
       if (typeof m.text !== "string") continue;
       say(m.text);
-      sentAt = Date.now();
+      sentAt = Date.now(); sentN++;
       if (typeof m.from === "string" && m.from.startsWith("job-")) deliveredJobs.add(m.from);
       if (typeof m.from === "string" && m.from.startsWith("wake-wk-")) { const id = m.from.slice(5); deliveredWakes.add(id); try { unlinkSync(`${cfg.wakes}/${id}`); } catch {} }
       report("delivered", { seq: m.seq ?? null });
     }
     [lines, outRead] = tail(cfg.jsonl, outRead);
-    if (lines.some((l) => { try { return JSON.parse(l).type === "result"; } catch { return false; } })) resultAt = Date.now();
-    // Finished, and nothing sent since: end its input so it exits. A message sent before that result but not yet
-    // read is still in the pipe: the CLI reads it, answers, and then sees the end. Not while a job of its runs, or
-    // the result of one is on its way: that message starts its next turn.
-    if (resultAt && sentAt <= resultAt && Date.now() - resultAt >= 1000) {
+    const isResult = (l) => { try { return JSON.parse(l).type === "result"; } catch { return false; } };
+    if (lines.length) {
+      const n = lines.filter(isResult).length;
+      if (n) { resultN += n; resultAt = Date.now(); }
+      lastIsResult = isResult(lines[lines.length - 1]);
+      lastOutAt = Date.now();
+    }
+    // Finished, and nothing sent since: end its input so it exits. Not while a job of its runs, or the result of one is
+    // on its way, or a wake it armed is pending: that message starts its next turn.
+    // A message sent before that result may still be unread (in the pipe): the CLI answers it after this result, and what
+    // it does then (arms a wake, starts an agent) can't be known now, and once its input is closed the CLI exits at the
+    // end of that turn whatever it armed in it. So the input stays open until every message has its result and the
+    // newest line of its output is that result. A CLI that took a message into the turn it was in gives fewer results
+    // than messages: it is then left alone for ANSWER_WAIT_MS with nothing new from it.
+    // Nor does it wait forever for a result that won't come, or for a line after the last one: ANSWER_WAIT_MS of silence.
+    const answered = (lastIsResult && resultN >= sentN) || Date.now() - lastOutAt >= ANSWER_WAIT_MS;
+    if (resultAt && sentAt <= resultAt && answered && Date.now() - resultAt >= 1000) {
       // The engine asked for its input to end at the end of this turn (a message changed its model: ADR-026, its next
       // attempt runs with it), whatever it waits on.
       const ask = existsSync(`${cfg.dir}/input.close`);
