@@ -16,6 +16,11 @@ export const COMPILED = import.meta.url.includes("$bunfs") || import.meta.url.in
 export const isDevCheckout = () => !COMPILED && existsSync(join(PACKAGE_ROOT, ".git"));
 const useHome = (source: Source) => !!source.CAPCOMD_HOME || !isDevCheckout();
 
+/** The user-level files (profiles, agents.json): a caller's env without CAPCOMD_HOME (a test's, a spawn's) still names the
+ *  home this process was given, never the account's real ~/.capcomd. Unset in both: as ever. */
+export const withProcessHome = (source: Source): Source =>
+  source.CAPCOMD_HOME || !process.env.CAPCOMD_HOME ? source : { ...source, CAPCOMD_HOME: process.env.CAPCOMD_HOME };
+
 /** ~/.capcomd, or $CAPCOMD_HOME. */
 export function capcomdHome(source: Source = process.env): string {
   return source.CAPCOMD_HOME ? resolve(source.CAPCOMD_HOME) : join(homedir(), ".capcomd");
@@ -43,6 +48,7 @@ export function tracesDir(source: Source = process.env): string {
 export function defaultAgentsFile(source: Source = process.env, cwd = process.cwd()): string {
   const project = join(cwd, ".capcomd", "agents.json");
   if (hasProjectProfiles(cwd)) return project;
+  source = withProcessHome(source);
   return useHome(source) ? join(capcomdHome(source), "agents.json") : join(PACKAGE_ROOT, ".capcomd", "agents.json");
 }
 /** Whether the checkout at `dir` has profiles of its own: a .capcomd/agents.json or a .capcomd/profiles/ directory. */
@@ -51,5 +57,6 @@ export const hasProjectProfiles = (dir: string) => existsSync(join(dir, ".capcom
 /** The user's v2 profiles (ADR-024 §2.1): ~/.capcomd/profiles (or $CAPCOMD_HOME/profiles; the checkout's
  *  .capcomd/profiles in a dev checkout), next to the user's agents.json. */
 export function userProfilesDir(source: Source = process.env): string {
-  return useHome(source) ? join(capcomdHome(source), "profiles") : join(PACKAGE_ROOT, ".capcomd", "profiles");
+  const env = withProcessHome(source);
+  return useHome(env) ? join(capcomdHome(env), "profiles") : join(PACKAGE_ROOT, ".capcomd", "profiles");
 }

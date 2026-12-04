@@ -28,11 +28,12 @@ test("a host check doesn't see BOXD_API_KEY, and gets the run's ids", async () =
   const saved = process.env.BOXD_API_KEY;
   process.env.BOXD_API_KEY = "bxd_should_not_leak";
   try {
-    const r = await runTests(new Git(dir), "env", { CAPCOMD_RUN_ID: "run-1" });
+    // Print only what is asserted: `env` on a CI runner is thousands of characters and the check's output is a capped tail,
+    // so whether a given line survives depended on the length of the environment (HOME's included).
+    const r = await runTests(new Git(dir), 'printf "%s|%s|%s" "$CAPCOMD_RUN_ID" "${BOXD_API_KEY-unset}" "${PATH:+path}"', { CAPCOMD_RUN_ID: "run-1" });
     expect(r.passed).toBe(true);
     expect(r.output).not.toContain("bxd_should_not_leak");
-    expect(r.output).toContain("CAPCOMD_RUN_ID=run-1");
-    expect(r.output).toContain("PATH=");
+    expect(r.output).toContain("run-1|unset|path");
   } finally { if (saved === undefined) delete process.env.BOXD_API_KEY; else process.env.BOXD_API_KEY = saved; }
 });
 

@@ -3,7 +3,7 @@
 // it starts. Its behaviour is shown on a harmless port and directory of this test's own (CAPCOMD_TEST_GUARD_PORTS /
 // _DIRS), so a broken guard can't reach the real ones from here; the real ones are checked to be on its lists.
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
 import { writeFile } from "fs/promises";
 import * as fsp from "node:fs/promises";
 import net from "net";
@@ -86,10 +86,25 @@ test("in this process: writes under the guarded home are refused before they hap
   expect(String((await writeFile(f, "{}").catch((x) => x))?.message)).toContain("test isolation");
   expect(String((await fsp.mkdir(join(fence, "d")).catch((x) => x))?.message)).toContain("test isolation");
   expect(() => Bun.write(f, "{}")).toThrow("test isolation");
-  expect(existsSync(f) || existsSync(join(fence, "engine")) || existsSync(join(fence, "d"))).toBe(false);
-  // Reading is fine, and so is writing anywhere else.
+  expect(Bun.spawnSync(["ls", "-A", fence]).stdout.toString()).toBe(""); // nothing got through (looked at outside the guard)
+  // Writing anywhere else is fine.
   writeFileSync(join(dir, "ok.json"), "{}");
   expect(takeViolations().length).toBe(5);
+});
+
+test("in this process: reads of the guarded home are refused too, so a test can't depend on a developer's profiles or config", async () => {
+  const f = join(fence, "config.json");
+  expect(() => readFileSync(f, "utf8")).toThrow("test isolation");
+  expect(() => readdirSync(join(fence, "profiles"))).toThrow("test isolation");
+  expect(() => statSync(fence)).toThrow("test isolation");
+  expect(() => existsSync(f)).toThrow("test isolation");
+  expect(String((await fsp.readFile(f).catch((x) => x))?.message)).toContain("test isolation");
+  expect(String((await fsp.readdir(fence).catch((x) => x))?.message)).toContain("test isolation");
+  expect(() => Bun.file(f)).toThrow("test isolation");
+  // Anywhere else reads fine.
+  expect(existsSync(join(dir, "nothing"))).toBe(false);
+  expect(readdirSync(dir)).toContain("fence");
+  expect(takeViolations().length).toBe(7);
 });
 
 test("in a bun process a test starts: the same guard, recorded for the file even when the child swallows the error", async () => {
@@ -105,7 +120,7 @@ test("in a bun process a test starts: the same guard, recorded for the file even
   expect(r.stdout.toString()).toContain("child ran");
   await Bun.sleep(200);
   expect(accepted).toEqual([]);
-  expect(existsSync(join(fence, "child.json"))).toBe(false);
+  expect(Bun.spawnSync(["ls", "-A", fence]).stdout.toString()).not.toContain("child.json"); // looked at outside the guard
   const seen = takeViolations();
   expect(seen.some((l) => l.includes(`fetch http://127.0.0.1:${port}/`))).toBe(true);
   expect(seen.some((l) => l.includes(join(fence, "child.json")))).toBe(true);
