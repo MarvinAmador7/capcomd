@@ -131,6 +131,8 @@ export async function runTests(argv: string[], log: Log, o: { skipLoadCheck?: bo
     let accentCode = 0;
     const rows: Row[] = readResults(join(results, "main"));
     if (wantsAccent) {
+      // The main run changed the fixtures (a test sets a project up): the accent tests need them as they started.
+      if (!args.noReset) await reset(SESSION_DIR, log);
       log("accent check: the test copy is brought to the FRONT for it (an inactive window paints grey): do not type meanwhile");
       for (const name of Object.keys(ACCENTS)) {
         accentCode = Math.max(accentCode, await runE2E(["--target", name, "--tag", "accent", "--headed", "--pass-with-no-tests", ...(args.grep ? ["--grep", args.grep] : []), "--output", join(results, name)], { ...env, E2E_ACCENT: "1", E2E_TARGET_NAME: name }, logFile, state));

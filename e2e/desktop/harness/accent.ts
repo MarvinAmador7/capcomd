@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Row } from "./report.ts";
-import { distance, type Rgb } from "./pixels.ts";
+import type { Rgb } from "./pixels.ts";
 
 export interface Sample { what: string; color: Rgb }
 export const TITLE = "accent: the primary control follows the system accent";
@@ -14,8 +14,21 @@ export const CONTROLS: Array<{ key: string; title: string }> = [
   { key: "", title: TITLE },
   { key: "setup", title: "accent: the setup card's Set Up button follows the system accent" },
 ];
-/** A fixed colour shows the same in both accents; a followed one is further apart than this (sum of channel differences). */
-export const MIN_DISTANCE = 120;
+/** A fixed colour shows the same in both accents; a followed one differs in hue by at least this many degrees. Hue, not channel
+ *  distance: a control that tints its fill with the accent (the Follow pill: a dark blue-grey vs a dark red-grey) is close in
+ *  RGB but plainly followed, and a fixed colour has the same hue under both. */
+export const MIN_HUE_DEGREES = 40;
+/** Below this spread between the largest and smallest channel a colour is grey: it has no hue to compare (an inactive window). */
+const MIN_CHROMA = 12;
+
+/** Hue in degrees (0-360), or null for a grey. */
+export function hue([r, g, b]: Rgb): number | null {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), c = max - min;
+  if (c < MIN_CHROMA) return null;
+  const h = max === r ? ((g - b) / c) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4;
+  return (h * 60 + 360) % 360;
+}
+const hueGap = (a: number, b: number): number => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 
 const read = (dir: string, target: string, key = ""): Sample | null => {
   const f = join(dir, key ? `${target}.${key}.json` : `${target}.json`);
@@ -27,9 +40,10 @@ const row = (kind: Row["kind"], detail: string, title = TITLE): Row => ({ title,
 
 /** Pure: the verdict for two samples. Known red until the control follows the accent (0.15.0-beta.1: a fixed blue). */
 export function judgeAccents(blue: Sample, red: Sample, title = TITLE): Row {
-  const d = distance(blue.color, red.color);
-  const detail = `${blue.what}: Blue accent rgb(${blue.color.join(",")}), Red accent rgb(${red.color.join(",")}), distance ${d}`;
-  if (d >= MIN_DISTANCE) return row("fixed", `${detail}: it follows the accent now; make this check a plain green`, title);
+  const [hb, hr] = [hue(blue.color), hue(red.color)];
+  const gap = hb === null || hr === null ? null : Math.round(hueGap(hb, hr));
+  const detail = `${blue.what}: Blue accent rgb(${blue.color.join(",")}), Red accent rgb(${red.color.join(",")}), ${gap === null ? "a grey (no hue: is the window in front?)" : `hue ${Math.round(hb!)}° vs ${Math.round(hr!)}°`}`;
+  if (gap !== null && gap >= MIN_HUE_DEGREES) return row("fixed", `${detail}: it follows the accent now; make this check a plain green`, title);
   return row("known-red", `${detail}: the control ignores the system accent (a fixed colour)`, title);
 }
 

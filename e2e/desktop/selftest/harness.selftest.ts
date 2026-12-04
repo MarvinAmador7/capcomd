@@ -134,6 +134,9 @@ describe("report", () => {
     expect(rowOf(raw("failed", ["known-red"], "boom"), "/o")?.kind).toBe("known-red");
     expect(rowOf(raw("failed", [], "boom"), "/o")?.kind).toBe("red");
     expect(rowOf(raw("passed", ["known-red"]), "/o")?.kind).toBe("fixed");
+    // A tinted fill (the Follow pill) is close in RGB but a different hue: followed. A grey has no hue: not followed.
+    expect(judgeAccents({ what: "p", color: [20, 31, 53] }, { what: "p", color: [49, 27, 28] }).kind).toBe("fixed");
+    expect(judgeAccents({ what: "p", color: [60, 60, 62] }, { what: "p", color: [60, 60, 62] }).kind).toBe("known-red");
     expect(rowOf({ status: "skipped", skip: { cause: "filtered" } }, "/o")).toBeNull();
   });
   test("exit code is 1 only for a red; screenshots only for red unless --shots; load tag", () => {
