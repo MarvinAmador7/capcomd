@@ -64,6 +64,12 @@ test("huge input is bounded (parse cap) and still valid", () => {
 	expect(bytes(p.text)).toBeLessThanOrEqual(ITEM_MAX_BYTES);
 	check(p.blocks, -1);
 	expect(p.truncated).toMatchObject({ bytes: bytes(md) });
+	// Deterministic "work is bounded by the cap, not by the input": twice the input gives the very same tree and text, since
+	// the parse only ever sees the first PARSE_MAX_BYTES (a ratio of two wall-clock times would depend on the machine's load).
+	const twice = toBlocks(md + "\n" + md);
+	expect(twice.blocks).toEqual(p.blocks);
+	expect(twice.text).toBe(p.text);
+	expect(twice.truncated).toMatchObject({ bytes: bytes(md + "\n" + md) });
 });
 
 test("random event streams → valid items, never a throw", () => {

@@ -151,10 +151,10 @@ describe("BoxdProvider (mocked SDK)", () => {
 
     const k = new BoxdProvider({ client: sdk, dbPath: ":memory:", keepaliveMs: 20 });
     const { id } = await k.ensure(spec({ idemKey: "ka" }));
-    const pings = sdk.calls.filter((c) => c[0] === "exec" && c[1] === id && c[2].command[0] === "true");
-    // Awaited, not slept: on a busy machine a fixed 70 ms holds fewer than two 20 ms ticks.
-    for (let i = 0; i < 500 && pings.length < 2; i++) { await Bun.sleep(20); pings.splice(0, pings.length, ...sdk.calls.filter((c) => c[0] === "exec" && c[1] === id && c[2].command[0] === "true")); }
-    expect(pings.length).toBeGreaterThanOrEqual(2);
+    const pings = () => sdk.calls.filter((c) => c[0] === "exec" && c[1] === id && c[2].command[0] === "true");
+    // Wait for the condition (two keepalive ticks), not a fixed time: a busy machine delays timers.
+    for (let i = 0; i < 500 && pings().length < 2; i++) await Bun.sleep(20);
+    expect(pings().length).toBeGreaterThanOrEqual(2);
     await k.destroy(id);
     const after = sdk.calls.length; await Bun.sleep(50);
     expect(sdk.calls.slice(after).some((c) => c[0] === "exec")).toBe(false);

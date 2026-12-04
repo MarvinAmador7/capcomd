@@ -104,8 +104,8 @@ export interface FakeProviderOptions {
   hostExec?: boolean;
   /** Host env names passed through in hostExec mode (e.g. GIT_* fixtures). */
   inheritEnv?: string[];
-  /** Tools of this host (e.g. `bun`, `codex`) a hostExec "VM" must not find on PATH, whatever the machine running the
-   *  test has installed: an image "without bun" is then one on every machine. */
+  /** TEST DOUBLE ONLY, no product behavior: tools of this host (e.g. `bun`, `codex`) a hostExec "VM" must not find on
+   *  PATH, whatever the machine running the test has installed, so an image "without bun" is one on every machine. */
   hideTools?: string[];
   /** Records every exec (cmd + env names, never values) for assertions. */
   log?: Array<{ cmd: string[]; envKeys: string[]; env?: Record<string, string> }>;
