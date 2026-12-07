@@ -131,6 +131,31 @@ test("the reviewer judges the tree the checks test: the change merged onto the t
   }
 }, 120_000);
 
+test("the reviewer is spawned only after the checks passed: failed checks spawn none, passing checks are still reviewed", async () => {
+  // A dogfood run's trace (finding F3): each verify cloned and started its reviewer with the checks, and cancelled it
+  // when they failed ("not needed: the checks failed").
+  const r = await w.cj(["run", "new", "--budget", "usd=10,turns=400,wallSeconds=3600", "--key", `rv-after-${Date.now()}`, "--reviewer", "reviewer"]);
+  const run = r.j.runId as string;
+  const sp = await w.cj(["spawn", run, "--profile", "worker", "--task", "write GOOD after", "--key", "after", "--contract", JSON.stringify({ script: `FILE=src/after.txt CONTENT=a ${worker}` })]);
+  const agt = sp.j.agentId as string;
+  expect((await waitAll(w, run, [agt])).agents[0].status).toBe("done");
+  const reviewersOf = async () => (await agentsOf(run)).filter((x: any) => x.profile === "reviewer" || x.contract?.review);
+
+  // The checks fail: the verify fails, and no reviewer agent exists for it, in any state (not even a cancelled one).
+  const bad = await w.cj(["verify", run, "--ref", agt, "--checks", "test -f src/no-such-file.txt", "--key", "red"]);
+  expect(bad.j).toMatchObject({ state: "failed", reviewProfile: "reviewer", result: { pass: false, checks: { passed: false, status: "failed" } } });
+  expect(bad.j.result.review).toBeUndefined();
+  expect((await reviewersOf()).map((x: any) => [x.agentId, x.status])).toEqual([]);
+  expect((await types(w, run)).filter((t) => t === "AGENT_SPAWNED").length).toBe(1); // the worker alone
+
+  // The checks pass: the reviewer is spawned then, reads the tested tree, and its verdict gates the verify as before.
+  const ok = await w.cj(["verify", run, "--ref", agt, "--checks", "test -f src/after.txt", "--key", "green"]);
+  expect(ok.j).toMatchObject({ state: "passed", result: { pass: true, checks: { passed: true }, review: { passed: true, reasons: ["does what the task asks"] }, timings: { reviewWith: "after_checks" } } });
+  const reviewers = await reviewersOf();
+  expect(reviewers.map((x: any) => x.agentId)).toEqual([ok.j.result.review.agentId]);
+  expect(reviewers[0].contract.review).toMatchObject({ vfyId: ok.j.id, sha: ok.j.result.commit, targetSha: ok.j.result.tested.targetSha });
+}, 120_000);
+
 test("report mode: a read-only child returns its answer as its result; nothing is pushed", async () => {
   const r = await w.cj(["run", "new", "--budget", "usd=10,turns=400,wallSeconds=3600", "--key", `rp-${Date.now()}`]);
   const run = r.j.runId as string;

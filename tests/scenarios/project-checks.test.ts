@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
-import { world, spawnRoot, waitAll, WORKER, type World } from "./harness";
+import { world, newRun, spawnRoot, waitAll, agentsOf, WORKER, type World } from "./harness";
 import { CLI } from "../helpers/engine";
 
 const CHECK = "grep -qx good src/p.txt";
@@ -81,4 +81,68 @@ test("with several named checks and no repository command, an unpinned verify is
   const v = (await w.cj(["verify", run, "--ref", id, "--key", "v-several"])).j;
   expect(v.check).toBeUndefined();
   expect(v.checks).toBeNull();
+}, 180_000);
+
+// A dogfood run's trace (finding F4): the checks sandbox had no bun, and verify reported "checks couldn't run" as an
+// ordinary failed verify, after the run had spent its agents' work.
+test("checks that can't start are the verify's `environment` outcome; checks that ran and failed are not", async () => {
+  const run = await newRun(w);
+  // A file of its own: the tests above landed src/p.txt on the target.
+  const sp = await w.cj(["spawn", run, "--profile", "worker", "--task", "write env", "--key", "env", "--contract", JSON.stringify({ script: `FILE=src/env.txt CONTENT=good ${worker}` })]);
+  const id = sp.j.agentId as string;
+  expect((await waitAll(w, run, [id])).agents[0].status).toBe("done");
+  // The check's program isn't there: nothing of the branch was tested.
+  const cant = (await w.cj(["verify", run, "--ref", id, "--checks", "capcomd-no-such-tool run typecheck", "--key", "v-cant"])).j;
+  expect(cant).toMatchObject({ state: "failed", result: { pass: false, checks: { passed: false, status: "failed", kind: "environment", reason: "checks couldn't run: setting up the checks sandbox failed (not the branch's tests)" } } });
+  expect(cant.result.checks.output).toContain("capcomd-no-such-tool");
+  // The agent's result says the same (the app's card, a planner's await).
+  const a = (await agentsOf(run)).find((x: any) => x.agentId === id);
+  expect(a.result.verification).toMatchObject({ id: cant.id, pass: false, checks: { passed: false, status: "failed", kind: "environment" } });
+
+  // The check ran and failed: an ordinary failed check, as before.
+  const ran = (await w.cj(["verify", run, "--ref", id, "--checks", "grep -qx bad src/env.txt", "--key", "v-ran"])).j;
+  expect(ran).toMatchObject({ state: "failed", result: { pass: false, checks: { passed: false, status: "failed", reason: "tests failed on branch merged with latest target" } } });
+  expect(ran.result.checks.kind).toBeUndefined();
+  expect((await agentsOf(run)).find((x: any) => x.agentId === id).result.verification.checks.kind).toBeUndefined();
+  // And one that passes has none either.
+  const ok = (await w.cj(["verify", run, "--ref", id, "--checks", "grep -qx good src/env.txt", "--key", "v-ok"])).j;
+  expect(ok).toMatchObject({ state: "passed", result: { pass: true, checks: { passed: true } } });
+  expect(ok.result.checks.kind).toBeUndefined();
+}, 180_000);
+
+test("capcomd run on This Mac refuses, in one line and before any agent, a project check whose program isn't on the checks' PATH", async () => {
+  const dir = join(w.dir, "project-no-tool");
+  mkdirSync(join(dir, ".capcomd"), { recursive: true });
+  writeFileSync(join(dir, ".capcomd", "config.json"), JSON.stringify({ run: { checks: { unit: "capcomd-no-such-tool run typecheck && capcomd-no-such-tool run test:fast", lint: "sh -c true" } } }));
+  /** `capcomd run` as a person types it in that checkout (its config read); the agent, were one started, fails at once. */
+  const runIn = async (args: string[], extra: Record<string, string> = {}) => {
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries({ ...process.env, ...w.env, CAPCOMD_SCRIPT_WORKER: `EXIT=3 ${worker}`, ...extra })) if (v !== undefined && k !== "CAPCOMD_NO_CONFIG") env[k] = v;
+    const p = Bun.spawn(["bun", CLI, "run", "--json", "--profile", "worker", "--no-goal-branch", ...args, "--", "write p"], { cwd: dir, env: { ...env, PWD: dir }, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, err, lines: out.trim().split("\n").flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) };
+  };
+  const { existingActor } = await import("../../src/core/relay");
+
+  // This Mac (the host sandbox): refused before the run exists, naming the program and the check, in one line.
+  const refused = `run-probe-${Date.now().toString(36)}`;
+  const x = await runIn(["--run-id", refused, "--sandbox", "host"], { CAPCOMD_HOST_ANY_OS: "1" });
+  if (x.code !== 2) console.log(JSON.stringify(x.lines).slice(-3000), x.err.slice(-2000));
+  expect(x.code).toBe(2);
+  expect(x.lines.at(-1)).toMatchObject({ ok: false, error: { code: "config" } });
+  const message = x.lines.at(-1).error.message as string;
+  expect(message).toContain("capcomd-no-such-tool");
+  expect(message).toContain("unit");
+  expect(message).not.toContain("lint"); // its program (sh) is there
+  expect(message).not.toContain("\n");
+  expect(x.lines.map((l) => l.type)).not.toContain("run.started");
+  expect(await existingActor("scope", [refused])).toBeNull(); // no run, so no agent
+
+  // Any other sandbox isn't probed (its checks run in its own machines): the run starts and spawns its agent. (With no
+  // sandbox named at all, a run in a project is on This Mac, and is probed.)
+  const started = `run-noprobe-${Date.now().toString(36)}`;
+  const y = await runIn(["--run-id", started], { CAPCOMD_SANDBOX: "fake" });
+  if (!y.lines.some((l) => l.type === "agent.spawned")) console.log(JSON.stringify(y.lines).slice(-3000), y.err.slice(-2000));
+  expect(y.lines.map((l) => l.type)).toEqual(expect.arrayContaining(["run.started", "agent.spawned"]));
+  expect((await agentsOf(started)).length).toBe(1);
 }, 180_000);
