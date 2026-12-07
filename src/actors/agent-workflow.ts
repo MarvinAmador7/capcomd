@@ -23,7 +23,7 @@ import { ENGINE_INSTANCE, ENGINE_STARTED_AT } from "../utils/engine-instance";
 import { redactShapes } from "../agents/redact";
 import { TERMINAL_AGENT } from "../primitives/policy";
 import { killpoint } from "../utils/killpoint";
-import { traceActions } from "../utils/tracing-simple";
+import { traceActions, WORKER_SPAN_NAMES } from "../utils/tracing-simple";
 
 export { agentWorkflowOn } from "../utils/agent-workflow-flag";
 
@@ -326,12 +326,13 @@ async function startAttempt(c: any, p: StartAgent, n: number, prepared: Record<s
 }
 
 /**
- * The worker's push, traced as the pushBranch action is (actor.worker.pushBranch, with the run's id), so its sandbox and
- * git spans land in the run's trace as they did when a driver called the action. (./worker imports this module.)
+ * The agent's run and push, traced as the pushBranch action is (actor.worker.runAgent, with the run's id), so its
+ * sandbox and git spans land in the run's trace as they did when a driver called the action. (./worker imports this
+ * module.)
  */
 let pushTraced: ((c: any, params: any) => Promise<any>) | null = null;
 async function tracedPush() {
-  pushTraced ??= traceActions("worker", { pushBranch: (await import("./worker")).pushBranchImpl }).pushBranch;
+  pushTraced ??= traceActions("worker", { pushBranch: (await import("./worker")).pushBranchImpl }, WORKER_SPAN_NAMES).pushBranch;
   return pushTraced;
 }
 

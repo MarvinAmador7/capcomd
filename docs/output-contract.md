@@ -89,6 +89,15 @@ With `--follow`, the lines are:
   `relay.agent_id`, `relay.parent_agent_id` (null at root), `agent.id`/`agent.parent` (**aliases**),
   `agent.profile`, `agent.depth`, `agent.status`, `agent.cost_usd`, `agent.turns`. These are always stamped, including failed runs.
   Subscription-billed agents also get `agent.billing` and `agent.notional_cost_usd` when the CLI reported a cost.
+  An agent that ended and ran again (a message continued it) has one `agent.run` record per turn in the file, all
+  with that span id: `capcomd trace` and `capcomd inspect` give them as one span, from the first turn's start to the
+  last one's end, with the latest record's attributes and `relay.span_records` (how many records it had).
+- `actor.worker.runAgent`: an agent's whole run on its machine (setup, the agent CLI, the push); `relay.action` is
+  `pushBranch`, the worker action it is. `actor.worker.pushBranch`, inside it, is the push alone (it holds the
+  `git.push`). Before, the whole run was one `actor.worker.pushBranch` span.
+- `sandbox.exec` and `git.<op>` (a command in the agent's machine): `sandbox.command`, the command on one line, at
+  most 120 characters, with secrets redacted (token shapes, URL credentials, `Authorization`/`Bearer`/`Basic` values,
+  values of secret-named assignments and flags).
 - `agent.claude_code` / `agent.codex` (the CLI run in the VM): carry `relay.agent_id` and `relay.parent_agent_id`, parented
   under the agent's `agent.run`. On success they have `agent.cost_usd`, `agent.turns`, `agent.stop_reason`, `agent.billing`. On
   failure or timeout they still have `agent.cost_usd` (0 under subscription billing), `agent.notional_cost_usd`,

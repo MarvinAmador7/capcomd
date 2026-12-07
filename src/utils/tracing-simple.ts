@@ -205,10 +205,15 @@ function runIdOf(c: any, params: any): string | undefined {
   return undefined;
 }
 
-/** Wrap every action of a Rivet actor in an `actor.<name>.<action>` span. */
+/**
+ * Wrap every action of a Rivet actor in an `actor.<name>.<action>` span. `spanNames`: an action whose span is named
+ * for what it waits on instead of for the action (the worker's pushBranch action is the agent's whole run:
+ * `actor.worker.runAgent`); `relay.action` stays the action's name.
+ */
 export function traceActions<A extends Record<string, (c: any, ...args: any[]) => any>>(
   actorName: string,
-  actions: A
+  actions: A,
+  spanNames: Partial<Record<keyof A & string, string>> = {}
 ): A {
   const out: Record<string, any> = {};
   for (const [action, fn] of Object.entries(actions)) {
@@ -226,10 +231,18 @@ export function traceActions<A extends Record<string, (c: any, ...args: any[]) =
       for (const k of ["taskId", "workerId", "epoch"]) {
         if (params && params[k] !== undefined) attrs[`relay.${k.replace(/Id$/, "_id")}`] = params[k];
       }
-      return withSpan(`actor.${actorName}.${action}`, attrs, () => fn.call(this, c, ...args));
+      return withSpan(`actor.${actorName}.${spanNames[action] ?? action}`, attrs, () => fn.call(this, c, ...args));
     });
   }
   return out as A;
+}
+
+/** The worker's pushBranch action runs the agent, then pushes its branch: its span is named for the run. */
+export const WORKER_SPAN_NAMES = { pushBranch: "runAgent" } as const;
+
+/** The span of a worker's push alone (`actor.worker.pushBranch`), inside its run's (`actor.worker.runAgent`). */
+export function pushBranchSpan<T>(attributes: Record<string, any>, fn: () => Promise<T>): Promise<T> {
+  return withSpan("actor.worker.pushBranch", { "relay.actor": "worker", "relay.action": "pushBranch", ...attributes }, fn);
 }
 
 /** Proxy an object so each async method call becomes a `<prefix>.<method>` span. */

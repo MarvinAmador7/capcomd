@@ -12,6 +12,12 @@ export function dur(ms: number): string {
 export const usd = (x: number | undefined) => (x === undefined ? "—" : x < 0.01 && x > 0 ? `$${x.toFixed(4)}` : `$${x.toFixed(2)}`);
 /** Billed USD; "~$0.04" (API-price estimate) when subscription-billed work cost $0 but has a notional cost. */
 export const cost = (billed: number | undefined, notional?: number) => (!billed && notional && notional > 0 ? `~${usd(notional)}` : usd(billed));
+/**
+ * A run's cost in one line: what was billed, and the notional cost of work on plan logins named as such
+ * ("~$7.74 notional"; with both, "$1.20 · ~$7.74 notional"), as `capcomd status` says "billed" and "notional".
+ */
+export const costSummary = (billed: number | undefined, notional?: number) =>
+  notional && notional > 0 ? `${billed ? `${usd(billed)} · ` : ""}~${usd(notional)} notional` : usd(billed);
 export const pad = (s: string, n: number) => (s.length > n ? s.slice(0, Math.max(0, n - 1)) + "…" : s.padEnd(n));
 export const lpad = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s.padStart(n));
 export const clock = (ms: number) => `+${dur(ms)}`;

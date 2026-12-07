@@ -3,6 +3,7 @@ import type { SandboxProvider } from "./providers/sandbox";
 import { FakeModelClient } from "./models/fake";
 import { FakeProvider } from "./providers/fake";
 import { traceMethods } from "./utils/tracing-simple";
+import { redactShapes, withoutPlacedSecrets, withoutUrlCredentials } from "./agents/redact";
 import { sandboxName } from "./providers/registry";
 import { resilientProvider } from "./providers/resilient";
 import { hookedProvider } from "./plugins/sandbox";
@@ -42,6 +43,31 @@ export function gitSpanOf(argv: string[]): { op: string; ref?: string } {
   return { op, ref: positional[1] };
 }
 
+/** The longest command a span holds (`sandbox.command`). */
+export const SPAN_COMMAND_MAX = 120;
+/** How much of a command is read at all: a command line can be megabytes (a file written with a here-document), and
+ *  this runs in the daemon on every sandbox command. */
+export const SPAN_COMMAND_INPUT_MAX = 4096;
+
+/**
+ * A sandbox command as its span shows it: the argv on one line, its secrets redacted before it is cut to
+ * SPAN_COMMAND_MAX characters, so a token the cut would split is never left half in the trace. Redacted
+ * (src/agents/redact.ts): the token shapes, credentials in a URL, and values that stand where a secret does
+ * (withoutPlacedSecrets). Only the first SPAN_COMMAND_INPUT_MAX characters are read; the word that cut ends in may be
+ * half a token, so it is dropped when the redacted line is short enough to show it.
+ */
+export function spanCommand(argv: string[]): string {
+  let raw = "";
+  for (const a of argv) {
+    if (raw.length > SPAN_COMMAND_INPUT_MAX) break;
+    raw += (raw ? " " : "") + String(a).slice(0, SPAN_COMMAND_INPUT_MAX + 1);
+  }
+  const capped = raw.length > SPAN_COMMAND_INPUT_MAX;
+  let line = withoutPlacedSecrets(withoutUrlCredentials(redactShapes(raw.slice(0, SPAN_COMMAND_INPUT_MAX)))).replace(/\s+/g, " ").trim();
+  if (capped && line.length <= SPAN_COMMAND_MAX) line = `${line.replace(/\S+$/, "")}…`;
+  return line.length > SPAN_COMMAND_MAX ? `${line.slice(0, SPAN_COMMAND_MAX - 1)}…` : line;
+}
+
 /** Each call a `sandbox.<method>` (or `git.<op>`) span; `place`: the sandbox it is, whose plugin the span names (plugin
  *  API §13.4), looked up per call as the daemon's plugin host may start after this is made. */
 function tracedProvider(provider: SandboxProvider, name: string, place: string | null): SandboxProvider {
@@ -51,6 +77,7 @@ function tracedProvider(provider: SandboxProvider, name: string, place: string |
     if (plugin) attributes.plugin = plugin;
     if (typeof args[0] === "string") attributes["sandbox.vm_id"] = args[0];
     if (result && typeof result === "object" && "id" in result) attributes["sandbox.vm_id"] = result.id;
+    if (method === "exec" && Array.isArray(args[1])) attributes["sandbox.command"] = spanCommand(args[1] as string[]);
     if (method === "exec" && Array.isArray(args[1]) && args[1][0] === "git") {
       const { op, ref } = gitSpanOf(args[1] as string[]);
       attributes["git.operation"] = op;

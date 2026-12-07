@@ -39,7 +39,43 @@ export function parseTrace(text: string, runIdHint?: string): Trace | null {
   return buildTree(raw, runId);
 }
 
+/**
+ * Records that share a span id are one span (loadTrace's oneSpanPerId, for a raw trace file): an agent that ended and
+ * ran again has one agent.run record per turn, with the id its children name as their parent.
+ */
+function oneSpanPerId(records: RawSpan[]): RawSpan[] {
+  const byId = new Map<string, RawSpan>();
+  const count = new Map<string, number>();
+  for (const r of records) {
+    const first = byId.get(r.spanId);
+    if (!first) { byId.set(r.spanId, r); count.set(r.spanId, 1); continue; }
+    const n = count.get(r.spanId)! + 1;
+    count.set(r.spanId, n);
+    const ends = [first.endTime, r.endTime].filter((t): t is number => t !== undefined);
+    byId.set(r.spanId, {
+      ...first, ...r, startTime: Math.min(first.startTime, r.startTime), ...(ends.length ? { endTime: Math.max(...ends) } : {}),
+      attributes: { ...first.attributes, ...r.attributes, "relay.span_records": n }, events: [...(first.events ?? []), ...(r.events ?? [])],
+    });
+  }
+  return [...byId.values()];
+}
+
+/**
+ * The time covered by a set of spans: each moment once, however many of them (nested or side by side) cover it. A sum
+ * of durations counts an agent's CLI span again inside its agent.run, and a sub-agent's inside its parent's.
+ */
+export function coveredMs(spans: Array<Pick<Span, "start" | "end">>): number {
+  let total = 0, until = -Infinity;
+  for (const s of spans.slice().sort((a, b) => a.start - b.start)) {
+    if (s.end <= until) continue;
+    total += s.end - Math.max(s.start, until);
+    until = s.end;
+  }
+  return total;
+}
+
 function buildTree(raw: RawSpan[], runId: string): Trace {
+  raw = oneSpanPerId(raw);
   // Mirror loadTrace(): spans whose parent isn't in the file hang off one synthesized relay.run root.
   const ids0 = new Set(raw.map((s) => s.spanId));
   const orphans = raw.filter((s) => !s.parentSpanId || !ids0.has(s.parentSpanId));
