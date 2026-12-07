@@ -30,6 +30,16 @@ export async function openSetupCard(app: AppFixture, screen: Screen, desktop: De
   await appWindow(screen).getByRole('button', 'Set Up').waitFor();
 }
 
+// ── Settings › Accounts ─────────────────────────────────────────────────────────────────────
+
+/** Launch, connect, open Settings on Accounts and wait for its rows (`screen` then reads the Settings window). */
+export async function openAccounts(app: AppFixture, screen: Screen, desktop: DesktopFixture): Promise<void> {
+  await openConnected(app, screen);
+  await desktop.waitForWindow(() => appWindow(screen).getByRole('button', 'Settings').tap());
+  await screen.getByTestId('settings-page-accounts').tap();
+  await screen.getByTestId('accounts-places-claude').waitFor();
+}
+
 // ── the model menu ──────────────────────────────────────────────────────────────────────────
 
 /** The model chip in the composer's tool row ("Planner: Claude Code, …"). */

@@ -17,6 +17,7 @@
   "apps/menubar/app/Sources/CapcomdDesk/DeskPlaceSwitch.swift": ["place"],
   "apps/menubar/app/Sources/CapcomdApp/ProjectSetupInline.swift": ["setup"],
   "apps/menubar/app/Sources/CapcomdSettings/**": ["settings"],
+  "apps/menubar/app/Sources/CapcomdStore/{AccountSummary,Settings}.swift": ["settings"],
   "apps/menubar/app/Sources/CapcomdApp/SettingsBridge.swift": ["settings"],
   "apps/menubar/app/Sources/CapcomdUI/Connection.swift": ["connect"],
   "apps/menubar/app/Sources/CapcomdDesk/{ConnectView,GettingReady}.swift": ["connect"],
