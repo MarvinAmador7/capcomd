@@ -61,6 +61,32 @@ export function withoutUrlCredentials(text: string): string {
   });
 }
 
+// A secret a command line carries with no token shape to know it by is known by where it stands. Its value: a quoted
+// string, a simple command substitution (`$(…)` or backticks, with none inside it), or up to the next space or quote.
+const PLACED_VALUE = String.raw`"[^"]*"|'[^']*'|\$\([^()]*\)|${"`"}[^${"`"}]*${"`"}|[^\s'"]+`;
+// A name that says its value is a secret: it has TOKEN, SECRET, PASSWORD, PASSWD, API_KEY or APIKEY in it, or ends in
+// _KEY (any case; `-` as `_`, for flags).
+const SECRET_NAME = String.raw`[A-Za-z0-9_-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY)[A-Za-z0-9_-]*|[A-Za-z0-9_-]*[_-]KEY`;
+const AUTH_HEADER = new RegExp(String.raw`(\bAuthorization\s*[:=]\s*)(?:(Bearer|Basic)\s+)?(?:${PLACED_VALUE})`, "gi");
+const AUTH_SCHEME = new RegExp(String.raw`(\b(?:Bearer|Basic)\s+)(?:${PLACED_VALUE})`, "gi");
+const SECRET_ASSIGNED = new RegExp(String.raw`((?<![A-Za-z0-9_])(?:${SECRET_NAME})=)(?:${PLACED_VALUE})`, "gi");
+const SECRET_FLAG = new RegExp(String.raw`((?<![^\s'"])--?(?:${SECRET_NAME})\s+)(?!-)(?:${PLACED_VALUE})`, "gi");
+
+/**
+ * A command line with the values that stand where a secret does replaced (the name, header or scheme is kept): after
+ * `Authorization:`, `Bearer ` or `Basic `, and of an assignment or a flag whose name says so (SECRET_NAME:
+ * `FOO_TOKEN=x`, `--token x`, `--password=x`). A value is one quoted string or one simple `$(…)`; a substitution
+ * with another inside it, or an unquoted value of several words, is replaced up to its first space only. For a line
+ * of a few kilobytes at most (its patterns are slow on a long unbroken one: the caller cuts first).
+ */
+export function withoutPlacedSecrets(line: string): string {
+  return line
+    .replace(AUTH_HEADER, (_m, head: string, scheme?: string) => `${head}${scheme ? `${scheme} ` : ""}${REDACTED}`)
+    .replace(AUTH_SCHEME, (_m, head: string) => `${head}${REDACTED}`)
+    .replace(SECRET_ASSIGNED, (_m, head: string) => `${head}${REDACTED}`)
+    .replace(SECRET_FLAG, (_m, head: string) => `${head}${REDACTED}`);
+}
+
 export class Redactor {
   private secrets: string[];
   constructor(secrets: Array<string | undefined | null> = []) {

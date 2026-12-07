@@ -3,7 +3,7 @@ import type { SandboxProvider } from "./providers/sandbox";
 import { FakeModelClient } from "./models/fake";
 import { FakeProvider } from "./providers/fake";
 import { traceMethods } from "./utils/tracing-simple";
-import { REDACTED, redactShapes, withoutUrlCredentials } from "./agents/redact";
+import { redactShapes, withoutPlacedSecrets, withoutUrlCredentials } from "./agents/redact";
 import { sandboxName } from "./providers/registry";
 import { resilientProvider } from "./providers/resilient";
 import { hookedProvider } from "./plugins/sandbox";
@@ -45,36 +45,26 @@ export function gitSpanOf(argv: string[]): { op: string; ref?: string } {
 
 /** The longest command a span holds (`sandbox.command`). */
 export const SPAN_COMMAND_MAX = 120;
-// A secret a command line carries with no token shape to know it by is known by where it stands. Its value: a quoted
-// string, or up to the next space or quote.
-const VALUE = String.raw`"[^"]*"|'[^']*'|[^\s'"]+`;
-// A name that says its value is a secret: it has TOKEN, SECRET, PASSWORD, PASSWD, API_KEY or APIKEY in it, or ends in
-// _KEY (any case; `-` as `_`, for flags).
-const SECRET_NAME = String.raw`[A-Za-z0-9_-]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY)[A-Za-z0-9_-]*|[A-Za-z0-9_-]*[_-]KEY`;
-const AUTH_HEADER = new RegExp(String.raw`(\bAuthorization\s*[:=]\s*)(?:(Bearer|Basic)\s+)?(?:${VALUE})`, "gi");
-const AUTH_SCHEME = new RegExp(String.raw`(\b(?:Bearer|Basic)\s+)(?:${VALUE})`, "gi");
-const SECRET_ASSIGNED = new RegExp(String.raw`((?<![A-Za-z0-9_])(?:${SECRET_NAME})=)(?:${VALUE})`, "gi");
-const SECRET_FLAG = new RegExp(String.raw`((?<![^\s'"])--?(?:${SECRET_NAME})\s+)(?!-)(?:${VALUE})`, "gi");
-
-/** A command line with the values that stand where a secret does replaced (the name, header or scheme is kept): after
- *  `Authorization:`, `Bearer ` or `Basic `, and of an assignment or a flag whose name says so (SECRET_NAME:
- *  `FOO_TOKEN=x`, `--token x`, `--password=x`). */
-function withoutPlacedSecrets(line: string): string {
-  return line
-    .replace(AUTH_HEADER, (_m, head: string, scheme?: string) => `${head}${scheme ? `${scheme} ` : ""}${REDACTED}`)
-    .replace(AUTH_SCHEME, (_m, head: string) => `${head}${REDACTED}`)
-    .replace(SECRET_ASSIGNED, (_m, head: string) => `${head}${REDACTED}`)
-    .replace(SECRET_FLAG, (_m, head: string) => `${head}${REDACTED}`);
-}
+/** How much of a command is read at all: a command line can be megabytes (a file written with a here-document), and
+ *  this runs in the daemon on every sandbox command. */
+export const SPAN_COMMAND_INPUT_MAX = 4096;
 
 /**
  * A sandbox command as its span shows it: the argv on one line, its secrets redacted before it is cut to
- * SPAN_COMMAND_MAX characters, so a token the cut would split is never left half in the trace. Redacted: the token
- * shapes of src/agents/redact.ts, credentials in a URL, and values that stand where a secret does
- * (withoutPlacedSecrets).
+ * SPAN_COMMAND_MAX characters, so a token the cut would split is never left half in the trace. Redacted
+ * (src/agents/redact.ts): the token shapes, credentials in a URL, and values that stand where a secret does
+ * (withoutPlacedSecrets). Only the first SPAN_COMMAND_INPUT_MAX characters are read; the word that cut ends in may be
+ * half a token, so it is dropped when the redacted line is short enough to show it.
  */
 export function spanCommand(argv: string[]): string {
-  const line = withoutPlacedSecrets(withoutUrlCredentials(redactShapes(argv.map(String).join(" ")))).replace(/\s+/g, " ").trim();
+  let raw = "";
+  for (const a of argv) {
+    if (raw.length > SPAN_COMMAND_INPUT_MAX) break;
+    raw += (raw ? " " : "") + String(a).slice(0, SPAN_COMMAND_INPUT_MAX + 1);
+  }
+  const capped = raw.length > SPAN_COMMAND_INPUT_MAX;
+  let line = withoutPlacedSecrets(withoutUrlCredentials(redactShapes(raw.slice(0, SPAN_COMMAND_INPUT_MAX)))).replace(/\s+/g, " ").trim();
+  if (capped && line.length <= SPAN_COMMAND_MAX) line = `${line.replace(/\S+$/, "")}…`;
   return line.length > SPAN_COMMAND_MAX ? `${line.slice(0, SPAN_COMMAND_MAX - 1)}…` : line;
 }
 

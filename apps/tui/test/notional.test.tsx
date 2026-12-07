@@ -53,6 +53,19 @@ describe("F6: the notional cost of a run on plan logins", () => {
     expect(flattenAgents(data.agents).map((a) => [a.agentId, a.notionalUsd])).toEqual([["agt-lead", 1.5], ["agt-a", 3.24], ["agt-b", 3]]);
   });
 
+  test("a later trace with another finished turn adds to the figure (no tree push in between)", async () => {
+    const s = new InspectState(RUN, "live");
+    s.line(line({ type: "inspect.snapshot", seq: 3, tree: [node("agt-a", "running")], events: [] }));
+    s.line(line({ type: "inspect.trace", trace: trace([turn("agt-a", 1, [0, 10_000])]) }));
+    expect(rollupStats(s.data()).total.notionalUsd).toBe(1);
+    s.line(line({ type: "inspect.trace", trace: trace([turn("agt-a", 1, [0, 10_000]), turn("agt-a", 2, [20_000, 30_000])]) }));
+    const data = s.data();
+    expect(rollupStats(data).total.notionalUsd).toBe(3);
+    expect(await header(data)).toContain("~$3.00 notional");
+    // Asking again gives the same: nothing is kept from one reading to the next.
+    expect(rollupStats(s.data()).total.notionalUsd).toBe(3);
+  });
+
   test("a tree pushed late (an older one after a newer one) does not take the finished agents' cost away", async () => {
     // `capcomd inspect --follow` reads a tree per agent event, each on its own: they can arrive out of order.
     const data = stream([

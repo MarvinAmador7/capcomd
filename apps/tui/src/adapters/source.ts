@@ -42,6 +42,10 @@ function build(o: { runId?: string; source: string; trace: Trace | null; events:
   const err = events.find((e) => e.type === "cli.error");
   const evState = (result?.data.state as string) ?? (result ? result.type.slice(4) : err ? "failed" : undefined);
   const scopeState = status?.scope?.state as string | undefined;
+  // What the spans add to the tree (error kinds, notional cost) goes on a copy, made anew each time: the tree given is
+  // the one a live stream keeps, and a figure written on it would stay as first read while the trace grows.
+  const copy = (n: AgentNode): AgentNode => ({ ...n, spent: { ...n.spent }, budget: { ...n.budget }, children: n.children.map(copy) });
+  o = { ...o, tree: o.tree.map(copy) };
   if (o.tree.length) {
     const byId = new Map(flattenAgents(o.tree).map((a) => [a.agentId, a]));
     attachErrorKinds(trace, byId);
