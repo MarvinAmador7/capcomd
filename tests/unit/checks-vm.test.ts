@@ -102,6 +102,44 @@ mkdir -p "$prefix/bin"; printf '#!/bin/sh\\ncase "$1" in install) mkdir -p node_
     expect(checksFailReason({})).toBe("tests failed on branch merged with latest target");
   }, 30_000);
 
+  // A dogfood run's trace (finding F4): a checks sandbox without the check's program reported an ordinary failed check.
+  test("a check whose first program isn't in its sandbox can't start: a setup failure that names it; one that ran and failed is not", async () => {
+    const { checksFailReason } = await import("../../src/merge/verify");
+    const ids = { CAPCOMD_RUN_ID: "run-m", CAPCOMD_TASK_ID: "agt-m", CAPCOMD_TARGET: "main" };
+    for (const where of ["vm", "host"] as const) {
+      process.env.CAPCOMD_CHECKS = where;
+      try {
+        const missing = await runTests(git, "capcomd-no-such-tool run typecheck && sh ok.sh", ids);
+        expect(missing).toMatchObject({ passed: false, stage: "setup", where });
+        expect(missing.output).toContain("capcomd-no-such-tool");
+        expect(missing.output).not.toContain("checked-ok"); // nothing of the check ran
+        expect(checksFailReason(missing)).toContain("checks couldn't run");
+        // It started and failed (its own exit, or a program it reaches for later): the check's failure, as before.
+        for (const cmd of ["sh ok.sh && exit 3", "sh ok.sh && capcomd-no-such-tool", "X=1 sh -c 'exit 4'"]) {
+          const failed = await runTests(git, cmd, ids);
+          expect(failed).toMatchObject({ passed: false, where });
+          expect(failed.stage).toBeUndefined();
+          expect(checksFailReason(failed)).toBe("tests failed on branch merged with latest target");
+        }
+      } finally { process.env.CAPCOMD_CHECKS = "vm"; }
+    }
+  }, 30_000);
+
+  test("the first program of a check command, and the probe a run on This Mac makes of each project check", async () => {
+    const V = await import("../../src/merge/verify");
+    expect(V.firstProgram("bun run typecheck && bun run test:fast")).toBe("bun");
+    expect(V.firstProgram("  CI=1 NODE_ENV=test npm test")).toBe("npm");
+    expect(V.firstProgram("make;echo done")).toBe("make");
+    // Not a program looked up on PATH (a path, a subshell, a quoted or computed word): nothing to probe.
+    for (const c of ["./scripts/check.sh", "scripts/check.sh --all", "(cd app && make)", "\"my tool\" x", "$TOOL test", "! grep -q x f", ""]) expect(V.firstProgram(c)).toBeNull();
+    // Each check's first program, looked up on the PATH given: the missing ones, with their check and command.
+    const bin = mkdtempSync(join(tmpdir(), "capcomd-probe-bin-"));
+    writeFileSync(join(bin, "mytool"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const checks = { unit: "mytool test", types: "capcomd-no-such-tool --noEmit", shell: "cd app && capcomd-no-such-tool", path: "./run.sh" };
+    expect(await V.missingCheckPrograms(checks, `${bin}:/usr/bin:/bin`)).toEqual([{ check: "types", program: "capcomd-no-such-tool", command: "capcomd-no-such-tool --noEmit" }]);
+    expect(await V.missingCheckPrograms({ unit: "mytool test" }, "/usr/bin:/bin")).toEqual([{ check: "unit", program: "mytool", command: "mytool test" }]);
+  });
+
   test("a check that outlives CAPCOMD_CHECKS_TIMEOUT_MS fails with its output and says so, even where the exec rejects past its deadline (boxd)", async () => {
     const ids = { CAPCOMD_RUN_ID: "run-t", CAPCOMD_TASK_ID: "agt-t", CAPCOMD_TARGET: "main" };
     process.env.CAPCOMD_CHECKS_TIMEOUT_MS = "2000";

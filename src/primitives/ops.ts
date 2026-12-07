@@ -2144,6 +2144,9 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   // Said plainly: the checks ran on this change put on the target as it is now, the run's earlier merges included.
   const ranChecks = out.status === "verified" || (out.status === "failed" && g.checksMs !== undefined);
   const combinedOn = out.status === "verified" ? (out.targetSha ?? null) : null;
+  // Checks that couldn't start (their sandbox lacks a tool, its setup failed) are their own outcome, `environment`: not
+  // the branch's failure. With the command that sets the sandbox right, when one is known.
+  const environment = out.status === "failed" && out.stage === "setup" ? { kind: "environment" as const, ...(out.fix ? { fix: out.fix } : {}) } : {};
   const none = g.checksWhere === "none";
   const combined: CombinedChecks | null = ranChecks ? await earlierMergesOf(runId, target, { on: combinedOn, before: Date.now() })
     .then((n) => none
@@ -2155,7 +2158,7 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
     ...(combined ? { combined } : {}),
     // What the checks ran on: the branch put on the target (`sha`, the commit a merge pushes when the target is still `targetSha`).
     ...(out.status === "verified" && out.sha && out.targetSha ? { tested: { sha: out.sha, targetSha: out.targetSha, ...(out.how ? { how: out.how } : {}) } } : {}),
-    checks: { passed: checksPassed, status: out.status, ...(out.status === "failed" ? { reason: out.reason } : {}), ...(out.status === "conflict" ? { files: out.files } : {}), output: "output" in out && out.output ? String(out.output).slice(-2000) : null },
+    checks: { passed: checksPassed, status: out.status, ...environment, ...(out.status === "failed" ? { reason: out.reason } : {}), ...(out.status === "conflict" ? { files: out.files } : {}), output: "output" in out && out.output ? String(out.output).slice(-2000) : null },
     // `judge` mirrors `review` for callers of the old --judge-profile contract.
     ...(review ? { review, judge: { profile: review.profile, passed: review.passed, feedback: (review.error ?? review.reasons.join("; ")).slice(0, 1000) } } : {}),
     ...(judges ? { judges: { passed: judges.passed, plugins: judges.plugins, deniedBy: judges.deniedBy, reasons: judges.reasons } } : {}),
@@ -2165,7 +2168,7 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   if (reviewProfile) stopReviewers(runId, vfyId, alreadyMerged ? "not needed: the work is on the target already" : !checksPassed ? "not needed: the checks failed" : "not needed: the verification ended");
   // A failed check says how on the agent's result too, with the lines of its output that name the failure (the app's card).
   const failedChecks = out.status === "failed" ? { reason: String(out.reason ?? "").slice(0, 300), excerpt: checkExcerpt("output" in out ? String(out.output ?? "") : "") } : {};
-  if (agentId) await s.annotateResult({ agentId, patch: { verification: { id: vfyId, pass, commit: result.commit, checks: { passed: checksPassed, status: out.status, ...failedChecks }, ...(review ? { review: { passed: review.passed, agentId: review.agentId } } : {}) } } }).catch(() => {});
+  if (agentId) await s.annotateResult({ agentId, patch: { verification: { id: vfyId, pass, commit: result.commit, checks: { passed: checksPassed, status: out.status, ...environment, ...failedChecks }, ...(review ? { review: { passed: review.passed, agentId: review.agentId } } : {}) } } }).catch(() => {});
   return fin;
 }
 

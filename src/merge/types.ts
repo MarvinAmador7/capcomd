@@ -72,7 +72,9 @@ export type MergeOutcome =
   | { status: "verified"; sha: string; output: string; taskSha?: string; targetSha?: string; how?: string; timings?: MergeTimings }
   | { status: "conflict"; files: string[]; targetSha: string; taskSha: string; timings?: MergeTimings }
   /** `held`: a merge.landing plugin held it for a person's approval; nothing landed and the merge is parked (§6.6.15). */
-  | { status: "failed"; reason: string; output?: string; timings?: MergeTimings; held?: { plugin: string; holdId?: string } };
+  /** `stage`: the checks didn't pass for another reason than the check command (src/merge/verify.ts ChecksStage); `setup`
+   *  is checks that couldn't start, with `fix`, the command that sets their sandbox right, when one is known. */
+  | { status: "failed"; reason: string; output?: string; timings?: MergeTimings; held?: { plugin: string; holdId?: string }; stage?: "setup" | "deps"; fix?: string };
 
 /** Whether a hold a plugin answers now is one a person already approved (§6.6.15): the same plugin, and the same
  *  `holdId` when the plugin names its holds, else the same reason text. A named hold never matches an unnamed one. */
