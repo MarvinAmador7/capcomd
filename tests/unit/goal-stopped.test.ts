@@ -1,6 +1,6 @@
 // A planner that ended its turn with work going, and one that ended with work not on the goal branch: how the goal reads.
 import { describe, expect, test } from "bun:test";
-import { UNSETTLED, goalStateOf, goalSummary, stoppedReason } from "../../src/primitives/goal";
+import { UNSETTLED, goalStateOf, goalSummary, landedOnGoal, nothingLanded, stoppedReason } from "../../src/primitives/goal";
 
 const g = (extra: Record<string, unknown> = {}) => ({ branch: "capcomd/add-x", base: "main", ready: null, decision: null, planner: "agt-p", ...extra }) as any;
 const agent = (status: string, extra: Record<string, unknown> = {}) => ({ agentId: "agt-p", parent: null, contract: null, status, ...extra }) as any;
@@ -22,5 +22,26 @@ describe("the goal of a planner that ended", () => {
 		for (const r of ["checks_failed", "review_failed", "merge_failed", "denied", "failed", "cancelled"]) expect(UNSETTLED.has(r as any)).toBe(false);
 		expect(stoppedReason([{ agentId: "agt-a", reason: "not_verified" }, { agentId: "agt-b", reason: "not_merged" }]))
 			.toBe("Stopped: the planner ended with the work of 2 agents not on the goal branch (agt-a: never verified; agt-b: verified but never merged)");
+	});
+	test("a goal is ready only with work landed: a merge into the goal branch that merged; with none, it is stopped and says nothing landed", () => {
+		const op = (kind: string, state: string, target: string) => ({ kind, state, data: { target } }) as any;
+		expect(landedOnGoal("feat/x", [])).toBe(false);
+		// A verification that passed, a merge that failed or waits, and a merge into another branch aren't work on the goal branch.
+		expect(landedOnGoal("feat/x", [op("verify", "passed", "feat/x"), op("merge", "failed", "feat/x"), op("merge", "awaiting_approval", "feat/x"), op("merge", "merged", "main")])).toBe(false);
+		expect(landedOnGoal("feat/x", [op("merge", "failed", "feat/x"), op("merge", "merged", "feat/x")])).toBe(true);
+		const reason = nothingLanded("feat/x");
+		expect(reason).toBe("Stopped: nothing landed on feat/x (no agent's work was merged onto it), so there is nothing to open a pull request for");
+		// The planner finished (done, not held) with nothing landed: stopped, with that reason, and never an invitation to open one.
+		expect(goalSummary(g({ stopped: { at: 1, plannerId: "agt-p", reason } }), [agent("done")], false)).toMatchObject({ state: "stopped", readyAt: null, reason });
+		expect(reason).not.toMatch(/open a pull request into/);
+	});
+	test("a driver's run marked done with nothing landed is stopped, until an agent of it works again", () => {
+		const reason = nothingLanded("feat/y");
+		const driven = g({ planner: null, stopped: { at: 1, plannerId: null, reason } });
+		const worker = (status: string) => agent(status, { agentId: "agt-w" });
+		expect(goalSummary(driven, [worker("done")], false)).toMatchObject({ state: "stopped", reason });
+		expect(goalSummary(driven, [worker("done"), agent("running", { agentId: "agt-w2" })], false)).toMatchObject({ state: "working", reason: null });
+		// Without that record a driver's run is at work until it is marked done or ends, as before.
+		expect(goalStateOf(g({ planner: null }), [worker("done")], false)).toBe("working");
 	});
 });

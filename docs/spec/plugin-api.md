@@ -2405,7 +2405,9 @@ tool limits (`src/config/project-setup.ts` `planProject`: `planner` has `childre
    working agents, an `op` wake per running op, the note starting "capcomd armed this when your turn ended". What fires
    continues it (ADR-026 §1: a new attempt, its session resumed) with the wake-up as its message. Meanwhile nothing ends for
    it: its agents aren't reaped (`agent.reaped`), no hand-back goes to its parent, `run.goal_completed` isn't emitted, and
-   the lifecycle feed counts it as live (no `run.completed` while its wake is armed). `Agent.activity` is `wait` (with
+   the lifecycle feed counts it as live (no `run.completed` while its wake is armed; nor, for any agent, while a question
+   it asked and stopped on is open: the run ends when the answer's attempt does, or `run.cancelled` when the question is
+   withdrawn with nothing else working). `Agent.activity` is `wait` (with
    `wake`) as for a running agent that waits. Stopping the run or the agent cancels its wakes first, so nothing wakes it. A
    message it hadn't read when its attempt ended continues it at once, with its agents left alone (before, they were
    reaped and the goal marked ready under it). A failed or cancelled agent, and any agent that isn't an orchestrate agent,
@@ -2416,7 +2418,11 @@ tool limits (`src/config/project-setup.ts` `planProject`: `planner` has `childre
    the run `stopped` (`Run.goalBranch.state`) with a `reason` (`Run.goalBranch.reason`, `GET /v1/runs/{runId}/goal` `reason`,
    additive, only with state `stopped`: "Stopped: the planner ended with the work of 2 agents not on the goal branch
    (agt-…: never verified; …)"), and no `run.goal_completed`. A failed check or agent that the planner saw and left is its
-   choice, listed in `notLanded` with the goal still `ready`, as before. A planner that failed or ended while agents
+   choice, listed in `notLanded` with the goal still `ready`, as long as some agent's work was merged onto the goal branch:
+   a goal with nothing landed (no merge into it) is never ready, whether its planner finished or its driver marked it
+   done (`capcomd goal done`, refused with reason `nothing_landed`): it is `stopped` with the `reason` "Stopped: nothing
+   landed on <branch> (no agent's work was merged onto it), so there is nothing to open a pull request for", and no
+   `run.goal_completed`. A planner that failed or ended while agents
    of its own worked (they were reaped) reads `stopped` with "the planner failed while N agents were still working, so they
    were stopped". A run whose agents were reaped because their parent ended while they worked ends `run.cancelled` (cause
    `parent_ended`, `reason` "Stopped: N agents were still working when their parent ended"), not `run.completed`.
