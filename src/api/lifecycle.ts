@@ -5,7 +5,8 @@
 // state change), so every lifecycle event has a stable `seq` (the source event's seq) and survives daemon restarts. Run-level
 // states are folded from the agent states in seq order: run.started on the first agent start, run.paused when every live agent
 // is paused, run.resumed when one resumes, and run.completed / run.failed / run.cancelled when the last live agent ends
-// (always run.cancelled when a run-wide cancel ended it).
+// (always run.cancelled when a run-wide cancel ended it). An agent that asked a question and stopped is waiting, not ended:
+// the run doesn't end while its question is open.
 import { z } from "zod";
 import { approvalIdFor, mergeApprovalText, questionSubject, toEnvelope, type RawEvent } from "./source";
 import { dottedType, type HarnessEvent } from "./envelope";
@@ -54,8 +55,9 @@ const TITLE_CAUSE: Record<string, LifecycleCause> = { AGENT_TITLED: "titled", RU
 // status stays running throughout; these say what it waits for. They don't move the run's state.
 const WAKE_CAUSE: Record<string, LifecycleCause> = { AGENT_WAKE_ARMED: "waiting", AGENT_WOKEN: "woken", AGENT_WAKE_CANCELLED: "wake_cancelled" };
 // Capability agents.ask (ADR-026 §4): an agent asked and stopped, was answered, its question passed up or withdrawn. Each
-// also moves its approval (kind question): requested, then decided (answered, or withdrawn). They don't move the run's
-// state (the asker's attempt ending does).
+// also moves its approval (kind question): requested, then decided (answered, or withdrawn). An open question holds the
+// run: an asker whose attempt ended (done or failed) waits for its answer, so the run isn't over until the question is
+// answered (the answer continues the asker, whose next end counts) or withdrawn (the run was stopped while it waited).
 const ASK_CAUSE: Record<string, LifecycleCause> = { AGENT_ASKED: "asked", AGENT_ANSWERED: "answered", AGENT_QUESTION_PASSED: "passed_up", AGENT_QUESTION_WITHDRAWN: "withdrawn" };
 /** run.* lifecycle events that don't move the run's own state. */
 const GOAL_TYPES = new Set(["run.goal_completed", "run.pr_opened", "run.branch_kept", "run.titled", "run.archived", "run.restored"]);
@@ -80,6 +82,11 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 	// waits on that outlive its attempt (wake id → agent).
 	let reaped = 0;
 	const armed = new Map<string, string>();
+	// asked: the open questions (question id → asker): asked, not yet answered or withdrawn.
+	const asked = new Map<string, string>();
+	// Whether `id` still counts: it works, or its attempt ended with a wake kept armed or with its question open.
+	const isLive = (id: string, s: string) => s === "pending" || s === "running" || s === "paused" || (s === "done" && [...armed.values()].includes(id))
+		|| ((s === "done" || s === "failed") && [...asked.values()].includes(id));
 	const runEvt = (e: RawEvent, type: keyof typeof RunLifecycleData, cause: LifecycleCause) => {
 		const env = toEnvelope(runId, { ...e, type, agentId: null, data: { cause, agentId: e.agentId } }, next(runId), projectId);
 		env.agentId = e.agentId; env.entity = runId; env.id = `evt_${runId}_${e.seq}_${type}`; env.text = RUN_TEXT[type]!;
@@ -124,6 +131,13 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 			if (!e.agentId) continue;
 			out.push(toEnvelope(runId, { ...e, data: { ...e.data, cause: ASK_CAUSE[t]! } }, next(k), projectId));
 			const d = e.data as any, approvalId = approvalIdFor(runId, String(d.questionId));
+			if (t === "AGENT_ASKED") asked.set(String(d.questionId), e.agentId);
+			else if (t === "AGENT_ANSWERED" || t === "AGENT_QUESTION_WITHDRAWN") asked.delete(String(d.questionId));
+			// The question of an agent that waited for its answer was withdrawn (the run was stopped: an idle asker isn't
+			// cancelled, its question is) and nothing else works: the run ends here, cancelled. Said after the approval below.
+			const st = status.get(e.agentId);
+			const over = t === "AGENT_QUESTION_WITHDRAWN" && (st === "done" || st === "failed") && (run === "running" || run === "paused") && ![...status].some(([id, s]) => isLive(id, s));
+			const end = () => { if (!over) return; runEvt(e, "run.cancelled", "cancelled"); run = "ended"; anyFailed = false; anyDone = false; runCancel = false; reaped = 0; };
 			const also = (type: "approval.requested" | "approval.decided", data: Record<string, unknown>) => {
 				const env = toEnvelope(runId, { ...e, type, data }, next(k), projectId);
 				env.id = `evt_${runId}_${e.seq}_${type}`;
@@ -138,6 +152,7 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 					also("approval.decided", { approvalId, status: created ? "approved" : "denied", decidedBy: { clientId: String(d.by), principal: String(d.by) }, decidedAt: new Date(e.at).toISOString(),
 						reason: typeof d.note === "string" ? d.note : null, ...(created && d.profile ? { profile: d.profile } : {}), cause: created ? "approved" : "denied" });
 				} else if (t === "AGENT_QUESTION_WITHDRAWN") also("approval.decided", { approvalId, status: "withdrawn", decidedBy: null, decidedAt: new Date(e.at).toISOString(), reason: null, cause: "withdrawn" });
+				end();
 				continue;
 			}
 			if (t === "AGENT_ASKED") also("approval.requested", { approvalId, kind: "question", question: String(d.question ?? ""), requestedBy: { agentId: e.agentId, runId },
@@ -145,6 +160,7 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 			else if (t === "AGENT_ANSWERED") also("approval.decided", { approvalId, status: "answered", decidedBy: { clientId: String(d.by), principal: String(d.by) }, decidedAt: new Date(e.at).toISOString(),
 				reason: typeof d.note === "string" ? d.note : null, answer: String(d.answer ?? ""), recommended: d.recommended === true, cause: "answered" });
 			else if (t === "AGENT_QUESTION_WITHDRAWN") also("approval.decided", { approvalId, status: "withdrawn", decidedBy: null, decidedAt: new Date(e.at).toISOString(), reason: null, cause: "withdrawn" });
+			end();
 			continue;
 		}
 		if (t === "MERGE_AWAITING_APPROVAL") {
@@ -180,7 +196,7 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 		else if (t === "AGENT_FAILED") { status.set(a, "failed"); anyFailed = true; }
 		else if (TERMINAL.has(t)) { status.set(a, "cancelled"); if (t === "AGENT_CANCELLED" && (e.data as any)?.by === "run") runCancel = true; }
 		if (t === "AGENT_REAPED") reaped++;
-		const live = [...status].filter(([id, s]) => s === "pending" || s === "running" || s === "paused" || (s === "done" && [...armed.values()].includes(id))).map(([, s]) => s);
+		const live = [...status].filter(([id, s]) => isLive(id, s)).map(([, s]) => s);
 		if ((t === "AGENT_STARTED" || t === "AGENT_RESUMED" || t === "AGENT_CONTINUED") && (run === "new" || run === "ended")) { runEvt(e, "run.started", t === "AGENT_CONTINUED" ? "continued" : "started"); run = "running"; }
 		else if (t === "AGENT_RESUMED" && run === "paused") { runEvt(e, "run.resumed", "resumed"); run = "running"; }
 		else if (isPause && run === "running" && live.length && live.every((s) => s === "paused")) { runEvt(e, "run.paused", "all_agents_paused"); run = "paused"; }

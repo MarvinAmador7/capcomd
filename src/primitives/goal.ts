@@ -8,8 +8,9 @@ import { TERMINAL_AGENT } from "./policy";
 import { shownTitle } from "./agent-title";
 import type { GoalDecision, GoalState, ScopeAgent, ScopeOp } from "../actors/scope";
 
-/** Where a goal branch stands. working: the planner is at it; ready: it finished, the user decides; stopped: it failed
- *  or was cancelled (the branch keeps what landed); pr_opened / kept: the user decided. */
+/** Where a goal branch stands. working: the planner is at it; ready: it finished with work on the branch, the user
+ *  decides; stopped: it failed or was cancelled (the branch keeps what landed), or it finished with nothing landed on
+ *  the branch; pr_opened / kept: the user decided. */
 export type GoalBranchState = "working" | "ready" | "stopped" | "pr_opened" | "kept";
 export const GOAL_STATES: readonly GoalBranchState[] = ["working", "ready", "stopped", "pr_opened", "kept"];
 
@@ -34,6 +35,8 @@ export function goalStateOf(g: GoalState, agents: Array<Pick<ScopeAgent, "parent
   if (g.ready) return "ready";
   // A driver's run (no planner) is ready only when its driver says so (capcomd_goal done); it stops when the run ends.
   const planners = agents.filter(plannerTest(g.planner));
+  // A driver's run it marked done with nothing landed (goal_stopped): stopped, until an agent of it works again.
+  if (g.planner === null && g.stopped && !agents.some((a) => LIVE.has(a.status) || a.held)) return "stopped";
   // A planner that ended its turn while its agents still work (held) is still at it.
   if (ended || (planners.length > 0 && planners.every((a) => TERMINAL_AGENT.has(a.status) && !a.held))) return "stopped";
   return "working";
@@ -56,6 +59,15 @@ export function stoppedWhy(g: GoalState, agents: Array<Pick<ScopeAgent, "parent"
   if (planner?.status === "cancelled") return "Stopped: the planner was cancelled";
   return planner ? "Stopped: the planner ended before the goal was ready" : null;
 }
+
+/** Did any agent's work land on the goal branch: a merge into it that merged. A goal with none isn't ready, whatever
+ *  its planner (or driver) says: there is nothing to open a pull request for. */
+export const landedOnGoal = (branch: string, ops: Array<Pick<ScopeOp, "kind" | "state" | "data">>): boolean =>
+  ops.some((o) => o.kind === "merge" && o.state === "merged" && o.data.target === branch);
+
+/** Why a goal whose planner finished (or whose driver marked it done) is stopped when no work landed on its branch. */
+export const nothingLanded = (branch: string): string =>
+  `Stopped: nothing landed on ${branch} (no agent's work was merged onto it), so there is nothing to open a pull request for`;
 
 /** Work a planner leaves behind that could still land, or that waits on a person: its end isn't a finished goal. A failed
  *  verification or a failed agent isn't here: the planner saw it and chose, and the run lists it among what didn't land. */
@@ -369,15 +381,17 @@ export async function keepGoalBranch(runId: string, o: { by: string }) {
 /**
  * A driver's run (no planner agent): the driver says its goal is done, with a summary of what it did. The goal branch
  * is then ready for the user (run.goal_completed), as a planner run is when its planner finishes. Refused while an agent
- * works, and in a planner's run.
+ * works, in a planner's run, and when nothing landed on the goal branch (the goal is then stopped, and says so).
  */
 export async function markGoalDone(runId: string, o: { by: string; summary?: string | null }) {
   await assertEngine();
   const { s } = await scopeOf(runId);
-  try { await s.goalDone({ by: o.by, summary: o.summary ?? null }); }
+  let r: { stopped?: string | null };
+  try { r = (await s.goalDone({ by: o.by, summary: o.summary ?? null })) as { stopped?: string | null }; }
   catch (e) {
     const m = (e as Error)?.message ?? String(e);
     throw new RelayError("conflict", m.replace(/^\w+: /, ""), /still working/.test(m) ? "Wait for them (capcomd_await), verify and merge what's done, then mark the goal done." : "A run started with a planner agent is ready when its planner finishes.", { code: "not_ready" });
   }
+  if (r.stopped) throw new RelayError("conflict", r.stopped.replace(/^Stopped: /, ""), "Verify and merge the agents' work onto the goal branch (capcomd verify, capcomd merge), then mark the goal done.", { code: "nothing_landed" });
   return goalView(runId);
 }
