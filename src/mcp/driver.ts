@@ -290,7 +290,7 @@ function opNext(runId: string, v: any): string {
   }
   if (v.kind === "verify") {
     if (v.state === "passed") return `${v.result?.combined?.text ? `${v.result.combined.text[0]!.toUpperCase()}${v.result.combined.text.slice(1)}. ` : ""}Merge with capcomd_merge {runId: "${runId}", ref: "${v.ref}", require: "${v.id}"}.`;
-    const setupFailed = typeof v.result?.checks?.reason === "string" && v.result.checks.reason.startsWith("checks couldn't run")
+    const setupFailed = v.result?.checks?.kind === "environment" || typeof v.result?.checks?.reason === "string" && v.result.checks.reason.startsWith("checks couldn't run")
       || typeof v.checks?.reason === "string" && v.checks.reason.startsWith("checks couldn't run");
     return setupFailed
       ? "Not the agent's fault: the checks sandbox couldn't be set up (checks.output says why, usually `capcomd env build --sandbox …`). Tell the user, run what it says once they agree, then call capcomd_verify again with a new key."

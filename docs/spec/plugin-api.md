@@ -2254,8 +2254,9 @@ await it until the call's deadline, parse the verdict from structured result dat
 closed). Scopes `read`, `steer`.
 
 The built-in (`src/plugins/gate-reviewer`, §17.2 step 5) is that listener with today's behavior kept: `order: post`
-(the last judge, and it sees every `verify.starting` patch); a `verify.starting` listener that answers at once and starts
-the reviewer alongside the checks in the background (`CAPCOMD_REVIEW_PARALLEL=0` turns it off), which `verify.judging`
+(the last judge, and it sees every `verify.starting` patch); the reviewer is spawned by `verify.judging`, once the checks
+passed (checks that failed or couldn't run spawn none); with `CAPCOMD_REVIEW_PARALLEL=1` its `verify.starting` listener
+answers at once and starts the reviewer alongside the checks in the background, which `verify.judging`
 takes up or replaces when it read another tree; the reviewer spawned under the verify's caller (who pays for it) through
 the kernel's own agent primitives, not `ctx.agents` (a plugin's spawn has no parent or review mode); the answer carries
 the `review` report (§6.6.13) instead of a `verdict` event (the verdict is on the reviewer's result and in the
