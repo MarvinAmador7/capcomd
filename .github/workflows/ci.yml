@@ -83,6 +83,9 @@ jobs:
       - name: Unit, CLI, setup and config, state machines, plugins, packages
         run: CAPCOMD_TEST_JOBS="$(nproc)" bun run test:fast
 
+      - name: The same, with a decoy ~/.capcomd (no test may depend on or read a developer's home)
+        run: CAPCOMD_TEST_JOBS="$(nproc)" bun run test:poisoned
+
       - name: The canvas and the TUI (apps/canvas, apps/tui)
         run: bun run test:apps
 
