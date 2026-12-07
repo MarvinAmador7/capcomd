@@ -43,7 +43,8 @@
   An `exec` span says which command ran (`sandbox.command`): at most 120 characters, with secrets redacted before it
   is cut: the token shapes of `src/agents/redact.ts`, credentials in a URL, and values that stand where a secret
   does (after `Authorization:`, `Bearer` or `Basic`; of an assignment or flag with a secret's name, `spanCommand` in
-  `src/dependencies.ts`). A secret passed another way (a bare argument, `-p`, `curl -u`, JSON) is not recognized.
+  `src/dependencies.ts`, `withoutPlacedSecrets` in the redactor; a quoted value or a simple `$(…)` is one value). Only
+  the first 4 KB of a command are read. A secret passed another way (a bare argument, `-p`, `curl -u`, JSON) is not recognized.
 - `git.merge_cas`: the verifier's compare-and-swap window, which brackets the two merge killpoints.
 - `cli.run`: one per `capcomd run` invocation. A resumed run has several.
 
