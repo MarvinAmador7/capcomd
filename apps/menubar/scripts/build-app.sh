@@ -142,6 +142,7 @@ if [ -n "${CAPCOMD_NOTARIZE:-}" ]; then
   exit 1
 fi
 sign_flags="--timestamp=none"
+chmod -R u+w "$stage" # SwiftPM resource bundles come over read-only (0444): xattr -c fails on them (seen on macOS 26.6)
 xattr -cr "$stage"
 identity=${CAPCOMD_SIGN_IDENTITY:-}
 if [ -n "$identity" ]; then
