@@ -10,7 +10,7 @@ import net from "net";
 import http from "node:http";
 import { tmpdir, userInfo } from "os";
 import { join, resolve } from "path";
-import { FORBIDDEN_PORTS, GUARDED, REAL_CAPCOMD_HOME, forbiddenPorts, guardedRoots, takeViolations } from "../helpers/guard";
+import { FORBIDDEN_PORTS, GUARDED, REAL_CAPCOMD_HOME, forbiddenPorts, guardedRoots, ofCheckout, takeViolations } from "../helpers/guard";
 import { testPort } from "../helpers/engine";
 import { endpoint } from "../../src/core/relay";
 import { capcomdHome } from "../../src/utils/home";
@@ -105,6 +105,28 @@ test("in this process: reads of the guarded home are refused too, so a test can'
   expect(existsSync(join(dir, "nothing"))).toBe(false);
   expect(readdirSync(dir)).toContain("fence");
   expect(takeViolations().length).toBe(7);
+});
+
+test("a checkout capcomd keeps under the real home (an agent's, ~/.capcomd/host/work/<agent>/repo): its files and the walk up from it pass, the home's own don't", () => {
+  const home = "/Users/x/.capcomd";
+  const co = [`${home}/host/work/agt-1/repo`];
+  const ok = (p: string) => ofCheckout(p, home, co);
+  // The repository's own files.
+  expect(ok(`${co[0]}/src/cli/index.ts`)).toBe(true);
+  expect(ok(`${co[0]}/.capcomd/config.json`)).toBe(true);
+  expect(ok(co[0]!)).toBe(true);
+  // What a walk up from it looks for in each folder above, up to the home itself.
+  expect(ok(`${home}/host/work/agt-1/.capcomd/config.json`)).toBe(true);
+  expect(ok(`${home}/host/work/.capcomd/config.json`)).toBe(true);
+  expect(ok(`${home}/.capcomd/config.json`)).toBe(true);
+  expect(ok(`${home}/host/work/agt-1/node_modules/.bin/docker`)).toBe(true);
+  expect(ok(`${home}/node_modules/.bin/docker`)).toBe(true);
+  // The developer's state, the agent's own files beside the checkout, another agent's checkout: still refused.
+  for (const p of [home, `${home}/config.json`, `${home}/state/auths.json`, `${home}/profiles/a.yaml`, `${home}/rpc.key`, `${home}/host`, `${home}/host/work/agt-1`,
+    `${home}/host/work/agt-1/inbox.jsonl`, `${home}/host/work/agt-2/repo/src/cli/index.ts`, `${home}/host/work/agt-1/repo-2/x`, `${home}/.capcomdx/config.json`]) expect([p, ok(p)]).toEqual([p, false]);
+  // A checkout anywhere else lets nothing under the home through.
+  for (const p of [`${home}/.capcomd/config.json`, `${home}/node_modules/.bin/docker`, `${home}/config.json`]) expect(ofCheckout(p, home, ["/Users/x/Developer/capcomd"])).toBe(false);
+  expect(ofCheckout("/Users/x/Developer/capcomd/src/a.ts", home, ["/Users/x/Developer/capcomd"])).toBe(false);
 });
 
 test("in a bun process a test starts: the same guard, recorded for the file even when the child swallows the error", async () => {
