@@ -541,8 +541,9 @@ export type GoalState = {
   /** Ready: its planner finished (plannerId), or, in a run without one, its driver declared it done (by, summary). */
   ready: { at: number; plannerId: string | null; by?: string; summary?: string | null } | null;
   decision: GoalDecision | null;
-  /** Why the run is stopped when its planner ended without the goal being ready (a sentence the daemon wrote); null otherwise. */
-  stopped?: { at: number; plannerId: string; reason: string } | null;
+  /** Why the run is stopped when its planner ended without the goal being ready (a sentence the daemon wrote); null otherwise.
+   *  plannerId null: a driver's run it marked done with nothing landed on the goal branch. */
+  stopped?: { at: number; plannerId: string | null; reason: string } | null;
   /** The run's planner agent (null: a driver's run, whose root agents are workers). Absent on records from older daemons. */
   planner?: string | null;
 };
@@ -920,10 +921,12 @@ export const scopeActor = actor({
 
     /**
      * A driver's run (no planner agent) is done: its goal branch is ready for the user (run.goal_completed), with the
-     * driver's summary. Refused while an agent still works, and in a run whose planner decides that. Once per run.
+     * driver's summary. Refused while an agent still works, and in a run whose planner decides that. Once per run. With
+     * nothing landed on the goal branch (no merge into it) it isn't ready: the goal is stopped (`stopped`: why), no event.
      */
     async goalDone(c, params: { by: string; summary?: string | null }) {
-      let out: { changed: boolean; ready: NonNullable<GoalState["ready"]> | null } = { changed: false, ready: null };
+      let out: { changed: boolean; ready: NonNullable<GoalState["ready"]> | null; stopped?: string } = { changed: false, ready: null };
+      const goalMod = await import("../primitives/goal");
       await txn(c, async (tx: RawAccess) => {
         const g = await goalOf(tx);
         if (!g) fail("not_found", "this run has no goal branch");
@@ -932,6 +935,13 @@ export const scopeActor = actor({
         if (await plannerOf(tx, runIdOf(c))) fail("conflict", "this run's planner agent decides when its goal is done");
         const live = (await tx.execute("SELECT agent_id FROM agents_v2 WHERE status IN ('pending','running','paused')")).map((x: any) => String(x.agent_id));
         if (live.length) fail("conflict", `${live.length} agent${live.length === 1 ? " is" : "s are"} still working (${live.slice(0, 5).join(", ")}${live.length > 5 ? ", …" : ""}): mark the goal done once they finish`);
+        if (!goalMod.landedOnGoal(g!.branch, ((await tx.execute("SELECT * FROM ops WHERE kind = 'merge'")) as any[]).map(opRow))) {
+          const reason = goalMod.nothingLanded(g!.branch);
+          await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at: Date.now(), plannerId: null, reason }));
+          out = { changed: false, ready: null, stopped: reason };
+          return;
+        }
+        await tx.execute("DELETE FROM scope_meta WHERE k = 'goal_stopped'");
         const ready = { at: Date.now(), plannerId: null, by: params.by, summary: params.summary ? String(params.summary).slice(0, 64 * 1024) : null };
         await tx.execute("INSERT OR IGNORE INTO scope_meta (k, v) VALUES ('goal_ready', ?)", JSON.stringify(ready));
         await addEvent(tx, "RUN_GOAL_COMPLETED", null, { branch: g!.branch, base: g!.base, plannerId: null, by: params.by }, "goal-ready");
@@ -1200,8 +1210,9 @@ export const scopeActor = actor({
         // A goal-branch run is ready when its planner finished its work and no other planner is still at it: the user
         // then sees the goal branch against its base and opens a pull request (or keeps the branch). Once per run. A
         // planner that asked a question and stopped (ADR-026 §4) hasn't finished, nor has one whose agents' finished
-        // work is still on its way to the goal branch (never verified, never merged, a merge waiting for a person): the
-        // run is then stopped, and says why (scope_meta goal_stopped).
+        // work is still on its way to the goal branch (never verified, never merged, a merge waiting for a person), nor
+        // one that ended with nothing landed on the goal branch (no merge into it: there is nothing to open a pull
+        // request for): the run is then stopped, and says why (scope_meta goal_stopped).
         if (ended && goalMod && (await plannerOf(tx, runIdOf(c))) === params.agentId) {
           const g = await goalOf(tx);
           if (g) {
@@ -1211,6 +1222,9 @@ export const scopeActor = actor({
             const open = goalMod.landedOf({ branch: g.branch, planner: params.agentId }, agents, ops).notLanded.filter((n) => goalMod.UNSETTLED.has(n.reason));
             if (open.length) {
               stopReason = goalMod.stoppedReason(open);
+              await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at, plannerId: params.agentId, reason: stopReason }));
+            } else if (!goalMod.landedOnGoal(g.branch, ops)) {
+              stopReason = goalMod.nothingLanded(g.branch);
               await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at, plannerId: params.agentId, reason: stopReason }));
             } else {
               await tx.execute("DELETE FROM scope_meta WHERE k = 'goal_stopped'");
@@ -1852,6 +1866,11 @@ export const scopeActor = actor({
       const evData = op.kind === "check" ? { ...params.result, checks: { ...((params.result.checks ?? {}) as Record<string, unknown>), output: undefined } } : params.result;
       await txn(c, async (tx: RawAccess) => {
         await tx.execute("UPDATE ops SET state = ?, result = ?, updated_at = ? WHERE op_id = ? AND state = 'running'", params.state, JSON.stringify(params.result), Date.now(), params.opId);
+        // Work landed: a driver's goal that was stopped because nothing had (goalDone) isn't stopped for that any more.
+        if (params.state === "merged") {
+          const st = (await tx.execute("SELECT v FROM scope_meta WHERE k = 'goal_stopped'")) as any[];
+          if (st.length && JSON.parse(st[0]!.v as string)?.plannerId === null) await tx.execute("DELETE FROM scope_meta WHERE k = 'goal_stopped'");
+        }
         await addEvent(tx, type, opAgent(op.kind, op.data), JSON.parse(JSON.stringify({ id: params.opId, ...evData })), `finish-${params.opId}`);
       }, { name: "scopeFinishOp" });
       opsChanged(c, params.opId);
