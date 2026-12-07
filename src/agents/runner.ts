@@ -12,7 +12,7 @@ import { gitSpan, progressLine, pushFromSandbox, sendToSandbox, sendTreeAt, type
 import { lsRemote } from "../merge/host-git";
 import { stateDir } from "../utils/home";
 import { join as joinPath } from "path";
-import { addSpanEvent, agentSpanId, setSpanAttributes, withSpan } from "../utils/tracing-simple";
+import { addSpanEvent, agentSpanId, pushBranchSpan, setSpanAttributes, withSpan } from "../utils/tracing-simple";
 import { readFileSync, rmSync } from "fs";
 import { randomUUID } from "crypto";
 import { SessionSync } from "./session-sync";
@@ -1540,7 +1540,9 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     }
     const sha = must(await git(["rev-parse", "HEAD"], repo), "rev-parse").stdout.trim();
     // The host pushes it (from its mirror, leased at where the branch was when the agent started: there, or absent).
-    await viaHost("git push", () => pushFromSandbox(host, box, repo, { sha, ref: `refs/heads/${task.branch}`, expect: branchExists ? existing : null, near: [task.target, task.branch], timeoutMs: 300_000, spanRef: `HEAD:refs/heads/${task.branch}`, onProgress: progress("git push") }));
+    // Its span (actor.worker.pushBranch) is the push alone; the run around it is the worker's actor.worker.runAgent.
+    await pushBranchSpan({ "relay.task_id": task.taskId, "relay.epoch": task.epoch, "git.ref": task.branch, "git.sha": sha }, () =>
+      viaHost("git push", () => pushFromSandbox(host, box, repo, { sha, ref: `refs/heads/${task.branch}`, expect: branchExists ? existing : null, near: [task.target, task.branch], timeoutMs: 300_000, spanRef: `HEAD:refs/heads/${task.branch}`, onProgress: progress("git push") })));
     // This Mac: the checkout's remote-tracking ref follows, as `git push` sets it, so the worktree's branch reads as
     // pushed (merged on a remote) and goes with the machine instead of staying in the user's repository.
     if (hostCheckout) await git(["update-ref", `refs/remotes/origin/${task.branch}`, sha], repo).catch(() => {});

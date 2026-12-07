@@ -3,6 +3,7 @@ import type { SandboxProvider } from "./providers/sandbox";
 import { FakeModelClient } from "./models/fake";
 import { FakeProvider } from "./providers/fake";
 import { traceMethods } from "./utils/tracing-simple";
+import { redactShapes, withoutUrlCredentials } from "./agents/redact";
 import { sandboxName } from "./providers/registry";
 import { resilientProvider } from "./providers/resilient";
 import { hookedProvider } from "./plugins/sandbox";
@@ -42,6 +43,18 @@ export function gitSpanOf(argv: string[]): { op: string; ref?: string } {
   return { op, ref: positional[1] };
 }
 
+/** The longest command a span holds (`sandbox.command`). */
+export const SPAN_COMMAND_MAX = 120;
+/**
+ * A sandbox command as its span shows it: the argv on one line, its secrets redacted (the token shapes of
+ * src/agents/redact.ts, and credentials in a URL) before it is cut to SPAN_COMMAND_MAX characters, so a token the
+ * cut would split is never left half in the trace.
+ */
+export function spanCommand(argv: string[]): string {
+  const line = withoutUrlCredentials(redactShapes(argv.map(String).join(" "))).replace(/\s+/g, " ").trim();
+  return line.length > SPAN_COMMAND_MAX ? `${line.slice(0, SPAN_COMMAND_MAX - 1)}…` : line;
+}
+
 /** Each call a `sandbox.<method>` (or `git.<op>`) span; `place`: the sandbox it is, whose plugin the span names (plugin
  *  API §13.4), looked up per call as the daemon's plugin host may start after this is made. */
 function tracedProvider(provider: SandboxProvider, name: string, place: string | null): SandboxProvider {
@@ -51,6 +64,7 @@ function tracedProvider(provider: SandboxProvider, name: string, place: string |
     if (plugin) attributes.plugin = plugin;
     if (typeof args[0] === "string") attributes["sandbox.vm_id"] = args[0];
     if (result && typeof result === "object" && "id" in result) attributes["sandbox.vm_id"] = result.id;
+    if (method === "exec" && Array.isArray(args[1])) attributes["sandbox.command"] = spanCommand(args[1] as string[]);
     if (method === "exec" && Array.isArray(args[1]) && args[1][0] === "git") {
       const { op, ref } = gitSpanOf(args[1] as string[]);
       attributes["git.operation"] = op;

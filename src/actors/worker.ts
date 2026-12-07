@@ -3,7 +3,7 @@ import { TITLE_SHIM_SOURCE, VM_CLI_SOURCE } from "../utils/assets";
 import { namingSkill } from "../subagents/skill";
 import { redactShapes } from "../agents/redact";
 import type { RawAccess } from "rivetkit/db";
-import { traceActions } from "../utils/tracing-simple";
+import { pushBranchSpan, traceActions, WORKER_SPAN_NAMES } from "../utils/tracing-simple";
 import { actor, UserError } from "rivetkit";
 import { isSandboxUnreachable, isTransientSandboxError, SandboxError } from "../providers/boxd-errors";
 import { sandboxAuthError } from "../plugins/sandboxes";
@@ -535,6 +535,13 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
     if (remote) { sha = remote; adopted = true; }
   }
   const pushStarted = Date.now();
+  const pushSpan = <T>(fn: () => Promise<T>) => pushBranchSpan({ "relay.task_id": taskId, "relay.worker_id": workerId, "relay.epoch": epoch, "git.ref": branch }, fn);
+  // In-memory sandbox + a configured repo: produce the task's commit on the orchestrator host
+  // (a real VM pushes its own branch). Idempotent: an already-pushed branch is reused. Never for a real orchestrate agent
+  // (plugin API §16.1): it has no work of its own, on a fake sandbox either.
+  const orchestrated = isRealAgent(agent) && setup.config?.toolMode === "orchestrate";
+  const fakeWork = () => (!params.review && !params.report && !params.consolidate && !orchestrated && cfg && (sandbox ? sandbox.startsWith("fake") : getDependencies().fakeWork) && params.runId
+    ? { runId: params.runId, taskId, branch, target: params.target ?? cfg.target, epoch, rework: params.rework, ...(params.fakePath ? { path: params.fakePath, content: params.fakeContent ?? "" } : {}) } : null);
   const fakeDelay = Number(process.env.CAPCOMD_FAKE_PUSH_DELAY_MS ?? 0);
   if (adopted) {
     // nothing to run: the branch is already on the remote (and nothing was set up: no setup line stays behind)
@@ -674,17 +681,15 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
     if (process.env.CAPCOMD_FAKE_PUSH_FAIL) throw new Error(process.env.CAPCOMD_FAKE_PUSH_FAIL); // test knob: a push that always fails
     // The fake sandbox's push step: one exec that answers (or doesn't, in an injected outage). No git runs in a
     // sandbox with credentials (plugin API §11.7); the task's commit is made on this host below.
+    // Its span (actor.worker.pushBranch) is the push alone: what the agent did before it is the run's (runAgent).
     const { gitSpan } = await import("../merge/transfer");
-    await gitSpan("push", branch, () => provider.exec(vmId, ["sh", "-c", `: push ${branch}`]));
+    await pushSpan(async () => {
+      await gitSpan("push", branch, () => provider.exec(vmId, ["sh", "-c", `: push ${branch}`]));
+      if (fakeWork()) sha = await produceFakeWork(cfg!, fakeWork()!);
+    });
   }
 
-  // In-memory sandbox + a configured repo: produce the task's commit on the orchestrator host
-  // (a real VM pushes its own branch). Idempotent: an already-pushed branch is reused. Never for a real orchestrate agent
-  // (plugin API §16.1): it has no work of its own, on a fake sandbox either.
-  const orchestrated = isRealAgent(agent) && setup.config?.toolMode === "orchestrate";
-  if (!sha && !params.review && !params.report && !params.consolidate && !orchestrated && cfg && (sandbox ? sandbox.startsWith("fake") : getDependencies().fakeWork) && params.runId) {
-    sha = await produceFakeWork(cfg, { runId: params.runId, taskId, branch, target: params.target ?? cfg.target, epoch, rework: params.rework, ...(params.fakePath ? { path: params.fakePath, content: params.fakeContent ?? "" } : {}) });
-  }
+  if (!sha && fakeWork()) sha = await pushSpan(() => produceFakeWork(cfg!, fakeWork()!));
 
   killpoint("push.after.before_event");
   const wallSeconds = Math.max(0, Math.round((Date.now() - pushStarted - sleptMs) / 100) / 10);
@@ -1090,6 +1095,6 @@ export const workerActor = actor({
         context: JSON.parse(workerLife.context),
       };
     },
-  }),
+  }, WORKER_SPAN_NAMES),
   },
 });
