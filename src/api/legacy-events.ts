@@ -47,7 +47,7 @@ export const AgentResult = z.looseObject({
 	exitCode: N.optional(),
 	adopted: z.boolean().optional(),
 	limit: U.optional(),
-	verification: U.optional().describe("Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted)"),
+	verification: U.optional().describe("Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, kind?, fix?, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted). `kind: \"environment\"` (absent otherwise): the checks couldn't start (their sandbox lacks a tool, or its setup failed), so nothing of the work was tested and it isn't the agent's failure; `fix` is then the command that sets the sandbox right, when one is known"),
 	merge: U.optional().describe("Set when its work was merged, or the merge failed or was denied: {id, target, state: merged | failed | denied, sha?, pr?, status?}"),
 }).meta({ "x-untrusted": true, description: "Agent-written text: the agent's declared result. Render every string as plain text, never markdown, links or actions" });
 const finish = { result: AgentResult, spent: U, budget: U };

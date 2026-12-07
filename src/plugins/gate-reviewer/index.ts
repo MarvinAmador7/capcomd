@@ -3,12 +3,14 @@
 // judge of `verify.judging`; the kernel ANDs the checks and every judge, and keeps "both for the same tree" (reviewFits).
 // Built in and in process, it uses the kernel's agent primitives directly: the reviewer is spawned under the verify's
 // caller (who pays for it), in review mode (exempt from that caller's fan-out limits), keyed by the verification.
-//  - verify.starting: the reviewer starts alongside the checks (CAPCOMD_REVIEW_PARALLEL=0 turns it off), for the agent's
-//    pushed commit on the target as it is now. It answers at once; the start goes on in the background.
-//  - verify.judging: once the checks passed, the reviewer that read the tree they tested (else a new one for it) is
-//    awaited; its verdict is the answer, with the review as `review` for the verification's record.
+//  - verify.judging: once the checks passed, the reviewer is spawned for the tree they tested and awaited; its verdict
+//    is the answer, with the review as `review` for the verification's record. Checks that failed, or couldn't run,
+//    never get here: no reviewer is spawned for them.
+//  - verify.starting: only with CAPCOMD_REVIEW_PARALLEL=1, the reviewer starts alongside the checks, for the agent's
+//    pushed commit on the target as it is now (it answers at once; the start goes on in the background), and
+//    verify.judging takes it up when it read the tree the checks tested (else a new one for it).
 // No reviewer → allow (the checks decide alone). No verdict → deny (fail closed). A reviewer the verify doesn't need in
-// the end (the checks failed, the work had landed) is stopped by the kernel when the verify finishes.
+// the end (started alongside checks that then failed, the work had landed) is stopped by the kernel when the verify finishes.
 // The reviewer's machinery failing (the engine or one of its actors didn't answer a call: not a verdict, not a refusal
 // such as an unknown profile) is tried again within the call's deadline; still failing, the deny says so, with the
 // error's own text, and the review is marked `retryable` (verify again), never as the reviewer's "no".
@@ -40,14 +42,16 @@ const early = new Map<string, Promise<Reviewing | null>>();
 const EARLY_MAX = 500;
 
 /**
- * Whether the reviewer starts with the checks instead of after them. The reviewer reads what the checks test (the
- * agent's pushed commit merged onto the target as it is when the verify starts, in its own checkout), not the checks'
- * result, so it needn't wait for them: a verify then takes about max(checks, review) instead of their sum. The gate is
- * unchanged: both must pass, for the same tree (a reviewer that read another commit or another target than the checks
- * tested is replaced by one for the tested tree: reviewFits). The price: when the checks fail (a conflict included),
- * the reviewer has already started, and is cancelled (a few seconds of its tokens).
+ * Whether the reviewer starts with the checks instead of after them: only when asked for (CAPCOMD_REVIEW_PARALLEL=1).
+ * By default it is spawned once the checks passed, so checks that fail (a conflict included) or can't run never cost a
+ * reviewer: started with them, it had already cloned and begun when they failed, and was cancelled (a clone and a few
+ * seconds of its tokens, in every such verify). Alongside, the reviewer reads what the checks test (the agent's pushed
+ * commit merged onto the target as it is when the verify starts, in its own checkout), so a verify takes about
+ * max(checks, review) instead of their sum. The gate is the same either way: both must pass, for the same tree (a
+ * reviewer that read another commit or another target than the checks tested is replaced by one for the tested tree:
+ * reviewFits).
  */
-const reviewInParallel = () => env("REVIEW_PARALLEL") !== "0";
+const reviewInParallel = () => env("REVIEW_PARALLEL") === "1";
 
 /** The agent a verify's caller is, when it is one: its reviewer is that agent's child (the operator's: the run's). */
 const parentOf = (p: Principal): string | undefined => (p.kind === "agent" ? p.agentId : undefined);

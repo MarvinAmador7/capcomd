@@ -158,11 +158,11 @@ describe("the reviewer gate and its machinery failing (not a verdict)", () => {
   afterEach(() => { Object.assign(reviewerKernel, saved); delete process.env.CAPCOMD_REVIEW_INFRA_TRIES; delete process.env.CAPCOMD_REVIEW_INFRA_BACKOFF_MS; });
   const internal = () => Object.assign(new Error("SQLite transaction coordinator is closed."), { group: "sqlite", code: "transaction_closed" });
   /** A kernel whose await fails `fails` times (as an actor that didn't answer), then gives the reviewer's verdict. */
-  function fakeKernel(o: { fails: number; error?: () => unknown; verdict?: { passed: boolean; reasons: string[] } }) {
+  function fakeKernel(o: { fails: number; error?: () => unknown; verdict?: { passed: boolean; reasons: string[] }; commit?: string }) {
     const calls = { spawn: 0, await: 0 };
     const ops = {
       reviewerSpec: () => ({}),
-      getAgentOrThrow: async () => ({ task: "Add a test", result: {} }),
+      getAgentOrThrow: async () => ({ task: "Add a test", result: o.commit ? { commit: o.commit } : {} }),
       spawnAgent: async () => { calls.spawn++; return { agentId: "agt-rv" }; },
       awaitAgents: async () => {
         if (++calls.await <= o.fails) throw (o.error ?? internal)();
@@ -180,6 +180,25 @@ describe("the reviewer gate and its machinery failing (not a verdict)", () => {
     const sample = samplePayload("verify.judging");
     return host.hooks.fire("verify.judging", "veto", { ...sample, reviewer: "reviewer" } as never, at("vfy-infra"));
   }
+
+  // The live waste (a dogfood run's trace, finding F3): every verify started its reviewer with the checks, and one whose
+  // checks failed cancelled it ("not needed: the checks failed"): a clone and its tokens for nothing.
+  test("the reviewer is spawned only once the checks passed: verify.starting starts none, verify.judging starts it", async () => {
+    const calls = fakeKernel({ fails: 0, commit: "c".repeat(40) });
+    const b = BUILTINS.find((x) => (x.manifest as { name: string }).name === "gate-reviewer")!;
+    const { host } = await hostWith({ source: "builtin", manifest: b.manifest, module: b.module });
+    // The verify starts (its checks are about to run): the agent has pushed a commit, the run has a reviewer.
+    const starting = await host.hooks.fire("verify.starting", "modify", { ...samplePayload("verify.starting"), reviewer: "reviewer" } as never, { ...at("vfy-late"), apply: (p) => p });
+    expect(starting).toMatchObject({ decision: "allow" });
+    await settled(1000); // what the listener left going (bounded: another test's never-ending work may be among it)
+    // Checks that fail (or can't run) end the verify here: no reviewer was ever spawned.
+    expect(calls.spawn).toBe(0);
+    // The checks passed: the judge spawns the reviewer for the tree they tested, and its verdict decides.
+    const out = await host.hooks.fire("verify.judging", "veto", { ...samplePayload("verify.judging"), reviewer: "reviewer" } as never, at("vfy-late"));
+    expect(out).toMatchObject({ decision: "allow" });
+    expect(out.reviews?.[0]?.review).toMatchObject({ agentId: "agt-rv", passed: true });
+    expect(calls.spawn).toBe(1);
+  }, 20_000);
 
   test("a call that failed in the engine is tried again, and the reviewer's verdict decides", async () => {
     const calls = fakeKernel({ fails: 1 });

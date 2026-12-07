@@ -73,7 +73,7 @@ export const RunTrigger = z.object({
 	at: Timestamp,
 });
 /** Where a run's goal branch stands (Run.goalBranch.state, GET /v1/runs/{runId}/goal `state`). */
-export const GoalBranchState = z.enum(["working", "ready", "stopped", "pr_opened", "kept"]).describe("working: the planner is at it (reviewed work lands as it goes); ready: the planner finished, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled, or ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), `reason` says which (the branch keeps what landed; a pull request can still be opened); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working");
+export const GoalBranchState = z.enum(["working", "ready", "stopped", "pr_opened", "kept"]).describe("working: the planner is at it (reviewed work lands as it goes); ready: the planner finished with work landed on the branch, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled, ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), or finished with nothing landed on it (no agent's work was merged: there is nothing to open a pull request for), `reason` says which (the branch keeps what landed; a pull request can still be opened when something did); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working");
 export const GoalPullRequest = z.object({
 	number: z.number().int().positive(),
 	url: z.string().nullable().describe("Its page on GitHub; null when the daemon can't tell (a GitHub Enterprise API without html_url)"),
@@ -84,7 +84,7 @@ export const GoalBranchSummary = z.object({
 	state: GoalBranchState,
 	readyAt: Timestamp.nullable().describe("When the planner finished (run.goal_completed); null before"),
 	pullRequest: GoalPullRequest.nullable().describe("The pull request opened from it (run.pr_opened); null before"),
-	reason: z.string().nullable().optional().describe("Only with state stopped: why, in a sentence the daemon wrote (trusted), to show next to \"Stopped\": the planner failed or was cancelled, it ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), or it ended while agents of its own still worked and they were stopped. null with any other state. Older daemons don't send it"),
+	reason: z.string().nullable().optional().describe("Only with state stopped: why, in a sentence the daemon wrote (trusted), to show next to \"Stopped\": the planner failed or was cancelled, it ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), it ended while agents of its own still worked and they were stopped, or it finished (or the run's driver marked the goal done) with nothing landed on the goal branch (\"Stopped: nothing landed on <branch> …\"). null with any other state. Older daemons don't send it"),
 });
 /** A project groups runs on one repo toward one goal; a project holds any number of runs. */
 export const Project = z.object({

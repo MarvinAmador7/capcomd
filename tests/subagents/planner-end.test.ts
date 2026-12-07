@@ -224,16 +224,89 @@ test("the goal: a planner that ended with finished work never verified or merged
   // The same planner, its child's work now merged: ready (a verified and merged child isn't open work).
   const run2 = await newRun();
   const s2 = await scope(run2);
-  const P2 = await spawn(run2, "p8", "orch"), C2 = await spawn(run2, "c8", "lead", P2);
+  const P2 = await spawn(run2, "p8", "orch"), C2 = await spawn(run2, "c8", "lead", P2), M2 = await spawn(run2, "m8", "lead", P2);
   await State.kvWrite(run2, { k: "_goal", value: { branch: "feat/x", base: "main" }, writer: "operator" });
   await State.kvWrite(run2, { k: "_planner", value: { agentId: P2 }, writer: "operator" });
   // A report agent has no work of its own to land: nothing is open.
   await s2.finish({ agentId: C2, status: "done", result: { summary: "found it" } });
+  // (and one whose work was merged onto the goal branch: a goal is ready only with work landed on it)
+  await s2.finish({ agentId: M2, status: "done", result: { summary: "m done", branch: `capcomd/${run2}/${M2}`, commit: "abc1234" } });
+  await s2.startOp({ opId: "mrg-m8", kind: "merge", paramsHash: "m8", data: { ...CHECK("mrg-m8", P2, M2), target: "feat/x" } });
+  await s2.finishOp({ opId: "mrg-m8", state: "merged", result: { status: "merged", sha: "def5678" } });
   const ok: any = await s2.finish({ agentId: P2, status: "done", result: { summary: "all done" } });
   expect(ok.stopped).toBeUndefined();
   expect(await events(run2, "RUN_GOAL_COMPLETED")).toHaveLength(1);
   const m2 = (await s2.getScope({})) as any;
   expect(goalSummary(m2.goalBranch, await s2.listAgents({}), !!m2.ended)).toMatchObject({ state: "ready", reason: null });
+}, 60_000);
+
+// Found in a live run: its one agent's verification failed, nothing was merged, and run.goal_completed still said "The work
+// is ready on <branch>: open a pull request". A goal is ready only when work landed on its branch.
+test("the goal: a planner that ended with nothing merged onto the goal branch isn't a completed goal: stopped, nothing landed, no run.goal_completed; with work merged, ready", async () => {
+  const { goalSummary } = await import("../../src/primitives/goal");
+  const { lifecycleEvents } = await import("../../src/api/lifecycle");
+  const State = await import("../../src/primitives/state");
+  const run = await newRun();
+  const s = await scope(run);
+  const P = await spawn(run, "pn1", "orch"), C = await spawn(run, "cn1", "lead", P);
+  await State.kvWrite(run, { k: "_goal", value: { branch: "feat/x", base: "main" }, writer: "operator" });
+  await State.kvWrite(run, { k: "_planner", value: { agentId: P }, writer: "operator" });
+  // Its agent's work failed verification (settled: the planner saw it and ended), so nothing was merged.
+  await s.finish({ agentId: C, status: "done", result: { summary: "c done", branch: `capcomd/${run}/${C}`, commit: "abc1234" } });
+  await s.startOp({ opId: "vfy-n1", kind: "verify", paramsHash: "n1", data: { ...CHECK("vfy-n1", P, C) } });
+  await s.finishOp({ opId: "vfy-n1", state: "failed", result: { pass: false, branch: "main", commit: "abc1234", checks: { passed: false, status: "failed", reason: "tests failed" } } });
+  const fin: any = await s.finish({ agentId: P, status: "done", result: { summary: "verification failed, I'm done" } });
+  expect(fin.held).toBeUndefined();
+  expect(await events(run, "RUN_GOAL_COMPLETED")).toHaveLength(0);
+  expect(fin.stopped).toContain("nothing landed on feat/x");
+  const meta = (await s.getScope({})) as any;
+  expect(goalSummary(meta.goalBranch, await s.listAgents({}), !!meta.ended)).toMatchObject({ state: "stopped", readyAt: null, reason: expect.stringContaining("nothing landed on feat/x") });
+  // The feed has no ready event, and nothing in it invites a pull request.
+  const lc = lifecycleEvents(run, (await s.getEvents({})) as any);
+  expect(lc.filter((e) => e.type === "run.goal_completed")).toEqual([]);
+  expect(lc.filter((e) => /pull request/i.test(e.text)).map((e) => e.text)).toEqual([]);
+  // The same, its agent's work verified and merged onto the goal branch: ready, once.
+  const run2 = await newRun();
+  const s2 = await scope(run2);
+  const P2 = await spawn(run2, "pn2", "orch"), C2 = await spawn(run2, "cn2", "lead", P2);
+  await State.kvWrite(run2, { k: "_goal", value: { branch: "feat/x", base: "main" }, writer: "operator" });
+  await State.kvWrite(run2, { k: "_planner", value: { agentId: P2 }, writer: "operator" });
+  await s2.finish({ agentId: C2, status: "done", result: { summary: "c done", branch: `capcomd/${run2}/${C2}`, commit: "abc1234" } });
+  await s2.startOp({ opId: "mrg-n2", kind: "merge", paramsHash: "n2", data: { ...CHECK("mrg-n2", P2, C2), target: "feat/x" } });
+  await s2.finishOp({ opId: "mrg-n2", state: "merged", result: { status: "merged", sha: "def5678" } });
+  const ok: any = await s2.finish({ agentId: P2, status: "done", result: { summary: "all merged" } });
+  expect(ok.stopped).toBeUndefined();
+  expect(await events(run2, "RUN_GOAL_COMPLETED")).toHaveLength(1);
+  const m2 = (await s2.getScope({})) as any;
+  expect(goalSummary(m2.goalBranch, await s2.listAgents({}), !!m2.ended)).toMatchObject({ state: "ready", reason: null });
+}, 60_000);
+
+test("the goal: a driver's run marked done with nothing merged onto the goal branch isn't ready either; once work landed, marking it done makes it ready", async () => {
+  const { goalSummary } = await import("../../src/primitives/goal");
+  const State = await import("../../src/primitives/state");
+  const run = await newRun();
+  const s = await scope(run);
+  // No planner agent: a top-level worker that only reported.
+  const W = await spawn(run, "wn3", "lead");
+  await State.kvWrite(run, { k: "_goal", value: { branch: "feat/y", base: "main" }, writer: "operator" });
+  await s.finish({ agentId: W, status: "done", result: { summary: "looked into it, no change" } });
+  const first: any = await s.goalDone({ by: "operator", summary: "nothing to change" });
+  expect(first).toMatchObject({ changed: false, ready: null });
+  expect(await events(run, "RUN_GOAL_COMPLETED")).toHaveLength(0);
+  const meta = (await s.getScope({})) as any;
+  expect(meta.goalBranch.ready).toBeNull();
+  expect(goalSummary(meta.goalBranch, await s.listAgents({}), !!meta.ended)).toMatchObject({ state: "stopped", readyAt: null, reason: expect.stringContaining("nothing landed on feat/y") });
+  // Work lands, and the driver marks it done again: ready, with the event.
+  const W2 = await spawn(run, "wn4", "lead");
+  expect(goalSummary(((await s.getScope({})) as any).goalBranch, await s.listAgents({}), false)).toMatchObject({ state: "working", reason: null });
+  await s.finish({ agentId: W2, status: "done", result: { summary: "w done", branch: `capcomd/${run}/${W2}`, commit: "abc1234" } });
+  await s.startOp({ opId: "mrg-n4", kind: "merge", paramsHash: "n4", data: { ...CHECK("mrg-n4", "operator", W2), target: "feat/y" } });
+  await s.finishOp({ opId: "mrg-n4", state: "merged", result: { status: "merged", sha: "def5678" } });
+  const second: any = await s.goalDone({ by: "operator", summary: "added it" });
+  expect(second).toMatchObject({ changed: true, ready: { plannerId: null, by: "operator", summary: "added it" } });
+  expect(await events(run, "RUN_GOAL_COMPLETED")).toHaveLength(1);
+  const m2 = (await s.getScope({})) as any;
+  expect(goalSummary(m2.goalBranch, await s.listAgents({}), !!m2.ended)).toMatchObject({ state: "ready", reason: null });
 }, 60_000);
 
 test("a held planner is still at its goal (not stopped), the run still reads as live, and stopping the run cancels its wakes without waking it", async () => {

@@ -3,7 +3,7 @@ import type { MergeConfig } from "./config";
 import { taskKey, withRepoFile } from "./config";
 import { findExistingMerge, openClone } from "./repo";
 import { integrate } from "./integrate";
-import { checksFailReason, runTests } from "./verify";
+import { checksFailure, runTests } from "./verify";
 import type { MergeOutcome, MergeRequest } from "./types";
 import { MergeRetryableError } from "./types";
 import type { Forge } from "../../packages/plugin/src/seams";
@@ -44,7 +44,7 @@ export async function prMerge(baseCfg: MergeConfig, req: MergeRequest, forge: Fo
   const trial = await integrate(git, cfg, cfg.strategy, targetSha, taskSha, key, subject);
   if (!trial.ok) return { status: "conflict", files: trial.files, targetSha, taskSha };
   const tests = await runTests(git, req.testCommand ?? cfg.testCommand, { CAPCOMD_RUN_ID: req.runId, CAPCOMD_TASK_ID: req.taskId, CAPCOMD_TARGET: req.target });
-  if (!tests.passed) return { status: "failed", reason: checksFailReason(tests), output: tests.output };
+  if (!tests.passed) return checksFailure(tests);
   if (req.testOnly) return { status: "verified", sha: trial.head, output: tests.output, taskSha, targetSha, how: trial.how };
 
   // The forge lands it: the pull request is merged at exactly the head the checks ran on.

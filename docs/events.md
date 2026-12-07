@@ -649,7 +649,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         },
         "limit": {},
         "verification": {
-          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted)"
+          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, kind?, fix?, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted). `kind: \"environment\"` (absent otherwise): the checks couldn't start (their sandbox lacks a tool, or its setup failed), so nothing of the work was tested and it isn't the agent's failure; `fix` is then the command that sets the sandbox right, when one is known"
         },
         "merge": {
           "description": "Set when its work was merged, or the merge failed or was denied: {id, target, state: merged | failed | denied, sha?, pr?, status?}"
@@ -769,7 +769,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         },
         "limit": {},
         "verification": {
-          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted)"
+          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, kind?, fix?, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted). `kind: \"environment\"` (absent otherwise): the checks couldn't start (their sandbox lacks a tool, or its setup failed), so nothing of the work was tested and it isn't the agent's failure; `fix` is then the command that sets the sandbox right, when one is known"
         },
         "merge": {
           "description": "Set when its work was merged, or the merge failed or was denied: {id, target, state: merged | failed | denied, sha?, pr?, status?}"
@@ -5537,7 +5537,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                 "pr_opened",
                 "kept"
               ],
-              "description": "working: the planner is at it (reviewed work lands as it goes); ready: the planner finished, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled, or ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), `reason` says which (the branch keeps what landed; a pull request can still be opened); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working"
+              "description": "working: the planner is at it (reviewed work lands as it goes); ready: the planner finished with work landed on the branch, the user decides (open a pull request or keep the branch); stopped: the planner failed or was cancelled, ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), or finished with nothing landed on it (no agent's work was merged: there is nothing to open a pull request for), `reason` says which (the branch keeps what landed; a pull request can still be opened when something did); pr_opened: a pull request into the base is open (or was merged on GitHub); kept: the user kept the branch without one. Treat a state you don't know as working"
             },
             "readyAt": {
               "description": "When the planner finished (run.goal_completed); null before",
@@ -5580,7 +5580,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               ]
             },
             "reason": {
-              "description": "Only with state stopped: why, in a sentence the daemon wrote (trusted), to show next to \"Stopped\": the planner failed or was cancelled, it ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), or it ended while agents of its own still worked and they were stopped. null with any other state. Older daemons don't send it",
+              "description": "Only with state stopped: why, in a sentence the daemon wrote (trusted), to show next to \"Stopped\": the planner failed or was cancelled, it ended with agents' work not on the goal branch (never verified, never merged, a merge waiting for a person), it ended while agents of its own still worked and they were stopped, or it finished (or the run's driver marked the goal done) with nothing landed on the goal branch (\"Stopped: nothing landed on <branch> …\"). null with any other state. Older daemons don't send it",
               "type": [
                 "string",
                 "null"
@@ -6045,7 +6045,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               },
               "limit": {},
               "verification": {
-                "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted)"
+                "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, kind?, fix?, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted). `kind: \"environment\"` (absent otherwise): the checks couldn't start (their sandbox lacks a tool, or its setup failed), so nothing of the work was tested and it isn't the agent's failure; `fix` is then the command that sets the sandbox right, when one is known"
               },
               "merge": {
                 "description": "Set when its work was merged, or the merge failed or was denied: {id, target, state: merged | failed | denied, sha?, pr?, status?}"
