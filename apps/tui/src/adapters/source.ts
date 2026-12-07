@@ -43,13 +43,37 @@ function build(o: { runId?: string; source: string; trace: Trace | null; events:
   const evState = (result?.data.state as string) ?? (result ? result.type.slice(4) : err ? "failed" : undefined);
   const scopeState = status?.scope?.state as string | undefined;
   if (o.tree.length) attachErrorKinds(trace, new Map(flattenAgents(o.tree).map((a) => [a.agentId, a])));
+  const agents = o.tree.length ? o.tree : agentsFromTrace(trace);
+  applyTitles(agents, events);
+  const runTitled = [...events].reverse().find((e) => e.type === "RUN_TITLED" && typeof e.data.title === "string");
+  const title = str(status?.title) ?? str(status?.scope?.title) ?? str(runTitled?.data.title) ?? str(o.meta?.title);
   return {
-    runId, source: o.source, goal: status?.goal ?? (started?.data.goal as string) ?? o.meta?.goal,
+    runId, source: o.source, goal: status?.goal ?? (started?.data.goal as string) ?? o.meta?.goal, ...(title ? { title } : {}),
     // A cancelled run reads cancelled, whatever its agents' end looked like.
     state: (status?.state === "cancelled" ? "cancelled" : undefined) ?? evState ?? scopeState ?? status?.state ?? o.meta?.state ?? (events.length ? undefined : "trace only"),
-    trace, events, agents: o.tree.length ? o.tree : agentsFromTrace(trace), agentsFromTree: o.tree.length > 0,
+    trace, events, agents, agentsFromTree: o.tree.length > 0,
     pendingApprovals: pending(status),
   };
+}
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v : undefined);
+
+/**
+ * Agent titles from AGENT_TITLED events (the latest one that is shown; a user clearing theirs shows `title` again,
+ * or none). A `title` the tree already carries wins only when no event says otherwise.
+ */
+function applyTitles(roots: AgentNode[], events: RunEvent[]) {
+  const shown = new Map<string, string | null>();
+  for (const e of events) {
+    if (e.type !== "AGENT_TITLED" || !e.agentId || e.data.shown === false) continue;
+    shown.set(e.agentId, str(e.data.title) ?? null);
+  }
+  if (!shown.size) return;
+  for (const a of flattenAgents(roots)) {
+    if (!shown.has(a.agentId)) continue;
+    const t = shown.get(a.agentId);
+    if (t) a.title = t; else delete a.title;
+  }
 }
 
 function pending(status: any): PendingApproval[] {

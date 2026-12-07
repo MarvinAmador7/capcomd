@@ -64,6 +64,8 @@ export interface AgentNode {
   reviewOf?: string;
   /** A read-only reporting agent (`spawn --report`). */
   report?: boolean;
+  /** Its title as shown (the user's, else the latest agent-set one): `title` on the node, or AGENT_TITLED events. */
+  title?: string;
   children: AgentNode[];
 }
 
@@ -73,6 +75,8 @@ export interface RunData {
   runId: string;
   source: string; // "fixture:<name>" or "live"
   goal?: string;
+  /** The run's title (`capcomd title --run`, RUN_TITLED), when it has one. */
+  title?: string;
   state?: string;
   trace: Trace | null;
   events: RunEvent[];
