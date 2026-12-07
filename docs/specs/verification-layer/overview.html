@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>capcomd verification layer</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f6;
+      --color-ink:     #1f2228;
+      --color-muted:   #565b64;
+      --color-accent:  #3463c8;
+      --color-rule:    rgba(31,34,40,0.12);
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); padding: 3rem 2rem; }
+    .frame { max-width: 1400px; width: 100%; margin: 0 auto; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 1rem; }
+    h2 { font-family: var(--font-serif); font-size: 1.5rem; font-weight: 400; letter-spacing: -0.01em; margin-bottom: 0.5rem; }
+    .lede { max-width: 76ch; font-size: 0.9rem; line-height: 1.55; color: var(--color-muted); margin-bottom: 1.5rem; }
+    .lede code, td code { font-family: var(--font-mono); font-size: 0.85em; color: var(--color-ink); }
+    .figure { margin-top: 4rem; }
+    svg { width: 100%; min-width: 1280px; display: block; }
+    table { border-collapse: collapse; font-size: 0.85rem; line-height: 1.5; max-width: 100%; }
+    .table-wrap { overflow-x: auto; }
+    th { text-align: left; font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--color-muted); padding: 0.5rem 1.5rem 0.5rem 0; border-bottom: 1px solid var(--color-rule); }
+    td { padding: 0.6rem 1.5rem 0.6rem 0; border-bottom: 1px solid var(--color-rule); vertical-align: top; }
+    td:first-child { font-weight: 600; white-space: nowrap; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Proposed · ADR-030 · capcomd</p>
+    <h1>The verification layer, end to end</h1>
+    <p class="lede">A change is verified when someone who did not make it can rely on a specific statement about it, because evidence exists that would have looked different if the statement were false. An agent states claims and hands over recipes; capcomd runs them itself, keeps what came out, and a policy written by a person decides. The agent's own word is never the proof.</p>
+
+    <div class="diagram-container">
+      <svg viewBox="0 80 1280 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="verify-overview-title verify-overview-desc">
+        <title id="verify-overview-title">From a change to a landed commit</title>
+        <desc id="verify-overview-desc">A run is probed, a worker's change and claims go through a staged verify pipeline that writes evidence, verdicts are folded per claim, and a policy read from the target branch allows, denies or holds the merge onto the goal branch.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#565b64"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#3463c8"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1d7468"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f6"/>
+
+        <!-- connectors (before nodes) -->
+        <line x1="200" y1="212" x2="244" y2="212" stroke="#565b64" stroke-width="1" marker-end="url(#arrow)"/>
+        <line x1="408" y1="212" x2="452" y2="212" stroke="#3463c8" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <line x1="616" y1="212" x2="660" y2="212" stroke="#3463c8" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <line x1="824" y1="212" x2="868" y2="212" stroke="#565b64" stroke-width="1" marker-end="url(#arrow)"/>
+        <line x1="1032" y1="212" x2="1076" y2="212" stroke="#565b64" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- pipeline writes evidence; fold reads it -->
+        <line x1="588" y1="248" x2="588" y2="344" stroke="#565b64" stroke-width="1" marker-end="url(#arrow)"/>
+        <line x1="688" y1="344" x2="688" y2="248" stroke="#565b64" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- policy file feeds the decision -->
+        <line x1="920" y1="344" x2="920" y2="248" stroke="#565b64" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <!-- hold goes to the owner -->
+        <path d="M1000,248 V288 A8,8 0 0,0 1008,296 H1150 A8,8 0 0,1 1158,304 V344" fill="none" stroke="#565b64" stroke-width="1" marker-end="url(#arrow)"/>
+        <!-- deny sends the work back -->
+        <path d="M950,176 V136 A8,8 0 0,0 942,128 H334 A8,8 0 0,0 326,136 V176" fill="none" stroke="#565b64" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+
+        <!-- arrow labels -->
+        <rect x="596" y="102" width="84" height="12" rx="2" fill="#f5f5f6"/>
+        <text x="638" y="111" fill="#5f646e" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DENY · REWORK</text>
+        <rect x="1034" y="186" width="40" height="12" rx="2" fill="#f5f5f6"/>
+        <text x="1054" y="195" fill="#5f646e" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALLOW</text>
+        <rect x="536" y="290" width="44" height="12" rx="2" fill="#f5f5f6"/>
+        <text x="558" y="299" fill="#5f646e" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">WRITES</text>
+        <rect x="696" y="290" width="40" height="12" rx="2" fill="#f5f5f6"/>
+        <text x="716" y="299" fill="#5f646e" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READS</text>
+        <rect x="1060" y="270" width="36" height="12" rx="2" fill="#f5f5f6"/>
+        <text x="1078" y="279" fill="#5f646e" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HOLD</text>
+
+        <!-- nodes: main row -->
+        <g font-family="'Geist', system-ui, sans-serif">
+          <!-- 1 run start -->
+          <rect x="36" y="176" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="36" y="176" width="164" height="72" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+          <rect x="44" y="182" width="28" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="58" y="191" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">RUN</text>
+          <text x="118" y="212" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Run start</text>
+          <text x="118" y="227" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">probe: tools, capabilities</text>
+          <text x="118" y="239" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">baseline: checks on base</text>
+
+          <!-- 2 worker -->
+          <rect x="244" y="176" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="244" y="176" width="164" height="72" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+          <rect x="252" y="182" width="36" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="270" y="191" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENT</text>
+          <text x="326" y="212" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Worker's change</text>
+          <text x="326" y="227" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">a commit and its claims</text>
+          <text x="326" y="239" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">its own logs: exhibits only</text>
+
+          <!-- 3 pipeline (focal) -->
+          <rect x="452" y="176" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="452" y="176" width="164" height="72" rx="6" fill="rgba(52,99,200,0.08)" stroke="#3463c8" stroke-width="1"/>
+          <rect x="460" y="182" width="40" height="12" rx="2" fill="none" stroke="rgba(52,99,200,0.60)" stroke-width="0.8"/>
+          <text x="480" y="191" fill="#3463c8" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">VERIFY</text>
+          <text x="534" y="212" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Verify pipeline</text>
+          <text x="534" y="227" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">stages 0-5, cheapest first</text>
+          <text x="534" y="239" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">capcomd runs the recipes</text>
+
+          <!-- 4 fold -->
+          <rect x="660" y="176" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="660" y="176" width="164" height="72" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+          <rect x="668" y="182" width="32" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="684" y="191" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FOLD</text>
+          <text x="742" y="212" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Verdict per claim</text>
+          <text x="742" y="227" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">pass, fail, inconclusive,</text>
+          <text x="742" y="239" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">not_run, with strengths</text>
+
+          <!-- 5 decision -->
+          <rect x="868" y="176" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="868" y="176" width="164" height="72" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+          <rect x="876" y="182" width="40" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="896" y="191" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">POLICY</text>
+          <text x="950" y="212" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Decision</text>
+          <text x="950" y="227" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">allow, deny or hold</text>
+          <text x="950" y="239" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">an open item never passes</text>
+
+          <!-- 6 goal branch -->
+          <rect x="1076" y="176" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="1076" y="176" width="164" height="72" rx="6" fill="rgba(31,34,40,0.05)" stroke="#1f2228" stroke-width="1"/>
+          <rect x="1084" y="182" width="28" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="1098" y="191" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GIT</text>
+          <text x="1158" y="212" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Goal branch</text>
+          <text x="1158" y="227" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">merge --require &lt;vfy&gt;</text>
+          <text x="1158" y="239" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">the exact verified tree</text>
+
+          <!-- 7 evidence store -->
+          <rect x="556" y="344" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="556" y="344" width="164" height="72" rx="6" fill="rgba(31,34,40,0.05)" stroke="#565b64" stroke-width="1"/>
+          <rect x="564" y="350" width="36" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="582" y="359" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+          <text x="638" y="380" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Evidence store</text>
+          <text x="638" y="395" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sealed records, blobs</text>
+          <text x="638" y="407" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">bounded, excerpt first</text>
+
+          <!-- 8 policy file -->
+          <rect x="868" y="344" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="868" y="344" width="164" height="72" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1" stroke-dasharray="4,3"/>
+          <rect x="876" y="350" width="32" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="892" y="359" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">FILE</text>
+          <text x="950" y="380" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Policy</text>
+          <text x="950" y="395" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">.capcomd/verify.json</text>
+          <text x="950" y="407" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">read from the target tip</text>
+
+          <!-- 9 owner -->
+          <rect x="1076" y="344" width="164" height="72" rx="6" fill="#f5f5f6"/>
+          <rect x="1076" y="344" width="164" height="72" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+          <rect x="1084" y="350" width="44" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+          <text x="1106" y="359" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PERSON</text>
+          <text x="1158" y="380" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Owner</text>
+          <text x="1158" y="395" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">approves or refuses a hold</text>
+          <text x="1158" y="407" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">for that tree only</text>
+        </g>
+
+        <!-- callout -->
+        <text x="36" y="372" fill="#565b64" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">On the side: monitors read the run's event feed for</text>
+        <text x="36" y="392" fill="#565b64" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">roll-ups that lie ("ready" with nothing landed), and</text>
+        <text x="36" y="412" fill="#565b64" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">evals replay recorded runs to measure the agents.</text>
+
+        <!-- legend -->
+        <line x1="36" y1="452" x2="1244" y2="452" stroke="rgba(31,34,40,0.10)" stroke-width="0.8"/>
+        <text x="36" y="476" fill="#565b64" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+        <line x1="120" y1="473" x2="152" y2="473" stroke="#3463c8" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <text x="162" y="476" fill="#565b64" font-size="9" font-family="'Geist', system-ui, sans-serif">what is being verified</text>
+        <line x1="312" y1="473" x2="344" y2="473" stroke="#565b64" stroke-width="1" marker-end="url(#arrow)"/>
+        <text x="354" y="476" fill="#565b64" font-size="9" font-family="'Geist', system-ui, sans-serif">data or control</text>
+        <line x1="468" y1="473" x2="500" y2="473" stroke="#565b64" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+        <text x="510" y="476" fill="#565b64" font-size="9" font-family="'Geist', system-ui, sans-serif">configuration, or a return for rework</text>
+        <rect x="736" y="466" width="20" height="14" rx="3" fill="rgba(52,99,200,0.08)" stroke="#3463c8" stroke-width="1"/>
+        <text x="764" y="476" fill="#565b64" font-size="9" font-family="'Geist', system-ui, sans-serif">where capcomd, not the author, does the proving</text>
+      </svg>
+    </div>
+
+    <div class="figure">
+      <h2>Inside one verification</h2>
+      <p class="lede">Stages run cheapest first. A stage starts only when every required claim of the stages before it has passed, so a failed check never spends a reviewer's tokens. The third stage is the new one: it runs the change's own tests on the old code, and they must fail there.</p>
+      <div class="diagram-container">
+        <svg viewBox="0 40 1280 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="verify-stages-title verify-stages-desc">
+          <title id="verify-stages-title">The six stages of a verification</title>
+          <desc id="verify-stages-desc">Six verifier stages in order of cost: static checks of the diff, the project's check commands, a red-green contrast against the base, the built app under the e2e harness, a model judge that did none of the work, and a person.</desc>
+          <defs>
+            <marker id="arrow-b" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#565b64"/></marker>
+          </defs>
+          <rect width="100%" height="100%" fill="#f5f5f6"/>
+
+          <line x1="208" y1="108" x2="240" y2="108" stroke="#565b64" stroke-width="1" marker-end="url(#arrow-b)"/>
+          <line x1="416" y1="108" x2="448" y2="108" stroke="#565b64" stroke-width="1" marker-end="url(#arrow-b)"/>
+          <line x1="624" y1="108" x2="656" y2="108" stroke="#565b64" stroke-width="1" marker-end="url(#arrow-b)"/>
+          <line x1="832" y1="108" x2="864" y2="108" stroke="#565b64" stroke-width="1" marker-end="url(#arrow-b)"/>
+          <line x1="1040" y1="108" x2="1072" y2="108" stroke="#565b64" stroke-width="1" marker-end="url(#arrow-b)"/>
+
+          <g font-family="'Geist', system-ui, sans-serif">
+            <rect x="32" y="64" width="176" height="88" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+            <rect x="40" y="70" width="48" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+            <text x="64" y="79" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STAGE 0</text>
+            <text x="120" y="106" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Static</text>
+            <text x="120" y="123" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">scope_respected</text>
+            <text x="120" y="137" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">tests_not_weakened</text>
+
+            <rect x="240" y="64" width="176" height="88" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+            <rect x="248" y="70" width="48" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+            <text x="272" y="79" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STAGE 1</text>
+            <text x="328" y="106" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Command</text>
+            <text x="328" y="123" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">checks_pass</text>
+            <text x="328" y="137" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">the operator's checks</text>
+
+            <rect x="448" y="64" width="176" height="88" rx="6" fill="#f5f5f6"/>
+            <rect x="448" y="64" width="176" height="88" rx="6" fill="rgba(52,99,200,0.08)" stroke="#3463c8" stroke-width="1"/>
+            <rect x="456" y="70" width="48" height="12" rx="2" fill="none" stroke="rgba(52,99,200,0.60)" stroke-width="0.8"/>
+            <text x="480" y="79" fill="#3463c8" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STAGE 2</text>
+            <text x="536" y="106" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Contrast</text>
+            <text x="536" y="123" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">fails_without_change</text>
+            <text x="536" y="137" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">red on base, green on head</text>
+
+            <rect x="656" y="64" width="176" height="88" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+            <rect x="664" y="70" width="48" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+            <text x="688" y="79" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STAGE 3</text>
+            <text x="744" y="106" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Artifact</text>
+            <text x="744" y="123" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">behavior_observed</text>
+            <text x="744" y="137" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">the built app, e2e harness</text>
+
+            <rect x="864" y="64" width="176" height="88" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+            <rect x="872" y="70" width="48" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+            <text x="896" y="79" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STAGE 4</text>
+            <text x="952" y="106" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Judge</text>
+            <text x="952" y="123" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">accepted_by_judge</text>
+            <text x="952" y="137" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">did none of the work</text>
+
+            <rect x="1072" y="64" width="176" height="88" rx="6" fill="#ffffff" stroke="rgba(31,34,40,0.25)" stroke-width="1"/>
+            <rect x="1080" y="70" width="48" height="12" rx="2" fill="none" stroke="rgba(31,34,40,0.40)" stroke-width="0.8"/>
+            <text x="1104" y="79" fill="#565b64" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STAGE 5</text>
+            <text x="1160" y="106" fill="#1f2228" font-size="12" font-weight="600" text-anchor="middle">Person</text>
+            <text x="1160" y="123" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">accepted_by_person</text>
+            <text x="1160" y="137" fill="#565b64" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">the merge hold</text>
+          </g>
+
+          <!-- cost row -->
+          <g fill="#5f646e" font-size="9" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">
+            <text x="120" y="176">milliseconds, no sandbox</text>
+            <text x="328" y="176">about a minute</text>
+            <text x="536" y="176">one more checkout and run</text>
+            <text x="744" y="176">a lock and a display</text>
+            <text x="952" y="176">tokens</text>
+            <text x="1160" y="176">a person's time</text>
+          </g>
+
+          <!-- outcomes strip -->
+          <line x1="32" y1="216" x2="1248" y2="216" stroke="rgba(31,34,40,0.10)" stroke-width="0.8"/>
+          <text x="32" y="240" fill="#565b64" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">WHAT EVERY STAGE CAN SAY</text>
+          <g font-family="'Geist', system-ui, sans-serif">
+            <text x="32" y="272" fill="#1f2228" font-size="12" font-weight="600">pass</text>
+            <text x="32" y="290" fill="#565b64" font-size="10">it ran, it did real work,</text>
+            <text x="32" y="304" fill="#565b64" font-size="10">and the claim held</text>
+            <text x="344" y="272" fill="#1f2228" font-size="12" font-weight="600">fail</text>
+            <text x="344" y="290" fill="#565b64" font-size="10">it ran and the change</text>
+            <text x="344" y="304" fill="#565b64" font-size="10">is wrong; points at where</text>
+            <text x="656" y="272" fill="#1f2228" font-size="12" font-weight="600">inconclusive, with a cause</text>
+            <text x="656" y="290" fill="#565b64" font-size="10">environment, timeout, flaky, vacuous (0 tests, wrong</text>
+            <text x="656" y="304" fill="#565b64" font-size="10">screen), unexamined (a judge that opened nothing)</text>
+            <text x="1000" y="272" fill="#1f2228" font-size="12" font-weight="600">not_run, with a cause</text>
+            <text x="1000" y="290" fill="#565b64" font-size="10">an earlier stage failed, over budget,</text>
+            <text x="1000" y="304" fill="#565b64" font-size="10">or the place lacks what it needs</text>
+          </g>
+          <text x="32" y="340" fill="#565b64" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Only pass can satisfy a requirement. The other three are listed, never dropped.</text>
+        </svg>
+      </div>
+    </div>
+
+    <div class="figure">
+      <h2>What makes evidence count</h2>
+      <p class="lede">Evidence is not ranked on one ladder. It has three separate properties, and the policy names the ones a claim needs. A log an agent attaches has none of them.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Strength</th><th>It holds when</th><th>The failure it answers</th></tr></thead>
+          <tbody>
+            <tr><td>Reproduced</td><td>capcomd ran the recipe itself, on the exact tree, in a probed place, and it did real work</td><td>"Verified" with no output; evidence about another commit; a check that ran zero tests</td></tr>
+            <tr><td>Discriminating</td><td>the same recipe gave the opposite result without the change</td><td>A test that cannot fail; weakened assertions</td></tr>
+            <tr><td>Independent</td><td>the examiner did none of the work, is another model family, and opened the evidence</td><td>The author signing off its own change; a reviewer that approves without looking</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
