@@ -47,3 +47,45 @@ test("F5b: a git command's span (git.<op>) carries it too, redacted", async () =
   expect(span.attributes["sandbox.command"]).toBe("git -c http.extraheader=Authorization: Bearer [REDACTED] push origin agent/abc");
   expect(JSON.stringify(span)).not.toContain(TOKEN);
 });
+
+// Secrets with no known token shape: redacted by where they stand (after an Authorization header or scheme, or as the
+// value of a name that says it is a secret), before the command is cut.
+const opaque = () => `Zq${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}x9`;
+const commandOf = async (argv: string[]) => {
+  await getDependencies().provider.exec(vm, argv);
+  const span = getFinishedSpans().filter((s) => s.name === "sandbox.exec" || s.name.startsWith("git.")).at(-1)!;
+  return { command: span.attributes["sandbox.command"] as string, json: JSON.stringify(span) };
+};
+const FORMS: Array<[string, (v: string) => string[], (r: string) => string]> = [
+  ["a curl -H Authorization: Bearer header", (v) => ["sh", "-c", `curl -H 'Authorization: Bearer ${v}' https://example.com/x`], (r) => `sh -c curl -H 'Authorization: Bearer ${r}' https://example.com/x`],
+  ["a double-quoted Authorization: Basic header", (v) => ["sh", "-c", `curl -H "Authorization: Basic ${v}" https://example.com/x`], (r) => `sh -c curl -H "Authorization: Basic ${r}" https://example.com/x`],
+  ["an Authorization header with no scheme", (v) => ["curl", "-H", `Authorization: ${v}`, "https://example.com/x"], (r) => `curl -H Authorization: ${r} https://example.com/x`],
+  ["a bare Bearer value", (v) => ["sh", "-c", `echo Bearer ${v} > /tmp/h`], (r) => `sh -c echo Bearer ${r} > /tmp/h`],
+  ["a bare Basic value", (v) => ["sh", "-c", `printf 'Basic ${v}' > /tmp/h`], (r) => `sh -c printf 'Basic ${r}' > /tmp/h`],
+  ["an environment assignment (FOO_TOKEN=…)", (v) => ["sh", "-c", `FOO_TOKEN=${v} npm publish`], (r) => `sh -c FOO_TOKEN=${r} npm publish`],
+  ["a lowercase quoted assignment (export db_password=\"…\")", (v) => ["sh", "-c", `export db_password="${v}" && ./migrate`], (r) => `sh -c export db_password=${r} && ./migrate`],
+  ["names with SECRET, PASSWD, API_KEY, APIKEY and one ending in _KEY", (v) => ["sh", "-c", `A_SECRET=${v}a DB_PASSWD=${v}b X_API_KEY=${v}c apikey=${v}d SIGN_KEY=${v}e run`], (r) => `sh -c A_SECRET=${r} DB_PASSWD=${r} X_API_KEY=${r} apikey=${r} SIGN_KEY=${r} run`],
+  ["a flag and its value (--token …)", (v) => ["deploy", "--token", v, "--verbose"], (r) => `deploy --token ${r} --verbose`],
+  ["a flag with = (--token=…)", (v) => ["deploy", `--token=${v}`, "--verbose"], (r) => `deploy --token=${r} --verbose`],
+  ["a password flag with = (--password=…)", (v) => ["sh", "-c", `mysql --password=${v} -e 'select 1'`], (r) => `sh -c mysql --password=${r} -e 'select 1'`],
+];
+for (const [name, argv, want] of FORMS) {
+  test(`F5b opaque secrets: ${name} keeps its name and loses its value`, async () => {
+    const v = opaque();
+    const { command, json } = await commandOf(argv(v));
+    expect(command).toBe(want("[REDACTED]"));
+    expect(json).not.toContain(v);
+  });
+}
+
+test("F5b opaque secrets: redacted before the cut, so a secret the 120-character cut would split leaves nothing", async () => {
+  const v = opaque() + opaque();
+  const { command, json } = await commandOf(["sh", "-c", `echo ${"x".repeat(88)} && API_TOKEN=${v} run`]);
+  expect(command.length).toBeLessThanOrEqual(120);
+  expect(json).not.toContain(v.slice(0, 6));
+});
+
+test("F5b opaque secrets: a flag followed by another flag, and names that are not secrets, are left as they are", async () => {
+  const { command } = await commandOf(["sh", "-c", "tool --token --verbose KEYBOARD=us MONKEY=1 --key-file /etc/k git log"]);
+  expect(command).toBe("sh -c tool --token --verbose KEYBOARD=us MONKEY=1 --key-file /etc/k git log");
+});

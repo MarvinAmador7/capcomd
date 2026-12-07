@@ -96,7 +96,8 @@ With `--follow`, the lines are:
   `pushBranch`, the worker action it is. `actor.worker.pushBranch`, inside it, is the push alone (it holds the
   `git.push`). Before, the whole run was one `actor.worker.pushBranch` span.
 - `sandbox.exec` and `git.<op>` (a command in the agent's machine): `sandbox.command`, the command on one line, at
-  most 120 characters, with secrets redacted.
+  most 120 characters, with secrets redacted (token shapes, URL credentials, `Authorization`/`Bearer`/`Basic` values,
+  values of secret-named assignments and flags).
 - `agent.claude_code` / `agent.codex` (the CLI run in the VM): carry `relay.agent_id` and `relay.parent_agent_id`, parented
   under the agent's `agent.run`. On success they have `agent.cost_usd`, `agent.turns`, `agent.stop_reason`, `agent.billing`. On
   failure or timeout they still have `agent.cost_usd` (0 under subscription billing), `agent.notional_cost_usd`,
