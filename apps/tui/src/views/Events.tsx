@@ -68,7 +68,7 @@ export function Events({ events, width, height, active, onTyping, initialFamily 
         );
       })}
       <Text color={c.faint}>{"─".repeat(Math.max(0, width - 2))}</Text>
-      {cur ? <Text color={c.dim} wrap="truncate">{`${new Date(cur.at).toISOString()}  ${JSON.stringify(cur.data)}`}</Text> : <Text> </Text>}
+      {cur ? <Text color={c.dim} wrap="truncate">{`${new Date(cur.at).toISOString()}  ${JSON.stringify(cur.data).slice(0, width * 2)}`}</Text> : <Text> </Text>}
     </Box>
   );
 }

@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 import type { ReactNode } from "react";
 import { c } from "../theme";
+import { oneLine } from "./text";
 
 export interface ViewProps { width: number; height: number; active: boolean }
 
@@ -27,7 +28,7 @@ export function compact(data: Record<string, unknown>, max = 80): string {
   const parts: string[] = [];
   for (const [k, v] of Object.entries(data)) {
     if (v === undefined || v === null) continue;
-    const s = typeof v === "string" ? v : JSON.stringify(v);
+    const s = oneLine(typeof v === "string" ? v : JSON.stringify(v), max * 2);
     parts.push(`${k}=${s}`);
   }
   const out = parts.join("  ");
