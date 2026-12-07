@@ -29,18 +29,18 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
 ## What `up` makes
 
 - A **second daemon** from this checkout (or `CAPCOMD_SRC=<checkout or the global install's capcomd folder>`), with
-  `HOME`, `CAPCOMD_HOME`, the engine data, the harness socket (`/tmp/capcomd-e2e-session/h.sock`) and the engine ports
+  `HOME`, `CAPCOMD_HOME`, the engine data, the harness socket (`/private/tmp/capcomd-e2e-session/h.sock`) and the engine ports
   (`:28300` and its block) all its own, and `CAPCOMD_DOCKER_BIN=/usr/bin/false` (Docker is "not running" on purpose). Never
   `:6420`, never `~/.capcomd`.
 - Three **fixture projects**: `plain` (set up, with a git origin), `apple` (set up, root `Package.swift`) and `unset` (a git
   repo with no `.capcomd` config).
-- A **persistent test bundle** `/tmp/capcomd-e2e-session/app/capcomd-e2e.app`: the installed app only as a *skeleton*
+- A **persistent test bundle** `/private/tmp/capcomd-e2e-session/app/capcomd-e2e.app`: the installed app only as a *skeleton*
   (`E2E_APP`, default `/Applications/capcomd.app`: its Info.plist, icon and resources are copied; it is never launched),
   with the bundle id `dev.capcomd.app.e2e` (its own preferences) and the executable of a **build with PR #329**
   (`E2E_EXE`, default `apps/menubar/app/.build/debug/CapcomdApp`). `up` and `swap` refuse an executable that does not know
   `-capcomd.tokenPath`: a build without it reads the Keychain and can raise a password prompt on your screen. Such builds
   (0.15.0-beta.1 and earlier) are unsupported here.
-- The daemon's **token in a file** (`/tmp/capcomd-e2e-session/token`, 0600, directory 0700). The app test copy is launched with
+- The daemon's **token in a file** (`/private/tmp/capcomd-e2e-session/token`, 0600, directory 0700). The app test copy is launched with
   `-capcomd.tokenPath <file>`, `-capcomd.socketPath <socket>` and `-capcomd.onboarding.finished YES`. Nothing touches the Keychain or
   `~/.capcomd/app-token`. How the token is handed over lives in ONE module, `desktop/harness/token.ts`, and the launch
   arguments in one place, `desktop/harness/launch.ts`. The file format (bare token plus a newline) is the harness's guess at
