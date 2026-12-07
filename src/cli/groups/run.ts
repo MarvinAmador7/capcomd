@@ -102,6 +102,20 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     planner = PA.plannerProfile();
     if (!planner) throw PA.noPlannerError();
   }
+  // On This Mac the checks run with their own PATH, not the shell's: a project check whose program isn't on it could
+  // never start, and the run would only say so at its first verify, after its agents' work. Refused here, in one line,
+  // before the run is created or detached. Only This Mac: another sandbox's checks run in its own machines.
+  if ((planner || single) && !process.env.CAPCOMD_NO_CONFIG) {
+    let place: string | null = null;
+    try { place = (await import("../../providers/registry")).sandboxName(process.env); } catch { /* an unknown sandbox is refused below */ }
+    const checks = place === "host" ? ((await import("../../config/store")).runDefaults().checks ?? {}) : {};
+    const [m, ...more] = Object.keys(checks).length ? await (await import("../../merge/verify")).hostChecksMissing(checks, process.env) : [];
+    if (m) {
+      const cmd = m.command.length > 200 ? `${m.command.slice(0, 200)}…` : m.command;
+      throw new RelayError("config", `the project's check "${m.check}" can't start on This Mac: ${m.program} isn't on the PATH its checks run with (\`${cmd.replace(/\s+/g, " ")}\`)${more.length ? `; nor can ${more.map((x) => `"${x.check}" (${x.program})`).join(", ")}` : ""}`,
+        `Install ${m.program} where the checks find it (e.g. /usr/local/bin), name another command for the check (run.checks in .capcomd/config.json), or run elsewhere (--sandbox docker).`);
+    }
+  }
   // The planner agent's ref: its profile, with the provider swapped when --planner-provider names another.
   let plannerRef = planner;
   if (planner && (driver || effort || plannerModel)) {

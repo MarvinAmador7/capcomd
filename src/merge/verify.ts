@@ -23,7 +23,7 @@ export function checksMode(source: Record<string, string | undefined> = process.
  *  of the output's end is kept (default 4000). `beforeRun`: called just before the command really runs (not when a
  *  passing result is reused, nor with no command), with where it will run; it may wait (`capcomd check` takes a machine
  *  slot there) and returns what to call after. */
-export async function runTests(git: Git, command: string, env: Record<string, string>, o: { outputChars?: number; beforeRun?: (where: ChecksMode, source: Record<string, string | undefined>) => Promise<() => void> } = {}): Promise<{ passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage }> {
+export async function runTests(git: Git, command: string, env: Record<string, string>, o: { outputChars?: number; beforeRun?: (where: ChecksMode, source: Record<string, string | undefined>) => Promise<() => void> } = {}): Promise<{ passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string }> {
   if (!command.trim()) return { passed: true, output: "(no test command configured)" };
   const keep = o.outputChars ?? 4000;
   // The same tree already passed the same command (verify, then a merge onto a target that hasn't moved): its result
@@ -32,7 +32,7 @@ export async function runTests(git: Git, command: string, env: Record<string, st
   const cache = key ? await passFile(git) : null;
   const prior = key && cache ? passes(cache).get(key) : undefined;
   if (prior) return { passed: true, output: `(this tree passed \`${command}\` at ${new Date(prior.at).toISOString()}; not run again)\n${prior.output}`.slice(-keep), where: "reused" };
-  let r: { passed: boolean; output: string; where: ChecksMode; stage?: ChecksStage };
+  let r: { passed: boolean; output: string; where: ChecksMode; stage?: ChecksStage; fix?: string };
   // The run's own sandbox, if it was started on one (`capcomd run --sandbox`), else this process's.
   const source = await (await import("../providers/run-sandbox")).runSandboxEnv(env.CAPCOMD_RUN_ID);
   const where = checksMode(source);
@@ -40,9 +40,14 @@ export async function runTests(git: Git, command: string, env: Record<string, st
   try {
     if (where === "vm") r = { ...(await runInVm(git, command, env, source, keep)), where: "vm" };
     else {
-      const proc = Bun.spawn(["sh", "-c", command], { cwd: git.cwd, env: { ...hostCheckEnv(), ...env }, stdout: "pipe", stderr: "pipe" });
-      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      r = { passed: code === 0, output: (out + err).slice(-keep), where: "host" };
+      const hostEnv = { ...hostCheckEnv(), ...env };
+      const program = firstProgram(command);
+      if (program && !(await onPath(program, hostEnv.PATH ?? ""))) r = { passed: false, stage: "setup", output: cantStart(program, command), where: "host" };
+      else {
+        const proc = Bun.spawn(["sh", "-c", command], { cwd: git.cwd, env: hostEnv, stdout: "pipe", stderr: "pipe" });
+        const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+        r = { passed: code === 0, output: (out + err).slice(-keep), where: "host" };
+      }
     }
   } finally { after(); }
   if (r.passed && key && cache) recordPass(cache, key, r.output);
@@ -106,14 +111,72 @@ export function execTimedOut(e: unknown): boolean {
  *  upload), or the branch's dependencies didn't install (`deps`). Absent: the command ran and failed. */
 export type ChecksStage = "setup" | "deps";
 
-async function runInVm(git: Git, command: string, env: Record<string, string>, source: Record<string, string | undefined> = process.env, keep = 4000): Promise<{ passed: boolean; output: string; stage?: ChecksStage }> {
-  const { providerNamed } = await import("../dependencies");
-  const { loadAgentConfig, BASE_EGRESS } = await import("../agents/config");
-  const { agentHome, agentPath, templateDir, sq } = await import("../agents/runner");
-  const { resolveEnvSnapshot } = await import("../env/resolve");
-  const provider = providerNamed(source.CAPCOMD_SANDBOX);
+/**
+ * The first program a check command runs, when it is a plain name looked up on PATH (`bun` of `bun run typecheck &&
+ * bun run test:fast`; leading `NAME=value` assignments are skipped). null when it isn't one: a path (`./check.sh`), a
+ * subshell or a group, a quoted or computed word. A shell builtin or keyword comes back as it is; `command -v` knows it.
+ */
+export function firstProgram(command: string): string | null {
+  const rest = command.replace(/^\s*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s'"`$\\;&|()<>]*\s+)*/, "");
+  return /^([A-Za-z0-9_.+-]+)(?=$|[\s;&|])/.exec(rest)?.[1] ?? null;
+}
+
+/** Whether `sh` finds `program` on `path` (a builtin or a keyword is found too). */
+async function onPath(program: string, path: string): Promise<boolean> {
+  const p = Bun.spawn(["/bin/sh", "-c", 'command -v "$1" >/dev/null 2>&1', "sh", program], { env: { PATH: path }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  return (await p.exited) === 0;
+}
+
+/** What a check that couldn't start says: nothing of the branch was run. */
+const cantStart = (program: string, command: string) => `checks: ${program} isn't on the PATH the checks run with, so \`${command.length > 300 ? `${command.slice(0, 300)}…` : command}\` couldn't start (the checks didn't run). Install ${program} where the checks find it, or name another command for the check.`;
+
+/** The agent home and the PATH a check's commands get in its sandbox (a VM, a container, This Mac's checks folder). */
+async function checksHome(source: Record<string, string | undefined>) {
+  const { loadAgentConfig } = await import("../agents/config");
+  const { agentHome, agentPath } = await import("../agents/runner");
   const cfg = loadAgentConfig({ ...source, CAPCOMD_CREDENTIALS: "auto", CAPCOMD_AGENT: "fake" });
   const home = agentHome(cfg);
+  return { cfg, home, path: agentPath(home) };
+}
+
+/** The PATH a run's checks get on This Mac (the host sandbox): the checks' own, not the user's shell's, then the
+ *  stand-ins This Mac's machines get last (src/providers/host.ts exec). */
+export async function hostChecksPath(source: Record<string, string | undefined> = process.env): Promise<string> {
+  const { path } = await checksHome(source);
+  const shims = (await import("../providers/fake")).hostShimDir();
+  return [path, shims].filter(Boolean).join(":");
+}
+
+/**
+ * The named checks whose first program `sh` doesn't find on `path`: what `capcomd run` asks of the project's checks
+ * before a run starts on This Mac, so a check that could never start is said then, not after the agents' work.
+ * `installable`: programs the checks sandbox installs itself when missing (a bun project's bun, src/env/build.ts).
+ */
+export async function missingCheckPrograms(checks: Record<string, string>, path: string, installable: string[] = []): Promise<Array<{ check: string; program: string; command: string }>> {
+  const out: Array<{ check: string; program: string; command: string }> = [];
+  for (const [check, command] of Object.entries(checks)) {
+    const program = typeof command === "string" ? firstProgram(command) : null;
+    if (program && !installable.includes(program) && !(await onPath(program, path))) out.push({ check, program, command });
+  }
+  return out;
+}
+
+/** This Mac's checks: the project checks that can't start there (missingCheckPrograms on the checks' PATH). bun counts
+ *  as there when npm is, since the checks install the project's bun with it. */
+export async function hostChecksMissing(checks: Record<string, string>, source: Record<string, string | undefined> = process.env) {
+  const { home } = await checksHome(source);
+  const path = await hostChecksPath(source);
+  const npm = (await onPath("npm", path)) || (await Bun.file(`${home}/node/bin/npm`).exists());
+  return missingCheckPrograms(checks, path, npm ? ["bun"] : []);
+}
+
+async function runInVm(git: Git, command: string, env: Record<string, string>, source: Record<string, string | undefined> = process.env, keep = 4000): Promise<{ passed: boolean; output: string; stage?: ChecksStage; fix?: string }> {
+  const { providerNamed } = await import("../dependencies");
+  const { BASE_EGRESS } = await import("../agents/config");
+  const { templateDir, sq } = await import("../agents/runner");
+  const { resolveEnvSnapshot } = await import("../env/resolve");
+  const provider = providerNamed(source.CAPCOMD_SANDBOX);
+  const { cfg, home, path } = await checksHome(source);
   const tree = (await git.ok(["rev-parse", "HEAD^{tree}"])).trim();
   const W = `${cfg.workdir}/checks-${tree.slice(0, 12)}`;
   const snap = resolveEnvSnapshot(source);
@@ -133,7 +196,7 @@ async function runInVm(git: Git, command: string, env: Record<string, string>, s
   } catch (e) { release(); throw e; }
   // An exec past its deadline is exit 124 here, whatever the provider does (boxd's rejects): a check that never ends must
   // fail the verification, not throw out of it (the verifier then re-runs it, forever: every poll starts it again).
-  const sh = (script: string, timeoutMs = 300_000) => provider.exec(id, ["sh", "-c", script], { env: { PATH: agentPath(home), HOME: home }, timeoutMs })
+  const sh = (script: string, timeoutMs = 300_000) => provider.exec(id, ["sh", "-c", script], { env: { PATH: path, HOME: home }, timeoutMs })
     .catch((e): { code: number; stdout: string; stderr: string } => { if (execTimedOut(e)) return { code: 124, stdout: "", stderr: `timed out after ${timeoutMs} ms` }; throw e; });
   try {
     await provider.waitReady(id, 120_000);
@@ -167,10 +230,13 @@ echo "deps: install $F"`);
       const tool = cmd.split(" ")[0]!;
       const rebuild = `capcomd env build --sandbox ${place ?? "docker"}`;
       if (!(await sh(`command -v ${tool} >/dev/null && echo yes; true`)).stdout.includes("yes"))
-        return { passed: false, stage: "setup", output: `checks VM: ${tool} isn't in the agent environment image and couldn't be installed, so ${lock}'s dependencies weren't installed (the checks didn't run). Run \`${rebuild}\`, then verify again.${notes.length ? `\n${notes.join("\n")}` : ""}` };
+        return { passed: false, stage: "setup", fix: rebuild, output: `checks VM: ${tool} isn't in the agent environment image and couldn't be installed, so ${lock}'s dependencies weren't installed (the checks didn't run). Run \`${rebuild}\`, then verify again.${notes.length ? `\n${notes.join("\n")}` : ""}` };
       const deps = await sh(`cd ${sq(W)} && ${cmd}`, 900_000);
-      if (deps.code !== 0) return { passed: false, stage: deps.code === 127 ? "setup" : "deps", output: `checks VM: installing dependencies failed (\`${cmd}\`, exit ${deps.code})${deps.code === 127 ? `: a command is missing from the agent environment image; run \`${rebuild}\`` : ""}: ${(deps.stdout + deps.stderr).slice(-1500)}` };
+      if (deps.code !== 0) return { passed: false, stage: deps.code === 127 ? "setup" : "deps", ...(deps.code === 127 ? { fix: rebuild } : {}), output: `checks VM: installing dependencies failed (\`${cmd}\`, exit ${deps.code})${deps.code === 127 ? `: a command is missing from the agent environment image; run \`${rebuild}\`` : ""}: ${(deps.stdout + deps.stderr).slice(-1500)}` };
     }
+    // The check's own program must be there for it to start: missing, nothing of the branch ran (not a failed check).
+    const program = firstProgram(command);
+    if (program && !(await sh(`command -v ${sq(program)} >/dev/null 2>&1 && echo yes; true`)).stdout.includes("yes")) return { passed: false, stage: "setup", output: cantStart(program, command) };
     const ids = Object.entries(env).map(([k, v]) => `${k}=${sq(v)}`).join(" ");
     // The command's own limit runs in the VM (GNU timeout, its process group), so a check that runs too long still ends
     // with its output; the exec's deadline, a minute later, is the backstop.
@@ -189,6 +255,12 @@ echo "deps: install $F"`);
     await provider.destroy(id).catch(() => {});
     release();
   }
+}
+
+/** Checks that didn't pass, as a verify's or a merge's outcome: why (checksFailReason), the output, and, when they
+ *  couldn't start (`setup`), that stage with the command that fixes it where one is known. */
+export function checksFailure(t: { stage?: ChecksStage; output: string; fix?: string }): { status: "failed"; reason: string; output: string; stage?: ChecksStage; fix?: string } {
+  return { status: "failed", reason: checksFailReason(t), output: t.output, ...(t.stage ? { stage: t.stage } : {}), ...(t.stage === "setup" && t.fix ? { fix: t.fix } : {}) };
 }
 
 /** A failed checks result's reason: the tests, or the setup/install before them (not the branch's tests). */

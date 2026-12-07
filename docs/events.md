@@ -649,7 +649,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         },
         "limit": {},
         "verification": {
-          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted)"
+          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, kind?, fix?, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted). `kind: \"environment\"` (absent otherwise): the checks couldn't start (their sandbox lacks a tool, or its setup failed), so nothing of the work was tested and it isn't the agent's failure; `fix` is then the command that sets the sandbox right, when one is known"
         },
         "merge": {
           "description": "Set when its work was merged, or the merge failed or was denied: {id, target, state: merged | failed | denied, sha?, pr?, status?}"
@@ -769,7 +769,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         },
         "limit": {},
         "verification": {
-          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted)"
+          "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, kind?, fix?, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted). `kind: \"environment\"` (absent otherwise): the checks couldn't start (their sandbox lacks a tool, or its setup failed), so nothing of the work was tested and it isn't the agent's failure; `fix` is then the command that sets the sandbox right, when one is known"
         },
         "merge": {
           "description": "Set when its work was merged, or the merge failed or was denied: {id, target, state: merged | failed | denied, sha?, pr?, status?}"
@@ -6045,7 +6045,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               },
               "limit": {},
               "verification": {
-                "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted)"
+                "description": "Set by `capcomd verify` of its work: {id, pass, commit, checks: {passed, status, kind?, fix?, reason?, excerpt?}, review?}. When the checks failed, `reason` says how and `excerpt` holds the last lines of the check output that name the failure (at most 3 lines, untrusted). `kind: \"environment\"` (absent otherwise): the checks couldn't start (their sandbox lacks a tool, or its setup failed), so nothing of the work was tested and it isn't the agent's failure; `fix` is then the command that sets the sandbox right, when one is known"
               },
               "merge": {
                 "description": "Set when its work was merged, or the merge failed or was denied: {id, target, state: merged | failed | denied, sha?, pr?, status?}"

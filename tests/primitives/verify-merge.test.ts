@@ -20,7 +20,9 @@ beforeAll(async () => {
   // The repo's own test command fails: merge --require must re-run the checks verify passed with.
   r = await bareRepo({ mode: "direct", test: "exit 7", extraEnv: { CAPCOMD_MERGE_TARGET: "trunk" } });
   await r.seed.ok(["push", "-q", "origin", "main:trunk"]);
-  env = { ...r.env, CAPCOMD_AGENTS_FILE: primitivesAgentsFile(), CAPCOMD_SPAWN_EXEC: "fake", CAPCOMD_AWAIT_POLL_MS: "100", CAPCOMD_DRIVER_LEASE_MS: "3000", CAPCOMD_SKIP_PREFLIGHT: "1" };
+  env = { ...r.env, CAPCOMD_AGENTS_FILE: primitivesAgentsFile(), CAPCOMD_SPAWN_EXEC: "fake", CAPCOMD_AWAIT_POLL_MS: "100", CAPCOMD_DRIVER_LEASE_MS: "3000", CAPCOMD_SKIP_PREFLIGHT: "1",
+    // The reviewer alongside the checks (the last test): asked for in the process that judges, the engine's.
+    CAPCOMD_REVIEW_PARALLEL: "1" };
   Object.assign(process.env, env);
   PORT = await testPort();
   engine = new Engine("primitives-vm", { port: PORT, dataDir: mkdtempSync(join(tmpdir(), "capcomd-prim-vm-")) });
@@ -103,7 +105,9 @@ test("verify + merge --require: gate, exact-commit check, idempotency, events", 
   for (const t of ["VERIFY_STARTED", "VERIFY_PASSED", "VERIFY_FAILED", "MERGE_STARTED", "MERGED", "MERGE_FAILED"]) expect(types).toContain(t);
 }, 180_000);
 
-test("the reviewer starts with the checks; checks that fail end the verify and cancel it", async () => {
+// Asked for (CAPCOMD_REVIEW_PARALLEL=1, set for this file's engine): by default the reviewer is spawned only after the checks passed
+// (tests/scenarios/review.test.ts), so checks that fail spawn none.
+test("with CAPCOMD_REVIEW_PARALLEL=1 the reviewer starts with the checks; checks that fail end the verify and cancel it", async () => {
   const runId = (await cj(["run", "new", "--budget", "usd=4,turns=100", "--key", `vp-${Date.now()}`])).j.runId;
   const a = (await cj(["spawn", runId, "--profile", "coder", "--task", "work p", "--key", "p", "--budget", "usd=1,turns=10"])).j.agentId;
   expect((await cj(["await", runId, a, "--timeout-ms", "60000"])).code).toBe(0);
