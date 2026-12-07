@@ -23,7 +23,7 @@ bun run typecheck && bun test
 | 1 | Live | Who's running, what it has spent against its budget, what just happened | |
 | 2 | Waterfall | Where the time went. Spans are nested, and repeated siblings are folded (`sandbox.exec ×770`) | `j/k` · `enter` unfold · `z` fold all · `g/G` |
 | 3 | Timeline | One lane per agent, showing agent, git, and sandbox time plus approval waits | `j/k` |
-| 4 | Rollups | Wall time, cost, turns, and errors. Cost and turns per agent, time per span family, activity | |
+| 4 | Rollups | Wall time, cost, turns, and errors. Cost and turns per agent, time per span family (each moment once: nested spans are not added up), activity. Work on plan logins is billed $0: its notional (API-price) cost shows as `~$7.74 notional` | |
 | 5 | Events | The event log, filtered by family (run/plan/task/worker/agent/problems) and searchable | `f/F` · `/` · `esc` · `j/k` |
 | 6 | Replay | Scrub a finished run: spans grow to the playhead and events appear as they happened | `space` · `←/→` · `[ ]` · `0` |
 

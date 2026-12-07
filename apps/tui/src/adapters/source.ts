@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { mergeEvents, parseEvents } from "./events";
 import { parseTrace } from "./trace";
-import { agentsFromTrace, attachErrorKinds, flattenAgents, nodesFrom, parseTree } from "./tree";
+import { agentsFromTrace, attachErrorKinds, attachNotional, flattenAgents, nodesFrom, parseTree } from "./tree";
 import type { AgentNode, PendingApproval, RunData, RunEvent, Trace } from "./types";
 
 export const FIXTURE_DIR = resolve(import.meta.dir, "../../fixtures");
@@ -42,7 +42,15 @@ function build(o: { runId?: string; source: string; trace: Trace | null; events:
   const err = events.find((e) => e.type === "cli.error");
   const evState = (result?.data.state as string) ?? (result ? result.type.slice(4) : err ? "failed" : undefined);
   const scopeState = status?.scope?.state as string | undefined;
-  if (o.tree.length) attachErrorKinds(trace, new Map(flattenAgents(o.tree).map((a) => [a.agentId, a])));
+  // What the spans add to the tree (error kinds, notional cost) goes on a copy, made anew each time: the tree given is
+  // the one a live stream keeps, and a figure written on it would stay as first read while the trace grows.
+  const copy = (n: AgentNode): AgentNode => ({ ...n, spent: { ...n.spent }, budget: { ...n.budget }, children: n.children.map(copy) });
+  o = { ...o, tree: o.tree.map(copy) };
+  if (o.tree.length) {
+    const byId = new Map(flattenAgents(o.tree).map((a) => [a.agentId, a]));
+    attachErrorKinds(trace, byId);
+    attachNotional(trace, byId);
+  }
   return {
     runId, source: o.source, goal: status?.goal ?? (started?.data.goal as string) ?? o.meta?.goal,
     // A cancelled run reads cancelled, whatever its agents' end looked like.
@@ -69,6 +77,8 @@ export class InspectState {
   ended = false;
   private trace: Trace | null = null;
   private tree: AgentNode[] = [];
+  /** The event seq the tree in hand was read after: an older one arriving later is dropped. */
+  private treeSeq = 0;
   private status: any = null;
   private events: RunEvent[] = [];
   constructor(private runId: string, private source: string) {}
@@ -78,13 +88,22 @@ export class InspectState {
     if (!v || typeof v !== "object") return false;
     if (v.type === "inspect.snapshot") {
       if (v.trace) this.trace = parseTrace(JSON.stringify({ trace: v.trace }), this.runId);
-      if (v.tree) this.tree = nodesFrom(v);
+      // A snapshot is read whole, now: its tree is the newest, whatever was pushed before it.
+      if (v.tree) { this.tree = nodesFrom(v); this.treeSeq = typeof v.seq === "number" ? v.seq : 0; }
       if (v.status) this.status = v.status;
       this.add(parseEvents(JSON.stringify({ events: v.events ?? [] })));
       if (typeof v.seq === "number") this.lastSeq = Math.max(this.lastSeq, v.seq);
       return true;
     }
-    if (v.type === "inspect.tree") { this.tree = nodesFrom(v); return true; }
+    // One tree is read per agent event, each on its own, so they can arrive out of order: an older one (the agents
+    // still running, no cost on them yet) must not replace a newer one.
+    if (v.type === "inspect.tree") {
+      const seq = typeof v.seq === "number" ? v.seq : null;
+      if (seq !== null && seq < this.treeSeq) return false;
+      this.tree = nodesFrom(v);
+      if (seq !== null) this.treeSeq = seq;
+      return true;
+    }
     // Spans are written as they end: the follow stream re-sends the trace whenever it grows.
     if (v.type === "inspect.trace" && v.trace) { this.trace = parseTrace(JSON.stringify({ trace: v.trace }), this.runId); return true; }
     if (v.type === "inspect.end") { this.ended = true; return true; }

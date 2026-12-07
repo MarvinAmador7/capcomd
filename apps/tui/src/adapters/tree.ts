@@ -91,6 +91,26 @@ function addNotional(a: AgentNode, n: number | undefined) {
   if (n && n > 0) a.notionalUsd = Math.round(((a.notionalUsd ?? 0) + n) * 1e6) / 1e6;
 }
 
+/**
+ * The notional cost of an agent the tree has none for. The tree has it from the agent's result, so only once it ended:
+ * an agent that runs on after a finished turn (a message continued it), or one whose tree is older than its spans,
+ * read $0.00 while its CLI spans said what the turn would have cost at API prices. Taken from those spans (each turn's
+ * agent.claude_code / agent.codex span; else its agent.run), only where nothing was billed. The tree's own figure wins.
+ */
+export function attachNotional(trace: Trace | null, by: Map<string, AgentNode>) {
+  const cli = new Map<string, number>(), run = new Map<string, number>();
+  for (const s of trace?.spans ?? []) {
+    if (!s.name.startsWith("agent.") || s.name === "agent.install") continue;
+    const id = String(s.attrs["relay.agent_id"] ?? s.attrs["agent.id"] ?? "");
+    const n = num(s.attrs["agent.notional_cost_usd"]);
+    // A span of billed work carries its cost there too (a failed turn's): that is not notional.
+    if (!by.has(id) || !(n > 0) || num(s.attrs["agent.cost_usd"]) > 0 || s.attrs["agent.billing"] === "api") continue;
+    const into = s.name === "agent.run" ? run : cli;
+    into.set(id, (into.get(id) ?? 0) + n);
+  }
+  for (const [id, a] of by) if (!a.notionalUsd) addNotional(a, cli.get(id) ?? run.get(id));
+}
+
 /** The latest agent.error_kind on any of an agent's spans. */
 export function attachErrorKinds(trace: Trace | null, by: Map<string, AgentNode>) {
   for (const s of trace?.spans ?? []) {
