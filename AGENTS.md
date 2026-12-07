@@ -5,6 +5,7 @@ rules an agent must follow in this repository; `CLAUDE.md` imports it.
 
 ## Changes
 
+- Run `bun run setup` first, in every new worktree, before anything else (`bun run typecheck` fails without it).
 - Every change reaches `main` through a pull request with green CI, unless a maintainer explicitly asks you to
   push to `main`. Never force-push `main`.
 - Before you say a change is done: `bun run typecheck`, `bun run test:fast`, and the suites for what you touched

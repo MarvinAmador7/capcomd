@@ -394,28 +394,24 @@ struct SetupRecordRow: View {
 }
 
 /// Waiting between turns (capability agents.wake, DurableWaiting-v2): one 44 pt card with a static clock icon, what it
-/// waits for, and how long; under it, that its turn has ended. No spinner and no shimmer: nothing is running.
+/// waits for, and how long. No spinner and no shimmer: nothing is running, and nothing explains how the agent works.
 struct WaitingRow: View {
   /// "waiting for verify vfy-3f9a"
   let line: String
   let sinceMs: Int?
   var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      HStack(spacing: Theme.Ready.waitGap) {
-        Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(Theme.Ready.dim)
-          .frame(width: Theme.Ready.waitIcon, height: Theme.Ready.waitIcon)
-        Text(verbatim: line.prefix(1).uppercased() + line.dropFirst()).font(Theme.Ready.font).foregroundStyle(Theme.Ready.text).lineLimit(1)
-        Spacer(minLength: Theme.Ready.clockLead)
-        if let sinceMs { SetupClock(sinceMs: sinceMs) }
-      }
-      .padding(.horizontal, Theme.Ready.waitPadding)
-      .frame(height: Theme.Ready.wait)
-      .background(RoundedRectangle(cornerRadius: Theme.Ready.cardRadius, style: .continuous).fill(Theme.Ready.card)
-        .shadow(color: Theme.Affect.cardShadow, radius: 1, y: 1))
-      .overlay(RoundedRectangle(cornerRadius: Theme.Ready.cardRadius, style: .continuous).strokeBorder(Theme.Ready.cardStroke, lineWidth: Theme.Affect.hairline))
-      Text("Its turn has ended. The result wakes it, or a message from you does.")
-        .font(Theme.Ready.waitSub).foregroundStyle(Theme.Ready.waitSubText).padding(.leading, Theme.Ready.waitSubIndent)
+    HStack(spacing: Theme.Ready.waitGap) {
+      Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(Theme.Ready.dim)
+        .frame(width: Theme.Ready.waitIcon, height: Theme.Ready.waitIcon)
+      Text(verbatim: line.prefix(1).uppercased() + line.dropFirst()).font(Theme.Ready.font).foregroundStyle(Theme.Ready.text).lineLimit(1)
+      Spacer(minLength: Theme.Ready.clockLead)
+      if let sinceMs { SetupClock(sinceMs: sinceMs) }
     }
+    .padding(.horizontal, Theme.Ready.waitPadding)
+    .frame(height: Theme.Ready.wait)
+    .background(RoundedRectangle(cornerRadius: Theme.Ready.cardRadius, style: .continuous).fill(Theme.Ready.card)
+      .shadow(color: Theme.Affect.cardShadow, radius: 1, y: 1))
+    .overlay(RoundedRectangle(cornerRadius: Theme.Ready.cardRadius, style: .continuous).strokeBorder(Theme.Ready.cardStroke, lineWidth: Theme.Affect.hairline))
     .accessibilityElement(children: .combine)
     .accessibilityAddTraits(.updatesFrequently)
   }

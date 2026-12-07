@@ -10,7 +10,7 @@ import { PluginError } from "../../packages/plugin/src/errors";
 import { eventTypeOwner } from "../../packages/plugin/src/event-type";
 import { CAPABILITY_NAMES } from "../api/contract";
 import { Redactor } from "../agents/redact";
-import { capcomdHome, stateDir } from "../utils/home";
+import { capcomdHome, stateDir, withProcessHome } from "../utils/home";
 import { VERSION } from "../utils/self";
 import { BUILTINS, candidateOf } from "./builtins";
 import { inBackground, recordGateEvent } from "./hooks";
@@ -46,7 +46,7 @@ export function builtinCandidates(env: Record<string, string | undefined> = proc
 
 /** The user's plugins (§4.8 step 2), in name order: each directory of <home>/plugins holding a plugin.json. */
 export function userPlugins(env: Record<string, string | undefined> = process.env): Candidate[] {
-  const dir = join(capcomdHome(env), "plugins");
+  const dir = join(capcomdHome(withProcessHome(env)), "plugins");
   let names: string[] = [];
   try { names = readdirSync(dir).sort(); } catch { return []; }
   return names.filter((n) => !n.startsWith(".") && existsSync(join(dir, n, "plugin.json"))).map((n) => ({ source: "user" as const, dir: join(dir, n) }));
