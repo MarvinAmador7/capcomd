@@ -39,7 +39,7 @@ package struct ComposerPlaceSwitch: View {
   package static func symbol(_ name: String) -> String { name == "boxd" ? "cloud" : "laptopcomputer" }
 
   package var body: some View {
-    HStack(spacing: Theme.Composer2.segmentGap) {
+    HStack(spacing: Theme.Composer2.segmentGap + badgeRoom) {
       segment(state.local)
       segment(state.cloud)
     }
@@ -48,6 +48,11 @@ package struct ComposerPlaceSwitch: View {
     // The raised capsule crossfades to the new pick (opacity only).
     .animation(reduceMotion ? Theme.Motion.reduced : Theme.Motion.fast, value: state.picked.side)
     .accessibilityElement(children: .contain).accessibilityLabel("Where it runs")
+  }
+
+  /// What the Local badge needs between Local and Cloud: its overhang and ring, plus clear space.
+  private var badgeRoom: CGFloat {
+    state.local.badge == nil ? 0 : Theme.Composer2.badgeOverhang + Theme.Composer2.badgeRingWidth + Theme.Composer2.badgeClearance
   }
 
   @ViewBuilder private func segment(_ s: PlaceSwitch.Segment) -> some View {

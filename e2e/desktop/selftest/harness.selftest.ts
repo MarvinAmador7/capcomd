@@ -95,7 +95,7 @@ describe("watchdog", () => {
     expect(newPrompts({ SecurityAgent: [12] }, { SecurityAgent: [12, 41546] })).toEqual([{ name: "SecurityAgent", pid: 41546 }]);
   });
   test("a log line counts only for this run's test copy", () => {
-    const copy = "/tmp/capcomd-e2e-session/app/capcomd-e2e.app";
+    const copy = "/private/tmp/capcomd-e2e-session/app/capcomd-e2e.app";
     const log = [
       `2026-12-02 14:56:43.1 securityd: displaying keychain prompt for ${copy}/Contents/MacOS/CapcomdApp`,
       "2026-12-02 14:56:44.2 securityd: displaying keychain prompt for /Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

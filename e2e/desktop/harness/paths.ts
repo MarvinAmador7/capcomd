@@ -9,7 +9,9 @@ export const APP_PKG = join(REPO_DIR, "apps", "menubar", "app"); // legacy folde
 export const APP_SOURCES = join(APP_PKG, "Sources");
 export const RESULTS_DIR = join(E2E_DIR, ".e2e");
 
-export const SESSION_DIR = resolve(process.env.E2E_SESSION_DIR || "/tmp/capcomd-e2e-session");
+// The real path, not the /tmp symlink: the app compares the daemon's project paths with the git root it is handed, which macOS
+// reports as /private/tmp/...; with /tmp/... the Apple fixture never matched (no badge, no "This Mac").
+export const SESSION_DIR = resolve(process.env.E2E_SESSION_DIR || "/private/tmp/capcomd-e2e-session");
 
 export const sessionPaths = (dir = SESSION_DIR) => ({
   dir,
