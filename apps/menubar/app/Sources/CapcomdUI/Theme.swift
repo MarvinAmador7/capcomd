@@ -548,6 +548,9 @@ package enum Theme {
     // The badge on the Local segment (PlaceSwitch.dc.html .ps-bd): 14 pt round chip, 3 pt past the segment's right edge,
     // vertically centred, a 2 pt ring in the ground colour (#121214), grey fill (#3a3a41), a 9 pt glyph.
     package static let badge: CGFloat = 14, badgeOverhang: CGFloat = 3, badgeRingWidth: CGFloat = 2, badgeGlyph: CGFloat = 8
+    // Clear space between the badge's ring and the Cloud segment: the badge hangs past Local's edge, so Local-with-badge
+    // gets that much more room before Cloud (without it the ring sat on Cloud's capsule, owner 2026-12-07).
+    package static let badgeClearance: CGFloat = 4
     package static let badgeFill = Color(red: 0x3A / 255, green: 0x3A / 255, blue: 0x41 / 255), badgeRing = Color(red: 0x12 / 255, green: 0x12 / 255, blue: 0x14 / 255)
     package static let segmentOffOpacity: CGFloat = 0.4, chevronFont = Font.system(size: 8, weight: .bold)
     package static let micFont = Font.system(size: 13.5, weight: .regular), micText = Color.white.opacity(0.7)

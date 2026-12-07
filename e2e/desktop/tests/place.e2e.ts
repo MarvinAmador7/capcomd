@@ -30,3 +30,15 @@ test('Cloud without a boxd key opens Settings on Accounts', { tags: ['place', 's
   await expect(screen.getByTestId('settings-title')).toContainText('Accounts');
   await maybeShot(app, 'cloud-opens-accounts');
 });
+
+// The Apple badge hangs 3 pt past This Mac's edge in a 2 pt ring (Theme.Composer2); Cloud must start past it with room to spare
+// (the owner's screenshot, 2026-12-07: the ring sat on the Cloud capsule). The badge is decoration, so the check is the gap
+// between the two buttons: segment gap 2 + overhang 3 + ring 2 + clearance 4.
+test('This Mac leaves room for its Apple badge before Cloud', { tags: ['place'] }, async ({ app, screen }) => {
+  await openConnected(app, screen, { project: 'apple' });
+  const where = appWindow(screen).getByRole('group', 'Where it runs');
+  const [local, cloud] = [(await where.getByRole('button', 'This Mac').boundingBox())!, (await where.getByRole('button', 'Cloud').boundingBox())!];
+  const gap = cloud.x - (local.x + local.width);
+  expect(gap).toBeGreaterThanOrEqual(11 - 1); // points; 1 is the rounding of a frame
+  await maybeShot(app, 'place-badge-room');
+});
