@@ -20,9 +20,12 @@ operator and read from the base, never from the change.**
 
 ## 2. The policy file
 
-One optional file per project: `.capcomd/verify.json`. Read from the **target branch's tip** at the time the
-verification starts (the same commit as `Subject.targetSha`). A change that edits it is judged by the old one,
-and the file is a protected path (§5). Absent file = the built-in default policy (§7).
+One optional file per project: `.capcomd/verify.json`. It is read **once, at run start, from the run's base
+commit**, and pinned for the run in the kv next to the checks (`_policy`, operator-only like `_checks`
+`[repo src/primitives/ops.ts:123]`). Not from the target tip at verify time: in a goal run the target is the
+goal branch, which the run's own agents land on without an approval `[repo src/primitives/ops.ts:153]`, so a
+first worker could loosen the policy for the rest. A change to the file inside a run changes nothing for that
+run and is a protected path (§5). Absent file = the built-in default policy (§7).
 
 ```jsonc
 // proposed; .capcomd/verify.json
@@ -46,7 +49,9 @@ and the file is a protected path (§5). Absent file = the built-in default polic
     { "id": "ui",       "when": { "kinds": ["ui"] },   "require": [ { "claim": "behavior_observed", "strengths": ["reproduced"], "fidelity": ["real", "logical"] } ],
                                                        "advise":  [ { "claim": "accepted_by_person" } ] },
     { "id": "review",   "when": { "minChangedLines": 1 }, "require": [ { "claim": "accepted_by_judge", "strengths": ["independent"] } ] }
+    // with one agent login there is no second family: set "sameFamilyOk": true, or drop the strength
   ],
+  "scope": { "deny": [".github/**", "LICENSE"] },     // paths no agent change may touch; verifier-interface.md §4.2
   "narrow": { "unit": "^bun test --isolate [\\w./-]+( [\\w./-]+)*$" },   // §3: allowed narrowings of a check
   "inconclusive": { "retry": 1, "then": "hold" },     // §4
   "baseline": "blocking",                            // "blocking" | "background" | "off"; environments.md §4.2
@@ -104,7 +109,10 @@ v1). Output: `{ verdict, policy, mode, reasons }`.
    with origin `policy` before the pipeline runs, so this cannot happen after a full run; if it does, treat as
    `not_run`.
 3. A requirement is **met** when the verdict is `pass` and has every required strength, fidelity and place.
-4. A requirement is **failed** when the verdict is `fail`. It is **waived** when the verdict is
+4. A requirement is **failed** when the verdict is `fail`. A failed `tests_not_weakened` or `scope_respected`
+   is **overridden**, and counts as met with the reason `overridden by <evidenceId>`, when `accepted_by_person`
+   passes for the same tree, or (except for the paths in §5 that only a person may approve) an `independent`
+   judge verdict lists that claim as holding and cites the verifier's finding. It is **waived** when the verdict is
    `not_run/waived` (§10): it does not block, and its waiver id goes into `Decision.waivers`.
 5. Otherwise it is **open** (`inconclusive`, any other `not_run`, or `pass` lacking a strength).
 6. Verdict:
@@ -117,9 +125,10 @@ v1). Output: `{ verdict, policy, mode, reasons }`.
 
 `mode: "shadow"`: the decision is computed, recorded and shown, and the verification's `state` is decided as
 today (checks AND judges `[repo src/primitives/ops.ts:2133]`). `mode: "enforce"`: `state` is `passed` only for
-`allow`. `hold` uses the existing merge parking for a person's approval `[repo docs/spec/plugin-api.md:1016]`;
-a person's approval is itself recorded as `accepted_by_person` evidence and satisfies only the listed open
-requirements for that tree.
+`allow`. `hold` parks the **verification** with an approval of a new kind, `verification`, modeled on the
+merge hold `[repo docs/spec/plugin-api.md:1016]` (that one belongs to a merge and goal merges never park, so
+it cannot be reused as it is). A person's approval is recorded as `accepted_by_person` evidence, satisfies
+only the listed open requirements for that tree, and turns the verification `passed`.
 
 An open requirement never becomes `allow` by itself. This is the rule beta.1 broke: reports listed items as
 unverified and the PRs were merged `[memory verification-loop-failure-beta1]`.
@@ -127,7 +136,11 @@ unverified and the PRs were merged `[memory verification-loop-failure-beta1]`.
 ## 5. Protected paths
 
 A diff that changes a file matching `protected` gets one extra requirement, whatever its kinds:
-`accepted_by_person`, or `accepted_by_judge` with `independent` whose `examined` list names that file. The
+`accepted_by_person`, or `accepted_by_judge` with `independent` whose reason for that claim names the file.
+For the policy file itself and `.capcomd.json` there is no judge alternative: only a person, through an
+approval that needs the `approve` scope. In shadow mode the requirement is reported, not enforced; a project
+that lets agents land on a goal branch should enforce at least this rule (`"enforceProtected": true`, honored
+even in shadow). The
 `test-integrity` verifier reports the paths ([verifier-interface.md](verifier-interface.md) §4.5).
 
 Default protected set when the policy names none: `.capcomd/verify.json`, `.capcomd.json`, and files matching
@@ -150,7 +163,8 @@ only reports eligibility. Orca keeps a gate at "soak" until 100 runs and 14 days
 copied, the numbers are smaller because one project has fewer runs ([open-questions.md](open-questions.md) Q5).
 
 The **reliability record** is derived from evidence, per project and verifier (and per test id where a verifier
-reports them): last 50 outcomes, attempts that disagreed, inconclusive causes, median duration. Stored at
+reports them): last 50 outcomes, `flakeRate` (verifications whose attempts disagreed, over those 50),
+inconclusive causes, median duration, and the verifier's effective maturity. Stored at
 `<state>/evidence/reliability/<project>.json`, rebuilt from `records.ndjson` when missing.
 
 **Quarantine**: `capcomd verifier quarantine <name>[:<test id>] --owner <who> --expires <date> --reason <text>`.
@@ -221,8 +235,11 @@ interface Waiver {
 
 Rules:
 
-1. Only the operator creates a waiver: `capcomd verify waive <run> --claim <kind>[:<key>] --why <text>
-   --owed <text> [--recipe <command>] [--by before_ready|before_pr|before_release]`. An agent's token is refused.
+1. Only a person creates a waiver, with a token that has the `approve` scope: `capcomd verify waive <run> --claim <kind>[:<key>] --why <text>
+   --owed <text> [--recipe <command>] [--by before_ready|before_pr|before_release]`. An agent's token is refused. On a
+   Full-access host an agent can reach the owner's token like everything else of the owner's
+   ([independence-and-threats.md](independence-and-threats.md) §2, R1); the waiver is still recorded with who
+   and why, which is what makes a forged one visible.
 2. `capcomd run checks <run> <name>=<cmd>` (§8) compares the new command with the project's configured check.
    If it differs, the command refuses without `--waive`, and with it creates a waiver for `checks_pass:<name>`
    whose `owed.recipe` is the original command. Narrowing is a waiver by construction.
@@ -251,8 +268,9 @@ it ends the verification as failed.
 
 Two additions:
 
-**`merges_cleanly`** (stage 0, verifier `merge-up`, kind `static`). capcomd, not the worker, tries the
-merge-up: the agent's commit merged onto the current target tip in a throwaway checkout. Clean → `pass`, and
+**`merges_cleanly`**. capcomd, not the worker, does the merge-up: it is the integrate step every verification
+already starts with ([verifier-interface.md](verifier-interface.md) §5), recorded as evidence under the name
+`merge-up`. Clean → `pass`, and
 the later stages test that merged tree (as today). Conflict → `inconclusive/conflict` with the conflicting
 files; the pipeline stops; the verification's `outcome` is `inconclusive`, not `failed`; and the kernel opens
 one board task for the agent's parent: `merge-up needed: <branch> conflicts with <target> in <files>`. The

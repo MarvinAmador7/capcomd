@@ -32,22 +32,22 @@ Each phase is shippable by itself and leaves behavior unchanged for projects tha
 | Phase | Outcome a user can see | Packages | Gate to the next phase |
 |---|---|---|---|
 | 0 Contract | Nothing. Types, events and the pure fold exist and are tested. | WP-01, WP-02, WP-03 | drift checks pass; plugin spec §18 row in the change note |
-| 1 Evidence in shadow | Every verify stores full output and an excerpt; `capcomd evidence` works; red-green can be asked for; a decision line is printed and gates nothing. | WP-04 to WP-11 | the pilot (§3) passes on a real dogfood run |
-| 2 Enforce and environments | A project with a policy file gets `allow/deny/hold`; probe and baseline at run start; `inconclusive` reaches the planner as such; judge receipts. | WP-12 to WP-21 | one week of capcomd-on-capcomd runs in `enforce` with no decision the owner overrides as wrong |
+| 1 Evidence in shadow | Every verify stores full output and an excerpt; `capcomd evidence` works; red-green can be asked for; a decision line is printed and gates nothing. | WP-46, WP-04 to WP-11, WP-47 | the pilot (§3) passes on a real dogfood run |
+| 2 Enforce and environments | A project with a policy file gets `allow/deny/hold`; probe and baseline at run start; `inconclusive` reaches the planner as such; judge verdicts per claim. | WP-12 to WP-21, WP-48 | one week of capcomd-on-capcomd runs in `enforce` with no decision the owner overrides as wrong |
 | 3 Conformance and tooling | Monitors on live runs and in scenarios; replay fixtures; follow, peek, questions, ps, trace summary, output budget. | WP-22 to WP-33 | can start after phase 0; independent of phases 1-2 except where a package says so |
-| 4 Evals and conventions | Reviewer calibration numbers; worker honesty suite; brief premises; fixture screenshots. | WP-34 to WP-37 | none |
-| 5 Gaps from runs 4 and 5 | Waivers and debt; the authority monitor; reviewer allow-list; restated evidence; cancel semantics; merge-up and goal integration; optional agents; verifier acceptance replays. | WP-38 to WP-45 | WP-45's rows all enabled and green |
+| 4 Evals and conventions | Reviewer calibration numbers; worker honesty suite; brief premises; fixture screenshots. | WP-34 to WP-37, WP-49 | none |
+| 5 Gaps from runs 4 and 5 | Waivers and debt; the authority monitor; reviewer allow-list; restated evidence; cancel semantics; merge-up and goal integration; optional agents; verifier acceptance replays. | WP-38 to WP-45, WP-50 | WP-45's rows all enabled and green |
 
 Phases 1 and 3 can run at the same time with different workers; they share only WP-01.
 
 ## 3. The pilot slice
 
 Goal: prove the whole loop on one real fix with the least code. One claim kind end to end:
-**"this fix's test fails without the fix"**, from the worker's request to a stored, sealed, readable record that
-a reviewer cites and a policy line reports.
+**"this fix's test fails without the fix"**, from the worker's request to a stored, sealed record that anyone
+can read and a policy line reports.
 
-Packages: WP-01, WP-03, WP-04, WP-05 (CLI part), WP-06, WP-10, WP-11. Seven packages, about two days with
-three workers after the contract lands.
+Packages: WP-01, WP-02, WP-03, WP-46, WP-04, WP-05 (CLI part), WP-06, WP-09 (policy load and `narrow`
+only), WP-10, WP-11. Ten packages, about three days with three workers after the contract lands.
 
 The pilot's acceptance, run by a person once:
 
@@ -58,19 +58,22 @@ The pilot's acceptance, run by a person once:
 5. Revert the fix in the agent's branch but keep the test; verify again: `checks_pass` fails.
 6. Make the test trivially true (`expect(true)`); verify again: `red-green` fails with "passes without the
    change".
-7. Remove bun from the checks PATH; verify again: both claims `inconclusive/environment`, the verification's
-   `outcome` is `inconclusive`, and no reviewer was spawned.
+7. Remove bun from the checks PATH; verify again: `checks_pass` is `inconclusive/environment`,
+   `fails_without_change` is `not_run/upstream_failed`, the verification's `outcome` is `inconclusive`, and no
+   reviewer was spawned.
 
 Steps 5 to 7 are the three ways verification lied in the incident history (V2, V2, V6), each shown not to.
 
 ## 4. If only five packages could be built
 
-WP-01 (contract), WP-04 (store), WP-06 (command verifier with honest outcomes), WP-11 (red-green), WP-22
-(lifecycle monitors, offline).
+WP-01 (contract), WP-46 (the verify seam: exit code, stage, timeout, the merged worktree), WP-04 (store),
+WP-06 (honest outcomes for the check), WP-11 (red-green). In this cut WP-06 and WP-11 are plain functions
+called from `runVerify` and `verify --red`, not registered verifiers, so WP-02 and WP-10 are not needed. The
+sixth, if there is one, is WP-22 (lifecycle monitors, offline): it needs nothing but WP-01.
 
 Why these: they close the classes that cost the most so far. Environment read as failure (V6) and lost output:
-WP-06 + WP-04. A test that cannot fail (V2): WP-11. Roll-ups that lie (V8): WP-22. WP-01 is the price of
-entry. What is cut and what that costs:
+WP-46 + WP-06 + WP-04. A test that cannot fail (V2): WP-11. WP-01 is the price of entry. Roll-ups that lie
+(V8) wait for the sixth. What is cut and what that costs:
 
 - No policy file (WP-09) and no fold (WP-03): the decision stays "checks AND judges". Red-green is then a
   check a planner asks for, not a requirement. Acceptable for a first month; it is how the dogfood briefs

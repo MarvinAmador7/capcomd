@@ -105,7 +105,10 @@ When: at run start, before the first agent is spawned, in the daemon (so the CLI
 for every place the run will use.
 
 What: build the `EnvironmentRecord`; for each named check, resolve its first program (the branch's
-`firstProgram` logic). Emit `env.probed { runId, envId, place, capabilities, missing: string[] }`.
+`firstProgram` logic). On a host place this runs on the host. For Docker and boxd no machine is started for
+the probe: `tools` come from what the environment image recorded when it was built `[assumption: the env
+build records tool versions; if not, tools is empty and the baseline is what finds a missing tool]`, and
+capabilities come from the provider's caps. Emit `env.probed { runId, envId, place, capabilities, missing: string[] }`.
 
 Outcome: any missing program → the run does not start. The error names the program, the check and the fix
 command. This generalizes the branch's This-Mac-only CLI refusal to every place and every front door.
@@ -132,7 +135,7 @@ Result, per check:
 | Baseline | Meaning | Effect |
 |---|---|---|
 | `pass` | the check can pass here | none |
-| `inconclusive/environment` | it cannot start here | the run does not start; the owner is told: `baseline: unit cannot run on This Mac: bun: not found`. The owner fixes the place, or starts the run with a waiver ([policies.md](policies.md) §10), in which case every `checks_pass:unit` verdict is `not_run/waived` |
+| `inconclusive/environment` | it cannot start here | no agent is spawned; the run waits on one question to the owner, asked by capcomd itself: `baseline: unit cannot run on This Mac: bun: not found` with three answers: fixed (run it again), waive ([policies.md](policies.md) §10; every `checks_pass:unit` verdict is then `not_run/waived`), stop |
 | `fail` | the base is red here | per policy `baselineRed`: `"ask"` (default: before any agent starts, a question to the owner with the failing ids and three options: fix first, compare against baseline, stop), `"compare"`, `"refuse"` |
 
 `compare` means `no_regression` semantics for that check: only tests that pass on base and fail on the subject
@@ -154,7 +157,7 @@ How close a verifier's interaction is to the real thing. Set by the verifier on 
 | Fidelity | Meaning | Example here |
 |---|---|---|
 | `real` | the built artifact, driven by the same input path a user uses | a HID-level click on the built app; the published CLI in a fresh HOME |
-| `logical` | the built artifact, driven through an automation interface | the e2e harness's accessibility press on the test copy of the app `[repo .claude/skills/verifying-changes/SKILL.md:49]` |
+| `logical` | the built artifact, driven through an automation interface | the e2e harness driving the test copy of the app through the accessibility tree with logical input `[repo .claude/skills/verifying-changes/SKILL.md:59]` |
 | `fixture` | a part of the product rendered or run in isolation | a single SwiftUI view rendered to a PNG; a unit test |
 | `mock` | the product against a stand-in for its dependency | the app against the mock daemon |
 

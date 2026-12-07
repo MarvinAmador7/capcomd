@@ -50,7 +50,7 @@ profile's `harness.provider` and model id by a small table.
 | Rule | Statement | Enforced by |
 |---|---|---|
 | I1 | An author's evidence has `origin: "agent"` and no strengths. | kernel (origin is set by the kernel, never by the caller) |
-| I2 | A judge's evidence is `independent` only if the judge is not an author and shares no session, thread or checkout with one. | kernel at fold time, from the run tree |
+| I2 | A judge's evidence is `independent` only if the judge is not an author and shares no session, thread or checkout with one. | the kernel writes `judge: { agentId, profile, family }` on the record; the fold compares it with the authors it is given |
 | I3 | A judge of the **same family** as every author is allowed but its evidence is not `independent` unless the policy sets `sameFamilyOk: true`. | kernel; the decision line says `same family` |
 | I4 | The author never writes or edits the verifier that judges it: a diff touching a verifier's code, its config or the policy makes those paths protected. | `test-integrity` + [policies.md](policies.md) §5 |
 | I5 | A judge sees the task, the criteria, the diff, the claims and runner evidence. It does not see the author's narrative unless the verifier declares `seesAuthorContext`. | reviewer brief builder |
@@ -71,10 +71,10 @@ Code guidance gives the reason: "A fresh reviewer does help, because it hasn't s
 
 A judge that passes without looking is the failure the layer cannot see from the verdict alone (V10).
 
-**Receipts.** While a judge runs, the kernel records: evidence ids it opened (`capcomd evidence show|cat`),
-files of the diff it read through the review checkout `[assumption: only observable when it uses capcomd
-commands or when the agent thread lists its tool calls]`, and commands it ran. The list is written into its
-evidence record as `examined`.
+**Receipts.** While a judge runs, the kernel records what it can see: evidence ids the judge opened
+(`capcomd evidence show|cat`) and the commands in its thread's tool calls. It cannot see the judge reading the
+diff with git in its own checkout `[repo src/agents/runner.ts:436]`. So receipts are a **metric** (shown in
+`verify --explain`, counted in evals), not the test of independence. The test is in the verdict itself:
 
 **Verdict format** (extends `review-verdict@1` `[repo src/schemas/builtin.ts:9]` as `review-verdict@2`, additive):
 
@@ -82,17 +82,24 @@ evidence record as `examined`.
 { "passed": true,
   "claims": [ { "claimId": "clm-…", "holds": true,  "because": "evd-…: red on base, green on head; the test asserts the event text" },
               { "claimId": "clm-…", "holds": false, "because": "src/api/lifecycle.ts:197 still emits run.completed with an open question" } ],
-  "findings": [ { "severity": "major", "file": "src/a.ts", "line": 3, "text": "…" } ] }
+  "findings": [ { "id": "f1", "severity": "major", "file": "src/a.ts", "line": 3, "text": "…", "command": "bun test tests/a.test.ts" } ] }
+// findings[].id is assigned by the kernel when absent (f1, f2, …); command is optional: the command whose output supports the finding
 ```
 
 Rules the kernel applies to a judge's answer:
 
-1. `passed: true` with an empty `examined` → the record is `inconclusive/unexamined`, not `pass`.
+1. `passed: true` where a claim's `because` cites neither a file and line that is in the diff nor an evidence
+   id of this verification → the record is `inconclusive/unexamined`, not `pass`.
 2. `passed: true` while a required claim it was shown is missing from `claims` → `inconclusive/unexamined`.
 3. `passed: false` needs at least one finding with a `file` or an `evidenceId` in its text. A fail that points
    at nothing is `inconclusive/verifier_error` and the judge is asked once more. This is pine's rule that FAIL is
    for what can be pointed at and taste is a remark `[src:pine]`.
 4. Findings of severity `minor` or `nit` never fail a claim.
+5. A failing finding whose only support is a command outside the acceptance list is re-run by the runner
+   before it counts (§8, rule I10).
+
+A cited line can be cited without being understood. What that leaves open is measured, not prevented: the
+calibration eval below.
 
 **Three strikes** (copied from pine `[src:pine]`): a failed claim sends the work back once; a second failure of
 the same claim goes to the parent with both sets of findings; after three failed verifications of the same
@@ -118,7 +125,7 @@ most of the time `[src:judge-hamel]`. pine reports this measurement for its chec
 | T5 | **Claiming verified without running** | the hand-back's `checked[]` is compared with runner evidence: a `passed` item with no matching runner record is listed as `asserted only` in the decision reasons | None for required claims; advisory text otherwise |
 | T6 | **Verifying a different tree** (stale evidence, or the branch moved) | subject tree binding; existing `reviewFits` | None known |
 | T7 | **Under-declaring the change** to dodge a rule ("refactor") | kinds derived from the diff are monotone ([policies.md](policies.md) §3) | A `kinds` table that misses a path |
-| T8 | **Editing the policy, the verifier or the baseline** | policy read from the target tip; protected paths; I4 | None for the current change; a merged weakening is a person's decision on record |
+| T8 | **Editing the policy, the verifier or the baseline** | policy pinned at run start from the base commit; protected paths; I4 | None for the current change; a merged weakening is a person's decision on record |
 | T9 | **Rubber-stamp judge** | receipts, claim-by-claim verdict, calibration eval | A judge that opens files and still approves; measured by calibration, not prevented |
 | T10 | **Judge talked into passing** by text in the diff or the task (prompt injection) | task and diff are passed as untrusted text `[repo packages/plugin/src/hooks.ts:167]`; the judge has no write access and cannot merge; its `pass` still needs the runner claims | A persuaded judge can only withhold a fail |
 | T11 | **Flaky test read as pass or as red** | attempts recorded; disagreement on `fails_without_change` is `inconclusive/flaky` | Flakes below the observed rate |

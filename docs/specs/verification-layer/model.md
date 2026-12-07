@@ -63,14 +63,17 @@ Five nouns. All ids are stable strings; all records are immutable once written.
 // proposed
 interface Subject {
   tree: string;            // git tree hash of the tested tree (the agent's commit put on the target)
-  commit: string;          // the agent's commit (Verification.tested.commit today)
+  commit: string;          // the agent's commit
   baseTree: string | null; // tree of the target commit it was put on; null in a dry run
   targetSha: string | null;
 }
 ```
 
-The existing verification already names the tested commit and target commit `[repo packages/plugin/src/shapes.ts:147]`
-and the pass cache already keys on the tree `[repo src/merge/verify.ts:60]`. The subject keeps both.
+The existing verification names the merged commit the checks ran on and the target commit
+`[repo packages/plugin/src/shapes.ts:147]`; the agent's own commit is in the judging payload
+`[repo packages/plugin/src/hooks.ts:164]`; the pass cache keys on the tree `[repo src/merge/verify.ts:60]`. The
+subject keeps all three. It exists only after capcomd has put the agent's commit on the target (the integrate
+step, [verifier-interface.md](verifier-interface.md) §5): that is when `tree` becomes known.
 
 **Claim.** One statement about a subject that someone wants relied on.
 
@@ -87,7 +90,7 @@ type ClaimKind =
   | "accepted_by_person"     // a person approved
   | "premise_holds"          // a statement in the brief was confirmed against the repository
   | "merges_cleanly"         // the branch merges onto the current target with no conflict (policies.md §11)
-  | "findings_addressed";    // every finding of the verification that rejected an earlier tree is answered (independence-and-threats.md §4)
+  | "findings_addressed";    // every finding of the verification that rejected an earlier tree is answered (independence-and-threats.md §8)
 
 interface Claim {
   claimId: string;           // "clm-" + first 16 hex of sha256(runId, subject.tree, kind, key)
@@ -142,7 +145,8 @@ interface Evidence {
   queuedMs: number;          // time spent waiting for a slot or a lock before it started
   cost: { usd: number; notionalUsd: number } | null;   // billed, and what a plan login would have cost; judges only
   fingerprint: string | null; // evidence-store.md §6
-  examined?: string[];        // judge only: evidence ids and files it opened (independence-and-threats.md §4)
+  judge?: { agentId: string; profile: string; family: string };   // judge only; independence-and-threats.md §3
+  examined?: string[];        // judge only: evidence ids, files and commands it opened or ran (a metric, §4 there)
   seal: string;               // evidence-store.md §5
 }
 ```
@@ -160,6 +164,7 @@ interface ClaimVerdict {
   claimId: string;
   outcome: Outcome; cause?: Cause;
   strengths: Strength[];     // which properties the passing evidence has, §5
+  attemptsAgree: boolean;    // false when attempts on this tree disagreed (step 4)
   evidenceIds: string[];     // the records the verdict rests on, newest last
   reasons: string[];         // at most 5 lines of 200 characters
 }
@@ -181,9 +186,9 @@ Evidence is not ranked on one ladder. It has three independent properties, and a
 
 | Strength | Holds when | Counters |
 |---|---|---|
-| `reproduced` | `origin` is `runner` or `service`: capcomd ran the recipe on the subject tree itself, in a probed environment, and `reach.units > 0` | V1, V3, V5 |
-| `discriminating` | `sensitivity.kind` is not `none`: the same recipe gave the opposite outcome without the change (red on base), or killed a seeded defect | V2 |
-| `independent` | the examiner did none of the work, is not the author's ancestor or descendant in the run tree, and, for a model judge, is a different model family from the author; `examined` is not empty | V5, V10 |
+| `reproduced` | `origin` is `runner` or `service`: capcomd ran the recipe on the subject tree itself, in a probed environment, and `reach.units > 0` (or `reach` is `null` for a claim kind that allows unknown reach, §6) | V1, V3, V5 |
+| `discriminating` | `sensitivity.kind` is not `none`: named tests that are new, or green in the baseline, failed without the change (red on base) and passed with it; or a seeded defect was caught. A non-zero exit that cannot be tied to named tests does not count | V2 |
+| `independent` | the examiner did none of the work, is not the author's ancestor or descendant in the run tree, is, for a model judge, a different model family from the author, and its verdict gives a reason per claim that cites a file and line of the diff or an evidence id | V5, V10 |
 
 Why not levels: a judge's acceptance can be independent and never discriminating; a red-green proof is
 discriminating and involves no independent mind. A single ladder forces a false order on them. `[believed]`
@@ -212,7 +217,10 @@ Rules:
 
 ## 7. The verdict fold (normative)
 
-Input: one claim, all evidence records whose `claimIds` contain it. Output: one `ClaimVerdict`.
+Input: one claim, all evidence records whose `claimIds` contain it, and a small context
+`{ authors: string[]; authorFamilies: string[]; sameFamilyOk: boolean; waived: boolean }` that the caller reads
+from the run tree and the policy. Output: one `ClaimVerdict`. Given the same three inputs it returns the same
+output.
 
 1. Drop records whose `subject.tree` differs from the claim's subject tree (V3).
 2. Drop records with `origin: "agent"` from the outcome computation; keep their ids in `evidenceIds`.
@@ -227,7 +235,8 @@ Input: one claim, all evidence records whose `claimIds` contain it. Output: one 
    - any `inconclusive` with no later conclusive attempt → `inconclusive` with that cause.
 5. Across groups: any `fail` → `fail`; else any `inconclusive` → `inconclusive` (first cause); else `pass`.
 6. `strengths` = the intersection of strengths over the passing groups, plus `independent` if any passing
-   record has it.
+   record has `judge` set, `judge.agentId` is not in `authors`, and `judge.family` is not in `authorFamilies`
+   (or `sameFamilyOk`).
 7. `reasons` = the `summary` of each non-pass record, newest first, at most 5.
 
 The fold is a pure function. It is the same code in the daemon, in `capcomd verify --explain`, in replay and in
@@ -237,8 +246,9 @@ liveness `[src:orca]`; Bazel-style and CI systems keep error apart from failure 
 ## 8. What the model deliberately leaves out
 
 - **A merge queue / merge candidate object.** The checks already run on the branch put on the target as it is
-  now `[repo src/merge/verify.ts:198]`, and the merge re-checks under the target lock
-  `[repo docs/spec/plugin-api.md:1016]`. A queue adds a scheduler for a problem not yet observed.
+  now `[repo src/merge/verify.ts:198]`, and the merge is gated under the target's lock
+  `[repo docs/spec/plugin-api.md:1016]`. A queue adds a scheduler for a problem one planner merging onto one
+  goal branch has not shown; the goal-tip verification ([policies.md](policies.md) §11) covers the combined tree.
 - **Confidence scores.** A number between 0 and 1 invites thresholds nobody can justify. Outcomes are a closed
   set; strengths are booleans.
 - **"Flaky" as an outcome.** Flakiness is a property of several attempts, recorded on the reliability record

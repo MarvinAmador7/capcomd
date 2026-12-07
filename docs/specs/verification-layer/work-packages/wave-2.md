@@ -12,16 +12,18 @@ failed verification of one task stops the loop.
 
 **Read.** [../policies.md](../policies.md) §4; [../independence-and-threats.md](../independence-and-threats.md) §4.
 
-**Touch.** `src/primitives/ops.ts` (`runVerify`: state from the decision when enforcing; `hold` → the existing
-park path used for merge approvals; strike counter in the task's kv); `src/verification/pipeline.ts`
+**Touch.** `src/primitives/ops.ts` (`runVerify`: state from the decision when enforcing; `hold` → park the
+verification with a new approval kind `verification`, built like the merge hold's park but on the verify op;
+strike counter in the task's kv); `src/api/contract.ts` and generated files (the approval kind); `src/verification/pipeline.ts`
 (inconclusive retry count from the policy); `tests/scenarios/verify-enforce.test.ts`; `changes/verify-enforce.md`.
 
 **Deps.** WP-09, WP-10.
 
 **Red-first acceptance test** (scenario, fake agents, a policy file on the target):
 1. policy requires `fails_without_change` for kind `fix`; a fix with no such claim → the kernel adds the claim,
-   it is `not_run`, decision `hold`, verification not `passed`, an approval of kind `merge` is requested;
-2. the person approves → `accepted_by_person` evidence is recorded for that tree and the merge lands;
+   it is `not_run`, decision `hold`, verification not `passed`, an approval of kind `verification` is requested;
+2. the person approves → `accepted_by_person` evidence is recorded for that tree, the verification becomes
+   `passed`, and `merge --require <vfy>` then lands;
 3. a new commit on the branch voids the approval (the next verification holds again);
 4. the same policy in `shadow` → `state: passed` as today (control);
 5. three failed verifications of one task → the fourth `verify` call is refused with code `three_strikes` and
@@ -40,12 +42,14 @@ park path used for merge approvals; strike counter in the task's kv); `src/verif
 
 **Read.** [../environments.md](../environments.md) §3, §4.1; [../rollout.md](../rollout.md) §1.
 
-**Touch.** `src/verification/environment.ts` (`probe(place, checks)`, `envIdOf`, capability probes);
+**Touch.** `src/verification/environment.ts` (`probe(place, checks)`, `envIdOf`, capability probes, `plan()`);
+`src/verification/pipeline.ts` (call `plan()` before each verifier; replace the `"unprobed"` envId);
 the run-start path in the daemon (find where `POST /v1/runs` resolves the sandbox; call the probe there);
 `src/api/contract.ts` (`env.probed`); generated files; `tests/verification/environment.test.ts`;
 `tests/scenarios/run-probe.test.ts`; `changes/run-probe.md`.
 
-**Deps.** WP-01. Reuses `firstProgram` / `missingCheckPrograms` from the merged branch.
+**Deps.** WP-02, WP-10. Reuses `firstProgram` / `missingCheckPrograms` from the merged branch. No machine is
+started for a Docker or boxd probe (environments §4.1); only the host and fake-host probes run commands.
 
 **Red-first acceptance test.**
 1. `envIdOf` is stable for equal inputs and differs when a tool's version line differs;
@@ -53,8 +57,8 @@ the run-start path in the daemon (find where `POST /v1/runs` resolves the sandbo
    name, the check name and a fix line; no agent is spawned (on base: the run starts; red);
 3. with a valid check: `env.probed` is emitted before the first `agent.spawned`, with `capabilities`
    containing `git` and `exec`;
-4. a verifier with `needs: ["display"]` on a place without it is planned as `not_run/unsupported_environment` (unit test
-   on a small `plan()` helper exported for WP-10's pipeline to call).
+4. a fake verifier with `needs: ["display"]` on a place without it is not run and its claim is
+   `not_run/unsupported_environment` (pipeline test).
 
 **Reviewer checks.** The CLI's existing refusal on This Mac still works (its test passes); the probe adds less
 than 2 s to a run start in the scenario's timing.
@@ -89,16 +93,18 @@ credential variable is present in the machine's environment (assert on `env`).
 
 ---
 
-## WP-15 Baseline and `regression` verifier
+## WP-15 Baseline before the first agent
 
-**Goal.** The base tree's check results are known per place and cached; a red or unrunnable base is reported
-once; `no_regression` compares with it.
+**Goal.** The base tree's check results are known per place and cached, before any agent starts; an
+unrunnable or red base is put to the owner once.
 
-**Read.** [../environments.md](../environments.md) §4.2; [../verifier-interface.md](../verifier-interface.md) §4.4.
+**Read.** [../environments.md](../environments.md) §4.2.
 
-**Touch.** `src/verification/baseline.ts` (`ensureBaseline(run)`: background start, cache by fingerprint,
-result lookup); `src/verification/verifiers/regression.ts`; `src/verification/reach.ts` (failing test ids for
-bun test); the pipeline's wait for the baseline; `tests/verification/baseline.test.ts`;
+**Touch.** `src/verification/baseline.ts` (`ensureBaseline(run)`: run each required check on the base tree
+through the `command` verifier and the same `Workspace` path, cache by fingerprint, result lookup); the
+run-start path (wait for it when the policy says `blocking`); a question raised by capcomd itself, with no
+asking agent (an approval of kind `question` whose `requestedBy` is the run: check the approval shape allows
+it; if not, add that case and list it in the hand-back); `tests/verification/baseline.test.ts`;
 `tests/scenarios/baseline.test.ts`; `changes/run-baseline.md`.
 
 **Deps.** WP-06, WP-13.
@@ -106,16 +112,15 @@ bun test); the pipeline's wait for the baseline; `tests/verification/baseline.te
 **Red-first acceptance test.**
 1. two runs on the same base tree and place run the baseline command once (count executions of a check script
    that appends to a file);
-2. a base whose check cannot start → the first verification's `checks_pass` is `inconclusive/environment` with
-   the baseline's text, and the check is not run again;
-3. a red base with policy `baselineRed: "ask"` → one question to the owner listing the failing test ids;
-4. `regression`: a test failing on base and on head does not fail `no_regression`; a test passing on base and
-   failing on head does;
-5. with the default `baseline: "blocking"` and no cached result, no `agent.spawned` precedes the baseline's
-   evidence record; with a cached result the first spawn is not delayed; with `"background"` agents are spawned
-   first (order of events in each case);
-6. the baseline runs through the same `Workspace` as a verification: its record's `environment.checkout`,
-   and the `HOME` and `PATH` its check script prints, equal those of a later verification in the same run.
+2. a base whose check cannot start → no `agent.spawned`; one question to the owner with the answers fixed /
+   waive / stop; answering "fixed" runs the baseline again;
+3. a red base with `baselineRed: "ask"` → no `agent.spawned`; one question listing the failing output's
+   excerpt;
+4. with the default `baseline: "blocking"` and no cached result, no `agent.spawned` precedes the baseline's
+   evidence record; with a cached result the first spawn is not delayed; with `"background"` agents are
+   spawned first (order of events in each case);
+5. the baseline's record has the same `environment.checkout`, and its check script prints the same `HOME` and
+   `PATH`, as a later verification in the same run.
 
 **Reviewer checks.** With a warm cache, run-start time in the scenario is not longer than on base by more
 than 2 s.
@@ -134,20 +139,24 @@ is not a pass.
 **Touch.** `src/plugins/gate-reviewer/review.ts` (`reviewBrief` gains a claims section; `parseReview` accepts
 `claims[]`); `src/agents/runner.ts` (`buildReviewPrompt`: the v2 line and "open the evidence with
 `capcomd evidence show`"); `src/schemas/builtin.ts` (`review-verdict@2`, additive);
-`src/verification/receipts.ts` (collect evidence reads by the reviewer's token from the routes of WP-05, and
-its tool calls from its thread); `src/verification/family.ts` (profile → family table);
-`src/verification/verifiers/judge-reviewer.ts` (maps the review to an evidence record, applies the four rules);
+`src/verification/receipts.ts` (collect evidence reads by the reviewer from WP-05's read log, and its tool
+calls from its thread, as a metric); `src/verification/family.ts` (profile → family table);
+`src/verification/verifiers/judge-reviewer.ts` (maps the review to an evidence record with `judge: { agentId, profile, family }`, assigns finding ids,
+applies rules 1 to 4);
 tests under `tests/verification/judge.test.ts`, `tests/plugins/gate-reviewer*.test.ts` extended.
 
 **Deps.** WP-05, WP-10.
 
 **Red-first acceptance test.**
-1. a `passed: true` verdict with empty `examined` → record `inconclusive/unexamined`;
+1. a `passed: true` verdict whose `because` for a claim cites no file and line of the diff and no evidence id
+   of this verification → record `inconclusive/unexamined`; citing `src/a.ts:3` when that line is in the diff
+   → `pass`;
 2. `passed: true` omitting a required claim it was shown → `inconclusive/unexamined`;
 3. `passed: false` with no file and no evidence id in any finding → `inconclusive/verifier_error` and one
    re-ask (count spawns);
 4. only `minor` findings with `passed: false` → the claim is not failed;
-5. reviewer profile of the author's family → strengths lack `independent`; with `sameFamilyOk` → present;
+5. the record's `judge.family` equals the author's → the folded strengths lack `independent`; with
+   `sameFamilyOk` → present; findings without an `id` get `f1`, `f2`, … in order;
 6. an old `review-verdict@1` answer still parses (existing tests unchanged);
 7. the brief text contains each claim's id and its evidence ids and does not contain the author's hand-back.
 
@@ -155,7 +164,7 @@ tests under `tests/verification/judge.test.ts`, `tests/plugins/gate-reviewer*.te
 `tests/scenarios/gates.test.ts`.
 
 **Size / risk.** L / medium. If receipts from the thread prove unreliable, ship receipts from evidence reads
-only and say so. **Do not touch.** Reviewer spawn ordering in `index.ts`.
+only and say so (they are a metric; no rule depends on them). **Do not touch.** Reviewer spawn ordering in `index.ts`.
 
 ---
 
@@ -168,7 +177,7 @@ inside its machine.
 [../evidence-store.md](../evidence-store.md) §7.
 
 **Touch.** `src/verification/crosscheck.ts` (`crossCheck(handback.checked, evidence)` → lines `asserted only`);
-`src/subagents/rpc.ts` + `src/subagents/token.ts` (an `evidence` op for the in-machine CLI, add only);
+`src/subagents/rpc.ts` + `src/subagents/token.ts` (the `add` action on WP-05's in-machine `evidence` op);
 `src/subagents/skill.ts` (two lines telling agents to attach outputs); `src/verification/pipeline.ts`
 (append cross-check lines to the decision reasons); tests.
 
@@ -237,12 +246,14 @@ package). **Do not touch.** `e2e/desktop/harness/lock.ts` (WP-21 adopts the serv
 **Goal.** Flake history per verifier is derived from evidence; an immature verifier cannot block; a quarantine
 has an owner and an expiry.
 
-**Touch.** `src/verification/reliability.ts`; `src/verification/decide.ts` (maturity forces advisory;
-quarantined test ids removed from failures); `capcomd verifier list|promote|quarantine|unquarantine`; tests.
+**Touch.** `src/verification/reliability.ts` (also stores each verifier's effective maturity per project);
+`src/verification/decide.ts` (maturity forces advisory); the `command` and `regression` verifiers (a
+quarantined test id, where WP-48's parser reports ids, does not fail the claim and is named in the summary); `capcomd verifier list|promote|quarantine|unquarantine`; tests.
 
-**Deps.** WP-04, WP-09.
+**Deps.** WP-04, WP-09; WP-48 for quarantine by test id (ship verifier-level quarantine alone if it has not
+merged).
 
-**Red-first acceptance test.** (1) 50 synthetic records with 3 disagreeing attempts → `flakeRate` 0.06;
+**Red-first acceptance test.** (1) 50 synthetic verifications, 3 with disagreeing attempts → `flakeRate` 0.06;
 (2) a verifier at `soak` whose required claim fails → decision is not `deny` and the reasons say
 `advisory (soak)`; (3) `quarantine` without `--owner` or `--expires` is refused; (4) an expired quarantine is
 ignored and named in the reasons; (5) `promote` is refused under 30 runs with the counts printed.
@@ -277,3 +288,24 @@ above the limit → waits, then `inconclusive/environment` with the load in the 
 verifier once, by a person or an agent with Accessibility; say if not run.
 
 **Size / risk.** M / medium. **Do not touch.** e2e test files; `apps/menubar/**`.
+
+---
+
+## WP-48 `regression` verifier and test-id parsing
+
+**Goal.** With a red base, only tests that passed on the base and fail on the change fail `no_regression`.
+
+**Read.** [../verifier-interface.md](../verifier-interface.md) §4.4; [../environments.md](../environments.md) §4.2.
+
+**Touch.** `src/verification/reach.ts` (`parseTestIds(output)` → passing and failing ids for bun test);
+`src/verification/verifiers/regression.ts`; the baseline record gains the failing ids;
+`src/verification/verifiers/red-green.ts` (use the ids for the red set, verifier-interface §4.3 step 3);
+tests with recorded bun outputs as fixtures.
+
+**Deps.** WP-06, WP-15 (and WP-11 for the red set; skip that part if it has not merged).
+
+**Red-first acceptance test.** From three recorded bun test outputs: ids parsed exactly; a test failing on
+base and on head does not fail `no_regression`; a test passing on base and failing on head does, by name;
+output that does not parse → the verifier says `compared by exit code only` and behaves as `checks_pass`.
+
+**Size / risk.** M / medium (parsing a runner's text output; assumption A1). **Do not touch.** The fold.

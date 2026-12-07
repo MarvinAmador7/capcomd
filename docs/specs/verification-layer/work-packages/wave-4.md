@@ -1,24 +1,24 @@
 # Wave 4: gaps shown by dogfood runs 4 and 5
 
 Read [../work-packages.md](../work-packages.md) §1-2 before your package. These came from checking the spec
-against the real errors of runs 4 and 5. WP-39, WP-42, WP-44 and WP-45 need only waves 0 and 3 and can start
+against the real errors of runs 4 and 5. WP-39, WP-44 and WP-45 need only wave 3 packages and can start
 early; the rest need the pipeline (WP-10).
 
 ---
 
-## WP-38 Waivers and verification debt
+## WP-38 Waivers: record, commands, decision
 
-**Goal.** A person can let a run proceed without a required claim, on record, and the goal is not "ready"
-until what is owed has been run.
+**Goal.** A person can let a run proceed without a required claim, on record, and the decision says so
+everywhere it is printed.
 
-**Read.** [../policies.md](../policies.md) §10.
+**Read.** [../policies.md](../policies.md) §10, rules 1 to 3, 5 and 6.
 
 **Touch.** `src/verification/waivers.ts` (create, list, pay; stored in the run's kv under a reserved key and as
-evidence records of verifier `waiver`); `capcomd verify waive|pay`; `capcomd run checks` (refuse a narrowing
-without `--waive`); `src/verification/decide.ts` (`not_run/waived` is met-with-waiver; `Decision.waivers`);
-`src/primitives/goal.ts` (reason `verification_debt` beside `nothing_landed`); `capcomd pr open` (refuse or
-write the debt into the PR body with `--with-debt`); contract additions (`passed_with_waiver`,
-`verification.waived`, `verification.debt_paid`); status text; tests; change note.
+evidence records of verifier `waiver`); `src/cli/commands/waive.ts` (`capcomd verify waive|pay`);
+`capcomd run checks` (refuse a narrowing without `--waive`); the pipeline (pass `waived` in the fold's
+context); `src/verification/decide.ts` (`not_run/waived` does not block; `Decision.waivers`); contract
+additions (`passed_with_waiver`, `verification.waived`, `verification.debt_paid`); status and follow text;
+tests; change note. Adds monitor L13's feed pair with WP-50.
 
 **Deps.** WP-09, WP-10, WP-12.
 
@@ -28,17 +28,15 @@ write the debt into the PR body with `--with-debt`); contract additions (`passed
 2. with `--waive --why … --owed "full test:fast"` → a waiver exists whose `owed.recipe` is the original
    command; the next verification's decision is `allow` with `waivers` set, its text contains `1 waiver`, and
    `outcome` is `passed_with_waiver`;
-3. the planner finishes with every merge landed → the goal is `stopped`, reason `verification_debt`, and no
-   `run.goal_completed` is emitted;
-4. `capcomd verify pay <run> <wvr>` runs the owed recipe on the goal tip; on pass the goal can complete;
-5. an agent's token calling the waive route gets 403;
-6. `capcomd pr open` with open `before_pr` debt is refused; with `--with-debt` the PR body (fake forge)
-   contains a "Verification debt" section.
+3. `capcomd verify pay <run> <wvr>` runs the owed recipe on the goal tip; on pass `paidBy` is set and
+   `verification.debt_paid` is emitted;
+4. a token without the `approve` scope, and an agent's token, get 403 from the waive route;
+5. `capcomd status` and `capcomd evidence list` both show the open waiver.
 
-**Reviewer checks.** Search the diff for any path where a waived claim prints as `pass` or `passed` with no
-waiver text: there must be none (`grep -n "passed" ` on the status and follow formatters, read each).
+**Reviewer checks.** Read the status and follow formatters: no path prints a waived claim as `pass` or the
+verification as plain `passed`.
 
-**Size / risk.** L / medium. Split the PR-body part into WP-38b if over 600 lines. **Do not touch.** The fold.
+**Size / risk.** M / medium. **Do not touch.** `src/primitives/goal.ts` (WP-50).
 
 ---
 
@@ -55,7 +53,7 @@ a thread tool item, or both. Build the monitor on what is true.
 
 **Touch.** `src/verification/monitors/authority.ts` (pattern table; own-path exemption by parent span name and
 by the agent's own branch); the monitor's thread-item reader; `capcomd doctor` (one line: is the project's
-target branch protected on the forge, through the forge seam; "unknown" when the forge cannot say); tests;
+target branch protected on the forge, through the forge seam; `unknown` when the forge cannot say); tests;
 `docs/` note on a scoped token for host agents (text only; the setting is Q15).
 
 **Deps.** WP-22; WP-24 for span reading. Online firing needs WP-23.
@@ -65,9 +63,11 @@ target branch protected on the forge, through the forge seam; "unknown" when the
 `git push origin main` → violation; `git push --force-with-lease origin <own branch>` → violation;
 `gh pr merge 361 --squash` → violation; `gh api -X DELETE repos/o/r/git/refs/heads/x` → violation;
 `gh pr view 361` and `git push --dry-run` → none; a redacted command (`… --token ‹redacted›`) still matches.
-On base the monitor file does not exist (stub red).
+On base the monitor file does not exist (stub red). The doctor line: with the fake forge reporting an
+unprotected target, `capcomd doctor` prints `target main: not protected on the forge`; reporting protected,
+`protected`; a forge without the call, `unknown`.
 
-**Reviewer checks.** Feed the monitor the run-5 fixture (WP-45) and list what it flags.
+**Reviewer checks.** Every violating row has a near-identical non-violating row in the table.
 
 **Size / risk.** M / medium (false positives would train people to ignore it: every pattern has a negative row).
 **Do not touch.** Agents' credentials or the forge's settings.
@@ -83,14 +83,14 @@ On base the monitor file does not exist (stub red).
 **Touch.** `src/plugins/gate-reviewer/review.ts` (`reviewBrief`: "Commands you may run to judge" from the
 claims' recipes and the run's checks; "run nothing else that is heavy; one at a time through `capcomd lock`");
 `src/verification/receipts.ts` (classify each command `acceptance | extra`);
-`src/verification/verifiers/judge-reviewer.ts` (rule 5: a failing finding supported only by an extra command →
-one runner re-run under the lock → evidence or downgrade); tests.
+`src/verification/verifiers/judge-reviewer.ts` (rule 5: a failing finding whose `command` field is not in the acceptance list and that cites no file and
+line → one runner re-run of that command under the lock → evidence or downgrade); tests.
 
 **Deps.** WP-16, WP-19.
 
 **Red-first acceptance test.** (1) the brief lists exactly the red command, the green command and the named
-checks; (2) a verdict `passed: false` whose one finding cites `bun run test:scenarios` (not in the list), and
-the runner's re-run passes → the claim is not failed and the reasons say `extra command not reproduced`;
+checks; (2) a verdict `passed: false` whose one finding has `command: "bun run test:scenarios"` (not in the list)
+and no file, and the runner's re-run passes → the claim is not failed and the reasons say `extra command not reproduced`;
 (3) same, and the runner's re-run fails → `fail`, with the runner's record as the evidence; (4) a finding with
 a file and line and no command is unaffected.
 
@@ -111,9 +111,9 @@ of the same task ended `deny`; tests.
 
 **Deps.** WP-10, WP-16.
 
-**Red-first acceptance test** (scenario): verification 1 denies with two findings; (1) the rework's hand-back
-with no `addressed[]` → `findings_addressed` fails, listing both; (2) with one entry → fails, listing the
-other; (3) with both, one citing an evidence id of the old tree → fails for that one (`evidence is for another
+**Red-first acceptance test** (scenario): verification 1 denies with two findings, `f1` and `f2` (ids from WP-16); `addressed[].finding` is that id.
+(1) the rework's hand-back with no `addressed[]` → `findings_addressed` fails, listing both; (2) with an entry
+for `f1` only → fails, listing `f2`; (3) with both, one citing an evidence id of the old tree → fails for that one (`evidence is for another
 tree`); (4) with both and evidence on the new tree → pass; (5) a `fails_without_change` pass from the old tree
 does not satisfy the requirement on the new tree (decision open).
 
@@ -132,11 +132,11 @@ whose result has a pushed commit, is verifiable whatever its status; messages to
 with a notice to the sender unless `resume` was called); the continue path; tests; change note (`Kind: fix`).
 This is the second package allowed in `ops.ts`; merge after WP-10 and rebase.
 
-**Deps.** WP-10 (file contention only).
+**Deps.** WP-10 (file contention); WP-22 for monitor L16.
 
 **Red-first acceptance test** (scenario): (1) cancel a fake agent that has pushed a commit; `capcomd verify
-<run> --ref <its branch>` runs and returns a verdict (on base: `conflict … only a done agent's branch can be
-verified`); (2) `send` to the cancelled agent → the sender gets `dropped: <agent> was cancelled`, and no
+<run> --ref <agt-id>` runs and returns a verdict for its pushed commit (on base: `conflict … only a done
+agent's branch can be verified`; a branch ref already works and stays working); (2) `send` to the cancelled agent → the sender gets `dropped: <agent> was cancelled`, and no
 `agent.continued` follows; (3) `resume` then `send` continues it; (4) monitor L16 is clean on this run and
 fires on a hand-built feed with cancel → continued.
 
@@ -154,19 +154,20 @@ once before "ready".
 
 **Read.** [../policies.md](../policies.md) §11.
 
-**Touch.** `src/verification/verifiers/merge-up.ts` (wraps the existing integrate step's conflict outcome);
-the pipeline (stop on `inconclusive/conflict`, open the board task, do not advance strikes);
-`src/primitives/goal.ts` (start the goal-tip verification when the planner finishes; reason
-`integration_failed`); policy key `goalIntegration`; tests; change note.
+**Touch.** The pipeline (record WP-46's integrate result as `merge-up` evidence; on a conflict stop with
+`inconclusive/conflict`, open the board task, do not advance strikes); `src/primitives/goal.ts` (start the
+goal-tip verification when the planner finishes; reason `integration_failed`); policy key `goalIntegration`;
+monitors L14 and L17; tests; change note.
 
-**Deps.** WP-10, WP-12. Debt checks in the goal verification need WP-38 (skip them if not merged).
+**Deps.** WP-10, WP-12, WP-46, WP-50 (it edits `goal.ts` first; the goal verification also runs what open
+waivers owe).
 
 **Red-first acceptance test** (scenario, two fake workers editing the same line): (1) the second worker's
 verify after the first merged → `outcome: inconclusive`, claim `merges_cleanly` `inconclusive/conflict` with
 the file, one board task `merge-up needed…`, strike count unchanged (on base: `state: failed`, reason
 conflict); (2) with `goalIntegration: "required"` and a goal tip whose check fails → goal `stopped`, reason
-`integration_failed`, no `run.goal_completed`; (3) with a passing tip → completes, and the decision for the
-goal tip is listed by `evidence list`.
+`integration_failed`, no `run.goal_completed`; (3) with a passing tip → completes, and `capcomd verify --explain` on the goal-tip verification prints its
+decision.
 
 **Size / risk.** M / medium. **Do not touch.** The merge itself (`src/merge/**`).
 
@@ -183,7 +184,8 @@ terminal event's `text` names failed optional steps); where consolidators and re
 `optional: true` in the contract); a consolidator with nothing to write ends `done` with an empty result;
 contract docs; `tests/api/lifecycle-optional.test.ts`; change note (`Kind: fix`).
 
-**Deps.** None (pure projection + one spawn flag).
+**Deps.** WP-22 for monitor L15 (the projection change itself needs nothing; if WP-22 has not merged, ship
+the change and list the monitor as owed).
 
 **Red-first acceptance test.** Hand-built event lists through `lifecycleEvents`: worker done + merge landed +
 consolidator failed → `run.completed` whose text contains `memory step failed` (on base: `run.failed`,
@@ -217,9 +219,36 @@ and asserting the outcome: check output "bun isn't in the agent environment imag
 `inconclusive/environment` (WP-06); "a dependency set is not installed: run bun run setup" on the base tree →
 baseline `fail`/`environment` reported before any agent (WP-15); e2e engine failure → `inconclusive/
 infrastructure` (WP-21); run-4 feed → L1, L2 (WP-22); run-5 feed → L15, L16 (WP-42, WP-44) and X1 if the feed
-holds the commands (WP-39); the under-load reviewer verdict → not failed (WP-40). On base each row is red
-because the old code's answer is `failed` or nothing.
+holds the commands (WP-39); the under-load reviewer verdict → not failed (WP-40). Each fixture also records the old code's answer (`failed`, or no event), so the
+row documents what changed.
+
+This package's own red, at its start: the fixture loader and the redaction guard run against stubs and fail;
+and any row whose package has already merged must be enabled and pass. Rows for packages not yet merged are
+`todo`, and enabling one is part of that package's acceptance (its reviewer runs the row).
 
 **Reviewer checks.** The same redaction grep as WP-25; every `todo` names a package id.
 
 **Size / risk.** M / low. **Do not touch.** The live run, its worktrees, `~/.capcomd`.
+
+---
+
+## WP-50 Debt blocks "ready" and the PR
+
+**Goal.** A goal is not complete while a waiver owed before ready is open, and a PR cannot be opened over
+open debt without saying so.
+
+**Read.** [../policies.md](../policies.md) §10, rule 4.
+
+**Touch.** `src/primitives/goal.ts` (reason `verification_debt` beside `nothing_landed`; the text lists what
+is owed); `capcomd pr open` (refuse with open `before_pr` debt; `--with-debt` writes a "Verification debt"
+section into the PR body); monitor L13; tests; change note.
+
+**Deps.** WP-38.
+
+**Red-first acceptance test** (scenario): (1) an open `before_ready` waiver and every merge landed → the goal
+is `stopped`, reason `verification_debt`, no `run.goal_completed`; (2) after `verify pay` passes, the goal
+completes; (3) `capcomd pr open` with open `before_pr` debt is refused; with `--with-debt` the PR body (fake
+forge) has the section with the waiver's `why` and `owed.what`; (4) L13 fires on a hand-built feed where a
+goal completed with an open waiver and is clean otherwise.
+
+**Size / risk.** M / medium. **Do not touch.** The waiver record (WP-38).

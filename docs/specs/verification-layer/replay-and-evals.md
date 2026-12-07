@@ -29,6 +29,7 @@ Fixture layout:
 ```
 tests/replays/<slug>/
   events.ndjson        # kernel events, one per line: { seq, ts, type, agentId, data }
+  lifecycle.ndjson     # optional: the lifecycle feed the run really emitted (what a client saw)
   spans.ndjson         # optional
   expect.json          # { "lifecycle": [ "run.created", … ], "violations": [ { "invariant": "L1", "seq": 81 } ] }
   README.md            # 10 lines: which run, what it shows, what was redacted
@@ -183,7 +184,8 @@ Proposed, small:
   and **Believed**. Planner and driver prompts ask for them; nothing parses free text.
 - A worker's hand-back may carry `premises: [{ text, holds: true|false|"unchecked", because }]`
   (`handback@2`, additive to `[repo src/schemas/builtin.ts:13]`). Each becomes a `premise_holds` claim with
-  origin `brief` and an exhibit as evidence.
+  origin `brief` and an exhibit as evidence. An exhibit has no strengths, so the claim's verdict stays
+  `not_run`; what is shown is the worker's own answer (`refuted by the worker: …`), labelled as such.
 - A refuted premise is shown to the parent in the hand-back summary first, before the outcome, and counted
   per run (§5.4). It is advisory: a premise never gates a merge.
 

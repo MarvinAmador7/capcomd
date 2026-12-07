@@ -55,7 +55,7 @@ export interface Monitor<S = unknown> {
   id: string;               // "L1"
   title: string;            // one line
   severity: "error" | "warn";
-  feed: "events" | "spans";
+  feed: "events" | "spans" | "thread";   // a monitor may list more than one: feeds: Feed[]
   init(): S;
   on(state: S, e: MonitorEvent): { state: S; violations?: Violation[] };
   /** Called when the stream ends (run ended, or end of file). Reports what is still pending as a violation or not. */
@@ -72,7 +72,14 @@ Rules for monitor authors:
 
 ## 3. Lifecycle invariants (v1)
 
-Each comes from an observed incident. "Feed" is the kernel event log unless it says lifecycle.
+Each comes from an observed incident. The `events` feed a monitor gets is the kernel event log with the
+lifecycle projection of the same events interleaved by `seq` (the engine computes it with `lifecycleEvents`);
+kernel types are upper case (`MERGED`), lifecycle types are dotted (`run.completed`). Offline, a recorded
+lifecycle feed can be given in place of the projection, to check what a run really emitted.
+
+Owners: L1-L3 and L5-L7 ship with the engine (WP-22). L4 is enabled by WP-22 once the goal branch is on `main`.
+L8, L9: WP-30. L10, L11: WP-10. L12: WP-17. L13: WP-38. L14, L17: WP-43. L15: WP-44. L16: WP-42. X1: WP-39.
+The owning package adds the monitor with its two feeds (one violating, one clean).
 
 | Id | Invariant | Incident |
 |---|---|---|
@@ -144,8 +151,7 @@ when one disappears, is renamed, or loses a field. Copied from Orca's protected 
   } }
 ```
 
-The manifest names the attribute as the goal branch records it (`sandbox.command`); fix the example above to
-that name when building. It also protects the span names `actor.worker.runAgent` and `actor.worker.pushBranch`,
+The manifest names the attribute as the goal branch records it (`sandbox.command`). It also protects the span names `actor.worker.runAgent` and `actor.worker.pushBranch`,
 whose mix-up cost a trace review `[run-4 doc, finding 5]`. Removing an entry from the manifest is a visible diff
 that a reviewer sees; the manifest itself is a protected path for the capcomd project
 ([policies.md](policies.md) §5).
@@ -167,7 +173,7 @@ Output, one line per violation, then a count; exit 1 if any `error`:
 ```
 L1  error  +679.1s  planner   goal completed (planner_done) with no merge onto feat/approved-redesign-desktop-apps  [seq 81]
 L2  error  +622.0s  planner   run.completed while question q-3 was open  [seq 74, 77]
-2 violations (2 error) in 86 events, 1,926 spans. Explain one: capcomd invariants explain L1
+2 violations (2 error) in 86 events, 1,926 spans. What each means: capcomd invariants list
 ```
 
 Online: a violation is written as a durable event `run.invariant_violated { invariant, severity, seq, agentId,

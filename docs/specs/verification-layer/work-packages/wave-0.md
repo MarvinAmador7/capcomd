@@ -9,11 +9,12 @@ WP-02 and WP-03 then run together.
 
 **Goal.** The shared types exist, are exported, validated and documented, and nothing uses them yet.
 
-**Read.** [../model.md](../model.md) §4-5; [../verifier-interface.md](../verifier-interface.md) §6.
+**Read.** [../model.md](../model.md) §4-5; [../verifier-interface.md](../verifier-interface.md) §3 (`Recipe`,
+`ArtifactRef` only) and §6.
 
 **Touch.**
 - `packages/plugin/src/shapes.ts`: add `Subject`, `ClaimKind`, `Claim`, `Outcome`, `Cause`, `Strength`,
-  `Evidence`, `ClaimVerdict`, `Decision`; add the four optional fields to `Verification`.
+  `Recipe`, `ArtifactRef`, `Evidence`, `ClaimVerdict`, `Decision`; add the four optional fields to `Verification`.
 - `packages/plugin/src/hooks.ts`: add the two `VerifyChange` kinds.
 - `src/api/contract.ts`: zod schemas for the same; the three event payloads (`evidence.recorded`,
   `verification.claim_judged`, `verification.decided`).
@@ -29,7 +30,7 @@ WP-02 and WP-03 then run together.
 1. imports `Evidence`, `ClaimVerdict` zod schemas from `src/api/contract.ts`: on base the import fails
    (`SyntaxError: Export named … not found`). That is the stated red reason for this package only.
 2. parses a valid `Evidence` fixture (written out in the test); rejects one with `outcome: "inconclusive"` and
-   no `cause`; rejects an unknown `ClaimKind`; rejects a record over 4 KB.
+   no `cause`; rejects an unknown `ClaimKind`; rejects a record over 4 KB not counting `excerpt`, and an `excerpt` over 8 KB.
 3. parses a `Verification` with none of the new fields (old shape still valid).
 4. asserts the three event type names appear in the contract's event list.
 
@@ -51,7 +52,8 @@ register a fake.
 
 **Touch.**
 - `packages/plugin/src/verifier.ts` (new): `VerifierKind`, `Capability`, `VerifierDescriptor`,
-  `VerifierContext`, `Verifier`, `Recipe`, `Workspace`, `EvidenceWriter`, `ArtifactRef`.
+  `VerifierContext` (with `policy`), `Verifier`, `Workspace`, `EvidenceWriter` (`Recipe` and `ArtifactRef` come
+  from WP-01).
 - `packages/plugin/src/manifest.ts`: `contributes.verifiers: [{ name, kind }]`.
 - `packages/plugin/src/context.ts`: `ctx.verifiers.register(impl)`.
 - `src/verification/registry.ts` (new): `registerVerifier`, `verifierNamed`, `verifiersFor(claimKinds)`,
@@ -89,7 +91,10 @@ no existing plugin manifest changed.
 **Read.** [../model.md](../model.md) §5-7; [../policies.md](../policies.md) §2, §4.
 
 **Touch.**
-- `src/verification/fold.ts` (new): `foldClaim(claim, evidence[]): ClaimVerdict`, `strengthsOf(evidence, runTree)`.
+- `src/verification/fold.ts` (new): `foldClaim(claim, evidence[], ctx): ClaimVerdict` with
+  `ctx = { authors, authorFamilies, sameFamilyOk, waived }`; `strengthsOf(evidence, ctx)`.
+- `src/verification/globs.ts` (new): one glob matcher for the policy, WP-07 and WP-08 (reuse an existing one
+  in the repository if there is one).
 - `src/verification/decide.ts` (new): `decide(verdicts, policy, change): Decision`, `matchRules(policy, change)`.
 - `src/verification/policy-types.ts` (new): the policy file's TypeScript type and zod schema
   (WP-09 loads files; this package only defines the shape and the built-in default).
@@ -106,8 +111,11 @@ test rows named after the step (`fold step 4c: fail then pass is inconclusive/fl
 - fail then pass on `checks_pass` → `pass` with `attemptsAgree: false`; on `fails_without_change` →
   `inconclusive/flaky` (step 4);
 - one verifier passes, another fails → `fail` (step 5);
-- strengths: runner + red_green → `["reproduced","discriminating"]`; judge of the author's family →
-  no `independent` unless `sameFamilyOk` (step 6 and independence I3);
+- strengths: runner + red_green → `["reproduced","discriminating"]`; a record whose `judge.family` is in
+  `ctx.authorFamilies` → no `independent` unless `ctx.sameFamilyOk`; `judge.agentId` in `ctx.authors` → never
+  (step 6, independence I2-I3);
+- `ctx.waived` and no runner record → `not_run/waived` (step 3); a failed `tests_not_weakened` with a passing
+  `accepted_by_person` on the same tree → `decide` counts it met, reason `overridden by …` (policies §4 step 4);
 - decide: a failed requirement → `deny`; an open one → `hold` by default; `allow_with_note` under `require`
   is rejected by the policy schema; all met → `allow`;
 - decide in the default policy with only a passing `checks_pass` → `allow` (today's behavior);

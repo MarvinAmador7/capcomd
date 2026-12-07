@@ -52,10 +52,11 @@ evaluator needed tuning before it stopped approving bad work `[src:anthropic-har
    opened nothing are `inconclusive`, never `fail` and never `pass`.
 4. **Three strengths, not levels**: evidence is `reproduced` (capcomd ran it on that tree and it did real
    work), `discriminating` (the same recipe gives the opposite answer without the change), `independent`
-   (examined by a party that did none of the work, of another model family, with a record of what it opened).
+   (examined by a party that did none of the work, of another model family, whose verdict gives a cited
+   reason per claim).
    A policy names the strengths a claim needs.
-5. **A policy written by a person decides**, per kind of change, read from the target branch tip, never from
-   the change. Kinds are derived from the diff; an agent can add kinds, never remove one. The decision is
+5. **A policy written by a person decides**, per kind of change, read once from the run's base commit and
+   pinned for the run, never from the change or from a branch the run's agents land on. Kinds are derived from the diff; an agent can add kinds, never remove one. The decision is
    `allow`, `deny` or `hold`; an open requirement is never an allow.
 6. **Verifiers are plugins behind one interface**, run in cost order (static, command, contrast, artifact,
    judge, person); a stage starts only when the required claims before it passed. Existing judges keep working.
@@ -118,7 +119,7 @@ fold      : other trees ignored → agent-origin ignored → per verifier: attem
 | **Trust the reviewer agent as the oracle** (pine's checker, alone `[src:pine]`) | A model judge misses what it is not shown and can be talked round. It is one verifier among several here, measured by planted defects, and its pass needs receipts. |
 | **"Tests are the exception; prove it by running it"** (Orca `[src:orca]`) | Right about what proves a UI change, wrong for capcomd's current failure, which is unverified work landing. Kept from it: a test counts only if it fails when the change is reverted; the anti-pattern list. |
 | **Run everything the reviewer needs again** (reviewer re-runs the gates) | Doubles the cost for no added independence when the runner already ran the recipe on the same tree. The judge spends its effort on reading and attacking; `--replay` exists when it doubts a record. |
-| **A merge queue / merge candidate object** | The checks already run on the branch put on the current target, and the merge re-checks under the target lock. No observed failure needs a queue. |
+| **A merge queue / merge candidate object** | The checks already run on the branch put on the current target, and one verification of the goal branch tip covers the combined tree before "ready". No observed failure needs a queue. |
 | **Signed attestations (in-toto) now** | Worth it when a second party must trust a run. Locally an HMAC seal detects tampering and accidents; on a Full-access host no signature helps, and the spec says so. |
 | **Deterministic whole-system simulation** | Powerful for timing and fault bugs `[src:fdb-sim]`; the bugs observed were in pure folds over events, which replay and monitors cover at a fraction of the cost. |
 | **A shared query language on every list** (friction log) | A product surface to keep stable in three front doors. Summaries, `--fields`, cursors and NDJSON answer the questions actually asked. |
@@ -155,9 +156,9 @@ Not solved, stated plainly:
 
 ## Implementation
 
-45 work packages in five waves, contract first: [specs/verification-layer/work-packages.md](specs/verification-layer/work-packages.md).
-Pilot slice (seven packages): one fix, proved red on base and green on the change, stored, cited by the
-reviewer, reported by a shadow policy. If only five packages are built: contract, store, honest command
-outcomes, red-green, lifecycle monitors ([specs/verification-layer/rollout.md](specs/verification-layer/rollout.md) §3-4).
+50 work packages in five waves, contract first: [specs/verification-layer/work-packages.md](specs/verification-layer/work-packages.md).
+Pilot slice (ten packages): one fix, proved red on base and green on the change, stored, readable, reported by
+a shadow policy. If only five packages are built: contract, the verify seam, store, honest command outcomes,
+red-green ([specs/verification-layer/rollout.md](specs/verification-layer/rollout.md) §3-4).
 
 Open decisions for the owner: [specs/verification-layer/open-questions.md](specs/verification-layer/open-questions.md).

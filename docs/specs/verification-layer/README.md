@@ -10,7 +10,7 @@ One picture of the whole thing: [overview.html](overview.html) (open in a browse
 A change is verified when someone who did not make it can rely on a specific statement about it, because
 evidence exists that would have looked different if the statement were false. Agents state **claims** and hand
 over **recipes**; capcomd runs the recipes itself and stores **evidence**. Evidence has three separate
-strengths: reproduced, discriminating, independent. A **policy**, read from the target branch and written by a
+strengths: reproduced, discriminating, independent. A **policy**, pinned at run start from the base commit and written by a
 person, turns per-claim **verdicts** into allow, deny or hold. "Could not tell" is its own outcome and never
 becomes a pass or a code failure.
 
@@ -28,7 +28,7 @@ becomes a pass or a code failure.
 | [replay-and-evals.md](replay-and-evals.md) | replay fixtures, bug-reproduction folders, simulation, evals of agents, brief premises | tests from recorded runs; measuring agents |
 | [agent-tooling-and-tokens.md](agent-tooling-and-tokens.md) | output budget, follow / peek / questions / ps / lock / trace summary / manual / check:changed; friction-log map | building a command an agent reads |
 | [rollout.md](rollout.md) | overlap with the in-flight branch, phases, pilot, the five-package cut, compatibility, measures | planning, or before starting any package |
-| [work-packages.md](work-packages.md) | rules, reviewer protocol, index of 45 packages, order | before any package |
+| [work-packages.md](work-packages.md) | rules, reviewer protocol, index of 50 packages, order | before any package |
 | [work-packages/wave-0.md](work-packages/wave-0.md), [wave-1.md](work-packages/wave-1.md), [wave-2.md](work-packages/wave-2.md), [wave-3.md](work-packages/wave-3.md), [wave-4.md](work-packages/wave-4.md) | each package in full | your package only |
 | [open-questions.md](open-questions.md) | decisions for the owner; assumptions and who confirms them | owner; anyone relying on an `[assumption]` |
 | [sources.md](sources.md) | every external source: what was read, what it informed; what was not read | checking a `[src:…]` |

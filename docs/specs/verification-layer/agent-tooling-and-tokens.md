@@ -185,7 +185,7 @@ Replaces the owner's `heavy.sh` script `[friction]` and gives the e2e harness's 
 | check:changed | §7 | WP-33 |
 | `--goal-file`, `--task-file`, brief travels once | §3 | WP-35 |
 | start-of-run probe, "cannot run" outcome | [environments.md](environments.md) §4 | WP-13, WP-15 |
-| `verify --red`, evidence add, `verify --shell` | [verifier-interface.md](verifier-interface.md) §6, [evidence-store.md](evidence-store.md) §7 | WP-11, WP-05, WP-18 |
+| `verify --red`, evidence add, `verify --replay` (the log's `--shell`) | [verifier-interface.md](verifier-interface.md) §6, [evidence-store.md](evidence-store.md) §7 | WP-11, WP-05, WP-18 |
 | `run checks` operator command | [policies.md](policies.md) §8 | WP-09 |
 | bug-reproduction folder | [replay-and-evals.md](replay-and-evals.md) §3 | WP-25 |
 | protected telemetry | [trace-invariants.md](trace-invariants.md) §5 | WP-24 |

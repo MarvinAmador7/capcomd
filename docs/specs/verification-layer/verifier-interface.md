@@ -4,6 +4,11 @@ Status: proposed. Read [model.md](model.md) first (claims, evidence, outcomes, s
 
 ## 1. What exists (observed)
 
+- Integrating the branch onto the target and running the checks are **one call** today: `runVerify` asks the
+  verifier actor, which merges in a private worktree and runs the check there `[repo src/merge/direct.ts:52]`.
+  The merged tree exists only inside that call, and `runTests` returns pass or fail and the output's tail, with
+  no exit code and no timeout flag `[repo src/merge/verify.ts:26]`. WP-46 splits that call into two steps so
+  the pipeline below has something to stand on.
 - A verify runs the operator's check command on the agent's branch put on the target, then asks every
   `verify.judging` listener (a **judge**); the kernel ANDs the checks and the judges
   `[repo docs/spec/plugin-api.md:980]`. Checks that fail ask no judge.
@@ -20,8 +25,9 @@ Status: proposed. Read [model.md](model.md) first (claims, evidence, outcomes, s
   `[branch src/plugins/gate-reviewer/index.ts:54]`; a check that could not start marks the record
   `checks.kind = "environment"` `[branch src/primitives/ops.ts:2149]`. This spec builds on those names;
   [rollout.md](rollout.md) §1 lists the overlap.
-- Only an agent whose status is `done` can be verified `[branch src/primitives/ops.ts:1916]`. After the owner
-  cancelled a worker whose branch was complete, the planner had to wake it to verify it `[friction]`.
+- `capcomd verify --ref` takes an agent or a branch `[repo src/cli/help.ts:101]`. A branch is verified as it is.
+  An agent ref is refused unless the agent's status is `done` `[branch src/primitives/ops.ts:1916]`: after the
+  owner cancelled a worker whose branch was complete, the planner woke it to verify it `[friction]`.
 
 ## 2. The verifier
 
@@ -63,6 +69,7 @@ export interface VerifierContext {
   task: Untrusted | null;       // the task text of the agent whose work this is
   acceptance: unknown;
   diff: { files: Array<{ path: string; status: "A" | "M" | "D" | "R"; added: number; removed: number }>; read(path: string, side: "base" | "head"): Promise<string | null> };
+  policy: Policy;               // the run's pinned policy (policies.md §2): testGlobs, protected, scope, narrow
   workspace: Workspace | null;  // null for static, judge, person
   evidence: EvidenceWriter;     // §3
   prior: Evidence[];            // records already written for this subject in this verification
@@ -82,7 +89,10 @@ export interface Verifier {
 Registration follows the existing named-implementation pattern used by context providers
 `[repo docs/spec/plugin-api.md:204]`: the manifest declares `contributes.verifiers: [{ name, kind }]`, the code
 calls `ctx.verifiers.register(impl)` in `activate`. In process only in protocol v1, like the seams. A registration
-the manifest did not declare fails activation, as for every contribution `[repo docs/spec/plugin-api.md:191]`.
+the manifest did not declare fails activation, as for every contribution `[repo docs/spec/plugin-api.md:192]`.
+
+`maturity` in the descriptor is the verifier's starting value. The effective maturity per project is kept in
+the reliability file ([policies.md](policies.md) §6) and wins.
 
 A verifier that throws, or returns no evidence for a claim it was given, yields one synthetic record:
 `inconclusive/verifier_error`. It is never a `fail` (a broken verifier says nothing about the change) and never a
@@ -101,6 +111,7 @@ export interface Recipe {
   timeoutMs: number;
 }
 
+// Recipe and ArtifactRef live in packages/plugin/src/shapes.ts with the other record types (WP-01).
 export interface ArtifactRef { name: string; digest: string; bytes: number; mediaType: string; kept: "full" | "head_tail" }
 
 export interface Workspace {
@@ -146,7 +157,9 @@ known runner summary (bun test: `N pass`, `N fail`; others `null`) `[assumption:
 
 ### 4.2 `scope` (kind `static`, claim `scope_respected`, stage 0)
 
-Params: `{ allow?: string[]; deny?: string[] }` (globs). `fail` when a changed path matches `deny` or, with
+Params: `{ allow?: string[]; deny?: string[] }` (globs), merged from two places: the policy's `scope`
+(project-wide paths no agent change may touch) and the claim's own params, which a planner passes with
+`capcomd verify … --claim scope_respected --params '{"allow":["src/**","tests/**"]}'`. `fail` when a changed path matches `deny` or, with
 `allow` present, matches no `allow` glob. The excerpt lists the offending paths. Units = files in the diff.
 
 ### 4.3 `red-green` (kind `contrast`, claim `fails_without_change`, stage 2)
@@ -157,20 +170,28 @@ test files the diff adds or modifies.
 
 Procedure:
 
-1. **Green.** Run `command` on the subject tree. Not exit 0 → `fail` ("not green on the change").
+Each run's result first goes through the outcome table of §3, so a run that could not start is
+`inconclusive/environment` wherever it happens. Then:
+
+1. **Green.** Run `command` on the subject tree. A `fail` → `fail` ("not green on the change").
 2. **Red.** Check out the base tree and overlay `testPaths` from the subject tree (the new tests on the old code).
-   Run `command`. Exit 0 → `fail` ("passes without the change: the test does not test it").
-3. Red exited non-zero before reaching a test (`stage` set, or exit 127) → `inconclusive/environment`.
-4. Otherwise `pass` with `sensitivity: { kind: "red_green", detail: "<n> failing on base+tests: <first names>" }`.
+   Run `command`. A `pass` → `fail` ("passes without the change: the test does not test it").
+3. **Which tests were red.** When the runner's output is parsed (`reach`), the red set is the test ids that
+   failed in step 2 and passed in step 1. Remove ids that already fail in the baseline
+   ([environments.md](environments.md) §4.2). An empty set → `fail` ("red for a reason the change does not fix").
+4. Non-empty set → `pass` with `sensitivity: { kind: "red_green", detail: "<n> red on base+tests, green on the
+   change: <first names>" }`.
+5. Output not parsed → `pass` with `sensitivity: { kind: "none", detail: "red by exit code only" }`. The claim
+   then lacks `discriminating`, and a rule that requires it stays open for a person. Per-runner parsers are
+   added as needed; bun test is first (WP-06, WP-48).
 
 Both runs are stored as artifacts on one evidence record. Pass-on-retry in either step is
 `inconclusive/flaky` ([model.md](model.md) §7). The overlay matters: running the old tests on the old code only
 shows the base was green. This is the fail-to-pass set of SWE-bench, produced locally `[src:swebench]`.
 
-Limit, stated plainly: a red run that fails to compile because the new test names a symbol that does not exist
-yet is still red. For a new feature that is honest. For a fix it is weak. The record keeps the first failing
-lines so a judge can tell; a policy may demand `params.redMustBeAssertion` once a runner reports it
-`[assumption: needs per-runner parsing]`.
+Limit, stated plainly: a new test that fails on the base because it names a symbol that does not exist yet is
+still red by name. For a new feature that is honest. For a fix it is weak, and the record keeps the first
+failing lines so a judge can tell.
 
 ### 4.4 `regression` (kind `contrast`, claim `no_regression`, stage 2)
 
@@ -207,10 +228,11 @@ Every existing `verify.judging` listener that is not the reviewer is wrapped: `a
 `fail` with its reasons, no answer → `inconclusive/verifier_error`. Claim: `checks_pass` with key
 `judge:<plugin>`. Nothing about existing plugins changes.
 
-### 4.8 `merge-up` (kind `static`, claim `merges_cleanly`, stage 0) and `findings-addressed` (kind `static`, claim `findings_addressed`, stage 0)
+### 4.8 `merge-up` and `findings-addressed`
 
-`merge-up`: [policies.md](policies.md) §11. `findings-addressed`:
-[independence-and-threats.md](independence-and-threats.md) §8, rule I9. Both read git and records only.
+`merge-up` is not a registered verifier: it is the name on the evidence record of the integrate step (§5,
+[policies.md](policies.md) §11). `findings-addressed` (kind `static`, claim `findings_addressed`, stage 0) reads
+the hand-back and earlier records only: [independence-and-threats.md](independence-and-threats.md) §8, rule I9.
 
 ### 4.9 Measured cost and latency
 
@@ -230,12 +252,17 @@ measured median so the estimate can be corrected.
 
 ## 5. The pipeline
 
-One verification runs stages in order. A stage starts only when every **required** claim of earlier stages has
+A verification starts with the **integrate step** (WP-46): capcomd puts the agent's commit on the target tip
+in a private worktree. Its result is recorded as evidence for `merges_cleanly` (verifier name `merge-up`,
+origin `runner`); a conflict ends the pipeline there ([policies.md](policies.md) §11). On success the subject
+is known and that worktree is the `Workspace` every later verifier of this verification uses.
+
+Then the stages run in order. A stage starts only when every **required** claim of earlier stages has
 passed; advisory claims never stop the pipeline.
 
 | Stage | Verifiers | Why here |
 |---|---|---|
-| 0 | static (`merge-up` first, then `scope`, `test-integrity`, `findings-addressed`) | no sandbox; a conflict, a scope or an integrity failure makes everything after it moot |
+| 0 | static (`scope`, `test-integrity`, `findings-addressed`) | read the diff of the merged tree; no command is run; a scope or an integrity failure makes everything after it moot |
 | 1 | command | the project's checks, as today |
 | 2 | contrast | costs one more checkout and run; pointless when stage 1 failed |
 | 3 | artifact | slow, takes a lock, needs a display |
@@ -246,8 +273,10 @@ Rules:
 
 - Within a stage, verifiers with the same `lockClass` run one at a time; others run together.
 - When a stage does not start, its claims get `not_run/upstream_failed`. They are listed, never dropped (V11).
-- An `inconclusive/environment` or `/timeout` is retried once with back-off (10 s) if the verifier is not
-  hermetic; the second attempt is recorded as `attempt: 2`. No other automatic retry exists.
+- Retries, all of them: an `inconclusive` of cause `environment`, `timeout` or `infrastructure` from a
+  non-hermetic verifier is retried `inconclusive.retry` times (policy; default 1) after 10 s (30 s for
+  `infrastructure`), each recorded with its `attempt` number; a judge whose answer cannot be used is asked once
+  more ([independence-and-threats.md](independence-and-threats.md) §4). Nothing else is retried.
 - After the last stage, the kernel folds verdicts ([model.md](model.md) §7) and asks the policy for a decision.
 - The whole pipeline is keyed by the verification id, as today's verify is `[repo src/primitives/ops.ts:2062]`:
   a resumed verification reuses recorded evidence and runs only what is missing.
@@ -288,9 +317,9 @@ CLI and MCP surface: see [evidence-store.md](evidence-store.md) §7 and
 
 | Flag | Meaning |
 |---|---|
-| `--claim <kind>[:<key>]` (repeatable) | add a claim with origin `task` |
+| `--claim <kind>[:<key>]` (repeatable), each optionally followed by `--params <json>` | add a claim with origin `task` and those params |
 | `--red <command>` | shorthand for `--claim fails_without_change` with that command |
-| `--ref <agent \| branch \| commit>` | what to verify. A branch or a commit is verified as it is, whatever the status of the agent that wrote it: a cancelled or failed agent's pushed work stays verifiable. The record names the agent when the ref maps to one |
+| `--ref <agent \| branch \| commit>` | exists for agents and branches. New: a commit; and an agent ref whose agent is cancelled or failed but has a pushed commit is verified by that commit (WP-42) |
 | `--explain` | print the claims, verdicts and decision of a finished verification; runs nothing |
 | `--replay <evidenceId>` | re-run that record's recipe in the same place and print the full output |
 

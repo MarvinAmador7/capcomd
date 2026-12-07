@@ -28,8 +28,8 @@ Under the daemon's state directory `[repo src/utils/home.ts:30]`:
   key                                        # 32 random bytes, mode 0600; the seal key (§5)
 ```
 
-The record is also the data of the `evidence.recorded` event
-([verifier-interface.md](verifier-interface.md) §6) minus `excerpt` and `artifacts`. The event log stays the
+The `evidence.recorded` event carries nine of the record's fields
+([verifier-interface.md](verifier-interface.md) §6), not the record. The event log stays the
 source of truth for *that it happened* (ADR-002); `records.ndjson` holds the full record so a reader needs one
 file. `[assumption]` a lifecycle event's data should stay small; this is why the excerpt is not in the event.
 
@@ -49,8 +49,9 @@ All numbers are proposed defaults, settable under `evidence.*` in the user confi
 | one run | 256 MiB | same |
 | the store | 2 GiB | at daemon start and daily: delete blobs referenced only by runs that ended more than 14 days ago, oldest first, until under the bound |
 
-Records are never truncated or deleted before their run is; a record is at most 4 KB (the kernel rejects a
-larger one with `invalid_result`).
+Records are never truncated or deleted before their run is. A record without its `excerpt` is at most 4 KB
+(the kernel rejects a larger one with `invalid_result`); the excerpt is at most 8 KB (40 lines of 200
+characters) and is stored on the same line.
 
 Every stored thing has a cleanup rule and appears in a storage report (`capcomd doctor` prints one line:
 `evidence: 412 MB in 1,930 blobs, 38 runs; oldest 2026-11-21`). This is pine's bounded-disk rule, copied

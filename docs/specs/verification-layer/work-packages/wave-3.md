@@ -3,29 +3,32 @@
 Read [../work-packages.md](../work-packages.md) §1-2 before your package. Starts when WP-01 has merged; most
 packages here depend on nothing else.
 
-Input material for fixtures: the run-4 recordings (`events4.txt`, `life4.sse`, `trace4.txt`) are in a session
-scratch folder that will be deleted. **WP-25 copies and redacts them into the repository first**; packages that
+Input material for fixtures: the run-4 recordings are in a session scratch folder that will be deleted:
+`/private/tmp/claude-501/-Users-dnamic-Developer-capcomd/9b667ef2-b856-4bc5-b2e1-fcd0062ef3f0/scratchpad/events4.txt` (the kernel events as `capcomd events` printed them), `life4.sse` (the lifecycle feed as
+SSE) and `trace4.txt` (the rendered waterfall, not span NDJSON) in the same folder. A span fixture therefore
+has to be exported by the owner from the daemon that ran it (`capcomd trace <run> --json`), or synthesized. **WP-25 copies and redacts them into the repository first**; packages that
 need a recorded run (WP-22, WP-26, WP-27, WP-31) use WP-25's fixture, or a hand-built event list until it lands.
 
 ---
 
-## WP-22 Monitor engine and lifecycle invariants, offline
+## WP-22 Monitor engine and six lifecycle invariants, offline
 
-**Goal.** `capcomd invariants check --events <file>` reports L1 to L9 violations on a recorded feed.
+**Goal.** `capcomd invariants check --events <file>` reports L1, L2, L3, L5, L6 and L7 on a recorded feed, and
+other packages can add a monitor in one file.
 
 **Read.** [../trace-invariants.md](../trace-invariants.md) §2-3, §6.
 
-**Touch.** `src/verification/monitors/types.ts`, `engine.ts` (`runMonitors(monitors, events)`), `lifecycle.ts`
-(L1-L9; L10-L12 as disabled stubs with their dependency named), `parse.ts` (SSE and NDJSON readers);
-`capcomd invariants list|check|explain`; `tests/verification/monitors.test.ts`.
+**Touch.** `src/verification/monitors/types.ts`, `engine.ts` (`runMonitors(monitors, events)`; interleaves the
+lifecycle projection, or a recorded lifecycle feed when given), `lifecycle.ts` (the six), `registry.ts` (one
+line per monitor), `parse.ts` (NDJSON and SSE readers); `src/cli/commands/invariants.ts` (`list`, `check`);
+`tests/verification/monitors.test.ts`. L4 is added here only if the goal branch is on `main`.
 
 **Deps.** WP-01 (event names only).
 
-**Red-first acceptance test.** For each of L1 to L9, two hand-built event lists (10 to 20 events each, in the
-test file): one violating, one not. Assert the violating list yields exactly one violation with the right `seq`
-and at most 5 witness seqs, and the clean list yields none. Plus: an unknown event type is ignored; `end()`
-reports an agent still pending without a reason; monitors keep no per-event state (feed 10,000 no-op events and
-assert the state object's JSON size is unchanged).
+**Red-first acceptance test.** For each of the six, two hand-built event lists (10 to 20 events each, in the
+test file): one violating, one not. The violating list yields exactly one violation with the right `seq` and
+at most 5 witness seqs; the clean list yields none. Plus: an unknown event type is ignored; monitors keep no
+per-event state (feed 10,000 no-op events and assert the state object's JSON size is unchanged).
 
 **Reviewer checks.** `grep -n "Date.now\|setTimeout" src/verification/monitors/lifecycle.ts` prints nothing.
 
@@ -41,8 +44,8 @@ assert the state object's JSON size is unchanged).
 
 **Touch.** `src/verification/monitors/online.ts` (subscribe to committed events per run through the plugin
 events service or the scope's event hook; keep monitor state per run; tick every 30 s; drop state when the run
-ends); `src/api/contract.ts` (the event); scenario test helper (`tests/helpers/…`: attach monitors, fail on
-`error` unless expected); generated files; `tests/scenarios/invariants-online.test.ts`; change note.
+ends); `src/api/contract.ts` (the event); a scenario test helper option (`tests/helpers/…`: `withMonitors: true` attaches the monitors to that file's
+runs and fails on `error` unless expected; opt-in per file, default off); generated files; `tests/scenarios/invariants-online.test.ts`; change note.
 
 **Deps.** WP-22. Evidence recording needs WP-04; without it, emit the event only.
 
@@ -52,8 +55,9 @@ script that asks and ends, then force-finish the run through the test engine) em
 `run.invariant_violated`; a clean scenario emits none; the daemon's memory for a finished run's monitors is
 released (state map size 0 after `run.completed`).
 
-**Reviewer checks.** Run three existing scenario files with monitors attached; list any violation they raise
-as findings, not as test failures to silence.
+**Reviewer checks.** Turn the option on in three existing scenario files, one at a time; list any violation
+they raise as findings, not as test failures to silence. Turning it on everywhere is a later change, after
+one full CI run with it.
 
 **Size / risk.** M / medium (a monitor bug must never break a run: wrap in try/catch, count errors).
 **Do not touch.** Event ordering or commit code in `src/actors/scope.ts`.
@@ -74,8 +78,8 @@ as findings, not as test failures to silence.
 **Red-first acceptance test.** Hand-built span lists violating each of S1 to S6 (one each) and one clean list;
 the manifest test fails when an event type listed in the manifest is absent from the contract's list (prove by
 adding a fake name in the test's copy of the manifest) and when a scenario's trace lacks a listed span
-attribute. `command` on `sandbox.exec` is listed only if the in-flight trace work is on `main`; otherwise the
-entry is left out and the hand-back says so.
+attribute. `sandbox.command` on `sandbox.exec` is listed only if the goal branch's trace work is on `main`;
+otherwise the entry is left out and the hand-back says so.
 
 **Size / risk.** M / low. **Do not touch.** `src/utils/tracing-simple.ts`, `src/dependencies.ts`.
 
@@ -94,14 +98,14 @@ cut texts to 200 characters, redact); `tests/replays/replays.test.ts`; `tests/re
 
 **Deps.** WP-22.
 
-**First step.** Convert the scratch recordings (path in this wave's header; ask the owner if they are gone)
-with the recorder's redaction. Open the result and check by eye that no brief text beyond 200 characters, no
+**First step.** Convert the scratch recordings (paths in this wave's header; ask the owner if they are gone)
+with the recorder's redaction; `events4.txt` needs a small one-off parser for the printed form. Open the result and check by eye that no brief text beyond 200 characters, no
 token and no home path remains. Say what you checked.
 
 **Red-first acceptance test.** `replays.test.ts` runs each fixture: the lifecycle projection of the recorded
 kernel events equals `expect.json`'s sequence on the fixed code and differs on the commit before the lifecycle
-fix (state the sha in the README); the monitors report the violations listed in `expect.json` when run over the
-**recorded lifecycle feed** of the real run (which did contain the bug). A fixture with a 300-character text
+fix (state the sha in the README); the monitors report the violations listed in `expect.json` when given the fixture's `lifecycle.ndjson`,
+the feed the real run emitted (which did contain the bug). A fixture with a 300-character text
 field fails a size guard test.
 
 **Reviewer checks.** `grep -rn "Users/\|sk-\|ghp_" tests/replays docs/bug-reproductions` prints nothing.
@@ -195,7 +199,8 @@ slot wait is logged); a `stalled` derivation in the status view; `capcomd ps`; p
 queued; tests; change note. **Not** the admission rule: measuring a parked agent's memory and proposing the
 change is a separate line in the hand-back.
 
-**Deps.** WP-19 for the lock lines in `ps` (omit them if not merged).
+**Deps.** WP-19 for the lock lines in `ps` (omit them if not merged); WP-22 for monitors L8 and L9, which this
+package adds (two feeds each) now that a pending reason is recorded.
 
 **Red-first acceptance test.** Scenario with 1 slot and 2 agents: the second agent's record has
 `pendingReason.kind == "slot"` and text naming the holder's title; `capcomd status` shows it; a fake agent
@@ -218,7 +223,10 @@ apply to `status` (one-line goal, `--full-goal`), `events`, `trace`, `tree`, `lo
 
 **Red-first acceptance test.** The table test: for each listed command against the fixture, default output is
 within its limit and, when cut, ends with the footer naming a narrowing flag. On base `trace` and `status`
-fail it (3,087 lines; a 19 KB goal). A command registered in the CLI with no row in the table fails the test.
+fail it (3,087 lines; a 19 KB goal). The test walks the CLI's command registry: a command with no row gets the default limit (200 lines / 16 KB)
+and is run with `--help`-safe arguments from a small per-command fixture map; a command the test cannot run
+is listed in an explicit `skipped` array with a reason, so adding a command never requires editing this test
+unless it needs a different limit.
 `--json` output of `events` parses as NDJSON; `--fields type,ts` yields only those keys.
 
 **Size / risk.** M / medium (changes default output people may script against: the change note says
@@ -268,9 +276,9 @@ no changes since a pass prints `nothing changed since the last passing run`.
 **Read.** [../replay-and-evals.md](../replay-and-evals.md) §5.
 
 **Touch.** `evals/lib/types.ts`, `evals/lib/sink.ts` (NDJSON), `evals/reviewer-calibration/run.ts`,
-`evals/reviewer-calibration/fixtures/` (10 change pairs on a tiny repository), `DEVELOPMENT.md` section.
+`DEVELOPMENT.md` section. The fixtures are WP-49's.
 
-**Deps.** WP-16.
+**Deps.** WP-16, WP-49.
 
 **Red-first acceptance test** (no model; a scripted fake reviewer): a fake that always passes scores
 `caught 0/10, false_alarm 0/10`; a fake that fails everything scores `10/10, 10/10`; a fake that fails with a
@@ -278,7 +286,7 @@ finding 30 lines from the planted line is not counted as `caught`; results are a
 NDJSON. Then one real run with the project's reviewer profile, reported in the hand-back with both rates and
 the cost (ask the owner before spending if the estimate is over $5).
 
-**Size / risk.** L / medium (fixture quality decides the number's worth). **Do not touch.** CI's `evals` job.
+**Size / risk.** M / medium. **Do not touch.** CI's `evals` job.
 
 ---
 
@@ -294,8 +302,8 @@ recorded as exhibits; tests; change note.
 **Deps.** WP-05.
 
 **Red-first acceptance test.** A hand-back with `premises: [{text, holds: false, because}]` validates, shows
-the refuted premise first in the parent's summary, and yields a `premise_holds` claim with outcome `fail` that
-no policy requirement uses; `--goal-file` with a 20 KB file starts a run whose stored goal equals the file;
+the refuted premise first in the parent's summary, and yields a `premise_holds` claim whose only evidence is an exhibit (verdict `not_run`), printed as
+`refuted by the worker: <text>`; `--goal-file` with a 20 KB file starts a run whose stored goal equals the file;
 passing both a goal argument and `--goal-file` is a usage error.
 
 **Size / risk.** M / low. **Do not touch.** `handback@1`.
@@ -339,3 +347,25 @@ the lock.
 created by setup; on base the files are absent.
 
 **Size / risk.** S / low. **Do not touch.** The owner's Spotlight settings.
+
+---
+
+## WP-49 Calibration fixtures: ten change pairs
+
+**Goal.** Ten small changes on a tiny repository, each in a correct version and a version with one planted
+defect that the checks do not catch.
+
+**Read.** [../replay-and-evals.md](../replay-and-evals.md) §5.1.
+
+**Touch.** `evals/reviewer-calibration/fixtures/<n>-<slug>/{base/, good.patch, bad.patch, task.md, defect.json}`
+(`defect.json`: `{ file, line, kind }`); `evals/reviewer-calibration/fixtures.test.ts`.
+
+**Deps.** None.
+
+**Red-first acceptance test.** For every fixture: both patches apply to `base/`; the fixture's check command
+passes with either patch; `defect.json`'s line is inside `bad.patch`'s added lines and absent from
+`good.patch`; the ten cover at least five defect kinds (off-by-one, missing branch, weakened test, hard-coded
+expected value, out-of-scope edit). On base the folder is empty and the test fails on the count.
+
+**Size / risk.** M / medium (fixture quality decides what the eval's number is worth; a reviewer reads each
+pair and says whether the defect is findable by reading). **Do not touch.** Anything outside `evals/`.
