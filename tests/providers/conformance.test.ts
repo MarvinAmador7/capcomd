@@ -5,21 +5,23 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { DockerProvider, dockerBin } from "../../src/providers/docker";
+import { DockerProvider } from "../../src/providers/docker";
+import { describeNeedsDocker } from "../helpers/needs-docker";
 import { SandboxNotFoundError } from "../../src/providers/boxd-errors";
 import type { SandboxProvider } from "../../src/providers/sandbox";
 
 const IMAGE = process.env.CAPCOMD_TEST_DOCKER_IMAGE ?? "debian:bookworm-slim";
-const dockerUp = process.env.CAPCOMD_TEST_DOCKER === "1" && (() => { try { return Bun.spawnSync([dockerBin(), "version", "--format", "{{.Server.Version}}"], { timeout: 15_000 }).exitCode === 0; } catch { return false; } })();
+// Opt in with CAPCOMD_TEST_DOCKER=1 (an image pull, minutes); then it needs a daemon, and skips as "needs Docker" without one.
+const dockerOptIn = process.env.CAPCOMD_TEST_DOCKER === "1";
 
 interface Subject { name: string; make: () => SandboxProvider & Record<string, any>; available: boolean; snapshots: boolean; interactive: boolean }
 const subjects: Subject[] = [
-  { name: "docker", available: dockerUp, snapshots: true, interactive: true,
+  { name: "docker", available: dockerOptIn, snapshots: true, interactive: true,
     make: () => new DockerProvider({ image: IMAGE, namePrefix: "capcomd-conf-", ledgerPath: join(mkdtempSync(join(tmpdir(), "capcomd-conf-")), "ttl.json") }) },
 ];
 
 for (const s of subjects) {
-  describe.skipIf(!s.available)(`provider conformance: ${s.name}`, () => {
+  describeNeedsDocker(`provider conformance: ${s.name}`, () => {
     const p = s.make();
     const made: string[] = [];
     const spec = (key: string, extra: Record<string, unknown> = {}) => ({ idemKey: `conf-${key}-${process.pid}`, egressAllow: ["*"], isolated: true as const, ttlSeconds: 600, labels: { purpose: "conformance" }, ...extra });
@@ -122,5 +124,5 @@ for (const s of subjects) {
       expect(gone).not.toContain(fresh);
       expect((await p.list("capcomd-conf-")).map((v) => v.id)).not.toContain(old);
     }, 180_000);
-  });
+  }, { enabled: s.available });
 }

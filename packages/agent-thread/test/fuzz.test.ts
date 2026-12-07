@@ -1,7 +1,7 @@
 // Property tests: random and truncated markdown, cut at random points, always gives a valid blocks/1 tree within the
 // caps, and never throws. Seeded, so a failure reproduces (the seed is in the message).
 import { expect, test } from "bun:test";
-import { Block, CODE_MAX_LINES, ITEM_MAX_BYTES, MAX_DEPTH, TABLE_MAX_COLS, TABLE_MAX_ROWS, toBlocks, threadBuilder, ThreadItem, type BlockNode } from "../src/index";
+import { Block, CODE_MAX_LINES, ITEM_MAX_BYTES, PARSE_MAX_BYTES, MAX_DEPTH, TABLE_MAX_COLS, TABLE_MAX_ROWS, toBlocks, threadBuilder, ThreadItem, type BlockNode } from "../src/index";
 
 function rng(seed: number) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
 
@@ -55,11 +55,21 @@ test("truncated at random cut points (mid-fence, mid-table, mid-link, mid-charac
 
 test("huge input is bounded (parse cap) and still valid", () => {
 	const md = Array.from({ length: 20_000 }, (_, i) => `- item ${i} with **bold** and \`code\``).join("\n");
-	const t0 = performance.now();
 	const p = toBlocks(md);
-	expect(performance.now() - t0).toBeLessThan(5000);
+	// Bounded by what is kept, not by the clock (a wall-clock limit fails on a busy machine): the input is past the parse cap,
+	// the parse saw at most PARSE_MAX_BYTES of it and the item keeps at most ITEM_MAX_BYTES.
+	const bytes = (s: string) => new TextEncoder().encode(s).length;
+	expect(bytes(md)).toBeGreaterThan(PARSE_MAX_BYTES);
+	expect(bytes(JSON.stringify(p.blocks))).toBeLessThanOrEqual(ITEM_MAX_BYTES);
+	expect(bytes(p.text)).toBeLessThanOrEqual(ITEM_MAX_BYTES);
 	check(p.blocks, -1);
-	expect(p.truncated).not.toBeNull();
+	expect(p.truncated).toMatchObject({ bytes: bytes(md) });
+	// Deterministic "work is bounded by the cap, not by the input": twice the input gives the very same tree and text, since
+	// the parse only ever sees the first PARSE_MAX_BYTES (a ratio of two wall-clock times would depend on the machine's load).
+	const twice = toBlocks(md + "\n" + md);
+	expect(twice.blocks).toEqual(p.blocks);
+	expect(twice.text).toBe(p.text);
+	expect(twice.truncated).toMatchObject({ bytes: bytes(md + "\n" + md) });
 });
 
 test("random event streams → valid items, never a throw", () => {
