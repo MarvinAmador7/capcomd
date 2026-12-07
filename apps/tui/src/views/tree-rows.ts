@@ -14,8 +14,9 @@ export type TreeRow =
 interface Item { kind: "agent"; node: AgentNode }
 type Entry = Item | { kind: "group"; nodes: AgentNode[]; window: [number, number] } | { kind: "note"; text: string; window: [number, number] };
 
-/** "add" from the spawn key; reviewers read "review"; else a short id. */
+/** Its title when it has one; else "add" from the spawn key; reviewers read "review"; else a short id. */
 export function labelOf(a: AgentNode): string {
+  if (a.title) return a.title.replace(/\s+/g, " ").trim();
   if (a.reviewOf) return "review";
   if (a.key && !a.key.startsWith("r:") && !a.key.startsWith("review-")) return a.key;
   return a.agentId.replace(/^agt-/, "").slice(0, 10);

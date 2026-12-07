@@ -5,6 +5,7 @@ import type { Trace } from "../adapters/types";
 import { axis, bar, dur, lpad, pad } from "../format";
 import { c, familyColor } from "../theme";
 import { Empty, type ViewProps, windowed } from "./common";
+import { oneLine } from "./text";
 import { type IconSet, SETS, iconStatus, kindColor, kindOf, statusIconColor } from "../icons";
 
 const DETAIL_KEYS = ["relay.task_id", "relay.agent_id", "agent.profile", "agent.turns", "agent.cost_usd", "agent.billing", "agent.stop_reason", "agent.error_kind", "relay.parent_agent_id", "agent.status", "git.sha", "git.ref", "git.operation", "relay.state_from", "relay.state_to", "sandbox.vm_id", "relay.actor"];
@@ -72,7 +73,7 @@ export function Waterfall({ trace, width, height, active, icons = "none", initia
 
 function Detail({ row, traceStart, width }: { row: ReturnType<typeof waterfallRows>[number]; traceStart: number; width: number }) {
   const s = row.span;
-  const kv = DETAIL_KEYS.filter((k) => s.attrs[k] !== undefined).map((k) => `${k.replace(/^(relay|agent|git|sandbox)\./, "")} ${String(s.attrs[k])}`);
+  const kv = DETAIL_KEYS.filter((k) => s.attrs[k] !== undefined).map((k) => `${k.replace(/^(relay|agent|git|sandbox)\./, "")} ${oneLine(String(s.attrs[k]), width * 2)}`);
   return (
     <Box flexDirection="column">
       <Text>
@@ -82,7 +83,7 @@ function Detail({ row, traceStart, width }: { row: ReturnType<typeof waterfallRo
       </Text>
       <Text color={c.dim}>{`starts +${dur(row.start - traceStart)}  ·  lasts ${dur(row.end - row.start)}  ·  ${s.events.length} events  ·  span ${s.id}`}</Text>
       <Text color={c.dim} wrap="truncate">{kv.join("   ") || " "}</Text>
-      {s.message ? <Text color={c.err} wrap="truncate">{s.message.slice(0, width * 2)}</Text> : <Text> </Text>}
+      {s.message ? <Text color={c.err} wrap="truncate">{oneLine(s.message, width * 2)}</Text> : <Text> </Text>}
     </Box>
   );
 }
