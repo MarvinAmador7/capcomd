@@ -202,6 +202,7 @@ under some settings is registered anyway and does nothing without them, as the b
 | `seams` | `{ kind, name }`, at most one per kind (§7) | `ctx.seams.sandbox/agent/forge` |
 | `sources` | `{ name, summary }` (§16.3) | `ctx.triggers.emit` (no registration call: emitting names the source); its reply path, optional, `ctx.triggers.onReply(source, reply)` (§16.3.7; in process only in protocol v1, like the seams) |
 | `context` | `{ name, kinds: ("fact" \| "memory")[] }`, each also in `provides` as `context:<name>` (ADR-025 §3.1) | `ctx.context.register(impl)`: `impl.describe().name` is the declared name; in process only in protocol v1, like the seams |
+| `verifiers` | `{ name, kind }` (§4.7.6, ADR-030) | `ctx.verifiers.register(impl)`: `impl.describe().name` is `<plugin>/<name>` and its `kind` the declared one; in process only in protocol v1, like the seams |
 | `cli` | `{ name, summary }` (§4.7.1) | `ctx.cli.command` |
 | `mcp` | `{ name, summary }` (§4.7.2) | `ctx.mcp.tool` |
 | `api` | `{ method, path, scope }` (§4.7.3) | `ctx.api.route` |
@@ -312,6 +313,34 @@ field built from that plugin's descriptor of that kind and id and what its `read
 stored settings, Docker's memory: `RowFacts`), passed to `read`; no other plugin's `read` is given anything. `PATCH
 /v1/sandboxes/{name}/settings` reads them the same way, one change at a time, so two requests with the same `rev` can't
 both pass. Nothing else reads `ui` contributions yet.
+
+#### 4.7.6 Verifiers
+
+A verifier (ADR-030) is a named adapter that tests claims about a tree and returns evidence. It never decides a merge:
+the kernel folds the evidence into verdicts and asks the policy. The interface is `packages/plugin/src/verifier.ts`
+(`Verifier`: `describe`, `applies`, `run`; `VerifierDescriptor`, `VerifierContext`, `Workspace`, `EvidenceWriter`).
+
+- The manifest declares `contributes.verifiers: [{ name, kind }]`. `name` is the verifier's name within the plugin
+  (`^[a-z0-9][a-z0-9_-]{0,62}$`, listed once); `kind` is one of `static`, `command`, `contrast`, `artifact`, `monitor`,
+  `judge`, `person`, `service`. No `provides` entry goes with it.
+- The code registers it in `activate` with `ctx.verifiers.register(impl)`. `impl.describe().name` MUST be
+  `<plugin>/<name>`: a name the manifest does not declare is `conflict` and fails activation, as for every
+  contribution (§4.7). `impl.describe().kind` MUST be the declared kind, and `applies` and `run` MUST be functions
+  (`invalid` otherwise). A second registration of the same name is `conflict`. The kernel's own verifiers have bare
+  names, so a plugin's never collides with one.
+- In process only in protocol v1, like the seams: an out-of-process plugin's manifest that declares one is refused (§9.6).
+- The kernel lists verifiers by name and by the claim kinds they declare, ordered by `stage`, then by the declared
+  `cost.typicalMs` (`src/verification/registry.ts`). A verifier writes evidence only through `ctx.evidence`; the kernel
+  fills each record's `verifier`, `origin` (from the descriptor's `kind`: `judge`, `person` and `service` are their own
+  origin, every other kind is `runner`), `subject`, `environment`, ids and seal, so a verifier cannot claim to be the
+  runner.
+- A verifier whose `run` throws, or returns having recorded nothing for a claim it was given, yields one synthetic
+  record for those claims: `inconclusive` with cause `verifier_error`. It is never a `fail` and never a `pass`.
+- A verifier MUST NOT read the author's report unless its descriptor's `seesAuthorContext` is true and the policy
+  allows it, write outside `ctx.evidence` and the workspace it was handed, answer `pass` without units of work when it
+  can count them, or decide: no verifier merges, cancels agents or changes the policy.
+
+Registered verifiers are listed and can be looked up; nothing runs one yet.
 
 ### 4.8 Discovery
 
@@ -1344,7 +1373,7 @@ caller's environment (`CAPCOMD_GH_CLI`, `GITHUB_TOKEN`) from the kernel for the 
 
 ### 8.1 Shape
 
-`PluginContext<C>` has 23 services. Everything a plugin can do is a method on one of them; there is no second entry
+`PluginContext<C>` has 24 services. Everything a plugin can do is a method on one of them; there is no second entry
 point, no global, no ambient state. The full signatures are `packages/plugin/src/context.ts`; this section states the
 rules the signatures cannot.
 
@@ -1358,6 +1387,7 @@ rules the signatures cannot.
 | `hooks` | `on` | | §6 |
 | `seams` | `sandbox`, `agent`, `forge` | | §7 |
 | `context` | `register` | | ADR-025 §3.1 (`search`, `get`, `propose` for plugins once a consumer exists) |
+| `verifiers` | `register` | | §4.7.6 (ADR-030) |
 | `cli` | `command` | | §4.7.1 |
 | `mcp` | `tool`, `instructions` | | §4.7.2 |
 | `api` | `route`, `capability` | | §4.7.3 |
@@ -1377,7 +1407,7 @@ rules the signatures cannot.
 | `triggers` | `emit`, `subscribe`, `unsubscribe`, `subscriptions` | `emit`: the plugin must contribute the source; `subscribe`: steer | `src/triggers/intake.ts` (§16.3; the daemon only) |
 | `onDispose` | | | §5.3 |
 
-78 primitives in all (70 on the services above plus `log` ×5, `trace.span`, `ui.descriptor`, `onDispose`). The "Today"
+79 primitives in all (71 on the services above plus `log` ×5, `trace.span`, `ui.descriptor`, `onDispose`). The "Today"
 column names the kernel code a primitive stands on, not whether it is built: which primitives answer in which process,
 and which still answer `unsupported`, is §8.4's last rules (and §9.6 for a process plugin).
 
@@ -1412,6 +1442,10 @@ Primitives reject `PluginError` (§5.6). The kernel's `RelayError` codes map ont
 `unavailable`, `forbidden` (a `reason`) → `forbidden`. A route handler's thrown `PluginError` maps to HTTP as in §4.7.3.
 
 ### 8.4 Rules per service
+
+- `verifiers.register` (§4.7.6): a registration, disposed with the plugin. The name is `<plugin>/<name>` for a `name`
+  in `contributes.verifiers` (`conflict` otherwise, and the activation fails), the kind is the declared one
+  (`invalid` otherwise), and a second registration of one name is `conflict`. In process only (§9.6). Needs no scope.
 
 - `events.emit`: only `plugin.<name>.<type>` with a declared `type`; `data` redacted and ≤ 64 KB; `text` ≤ 500 chars.
   `subscribe` delivers in order and never concurrently to one handler; a handler that throws is logged and skipped.
@@ -2176,7 +2210,7 @@ checks the mode against `HOOKS` (ADR-023 step 1).
 ### 14.5 The test kit
 
 `@capcomd/plugin/testkit` (`packages/plugin/src/testkit.ts`): `validateManifest`, `fakeContext` (with `publish`
-for its event streams, §8.4), `load`,
+for its event streams, §8.4), `fakeVerifier` (a verifier that records the outcome a test sets per claim kind, §4.7.6), `load`,
 `loadDispose`, `bootWith`, `hookContract`, `conformance.{sandbox, agent, forge, context}`, `call`, and `samplePayload`.
 Implemented with ADR-023 step 1 on the host's own context and hook registry (`packages/plugin/src/host/`), and what
 `test:fast` runs on `packages/plugin/examples` (`tests/plugins/host.test.ts`). `bootWith` is §14.3. `conformance.forge`

@@ -19,11 +19,55 @@ import { contextCases, type ContextConformanceOptions } from "./context-conforma
 import type { ContextProvider } from "./context-layer";
 import { bootWith, type BootedDaemon, type BootOptions } from "./boot";
 
+import type { Cause, ClaimKind } from "./shapes";
+import type { Verifier, VerifierDescriptor } from "./verifier";
+
 export type { BootedDaemon, BootOptions } from "./boot";
+
+/** What a fake verifier answers for a claim of one kind: `inconclusive` and `not_run` name their cause. */
+export type FakeOutcome = "pass" | "fail" | { outcome: "inconclusive" | "not_run"; cause: Cause };
+export interface FakeVerifierOptions {
+  /** `describe().name`: `<plugin>/<name>` when a plugin registers it, bare in the kernel's registry. */
+  name: string;
+  /** The claim kinds it declares, each with the outcome it records for every claim of that kind. */
+  outcomes: Partial<Record<ClaimKind, FakeOutcome>>;
+  /** Over the defaults: version `0.0.0`, kind `static`, stage 0, hermetic, no needs, no lock, 1 ms, `experimental`. */
+  descriptor?: Partial<Omit<VerifierDescriptor, "name" | "claimKinds">>;
+  /** `run` throws this instead of recording anything. */
+  throws?: unknown;
+}
+/** A verifier for tests (§14.5): it records one evidence record per claim it is given, with the outcome set for the
+ *  claim's kind, through `ctx.evidence`. */
+export function fakeVerifier(o: FakeVerifierOptions): Verifier {
+  const claimKinds = Object.keys(o.outcomes) as ClaimKind[];
+  const d: VerifierDescriptor = {
+    version: "0.0.0", kind: "static", needs: [], stage: 0, hermetic: true, lockClass: null, loadSensitive: false,
+    cost: { typicalMs: 1 }, seesAuthorContext: false, maturity: "experimental", ...o.descriptor, name: o.name, claimKinds,
+  };
+  return {
+    describe: () => ({ ...d, claimKinds: [...claimKinds], needs: [...d.needs], cost: { ...d.cost } }),
+    applies: (ctx) => ctx.claims.some((c) => claimKinds.includes(c.kind)),
+    async run(ctx) {
+      if ("throws" in o) throw o.throws;
+      const evidenceIds: string[] = [];
+      for (const c of ctx.claims) {
+        const set = o.outcomes[c.kind];
+        if (set === undefined) continue;
+        const r = typeof set === "string" ? { outcome: set } : set;
+        evidenceIds.push(await ctx.evidence.record({
+          claimIds: [c.claimId], recipe: null, ...r, reach: null, sensitivity: { kind: "none", detail: "" }, fidelity: null,
+          attempt: 1, attemptsAgree: null, summary: `${o.name} (a fake): ${r.outcome} for ${c.kind} ${c.key}`.slice(0, 240), excerpt: null, artifacts: [],
+          durationMs: 0, queuedMs: 0, cost: null, fingerprint: null,
+        }));
+      }
+      return { evidenceIds };
+    },
+  };
+}
 
 /** A recorded registration, so a test can assert that disposing the plugin removed every one (§14.1). */
 export type Registration =
-  | { kind: "hook"; hook: HookName } | { kind: "seam"; seam: "sandbox" | "agent" | "forge"; name: string } | { kind: "context"; name: string }
+  | { kind: "hook"; hook: HookName } | { kind: "seam"; seam: "sandbox" | "agent" | "forge"; name: string } | { kind: "context"; name: string } | { kind: "verifier"; name: string }
   | { kind: "cli"; name: string } | { kind: "mcp"; name: string } | { kind: "api"; method: string; path: string }
   | { kind: "ui"; id: string } | { kind: "capability"; name: string } | { kind: "subscription"; stream: string } | { kind: "instructions" } | { kind: "onDispose" }
   | { kind: "reply"; source: string };
@@ -47,6 +91,8 @@ export interface FakeContext<C = Record<string, unknown>> {
   seam<K extends "sandbox" | "agent" | "forge">(kind: K): (K extends "sandbox" ? SandboxProvider : K extends "agent" ? AgentProvider : Forge) | undefined;
   /** The context provider the plugin registered under `name` (ADR-025 §3.1), if any. */
   contextProvider(name: string): ContextProvider | undefined;
+  /** The verifier the plugin registered under `name` (`<plugin>/<name>`, §4.7.6), if any. */
+  verifier(name: string): Verifier | undefined;
 }
 
 export interface TestKit {
@@ -56,6 +102,8 @@ export interface TestKit {
   /** Build a fake context for `manifest` with `config` (over the schema's defaults); `activate` is not called until
    *  `load`. `services` are the primitives' fixtures; one the test doesn't set rejects `unsupported`. */
   fakeContext<C>(manifest: PluginManifest, config?: C, opts?: { services?: ContextOptions<C>["services"]; dir?: string }): FakeContext<C>;
+  /** A verifier for tests (§4.7.6): one evidence record per claim it is given, with the outcome set for the claim's kind. */
+  fakeVerifier(o: FakeVerifierOptions): Verifier;
   /** Load the module into the fake context: `activate`, the manifest-vs-code check (§4.7), the activate deadline. */
   load<C>(fake: FakeContext<C>, module: PluginModule<C>): Promise<void>;
   /** §14.1: load, assert registrations ⊆ manifest, dispose, assert nothing remains. */
@@ -228,6 +276,7 @@ class Fake<C> implements FakeContext<C> {
     return this.store.list("seam").find((e) => e.value.seam === kind)?.value.impl as (K extends "sandbox" ? SandboxProvider : K extends "agent" ? AgentProvider : Forge) | undefined;
   }
   contextProvider(name: string) { return this.store.get("context", name)?.value.impl; }
+  verifier(name: string) { return this.store.get("verifier", name)?.value.impl; }
 }
 
 const fail = (message: string): never => { throw new Error(message); };
@@ -267,7 +316,7 @@ async function loadDisposeOnce<C>(manifest: PluginManifest, module: PluginModule
   if (left.length) fail(`${manifest.name}: registrations left after dispose: ${JSON.stringify(left)} (§5.3)`);
   for (const hook of Object.keys(manifest.contributes?.hooks ?? {}) as HookName[])
     if (fake.hooks.order(hook).length) fail(`${manifest.name}'s ${hook} listener is still registered after dispose`);
-  for (const kind of ["seam", "context", "cli", "mcp", "instructions", "api", "capability", "ui"] as const)
+  for (const kind of ["seam", "context", "verifier", "cli", "mcp", "instructions", "api", "capability", "ui"] as const)
     if (fake.store.list(kind).length) fail(`${manifest.name}: a ${kind} contribution is still listed after dispose`);
   let refused = false;
   try { fake.ctx.onDispose(() => {}); } catch (e) {
@@ -283,6 +332,7 @@ export const testkit: TestKit = {
     return r.ok ? { ok: true, manifest: r.manifest } : { ok: false, issues: r.issues };
   },
   fakeContext: (manifest, config, opts = {}) => new Fake(manifest, config, opts),
+  fakeVerifier,
   load: (fake, module) => loadInto(fake, module),
   async loadDispose(manifest, module, config) {
     // Twice, each in a fresh context: a module must be re-activatable (§5.4 `enable`, §14.1).

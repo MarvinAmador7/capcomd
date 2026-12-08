@@ -299,6 +299,39 @@
             "additionalProperties": false
           }
         },
+        "verifiers": {
+          "description": "Verifiers (ADR-030, §4.7.6): each registered with ctx.verifiers.register under <plugin>/<name>",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$",
+                "description": "The verifier's name within the plugin: its descriptor's name is `<plugin>/<name>` (`lint/style`)"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "static",
+                  "command",
+                  "contrast",
+                  "artifact",
+                  "monitor",
+                  "judge",
+                  "person",
+                  "service"
+                ],
+                "description": "How it gets its answer: static (reads the diff), command (runs a command on the tree), contrast (runs on two trees and compares), artifact (drives the built product), monitor (checks an event feed or a trace), judge (a model answers), person (a person answers), service (an outside system answers)"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        },
         "cli": {
           "type": "array",
           "items": {
