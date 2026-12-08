@@ -3,6 +3,10 @@ import type { PluginManifest } from "./manifest";
 import type { HookListener, HookName, Grant } from "./hooks";
 import type { AgentProvider, Forge, SandboxProvider } from "./seams";
 import type { ContextProvider } from "./context-layer";
+import type { Verifier } from "./verifier";
+
+// The verifier interface is part of the package's surface (index.ts exports this file whole).
+export * from "./verifier";
 import type { Agent, AgentNotice, Approval, AttachedSkill, Budget, Job, JobSpec, Merge, PinnedSpec, Principal, Run, Timestamp, Trigger, TriggerDecision, TriggerReply, TriggerSubscription, Untrusted, Verification } from "./shapes";
 
 /** Every registration returns one. Disposing twice is a no-op. The host disposes every outstanding one on unload, in
@@ -69,6 +73,11 @@ export interface SeamService {
  *  `contributes.context` (its `describe().name`). The kernel's router composes them; a second registration of the same
  *  name, by any plugin, is `conflict`. In process only in protocol v1, like the seams. */
 export interface ContextService { register(impl: ContextProvider): Disposable }
+
+/** Verifiers (ADR-030, §4.7.6): an adapter that tests claims and returns evidence, under the name declared in
+ *  `contributes.verifiers`: its `describe().name` is `<plugin>/<name>` and its `describe().kind` the declared kind. A
+ *  second registration of the same name is `conflict`. In process only in protocol v1, like the seams. */
+export interface VerifierService { register(impl: Verifier): Disposable }
 
 /** The relay.v1 envelope a command or tool answers with (`src/core/errors.ts` SCHEMA). */
 export type Envelope = { schema: "relay.v1"; ok: true } & Record<string, unknown>;
@@ -285,6 +294,7 @@ export interface PluginContext<C = Record<string, unknown>> {
   readonly hooks: HookService;
   readonly seams: SeamService;
   readonly context: ContextService;
+  readonly verifiers: VerifierService;
   readonly cli: CliService;
   readonly mcp: McpService;
   readonly api: ApiService;
