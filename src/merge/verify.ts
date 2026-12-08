@@ -19,6 +19,14 @@ export function checksMode(source: Record<string, string | undefined> = process.
   return realSandbox(source) ? "vm" : "host";
 }
 
+/**
+ * How a check run ended. `passed`, `output` (the output's end), `where`, `stage` and `fix` are as they always were.
+ * `code`: the command's exit code (0 with no command or a reused pass; 124 when it was stopped at the limit), null when
+ * it never started (`stage`). `timedOut`: it was stopped at CAPCOMD_CHECKS_TIMEOUT_MS. `outputFile`: a temporary file
+ * with the whole output, written only when asked for (`keepOutput`); the caller deletes it.
+ */
+export interface ChecksResult { passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string; code: number | null; timedOut: boolean; outputFile?: string }
+
 /** Run the repo's test command in the merged worktree. No command configured = pass (reported). `outputChars`: how much
  *  of the output's end is kept (default 4000). `beforeRun`: called just before the command really runs (not when a
  *  passing result is reused, nor with no command), with where it will run; it may wait (`capcomd check` takes a machine

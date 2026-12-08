@@ -7,9 +7,9 @@ import { taskKey, withRepoFile } from "./config";
 import type { Git } from "./git";
 import { hostGit } from "./host-git";
 import { cloneDir, findExistingMerge, openClone, withCloneLock, withWorktree } from "./repo";
-import { integrate } from "./integrate";
-import { checksFailReason, checksFailure, runTests } from "./verify";
-import type { MergeOutcome, MergeRequest, MergeTimings } from "./types";
+import { integrate as integrateBranch } from "./integrate";
+import { checksFailReason, checksFailure, runTests, type ChecksResult } from "./verify";
+import type { Integration, MergeOutcome, MergeRequest, MergeTimings } from "./types";
 import type { Forge, LandOutcome, LandRequest } from "../../packages/plugin/src/seams";
 import { forgeFor, land } from "../plugins/forges";
 
@@ -49,7 +49,7 @@ async function trial(git: Git, baseCfg: MergeConfig, req: MergeRequest, targetSh
   killpoint("merge.after_fetch.before_integrate");
   const i0 = Date.now();
   const subject = (await git.ok(["log", "-1", "--format=%s", taskSha])) || `capcomd ${key}`;
-  const merged = await span("merge.integrate", req, () => integrate(git, cfg, cfg.strategy, targetSha, taskSha, key, subject));
+  const merged = await span("merge.integrate", req, () => integrateBranch(git, cfg, cfg.strategy, targetSha, taskSha, key, subject));
   t.integrateMs = (t.integrateMs ?? 0) + since(i0);
   if (!merged.ok) return { cfg, merged, tests: null };
   const c0 = Date.now();
@@ -57,6 +57,21 @@ async function trial(git: Git, baseCfg: MergeConfig, req: MergeRequest, targetSh
   t.checksMs = (t.checksMs ?? 0) + since(c0);
   t.checksWhere = tests.where ?? "none";
   return { cfg, merged, tests };
+}
+
+/** A verify's first step: the branch on the latest target, in a private worktree that stays until it is released. */
+export async function integrate(_baseCfg: MergeConfig, _req: MergeRequest, _cloneName: string, _t: MergeTimings = {}): Promise<Integration> {
+  throw new Error("not implemented");
+}
+
+/** A verify's second step: a check run in a worktree `integrate` made. */
+export async function runCheck(_worktree: string, _req: MergeRequest, _t: MergeTimings = {}, _o: { outputFile?: boolean } = {}): Promise<ChecksResult> {
+  throw new Error("not implemented");
+}
+
+/** The worktree `integrate` made, removed. */
+export async function releaseWorktree(_worktree: string): Promise<void> {
+  throw new Error("not implemented");
 }
 
 /**
