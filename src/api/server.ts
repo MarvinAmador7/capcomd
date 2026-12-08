@@ -7,7 +7,7 @@ import { Hono, type Context } from "hono";
 import { implement, ORPCError } from "@orpc/server";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import type { z } from "zod";
-import { BoxdConnectBody, BoxdDisconnectBody, BoxdKeyBody, BrainProposalsSendBody, CAPABILITY_NAMES, contract, CreateRunBody, type EventsPage, type EventsQuery, FRONT_WAIT_DEFAULT_MS, FrontDecisionBody, FrontMergeBody, FrontVerifyBody, type PluginDetail, type Plugins, MESSAGE_BODY_MAX_BYTES, ProfilePersonaBody, ProfileWriteBody, ProjectGitInitBody, ProjectPublishBody, ProjectSetupBody, PullRequestBody, StreamFrames, THREAD_PAGE_MAX, TRANSCRIPT_PAGE_MAX } from "./contract";
+import { BoxdConnectBody, BoxdDisconnectBody, BoxdKeyBody, BrainProposalsSendBody, CAPABILITY_NAMES, contract, CreateRunBody, EVIDENCE_EXHIBIT_MAX_BYTES, EVIDENCE_PAGE_DEFAULT, ExhibitBody, type EventsPage, type EventsQuery, FRONT_WAIT_DEFAULT_MS, FrontDecisionBody, FrontMergeBody, FrontVerifyBody, type PluginDetail, type Plugins, MESSAGE_BODY_MAX_BYTES, ProfilePersonaBody, ProfileWriteBody, ProjectGitInitBody, ProjectPublishBody, ProjectSetupBody, PullRequestBody, StreamFrames, THREAD_PAGE_MAX, TRANSCRIPT_PAGE_MAX } from "./contract";
 import { resolveSkills } from "../agents/skills";
 import { listSchemas } from "../schemas";
 import { mediaOfPath, sniffImage, workspacePath } from "../../packages/agent-thread/src/index";
@@ -32,6 +32,8 @@ import { isListedProvider, PROVIDER_LABEL } from "../providers/registry";
 import { resourceActionEvent, resourceDeletedEvent } from "../providers/machine-audit";
 import { toRelayError, type ErrorCode } from "../core/errors";
 import type { FrontDoorOps, FrontOp } from "./front-door";
+import { addExhibit, artifactSlice, evidencePage, evidenceStore, isTextArtifact } from "../cli/commands/evidence";
+import { EvidenceStoreError, type EvidenceStore } from "../verification/store";
 
 export const HEARTBEAT_MS = 15_000;
 /** events.wait's look interval while its scope pushes its appends (a fallback for a tell lost while reconnecting). */
@@ -106,6 +108,8 @@ export type ServerOptions = {
 	pluginStorage?: (plugin: string) => PluginStore;
 	/** A front door's verify, merge and approval (capability ops.front_door, src/api/front-door.ts; absent: 404). */
 	frontDoor?: FrontDoorOps;
+	/** The evidence store behind the evidence routes (capability evidence; default: the daemon's, `<state>/evidence`). */
+	evidence?: EvidenceStore;
 	/** Connect boxd (capability sandboxes.connect, src/api/boxd-connect.ts): the daemon's, started once; absent: made on the first request. */
 	boxdConnect?: BoxdConnect;
 };
@@ -194,6 +198,9 @@ export function harnessApp(o: ServerOptions) {
 	const routeDeadlineMs = o.routeDeadlineMs ?? ROUTE_DEADLINE_MS;
 	// (clientId, key) → stored outcome and approvalId → decision, persisted so a retry after restart replays.
 	const state = o.state ?? harnessState();
+	// Capability evidence: the daemon's store, opened on the first request for it.
+	let evidenceOpened = o.evidence;
+	const evidence = () => (evidenceOpened ??= evidenceStore());
 	// approvalId → in-flight decision; claimed synchronously before any await so concurrent requests cannot both decide.
 	const inflight = new Map<string, { kid: string; hash: string; done: Promise<Record<string, unknown> | null> }>();
 	// runs.create: (clientId, key) → in-flight start.
@@ -364,6 +371,20 @@ export function harnessApp(o: ServerOptions) {
 		attachments: {
 			get: os.attachments.get.handler(async ({ input }) => (await src.attachment(input.runId, input.attachmentId)) ?? (() => { throw nf(input.attachmentId); })()),
 			content: os.attachments.content.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+		},
+		evidence: {
+			list: os.evidence.list.handler(async ({ input }) => {
+				if ((await src.agents(input.runId)) === null) throw nf(input.runId);
+				const { runId, fields, limit, cursor, ...filter } = input;
+				try { return evidencePage(evidence().listRecords(runId, filter), { ...(fields ? { fields: fields.split(",") } : {}), limit: limit ?? EVIDENCE_PAGE_DEFAULT, ...(cursor ? { cursor } : {}) }); } catch (e) {
+					if (e instanceof EvidenceStoreError) throw new ORPCError("UNPROCESSABLE_CONTENT", { message: e.message });
+					throw e;
+				}
+			}),
+			get: os.evidence.get.handler(async ({ input }) => ((await src.agents(input.runId)) !== null && evidence().getRecord(input.runId, input.evidenceId)) || (() => { throw nf(input.evidenceId); })()),
+			// Served natively below (a slice as JSON or a binary's bytes; the steer scope and the body's cap): never reached.
+			artifact: os.evidence.artifact.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+			add: os.evidence.add.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 		},
 		runOptions: { get: os.runOptions.get.handler(async ({ input }) => {
 			try { return await src.runOptions(input.repo); } catch (e) {
@@ -668,6 +689,42 @@ export function harnessApp(o: ServerOptions) {
 		if (!f) return err(c, 404, "not_found", `${c.req.param("agentId")} not found`);
 		if ("error" in f) return err(c, f.error === "too_large" ? 422 : 404, f.error === "too_large" ? "invalid" : "not_found", f.message);
 		return raw(f.bytes, mediaOfPath(path)?.mime ?? null);
+	});
+
+	// Capability evidence (verification layer, evidence-store.md §7). An artifact: a text one as a slice of its lines,
+	// within the contract's bounds (EvidenceSliceQuery: the pattern runs over up to 8 MiB); any other as its bytes.
+	app.get("/v1/runs/:runId/evidence/:evidenceId/artifacts/:name", async (c) => {
+		const runId = c.req.param("runId"), id = c.req.param("evidenceId"), name = c.req.param("name");
+		const record = (await src.agents(runId)) !== null && /^evd-[0-9a-f]{16}$/.test(id) ? evidence().getRecord(runId, id) : null;
+		const artifact = record?.artifacts.find((a) => a.name === name);
+		if (!artifact) return err(c, 404, "not_found", record ? `${id} has no artifact named ${name}` : `${id} not found`);
+		const gone = () => err(c, 404, "not_found", `${name}'s bytes are no longer stored`);
+		if (!isTextArtifact(artifact)) { const bytes = evidence().readBlob(artifact.digest); return bytes ? raw(bytes, artifact.mediaType) : gone(); }
+		try {
+			const slice = artifactSlice(evidence(), artifact, c.req.query());
+			return slice ? c.json({ name: artifact.name, mediaType: artifact.mediaType, ...slice }, 200) : gone();
+		} catch (e) {
+			if (e instanceof EvidenceStoreError) return err(c, 422, "invalid", e.message);
+			throw e;
+		}
+	});
+	// An exhibit (the steer scope, checked above). The record is an agent's whatever the body says: the body's schema
+	// has no origin, verifier or outcome to set, and the kernel's writer fills them (src/verification/writer.ts).
+	app.post("/v1/runs/:runId/evidence", async (c) => {
+		const runId = c.req.param("runId");
+		if ((await src.agents(runId)) === null) return err(c, 404, "not_found", `${runId} not found`);
+		// base64 of the largest exhibit, and room for the other fields.
+		const text = await cappedText(c.req.raw, Math.ceil(EVIDENCE_EXHIBIT_MAX_BYTES / 3) * 4 + 64 * 1024);
+		if (text === null) return err(c, 413, "invalid", `an exhibit is at most ${EVIDENCE_EXHIBIT_MAX_BYTES} bytes`);
+		let json: unknown = null;
+		try { json = JSON.parse(text); } catch { /* refused below */ }
+		const body = ExhibitBody.safeParse(json);
+		if (!body.success) return err(c, 422, "invalid", `body must be {name, mediaType, data (base64) | text, summary, claimIds?}: ${body.error.issues[0]!.path.join(".") || "body"}: ${body.error.issues[0]!.message}`, body.error.issues[0]!.path.length ? { field: String(body.error.issues[0]!.path[0]) } : {});
+		try { return c.json(await addExhibit(evidence(), runId, body.data), 201); } catch (e) {
+			if (!(e instanceof EvidenceStoreError)) throw e;
+			if (e.code === "artifact_too_large") return err(c, 413, "invalid", e.message);
+			return e.code === "run_full" || e.code === "verification_full" ? err(c, 409, "conflict", e.message) : err(c, 422, "invalid", e.message);
+		}
 	});
 
 	// Run controls and steer messages (steer scope). Same Idempotency-Key rules as decisions: the key is scoped to the

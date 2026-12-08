@@ -616,6 +616,58 @@ const VerificationEventData = {
 	}).describe("Durable: what the policy decided from the verdicts; once per verification"),
 };
 
+/** Capability evidence: the most records one page of GET …/evidence returns, and how many it returns unless `limit` says. */
+export const EVIDENCE_PAGE_MAX = 200;
+export const EVIDENCE_PAGE_DEFAULT = 50;
+/** The most lines one read of an artifact returns (the store's `readMaxLines`), and the longest `grep` pattern a caller may send: the pattern runs over an artifact of up to 8 MiB. */
+export const EVIDENCE_SLICE_MAX_LINES = 400;
+export const EVIDENCE_GREP_MAX_CHARS = 200;
+/** An exhibit's bytes, decoded: the store's bound on one artifact. */
+export const EVIDENCE_EXHIBIT_MAX_BYTES = 8 * 1024 * 1024;
+export const EvidenceId = z.string().regex(/^evd-[0-9a-f]{16}$/);
+const ArtifactName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/).describe("Letters, digits, dots, dashes and underscores; at most 120 characters");
+/** An evidence record's field names: what `fields` may ask for. */
+export const EVIDENCE_FIELDS = Object.keys(Evidence.shape);
+export const EvidenceListQuery = z.object({
+	runId: z.string(),
+	vfyId: z.string().optional().describe("Only records of this verification"),
+	claimId: z.string().optional().describe("Only records that name this claim"),
+	outcome: EvidenceOutcome.optional(),
+	fields: z.string().max(400).refine((v) => v.split(",").every((f) => EVIDENCE_FIELDS.includes(f)), "fields is a comma list of an evidence record's field names").optional().describe("A comma list of the record's fields to return (e.g. evidenceId,summary). Default: every field but `excerpt`"),
+	limit: z.coerce.number().int().positive().max(EVIDENCE_PAGE_MAX).optional().describe(`At most ${EVIDENCE_PAGE_MAX}; default ${EVIDENCE_PAGE_DEFAULT}`),
+	cursor: EvidenceId.optional().describe("The previous page's `next`: the records older than that one"),
+});
+export const EvidencePage = z.object({
+	records: z.array(z.object(Evidence.shape).partial()).describe("Newest first; each without `excerpt` unless `fields` asks for it"),
+	total: z.number().describe("How many records match, on every page"),
+	next: z.string().nullable().describe("The `cursor` of the next page; null on the last"),
+});
+const SliceCount = z.coerce.number().int().positive();
+export const EvidenceSliceQuery = z.object({
+	from: SliceCount.optional().describe("The first line, from 1 (default 1); with `grep`, where matching starts"),
+	lines: SliceCount.max(EVIDENCE_SLICE_MAX_LINES).optional().describe(`How many lines from \`from\`, at most ${EVIDENCE_SLICE_MAX_LINES}`),
+	tail: SliceCount.max(EVIDENCE_SLICE_MAX_LINES).optional().describe(`The last lines instead, at most ${EVIDENCE_SLICE_MAX_LINES}`),
+	grep: z.string().min(1).max(EVIDENCE_GREP_MAX_CHARS).optional().describe(`Only the lines matching this regular expression, at most ${EVIDENCE_GREP_MAX_CHARS} characters`),
+});
+export const EvidenceSlice = z.object({
+	name: z.string(), mediaType: z.string(),
+	lines: z.array(z.object({ n: z.number().describe("The line's number, from 1"), text: z.string() })).describe(`At most ${EVIDENCE_SLICE_MAX_LINES}`),
+	total: z.number().describe("The artifact's lines"),
+	matched: z.number().describe("How many lines the request selects"),
+	truncated: z.boolean().describe("More were selected than one read returns: ask again with `from`"),
+});
+/** POST /v1/runs/{runId}/evidence: an exhibit. Any other key (origin, verifier, outcome…) is ignored. */
+export const ExhibitBody = z.object({
+	claimIds: z.array(z.string().min(1).max(80)).max(16).optional().describe("The claims it is about"),
+	name: ArtifactName.describe("The artifact's name, e.g. out.log"),
+	mediaType: z.string().min(1).max(120).regex(/^[\w.+-]+\/[\w.+-]+(;.*)?$/).describe("e.g. text/plain, image/png"),
+	data: z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/).optional().describe("The bytes, base64; or `text`"),
+	text: z.string().optional().describe("The text; or `data`"),
+	summary: z.string().min(1).max(240).describe("One line saying what it shows"),
+}).refine((v) => (v.data === undefined) !== (v.text === undefined), "exactly one of data (base64) and text");
+const EVIDENCE_DOC = "Capability evidence. ";
+export const EVIDENCE_ADD_DOC = EVIDENCE_DOC + `Adds an exhibit to the run: a file someone attached (\`capcomd evidence add\`). Needs the steer scope. The record's \`origin\` is always \`agent\` and its \`verifier\` \`exhibit\`, whatever the body says: no route writes a runner's, a judge's, a person's or a service's record, and an exhibit is never enough for a required claim. Its outcome is \`not_run\` (cause \`not_applicable\`): nobody ran anything. The body is at most ${EVIDENCE_EXHIBIT_MAX_BYTES} bytes decoded (413 \`invalid\` over it); text has its secrets redacted. 409 \`conflict\` once the run's artifacts are at their bound. 201 with the stored record.`;
+
 /** SSE event payloads (data field) by dotted type. docs/events.md is generated from this map. */
 export const EventData = {
 	...LegacyEventData,
@@ -881,6 +933,7 @@ export const CAPABILITIES = {
 	"profiles.avatar": "One face per profile: GET /v1/profiles rows carry `avatarSeed` (`identity.avatar.seed`), and so do Agent and agent.spawned (the seed its profile had at spawn); PUT /v1/profiles/{name} takes the field identity.avatar.seed (text; null removes it)",
 	"runs.planner": "POST /v1/runs takes `planner`: the profile that plans the run (`capcomd run --planner <name>`), one of GET /v1/run-options `planners`; not with `profile` (422)",
 	"profiles.propose": "Profile proposals: an agent can't write a profile; it proposes one (`capcomd profile propose`, `capcomd_profile_propose` in its machine) with the values PUT /v1/profiles/{name} takes, a persona and the profile it extends, and stops until the user decides. Only a person decides it, never an agent (an agent's `capcomd answer` is refused, and a message doesn't answer it). An approval of kind profile per open proposal (subject: questionId prp-…, proposal: name, extends, why, holds, persona, values, place, project, the would-be profile and its rows, powers: what it could do beyond its proposer); Agent.asked with kind profile; agent.asked / agent.answered (answer created or declined, `profile` when created) and approval.decided (status approved with `profile`, or denied with the note as `reason`). POST /v1/approvals/{approvalId}/decision approve creates it where `place` says (the project's profiles, or user: All projects), with the user's `profile` changes, trusts its persona, its skills and its sandbox file, adds it to the profiles its proposer may spawn, and continues the proposer with a message saying so (profile.changed on the daemon stream); deny declines it with `reason` as the note. The thread keeps it as a `question` item of kind profile (`question.proposal`: its name, project, and where it went once created), in the proposer's thread and its run's root's. At most CAPCOMD_PROFILE_PROPOSALS_MAX (3) per run; past it a proposal is refused",
+	"evidence": "A run's evidence records (verification layer): GET /v1/runs/{runId}/evidence lists them newest first, filtered and paged; GET …/evidence/{evidenceId} is one record with its excerpt; GET …/evidence/{evidenceId}/artifacts/{name} a slice of an artifact's lines, or a binary artifact's bytes; POST /v1/runs/{runId}/evidence (the steer scope) adds an exhibit, a record whose origin is always agent",
 } as const;
 /** Capability events.wait: GET /v1/events/wait's filters and wait, and the page it answers. */
 const ListParam = z.union([z.string(), z.array(z.string())]).optional();
@@ -1801,6 +1854,14 @@ export const contract = {
 			.input(z.object({ runId: z.string(), attachmentId: z.string().regex(/^att-[0-9a-f]+$/) })).output(Attachment),
 		content: oc.route({ method: "GET", path: "/v1/runs/{runId}/attachments/{attachmentId}/content", description: ATTACHMENT_CONTENT_DOC })
 			.input(z.object({ runId: z.string(), attachmentId: z.string().regex(/^att-[0-9a-f]+$/) })).output(z.string().describe("The attachment's bytes")),
+	},
+	evidence: {
+		list: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence", description: EVIDENCE_DOC + "The run's evidence records, newest first. 404 for an unknown run." }).input(EvidenceListQuery).output(EvidencePage),
+		get: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence/{evidenceId}", description: EVIDENCE_DOC + "One record, with its excerpt." }).input(z.object({ runId: z.string(), evidenceId: EvidenceId })).output(Evidence),
+		artifact: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", description: EVIDENCE_DOC + `A text artifact: a slice of its lines as JSON (the first ${EVIDENCE_SLICE_MAX_LINES} unless \`from\`, \`lines\`, \`tail\` or \`grep\` say; \`tail\` goes with neither \`grep\` nor \`from\` and \`lines\`). Any other artifact: its bytes, and Content-Type says what they are. 422 \`invalid\` for more than ${EVIDENCE_SLICE_MAX_LINES} lines, a pattern over ${EVIDENCE_GREP_MAX_CHARS} characters or one that is not a regular expression. 404 when the record has no artifact of that name, or its bytes were swept.` })
+			.input(EvidenceSliceQuery.extend({ runId: z.string(), evidenceId: EvidenceId, name: z.string() })).output(EvidenceSlice),
+		add: oc.route({ method: "POST", path: "/v1/runs/{runId}/evidence", successStatus: 201, inputStructure: "detailed", description: EVIDENCE_ADD_DOC })
+			.input(z.object({ params: z.object({ runId: z.string() }), body: ExhibitBody })).output(Evidence),
 	},
 	runOptions: {
 		get: oc.route({ method: "GET", path: "/v1/run-options", description: RUN_OPTIONS_DOC }).input(RunOptionsQuery).output(RunOptions),
