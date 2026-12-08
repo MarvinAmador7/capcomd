@@ -6,10 +6,10 @@ import { join } from "node:path";
 import type { Disposable, PluginContext, PluginModule } from "../../packages/plugin/src/context";
 import { PluginError } from "../../packages/plugin/src/errors";
 import { PluginHost, type Candidate } from "../../packages/plugin/src/host/host";
-import { parseManifest } from "../../packages/plugin/src/manifest";
+import { MANIFEST_VERIFIER_KINDS, parseManifest } from "../../packages/plugin/src/manifest";
 import type { Claim, ClaimKind, Evidence } from "../../packages/plugin/src/shapes";
 import { fakeVerifier, testkit } from "../../packages/plugin/src/testkit";
-import type { EvidenceDraft, Verifier, VerifierContext } from "../../packages/plugin/src/verifier";
+import { VERIFIER_KINDS, type EvidenceDraft, type Verifier, type VerifierContext, type VerifierKind } from "../../packages/plugin/src/verifier";
 import { registerVerifier, runVerifierSafely, useVerifierHost, verifierNamed, verifiersFor } from "../../src/verification/registry";
 
 const manifest = (name: string, verifiers: Array<{ name: string; kind: string }>) => ({
@@ -23,8 +23,9 @@ const plugin = (name: string, verifiers: Array<{ name: string; kind: string }>, 
 // Each test's own host and registrations; all removed afterwards, also when an assertion fails.
 const hosts: PluginHost[] = [];
 const registered: Disposable[] = [];
+let events: Array<{ type: string; data?: unknown }> = [];
 async function hostWith(...c: Candidate[]): Promise<PluginHost> {
-  const host = new PluginHost({ capcomd: "0.9.0", kernel: [], emit: () => {}, dataDir: (n) => join(tmpdir(), "capcomd-verifier-registry-test", n) });
+  const host = new PluginHost({ capcomd: "0.9.0", kernel: [], emit: (e) => { events.push(e); }, dataDir: (n) => join(tmpdir(), "capcomd-verifier-registry-test", n) });
   hosts.push(host);
   await host.start(c);
   useVerifierHost(host);
@@ -32,6 +33,7 @@ async function hostWith(...c: Candidate[]): Promise<PluginHost> {
 }
 const builtin = (v: Verifier) => { const d = registerVerifier(v); registered.push(d); return d; };
 afterEach(async () => {
+  events = [];
   for (const d of registered.splice(0)) d.dispose();
   try { useVerifierHost(null); } finally { for (const h of hosts.splice(0)) await h.stop(); }
 });
@@ -62,6 +64,9 @@ describe("a plugin's verifier (verifier-interface.md §2; spec §4.7.6)", () => 
   test("1. declared in the manifest and registered in activate: verifierNamed lists it", async () => {
     const v = fakeVerifier({ name: "lint/style", outcomes: { checks_pass: "pass" }, descriptor: { kind: "command", stage: 1 } });
     expect(parseManifest(manifest("lint", [{ name: "style", kind: "command" }])).ok).toBe(true);
+    expect([...MANIFEST_VERIFIER_KINDS]).toEqual([...VERIFIER_KINDS]);
+    expect(parseManifest(manifest("lint", [{ name: "style", kind: "command" }, { name: "style", kind: "static" }])).ok).toBe(false);
+    expect(parseManifest(manifest("lint", [{ name: "style", kind: "oracle" }])).ok).toBe(false);
     const host = await hostWith(plugin("lint", [{ name: "style", kind: "command" }], (ctx) => { ctx.verifiers.register(v); }));
     expect(host.get("lint")).toMatchObject({ state: "active", cause: null });
     expect(verifierNamed("lint/style")?.describe()).toMatchObject({ name: "lint/style", kind: "command", claimKinds: ["checks_pass"] });
@@ -80,7 +85,7 @@ describe("a plugin's verifier (verifier-interface.md §2; spec §4.7.6)", () => 
       try { ctx.verifiers.register(other); } catch { /* swallowing the throw doesn't save the activation */ }
     }));
     expect(host.get("lint")).toMatchObject({ state: "failed", cause: "conflict" });
-    expect(host.get("lint")!.message).toContain("verifier lint/other");
+    expect(JSON.stringify(events.filter((e) => e.type === "plugin.failed"))).toContain("verifier lint/other");
     expect(verifierNamed("lint/other")).toBeUndefined();
     expect(verifierNamed("lint/style")).toBeUndefined();
 
@@ -125,15 +130,16 @@ describe("the registry (verifier-interface.md §2)", () => {
   });
 
   test("4. verifiersFor returns only verifiers declaring the claim kind, ordered by stage then cost", async () => {
-    const v = (name: string, kinds: ClaimKind[], stage: 0 | 1 | 2 | 3 | 4 | 5, typicalMs: number) =>
-      fakeVerifier({ name, outcomes: Object.fromEntries(kinds.map((k) => [k, "pass" as const])), descriptor: { stage, cost: { typicalMs } } });
+    const v = (name: string, kinds: ClaimKind[], stage: 0 | 1 | 2 | 3 | 4 | 5, typicalMs: number, kind: VerifierKind = "static") =>
+      fakeVerifier({ name, outcomes: Object.fromEntries(kinds.map((k) => [k, "pass" as const])), descriptor: { kind, stage, cost: { typicalMs } } });
     builtin(v("judge", ["checks_pass", "accepted_by_judge"], 4, 10));
     builtin(v("slow", ["checks_pass"], 1, 9_000));
     builtin(v("scope", ["scope_respected"], 0, 1));
     builtin(v("fast", ["checks_pass"], 1, 50));
     await hostWith(plugin("ci", [{ name: "status", kind: "service" }], (ctx) => {
-      ctx.verifiers.register(v("ci/status", ["checks_pass"], 1, 700));
+      ctx.verifiers.register(v("ci/status", ["checks_pass"], 1, 700, "service"));
     }));
+    expect(hosts[0]!.get("ci")).toMatchObject({ state: "active", cause: null });
     expect(verifiersFor(["checks_pass"]).map((x) => x.describe().name)).toEqual(["fast", "ci/status", "slow", "judge"]);
     expect(verifiersFor(["scope_respected", "accepted_by_judge"]).map((x) => x.describe().name)).toEqual(["scope", "judge"]);
     expect(verifiersFor(["merges_cleanly"])).toEqual([]);
