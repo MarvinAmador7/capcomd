@@ -582,6 +582,7 @@ export const COMMANDS: Record<string, KernelCommand> = {
   "events": eventsCommand,
   "replay": eventsCommand,
   "trace": traceCommand,
+  "evidence": async (c) => (await import("../commands/evidence")).evidenceCommand(c),
   "approve": approveCommand,
   "triggers": triggersCommand,
 };
