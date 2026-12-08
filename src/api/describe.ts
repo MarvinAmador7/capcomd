@@ -67,6 +67,9 @@ export function describeEvent(type: string, data: Record<string, unknown>, agent
 		case "verify.started": return "Verification started.";
 		case "verify.passed": return "Verification passed.";
 		case "verify.failed": return "Verification failed.";
+		case "evidence.recorded": return "Evidence was recorded for a verification.";
+		case "verification.claim_judged": return "A claim of a verification was judged.";
+		case "verification.decided": return "The policy decided on a verification.";
 		case "merge.started": return "Merge started.";
 		case "merge.succeeded": return "Merged.";
 		case "merge.failed": return "The merge failed.";

@@ -29,6 +29,8 @@ export const LIFECYCLE_TYPES = [
 	"agent.wake_armed", "agent.woken", "agent.wake_cancelled", "agent.continued",
 	"agent.asked", "agent.answered", "agent.question_passed", "agent.question_withdrawn",
 	"approval.requested", "approval.decided",
+	// The verification layer's (ADR-030): listed, nothing emits them yet.
+	"evidence.recorded", "verification.claim_judged", "verification.decided",
 ] as const;
 export type LifecycleType = (typeof LIFECYCLE_TYPES)[number];
 

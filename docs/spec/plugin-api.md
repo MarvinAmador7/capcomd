@@ -1009,7 +1009,7 @@ that can't land costs no review. It reads the branch in a clone of the run's rep
 §11.7).
 
 #### 6.6.14 `verify.changed` · observe
-`VerifyChanged {verification, change: started|checked{passed, where, excerpt}|judged{by, passed, reasons}|finished{passed}}`.
+`VerifyChanged {verification, change: started|checked{passed, where, excerpt}|judged{by, passed, reasons}|finished{passed}|evidence{evidenceId, outcome}|decided{verdict, mode}}`.
 `judged` is told once per judge plugin asked (until the first deny) and once for the run's reviewer (`by`
 `reviewer:<profile>`).
 

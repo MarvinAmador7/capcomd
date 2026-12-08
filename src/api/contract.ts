@@ -464,6 +464,158 @@ export const ProfileChange = z.object({
 	from: z.string().nullable().describe("Before, as the field's `value` said it (null: unset, a prompt, or a value outside capcomd's rows)"),
 	to: z.string().nullable().describe("After, the same way"),
 });
+// ── Verification layer (ADR-030; docs/specs/verification-layer/model.md §4, verifier-interface.md §3, §6) ──────────
+// The shared shapes: a claim about a tree, the evidence of one attempt to test it, the verdict folded from the
+// evidence, and what a policy decides. Mirrored for plugins in packages/plugin/src/shapes.ts. Nothing emits or
+// serves them yet.
+/** What a claim is about: a tree, not a branch name. */
+export const Subject = z.object({
+	tree: z.string().describe("git tree hash of the tested tree (the agent's commit put on the target)"),
+	commit: z.string().describe("The agent's commit"),
+	baseTree: z.string().nullable().describe("Tree of the target commit it was put on; null in a dry run"),
+	targetSha: z.string().nullable(),
+});
+export const ClaimKind = z.enum([
+	"checks_pass", "fails_without_change", "no_regression", "tests_not_weakened", "scope_respected", "behavior_observed",
+	"accepted_by_judge", "accepted_by_person", "premise_holds", "merges_cleanly", "findings_addressed",
+]).describe("checks_pass: a named operator check exits 0 on the subject; fails_without_change: named tests fail on base + the change's tests, pass on the subject; no_regression: tests that passed on base still pass on the subject; tests_not_weakened: the diff does not remove, skip or loosen existing assertions; scope_respected: the diff touches only paths the task allows; behavior_observed: a named user-visible behavior was reached and observed on the built artifact; accepted_by_judge: an independent model judged the change against the acceptance criteria; accepted_by_person: a person approved; premise_holds: a statement in the brief was confirmed against the repository; merges_cleanly: the branch merges onto the current target with no conflict; findings_addressed: every finding of the verification that rejected an earlier tree is answered");
+/** One statement about a subject that someone wants relied on. */
+export const Claim = z.object({
+	claimId: z.string().describe("\"clm-\" + first 16 hex of sha256(runId, subject.tree, kind, key)"),
+	kind: ClaimKind,
+	key: z.string().describe("Distinguishes claims of one kind: a check name, a test id list hash, a behavior id"),
+	statement: z.string().max(200).describe("One line, at most 200 characters, written for a person"),
+	origin: z.enum(["policy", "task", "agent", "brief"]).describe("Who asked for the claim to be relied on. Whether it is required is the policy's to say"),
+	madeBy: z.string().nullable().describe("Agent id for origin agent, brief or task; null for policy"),
+	params: z.record(z.string(), z.unknown()).describe("Kind-specific"),
+});
+export const EvidenceOutcome = z.enum(["pass", "fail", "inconclusive", "not_run"]).describe("fail always means the product is wrong; anything else that stops a check is inconclusive or not_run, with a cause");
+export const Cause = z.enum([
+	"environment", "unsupported_environment", "infrastructure", "conflict", "timeout", "cancelled", "budget", "vacuous", "flaky", "unexamined",
+	"verifier_error", "waived", "not_applicable", "skipped_by_policy", "upstream_failed",
+]).describe("Why an outcome is inconclusive or not_run (required with those). environment: the place could not start the check; unsupported_environment (not_run only): the place lacks a capability the verifier needs; infrastructure: the verifier's own machinery failed part-way; conflict (merges_cleanly only): the branch does not merge onto the current target; vacuous: it ran but exercised nothing; flaky: attempts on one tree disagreed; unexamined: a judge passed without opening the change or the evidence; verifier_error: the verifier threw or gave an answer that cannot be read; waived (not_run only): a person waived the claim for this run");
+export const Strength = z.enum(["reproduced", "discriminating", "independent"]).describe("A property of passing evidence: reproduced (capcomd ran the recipe on the subject tree itself), discriminating (it failed without the change), independent (the examiner did none of the work)");
+/** Enough to run a check again. */
+export const Recipe = z.object({
+	command: z.string().describe("Run with `sh -c`"),
+	cwd: z.string().describe("Relative to the checkout root"),
+	tree: z.string().describe("The tree it ran on"),
+	overlay: z.object({ fromTree: z.string(), paths: z.array(z.string()) }).optional().describe("Files copied from another tree before running"),
+	envKeys: z.array(z.string()).describe("Names only; values come from the place, never from the record"),
+	timeoutMs: z.number(),
+});
+export const ArtifactRef = z.object({ name: z.string(), digest: z.string(), bytes: z.number(), mediaType: z.string(), kept: z.enum(["full", "head_tail"]) });
+/** An evidence record without its excerpt is at most this many UTF-8 bytes of JSON; its excerpt at most EVIDENCE_EXCERPT_MAX_BYTES, in at most EVIDENCE_EXCERPT_MAX_LINES lines. */
+export const EVIDENCE_RECORD_MAX_BYTES = 4096;
+export const EVIDENCE_EXCERPT_MAX_BYTES = 8192;
+export const EVIDENCE_EXCERPT_MAX_LINES = 40;
+const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+const causeNeeded = (v: { outcome: string; cause?: string }, ctx: z.RefinementCtx) => {
+	if ((v.outcome === "inconclusive" || v.outcome === "not_run") && v.cause === undefined) ctx.addIssue({ code: "custom", path: ["cause"], message: `outcome ${v.outcome} needs a cause` });
+};
+/** An immutable record of one attempt to test claims, with what came out. */
+export const Evidence = z.object({
+	evidenceId: z.string().describe("\"evd-\" + first 16 hex of sha256 of the canonical record without seal"),
+	runId: z.string(),
+	vfyId: z.string().nullable(),
+	claimIds: z.array(z.string()),
+	verifier: z.object({ name: z.string(), version: z.string() }),
+	origin: z.enum(["runner", "agent", "judge", "person", "service"]).describe("Who produced the record. An agent's is an exhibit: stored and shown, never enough for a required claim"),
+	subject: Subject,
+	environment: z.object({ envId: z.string(), place: z.string(), checkout: z.enum(["worktree", "clone", "archive", "none"]) }),
+	recipe: Recipe.nullable().describe("Enough to run it again; null for judge and person"),
+	outcome: EvidenceOutcome,
+	cause: Cause.optional(),
+	reach: z.object({ units: z.number(), witness: z.string().nullable() }).nullable().describe("How much work the check did (tests executed, screens visited) and a short fact that the named state was reached; null when the verifier cannot count"),
+	sensitivity: z.object({ kind: z.enum(["none", "red_green", "mutation", "seeded"]), detail: z.string() }),
+	fidelity: z.enum(["real", "logical", "fixture", "mock"]).nullable(),
+	attempt: z.number(),
+	attemptsAgree: z.boolean().nullable(),
+	summary: z.string().max(240).describe("At most 240 characters; what a planner reads"),
+	excerpt: z.string().nullable().describe(`At most ${EVIDENCE_EXCERPT_MAX_LINES} lines and ${EVIDENCE_EXCERPT_MAX_BYTES} bytes, failure first`),
+	artifacts: z.array(ArtifactRef),
+	startedAt: z.string(),
+	durationMs: z.number(),
+	queuedMs: z.number().describe("Time spent waiting for a slot or a lock before it started"),
+	cost: z.object({ usd: z.number(), notionalUsd: z.number() }).nullable().describe("Billed, and what a plan login would have cost; judges only"),
+	fingerprint: z.string().nullable(),
+	judge: z.object({ agentId: z.string(), profile: z.string(), family: z.string() }).optional().describe("Judge only"),
+	examined: z.array(z.string()).optional().describe("Judge only: evidence ids, files and commands it opened or ran"),
+	seal: z.string(),
+}).superRefine((v, ctx) => {
+	causeNeeded(v, ctx);
+	if (v.excerpt !== null) {
+		if (utf8Bytes(v.excerpt) > EVIDENCE_EXCERPT_MAX_BYTES) ctx.addIssue({ code: "custom", path: ["excerpt"], message: `the excerpt is over ${EVIDENCE_EXCERPT_MAX_BYTES} bytes` });
+		if (v.excerpt.split("\n").length > EVIDENCE_EXCERPT_MAX_LINES) ctx.addIssue({ code: "custom", path: ["excerpt"], message: `the excerpt is over ${EVIDENCE_EXCERPT_MAX_LINES} lines` });
+	}
+	if (utf8Bytes(JSON.stringify({ ...v, excerpt: null })) > EVIDENCE_RECORD_MAX_BYTES) ctx.addIssue({ code: "custom", message: `the record, not counting its excerpt, is over ${EVIDENCE_RECORD_MAX_BYTES} bytes` });
+});
+/** The fold of all evidence for one claim on one subject. Computed, never written by an agent. */
+export const ClaimVerdict = z.object({
+	claimId: z.string(),
+	outcome: EvidenceOutcome,
+	cause: Cause.optional(),
+	strengths: z.array(Strength).describe("Which properties the passing evidence has"),
+	attemptsAgree: z.boolean().describe("false when attempts on this tree disagreed"),
+	evidenceIds: z.array(z.string()).describe("The records the verdict rests on, newest last"),
+	reasons: z.array(z.string().max(200)).max(5).describe("At most 5 lines of 200 characters"),
+}).superRefine(causeNeeded);
+/** What a policy concludes from the verdicts. (`Decision` is an approval's.) */
+export const VerificationDecision = z.object({
+	verdict: z.enum(["allow", "deny", "hold"]),
+	policy: z.string().describe("The policy file's blob hash, or \"default\""),
+	mode: z.enum(["shadow", "enforce"]).describe("shadow: reported only, gates nothing; enforce: it gates"),
+	reasons: z.array(z.string()),
+	waivers: z.array(z.string()),
+});
+/** A verification record (vfy-…), as packages/plugin/src/shapes.ts mirrors it. The last four fields are the verification layer's, all optional. */
+export const Verification = z.looseObject({
+	vfyId: z.string(),
+	runId: z.string(),
+	ref: z.string(),
+	target: z.string(),
+	check: z.string().nullable(),
+	state: z.enum(["running", "passed", "failed"]).describe("Stays these three for old clients: a verification that could not tell is failed here, with `outcome` inconclusive"),
+	tested: z.object({ sha: z.string(), targetSha: z.string() }).nullable().describe("The commit the checks ran on (the branch put on the target) and the target commit at that time"),
+	passed: z.boolean().nullable(),
+	reasons: z.array(z.string()),
+	outcome: z.enum(["passed", "passed_with_waiver", "failed", "inconclusive"]).optional().describe("What new clients read instead of `state`"),
+	claims: z.array(ClaimVerdict).optional().describe("One verdict per claim"),
+	decision: VerificationDecision.optional(),
+	evidence: z.object({ count: z.number(), bytes: z.number() }).optional().describe("How many evidence records it has, and their size"),
+});
+/** The verification layer's event payloads (verifier-interface.md §6). Declared only: nothing emits them yet. */
+const VerificationEventData = {
+	"evidence.recorded": z.looseObject({
+		evidenceId: z.string(),
+		vfyId: z.string().nullable(),
+		claimIds: z.array(z.string()),
+		verifier: z.object({ name: z.string(), version: z.string() }),
+		origin: Evidence.shape.origin,
+		outcome: EvidenceOutcome,
+		cause: Cause.optional(),
+		summary: z.string().max(240),
+		bytes: z.number().describe("The record's stored size, its artifacts included"),
+	}).describe("Durable: one evidence record was written. The record's excerpt is not here (an event stays small): read the record for it"),
+	"verification.claim_judged": z.looseObject({
+		vfyId: z.string(),
+		claimId: z.string(),
+		kind: ClaimKind,
+		key: z.string(),
+		outcome: EvidenceOutcome,
+		cause: Cause.optional(),
+		strengths: z.array(Strength),
+		required: z.boolean().describe("Whether the policy requires this claim"),
+	}).describe("Durable: a claim's verdict, after the fold; one per claim of a verification"),
+	"verification.decided": z.looseObject({
+		vfyId: z.string(),
+		verdict: VerificationDecision.shape.verdict,
+		policy: VerificationDecision.shape.policy,
+		mode: VerificationDecision.shape.mode,
+		reasons: z.array(z.string()),
+	}).describe("Durable: what the policy decided from the verdicts; once per verification"),
+};
+
 /** SSE event payloads (data field) by dotted type. docs/events.md is generated from this map. */
 export const EventData = {
 	...LegacyEventData,
@@ -484,6 +636,7 @@ export const EventData = {
 	}),
 	"approval.decided": Decision.extend({ cause: LifecycleCause.optional() }).loose(),
 	...RunLifecycleData,
+	...VerificationEventData,
 	"sandbox.settings_changed": z.looseObject({
 		sandbox: z.string().describe("The place (a listed provider's name)"),
 		id: z.string().describe("The setting's id (idleLifetime)"),
