@@ -153,4 +153,5 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   "ttl-hours": { type: "string" },
   "delete-branch": { type: "boolean" },
   "no-setup": { type: "boolean" },
+  vfy: { type: "string" }, claim: { type: "string" }, failed: { type: "boolean" }, lines: { type: "string" }, grep: { type: "string" }, name: { type: "string" }, // capcomd evidence
 };
