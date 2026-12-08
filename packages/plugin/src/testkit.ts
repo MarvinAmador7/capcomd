@@ -19,7 +19,26 @@ import { contextCases, type ContextConformanceOptions } from "./context-conforma
 import type { ContextProvider } from "./context-layer";
 import { bootWith, type BootedDaemon, type BootOptions } from "./boot";
 
+import type { Cause, ClaimKind } from "./shapes";
+import type { Verifier, VerifierDescriptor } from "./verifier";
+
 export type { BootedDaemon, BootOptions } from "./boot";
+
+/** What a fake verifier answers for a claim of one kind: `inconclusive` and `not_run` name their cause. */
+export type FakeOutcome = "pass" | "fail" | { outcome: "inconclusive" | "not_run"; cause: Cause };
+export interface FakeVerifierOptions {
+  /** `describe().name`: `<plugin>/<name>` when a plugin registers it, bare in the kernel's registry. */
+  name: string;
+  /** The claim kinds it declares, each with the outcome it records for every claim of that kind. */
+  outcomes: Partial<Record<ClaimKind, FakeOutcome>>;
+  /** Over the defaults: version `0.0.0`, kind `static`, stage 0, hermetic, no needs, no lock, 1 ms, `experimental`. */
+  descriptor?: Partial<Omit<VerifierDescriptor, "name" | "claimKinds">>;
+  /** `run` throws this instead of recording anything. */
+  throws?: unknown;
+}
+/** A verifier for tests (§14.5): it records one evidence record per claim it is given, with the outcome set for the
+ *  claim's kind, through `ctx.evidence`. */
+export function fakeVerifier(_o: FakeVerifierOptions): Verifier { throw new Error("not implemented"); }
 
 /** A recorded registration, so a test can assert that disposing the plugin removed every one (§14.1). */
 export type Registration =

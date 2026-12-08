@@ -394,6 +394,7 @@ export function createContext<C>(o: ContextOptions<C>): PluginRuntime<C> {
         return contribute({ kind: "context", name: d!.name }, d!.name, { kind: "context", kinds: d!.kinds, impl: counted("context", impl) });
       },
     },
+    verifiers: { register() { throw new Error("not implemented"); } },
     cli: {
       command(spec) {
         live();
