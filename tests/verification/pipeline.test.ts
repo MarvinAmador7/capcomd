@@ -9,7 +9,7 @@ import { testkit } from "../../packages/plugin/src/testkit";
 import type { ClaimKind, Evidence } from "../../packages/plugin/src/shapes";
 import type { Verifier, VerifierDescriptor } from "../../packages/plugin/src/verifier";
 import type { Integration } from "../../src/merge/types";
-import { claimIdOf, runPipeline, verificationOutcome, type PipelineContext, type PipelineResult } from "../../src/verification/pipeline";
+import { claimIdOf, runPipeline, verificationOutcome, worktreeWorkspace, type PipelineContext, type PipelineResult } from "../../src/verification/pipeline";
 import { DEFAULT_POLICY, Policy } from "../../src/verification/policy-types";
 import { openStore, type EvidenceStore } from "../../src/verification/store";
 import { judgeClaims, legacyJudge, type LegacyJudges } from "../../src/verification/verifiers/legacy-judge";
@@ -131,7 +131,8 @@ describe("the integrate step", () => {
 
 	test("a conflict is inconclusive/conflict: nothing runs, the rest is upstream_failed, and the outcome is inconclusive", async () => {
 		const conflict: Integration = { ok: false, conflictFiles: ["shared.txt"], targetSha: TARGET, taskSha: TASK, outcome: { status: "conflict", files: ["shared.txt"], targetSha: TARGET, taskSha: TASK } };
-		const r = await pipeline("vfy-conflict", [cmd("pass"), contrast()], { integrate: async () => conflict });
+		// Even when the caller would start a stage the rule does not: there is no tree to test.
+		const r = await pipeline("vfy-conflict", [cmd("pass"), contrast()], { integrate: async () => conflict, startAnyway: () => true });
 		expect(ran).toEqual([]);
 		expect(of(r, "merges_cleanly")).toMatchObject({ outcome: "inconclusive", cause: "conflict" });
 		expect(of(r, "merges_cleanly").reasons[0]).toContain("shared.txt");
@@ -165,6 +166,24 @@ describe("with no verifier for the checks", () => {
 		const r = await pipeline("vfy-nothing", []);
 		expect(of(r, "checks_pass")).toMatchObject({ outcome: "not_run", cause: "not_applicable" });
 		expect(r.decision).toMatchObject({ verdict: "hold" });
+	});
+});
+
+describe("the workspace over the integrated worktree", () => {
+	test("exec runs the recipe's command there and stores its output; another tree or an overlay is refused", async () => {
+		if (!OK.ok) throw new Error("unreachable");
+		const subject = { tree: TREE, commit: TASK, baseTree: null, targetSha: TARGET };
+		const asked: string[] = [];
+		const ws = worktreeWorkspace(OK, subject, store, async (command) => { asked.push(command); return { code: null, stage: "setup" as const, timedOut: false, output: "tail", whole: "the whole output\n" }; });
+		const recipe = { command: "bun test x", cwd: ".", tree: TREE, envKeys: [], timeoutMs: 0 };
+		const r = await ws.exec(recipe);
+		expect(asked).toEqual(["bun test x"]);
+		expect(r).toMatchObject({ code: -1, stage: "setup", timedOut: false, output: { name: "output.txt", kept: "full" } });
+		expect(Buffer.from(store.readBlob(r.output.digest)!).toString()).toBe("the whole output\n");
+		expect((await ws.checkout(TREE)).path).toBe(OK.worktree);
+		await expect(ws.checkout("9".repeat(40))).rejects.toThrow("own tree only");
+		await expect(ws.exec({ ...recipe, overlay: { fromTree: "9".repeat(40), paths: ["a"] } })).rejects.toThrow("own tree only");
+		await expect(ws.exec({ ...recipe, cwd: "sub" })).rejects.toThrow("checkout's root");
 	});
 });
 

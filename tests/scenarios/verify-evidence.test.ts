@@ -76,18 +76,22 @@ test("a passing verify: evidence.recorded, verification.claim_judged and verific
   const v = await judged(run, await verify(run, await pushed("fix-pass", "good"), "v-pass"));
   // What it was before the pipeline, field for field.
   expect(v).toMatchObject({ state: "passed", result: { pass: true, checks: { passed: true, status: "verified" }, combined: { checked: true, passed: true } } });
-  expect(v.result.tested).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/), targetSha: expect.stringMatching(/^[0-9a-f]{40}$/) });
+  // (No asymmetric matcher in toMatchObject here: bun 1.4.3 writes it into the object it is matched against.)
+  expect(v.result.tested.sha).toMatch(/^[0-9a-f]{40}$/);
+  expect(v.result.tested.targetSha).toMatch(/^[0-9a-f]{40}$/);
   expect(v.result.checks.output).toContain("1 pass");
   expect(v.result.checks.kind).toBeUndefined();
   console.log(`verify-evidence: a passing verify took ${v.result.timings.totalMs} ms (checks ${v.result.timings.checksMs} ms)`);
   // What the pipeline adds.
-  expect(v.result).toMatchObject({ outcome: "passed", decision: { verdict: "allow", mode: "shadow", policy: "default", reasons: [] }, evidence: { count: 2 } });
+  // Its records: the merge, the check, and one per verify.judging listener (the built-in plugins' judges).
+  const judges = (v.result.judges?.plugins ?? []) as string[];
+  expect(v.result).toMatchObject({ outcome: "passed", decision: { verdict: "allow", mode: "shadow", policy: "default", reasons: [] }, evidence: { count: 2 + judges.length } });
   expect(claim(v, "merges_cleanly")).toMatchObject({ outcome: "pass", required: true });
   expect(claim(v, "checks_pass", "default")).toMatchObject({ outcome: "pass", required: true, strengths: ["reproduced"] });
 
   const events = await eventsOf(run, v.id);
   const types = events.map((e) => e.type);
-  expect(types.filter((t) => t === "EVIDENCE_RECORDED")).toHaveLength(2);
+  expect(types.filter((t) => t === "EVIDENCE_RECORDED")).toHaveLength(2 + judges.length);
   expect(types.filter((t) => t === "VERIFICATION_DECIDED")).toHaveLength(1);
   expect(types.filter((t) => t === "VERIFICATION_CLAIM_JUDGED")).toHaveLength(v.result.claims.length);
   // In order: the records, the verdicts, the decision, then the verification ends.
@@ -96,7 +100,8 @@ test("a passing verify: evidence.recorded, verification.claim_judged and verific
   // The records are in the store, sealed, with the whole output; the event names the record and carries no excerpt.
   const store = evidenceStore();
   const records = store.listRecords(run, { vfyId: v.id });
-  expect(records.map((r) => r.verifier.name).sort()).toEqual(["command", "merge-up"]);
+  expect(records.map((r) => r.verifier.name).sort()).toEqual(["command", ...judges.map(() => "legacy-judge"), "merge-up"]);
+  for (const p of judges) expect(claim(v, "checks_pass", `judge:${p}`)).toMatchObject({ outcome: "pass", required: true });
   const command = records.find((r) => r.verifier.name === "command")!;
   expect(command).toMatchObject({ origin: "runner", outcome: "pass", reach: { units: 1 }, recipe: { command: CHECK }, environment: { envId: "unprobed", checkout: "worktree" }, subject: { targetSha: v.result.tested.targetSha } });
   expect(store.verifySeal(command)).toBe(true);
@@ -107,7 +112,7 @@ test("a passing verify: evidence.recorded, verification.claim_judged and verific
   // Asked again by its id: the record as it is, nothing run or written twice.
   const again = (await w.cj(["verify", run, "--ref", "fix-pass", "--key", "v-pass"])).j;
   expect(again).toMatchObject({ state: "passed", result: { outcome: "passed" } });
-  expect(store.listRecords(run, { vfyId: v.id })).toHaveLength(2);
+  expect(store.listRecords(run, { vfyId: v.id })).toHaveLength(2 + judges.length);
 }, 180_000);
 
 test("pilot step 5: the fix reverted, the test kept: checks_pass fails; state failed, outcome failed", async () => {

@@ -1527,6 +1527,14 @@ export const scopeActor = actor({
       }, { name: "scopeGateEvent" });
       return { ok: true };
     },
+    /** One of the verification layer's events on the run's stream (ADR-030; verifier-interface.md §6): an evidence
+     *  record was written, a claim was judged, the policy decided. `key` dedupes (a resumed verification tells each once). */
+    async recordVerificationEvent(c, params: { type: "EVIDENCE_RECORDED" | "VERIFICATION_CLAIM_JUDGED" | "VERIFICATION_DECIDED"; data: Record<string, unknown>; key: string }) {
+      await txn(c, async (tx: RawAccess) => {
+        await addEvent(tx, params.type, null, params.data, params.key);
+      }, { name: "scopeVerificationEvent" });
+      return { ok: true };
+    },
     /** A plugin's own event on the run's stream (plugin API §4.7.4): `type` is plugin.<name>.<event>, which only the
      *  host writes, for that plugin (the kernel never writes a three-part plugin.* type). `entity` and `text` are the
      *  plugin's; `data` is already redacted. Never an agent's event (agent_id stays null). `key` dedupes. */

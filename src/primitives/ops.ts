@@ -9,7 +9,7 @@ import { LIFECYCLE_HINT, lifecycleProblem } from "../plugins/lifecycle";
 // actor. The CLI is a thin client; durable state lives in the scope actor (agent tree, keys,
 // events) and the worker actor (VM, agent run, push). A driver process advances one agent;
 // it holds a renewable lease, so a crashed driver is taken over by the next await/wait-any.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { tmpdir } from "os";
 import { client, assertEngine, cancelRun, existingActor } from "../core/relay";
@@ -48,7 +48,16 @@ import { normalizeTitle, shownTitle, type TitleBy } from "./agent-title";
 import { applyPreparePatch, applyProfilePatch, applyRunPatch, applySpawnPatch, gates, hooks, inBackground, inDaemon, preparingAgent, principalOf, refusedError, refusedText, skillHash, untrusted } from "../plugins/hooks";
 import { agentOf, approvalOf, mergeOf, pinnedOf, verificationOf } from "../plugins/shapes";
 import { agentSeam } from "../plugins/agents";
-import { sameHold, type PluginHold } from "../merge/types";
+import { sameHold, type Integration, type MergeOutcome, type MergeTimings, type PluginHold } from "../merge/types";
+import { checksFailure, checksMode, type ChecksResult } from "../merge/verify";
+import { hostGit } from "../merge/host-git";
+import { cloneDir } from "../merge/repo";
+import { claimIdOf, gitDiff, runPipeline, verificationOutcome, worktreeWorkspace, type PipelineResult } from "../verification/pipeline";
+import { POLICY_KV, runPolicy } from "../verification/policy";
+import { DEFAULT_POLICY } from "../verification/policy-types";
+import { excerptOf, openStore, type Evidence, type EvidenceStore } from "../verification/store";
+import { COMMAND_VERIFIER, commandVerifier } from "../verification/verifiers/command";
+import { judgeClaims, legacyJudge } from "../verification/verifiers/legacy-judge";
 import { isInternalActorError } from "../utils/actor-errors";
 export { startDriver };
 
@@ -2111,23 +2120,25 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   }
   // The commit the agent pushed (its result), which the checks are about to test on the target (a reviewer the reviewer
   // gate started at verify.starting reads the same already, merged onto the target as it is now).
-  const pushed = agentId ? ((await getAgentOrThrow(runId, agentId)).result?.commit as string | undefined) : undefined;
+  const author = agentId ? await getAgentOrThrow(runId, agentId) : null;
+  const pushed = author?.result?.commit as string | undefined;
   const c0 = Date.now();
-  const res: any = await c.verifier.getOrCreate([runId, vfyId]).verify({
-    verifierId: vfyId, taskId: label, branch, runId, target, testOnly: true, ...(d.checks ? { testCommand: d.checks } : {}), ...(direct ? { mode: "direct" as const } : {}),
-    ...(pushed ? { branchSha: pushed } : {}),
-  });
-  const checksMs = Date.now() - c0;
-  const out = res.outcome as import("../merge/types").MergeOutcome;
+  // The verification layer's pipeline (ADR-030; docs/specs/verification-layer/verifier-interface.md §5), in shadow mode:
+  // the same integrate step and the same check run as before, now two calls of the verifier actor with the check run
+  // made by the `command` verifier, and the judges asked from the `legacy-judge` verifier. `sv.out()` is the outcome the
+  // one call gave before, `sv.judges()` the judges' answer, asked once, as and when it always was: everything below
+  // that decides `pass` reads those two and nothing of the pipeline's.
+  const sv = shadowVerify({ runId, op, label, direct, pushed, acceptance, reviewProfile, author, asker });
+  const shadow = await sv.run();
+  const out = sv.out();
+  const checksMs = sv.checksEnded() - c0;
   // Already on the target (merged earlier): nothing new to check or review, so it passes as already merged.
   const alreadyMerged = out.status === "merged";
   const checksPassed = out.status === "verified" || alreadyMerged;
-  if (hooks.listening("verify.changed")) verifyChanged(runId, op, { kind: "checked", passed: checksPassed, where: out.timings?.checksWhere ?? (alreadyMerged ? "reused" : "none"), excerpt: out.status === "failed" ? checkExcerpt("output" in out ? String(out.output ?? "") : "") : null });
   // verify.judging (plugin API §6.6.13): the judges (the reviewer gate among them) judge the tree the checks passed; the
   // checks and every judge must pass, and a reviewer configured for the verify must have passed that same tree.
-  const judges = out.status === "verified" && out.sha && out.targetSha && out.taskSha && hooks.listening("verify.judging") ? await verifyJudging(runId, op, { sha: out.sha, targetSha: out.targetSha, commit: out.taskSha }, acceptance, reviewProfile ?? null, agentId, asker)
-    .catch((e) => ({ passed: false, plugins: [] as string[], deniedBy: "capcomd", reasons: [`the judges could not be asked: ${String((e as Error)?.message ?? e).slice(0, 300)}`], reviews: [] })) : null;
-  const judged = checksPassed && out.status === "verified" && out.taskSha ? reviewOfJudges(reviewProfile, judges, { taskSha: out.taskSha, ...(out.targetSha ? { targetSha: out.targetSha } : {}) }) : null;
+  const judges = await sv.judges();
+  const judged = sv.review(judges);
   const review = judged?.review ?? null;
   const reviewStarted = judged?.startedAt ?? null;
   if (review && hooks.listening("verify.changed")) verifyChanged(runId, op, { kind: "judged", by: `reviewer:${review.profile}`, passed: review.passed, reasons: review.reasons });
@@ -2164,7 +2175,13 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
     ...(review ? { review, judge: { profile: review.profile, passed: review.passed, feedback: (review.error ?? review.reasons.join("; ")).slice(0, 1000) } } : {}),
     ...(judges ? { judges: { passed: judges.passed, plugins: judges.plugins, deniedBy: judges.deniedBy, reasons: judges.reasons } } : {}),
     timings,
+    // The verification layer's (all optional; `state` is decided above, as before): what the claims say of a
+    // verification that did not pass (failed, or could not tell), each claim's verdict, the policy's decision in shadow
+    // mode, and how much evidence there is.
+    outcome: verificationOutcome(pass, shadow?.verdicts ?? []),
+    ...(shadow?.subject ? { claims: shadow.verdicts.map(({ kind: _kind, key: _key, required: _required, fidelities: _f, places: _p, ...verdict }) => verdict), decision: shadow.decision, evidence: shadow.evidence } : {}),
   };
+  if (shadow?.subject) await sv.decided(shadow);
   const fin = opView(await s.finishOp({ opId: vfyId, state: pass ? "passed" : "failed", result }));
   if (reviewProfile) stopReviewers(runId, vfyId, alreadyMerged ? "not needed: the work is on the target already" : !checksPassed ? "not needed: the checks failed" : "not needed: the verification ended");
   // A failed check says how on the agent's result too, with the lines of its output that name the failure (the app's card).
@@ -2173,10 +2190,199 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   return fin;
 }
 
-/** verify.changed (plugin API §6.6.14) for what only the verify knows: its checks' result and each judge's verdict.
- *  `started` and `finished` come from the run's events (src/plugins/changes.ts). */
+/** verify.changed (plugin API §6.6.14) for what only the verify knows: its checks' result, each judge's verdict, each
+ *  evidence record and the policy's decision. `started` and `finished` come from the run's events (src/plugins/changes.ts). */
 function verifyChanged(runId: string, op: import("../actors/scope").ScopeOp, change: import("../../packages/plugin/src/hooks").VerifyChange) {
-  hooks.fire("verify.changed", "observe", { verification: verificationOf(runId, op), change }, { principal: principalOf(null), entity: `${op.id}#${change.kind === "judged" ? `judged:${change.by}` : change.kind}`, runId, agentId: (op.data.agentId as string | null) ?? null });
+  hooks.fire("verify.changed", "observe", { verification: verificationOf(runId, op), change }, { principal: principalOf(null), entity: `${op.id}#${change.kind === "judged" ? `judged:${change.by}` : change.kind === "evidence" ? `evidence:${change.evidenceId}` : change.kind}`, runId, agentId: (op.data.agentId as string | null) ?? null });
+}
+
+/** The verification layer's events on the run's stream (verifier-interface.md §6). `key` dedupes: a resumed
+ *  verification tells each record, verdict and decision once. Telling fails nothing: the verification goes on. */
+async function verificationEvent(runId: string, type: "EVIDENCE_RECORDED" | "VERIFICATION_CLAIM_JUDGED" | "VERIFICATION_DECIDED", data: Record<string, unknown>, key: string) {
+  await client().scope.getOrCreate([runId]).recordVerificationEvent({ type, data: JSON.parse(JSON.stringify(data)), key })
+    .catch((e: unknown) => console.warn(`capcomd: ${type} of ${String(data.vfyId)} was not recorded: ${String((e as Error)?.message ?? e).slice(0, 300)}`));
+}
+
+/** The check a verification runs, as its `checks_pass` claim's key: the operator-named check, else "default" (the
+ *  repository's command, or the one --checks gave). */
+const checkNameOf = (op: import("../actors/scope").ScopeOp) => (typeof op.data.check === "string" && op.data.check ? op.data.check : "default");
+const once = <T>(fn: () => Promise<T>) => { let p: Promise<T> | undefined; return () => (p ??= fn()); };
+
+/**
+ * A verification's checks and judges, run through the pipeline in shadow mode (src/verification/pipeline.ts). What it
+ * answers is in two parts that never mix. Today's: `out()`, the outcome the verifier actor's one `verify` call gave
+ * before (the same integrate step and check run, made here through its `integrate`, `runCheck` and `release`), and
+ * `judges()`, verify.judging asked once and only when the checks' command passed. The layer's: `run()`'s claims,
+ * verdicts and decision, with the evidence it wrote and told. A pr-mode verify has no such seam: it calls `verify` as
+ * before, and the pipeline records its result (a merged commit that passed; a conflict; nothing for failed checks,
+ * whose tree that call does not name).
+ */
+function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp; label: string; direct: boolean; pushed: string | undefined; acceptance: unknown; reviewProfile: string | undefined; author: ScopeAgent | null; asker: string | undefined }) {
+  const { runId, op, reviewProfile } = a;
+  const vfyId = op.id;
+  const d = op.data as { agentId: string | null; branch: string; target: string; checks: string | null };
+  const actor = client().verifier.getOrCreate([runId, vfyId]);
+  const req = { runId, taskId: a.label, branch: d.branch, target: d.target };
+  const t: MergeTimings = {};
+  let out: MergeOutcome | undefined;
+  let checksEnd = 0;
+  let failure: unknown;
+  let store: EvidenceStore | undefined;
+  const evidence = () => (store ??= openStore(stateDir()));
+  const checksPassed = () => out!.status === "verified" || out!.status === "merged";
+
+  /** The checks ended: verify.changed says so, once, before any judge is asked. */
+  const checked = once(async () => {
+    checksEnd = Date.now();
+    const o = out!;
+    if (hooks.listening("verify.changed")) verifyChanged(runId, op, { kind: "checked", passed: checksPassed(), where: o.timings?.checksWhere ?? (o.status === "merged" ? "reused" : "none"), excerpt: o.status === "failed" ? checkExcerpt("output" in o ? String(o.output ?? "") : "") : null });
+  });
+  const judges = once(async () => {
+    await checked();
+    const o = out!;
+    return o.status === "verified" && o.sha && o.targetSha && o.taskSha && hooks.listening("verify.judging") ? await verifyJudging(runId, op, { sha: o.sha, targetSha: o.targetSha, commit: o.taskSha }, a.acceptance, reviewProfile ?? null, d.agentId, a.asker)
+      .catch((e) => ({ passed: false, plugins: [] as string[], deniedBy: "capcomd" as string | null, reasons: [`the judges could not be asked: ${String((e as Error)?.message ?? e).slice(0, 300)}`], reviews: [] as Array<{ plugin: string; review: ReviewReport }> })) : null;
+  });
+  const review = (j: Awaited<ReturnType<typeof judges>>) => {
+    const o = out!;
+    return checksPassed() && o.status === "verified" && o.taskSha ? reviewOfJudges(reviewProfile, j, { taskSha: o.taskSha, ...(o.targetSha ? { targetSha: o.targetSha } : {}) }) : null;
+  };
+  const told = (e: Evidence) => verificationEvent(runId, "EVIDENCE_RECORDED", {
+    evidenceId: e.evidenceId, vfyId, claimIds: e.claimIds, verifier: e.verifier, origin: e.origin, outcome: e.outcome, ...(e.cause ? { cause: e.cause } : {}), summary: e.summary,
+    bytes: Buffer.byteLength(JSON.stringify(e)) + e.artifacts.reduce((n, x) => n + evidence().blobBytes(x.digest), 0),
+  }, `evidence-${e.evidenceId}`).then(() => { if (hooks.listening("verify.changed")) verifyChanged(runId, op, { kind: "evidence", evidenceId: e.evidenceId, outcome: e.outcome }); });
+
+  async function run(): Promise<PipelineResult | null> {
+    const cfg = await (await import("../merge/run-config")).mergeConfigFor(runId);
+    const seam = !cfg || a.direct || cfg.mode === "direct";
+    // pr mode: the one call, as before.
+    if (!seam) out = (await actor.verify({ verifierId: vfyId, ...req, testOnly: true, ...(d.checks ? { testCommand: d.checks } : {}), ...(a.pushed ? { branchSha: a.pushed } : {}) })).outcome as MergeOutcome;
+    const git = cfg ? hostGit(cloneDir(cfg, `${runId}-merge`)) : null;
+    const treeOf = async (sha: string) => (git ? (await git.run(["rev-parse", "--verify", "-q", `${sha}^{tree}`])).stdout.trim() || null : null);
+    const check = checkNameOf(op);
+    const command = d.checks ?? cfg?.testCommand ?? "";
+    const where = await (await import("../providers/run-sandbox")).runSandboxEnv(runId).then(checksMode, () => "host" as const);
+    let integrated: Extract<Integration, { ok: true }> | undefined;
+    const checkRun = async (testCommand: string | null) => {
+      const r: ChecksResult = await actor.runCheck({ worktree: integrated!.worktree, ...req, ...(testCommand ? { testCommand } : {}) });
+      return r;
+    };
+    // The policy the run pinned. Its mode is read as shadow whatever it says: enforcing a decision is not built yet.
+    const policy = { ...(await runPolicy(runId).catch(() => DEFAULT_POLICY)), mode: "shadow" as const };
+    const pin = (await client().scope.getOrCreate([runId]).kvGet({ k: POLICY_KV }).catch(() => null))?.value as { source?: unknown } | undefined;
+    const plugins = hooks.listening("verify.judging") ? hooks.order("verify.judging") : [];
+    return runPipeline({
+      runId, vfyId, store: evidence(), policy, policyId: typeof pin?.source === "string" ? pin.source : "default",
+      checks: [check], reviewerConfigured: !!reviewProfile, authors: d.agentId ? [d.agentId] : [], kinds: [],
+      task: a.author ? untrusted(a.author.task, a.author.parent ?? "operator") : null, acceptance: a.acceptance,
+      environment: { envId: "unprobed", place: where, checkout: where === "vm" ? "archive" : "worktree" },
+      // Today's verify always runs its check, and asks its judges whenever the check's command passed: so does this.
+      startAnyway: (stage) => stage === 1 || stage === 4,
+      claims: (subject) => [
+        { claimId: claimIdOf(runId, subject.tree, "checks_pass", check), kind: "checks_pass", key: check, statement: `the ${check} check passes`, origin: "policy", madeBy: null, params: { check } },
+        ...judgeClaims({ runId, tree: subject.tree, plugins, reviewer: reviewProfile ?? null }),
+      ],
+      async integrate() {
+        if (!seam) {
+          const o = out!;
+          if (o.status === "verified" && o.sha && o.taskSha && o.targetSha) return { ok: true, sha: o.sha, tree: (await treeOf(o.sha)) ?? o.sha, targetSha: o.targetSha, taskSha: o.taskSha, worktree: "", how: o.how ?? "" };
+          return o.status === "conflict" ? { ok: false, conflictFiles: o.files, targetSha: o.targetSha, taskSha: o.taskSha, outcome: o } : { ok: false, outcome: o };
+        }
+        const i0 = Date.now();
+        const i: Integration = await actor.integrate({ ...req, ...(a.pushed ? { branchSha: a.pushed } : {}) });
+        // The seam's two steps do not say how their time splits: the fetch is in `integrateMs`.
+        if (cfg) t.integrateMs = Date.now() - i0;
+        if (i.ok) integrated = i; else out = { ...i.outcome, timings: t };
+        return i;
+      },
+      release: async (worktree) => { if (worktree) await actor.release({ worktree }); },
+      treeOf,
+      ...(git ? { diff: (i) => gitDiff(git, i.targetSha, i.sha) } : {}),
+      workspace: (i, subject) => (i.worktree ? worktreeWorkspace(i, subject, evidence(), async (cmd) => {
+        const r = await checkRun(cmd);
+        let whole = r.output;
+        if (r.outputFile) { try { whole = readFileSync(r.outputFile, "utf8"); } catch { /* gone */ } rmSync(r.outputFile, { force: true }); }
+        return { ...r, whole };
+      }) : null),
+      also: [
+        ...(seam ? [commandVerifier({
+          async runCheck() {
+            const c1 = Date.now();
+            let r: ChecksResult;
+            // The actor not answering is not the check failing: as before, the verification stays running for a retry.
+            try { r = await checkRun(d.checks); } catch (e) { failure = e; throw e; }
+            t.checksMs = Date.now() - c1;
+            t.checksWhere = r.where ?? "none";
+            const i = integrated!;
+            out = r.passed ? { status: "verified", sha: i.sha, output: r.output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t } : { ...checksFailure(r), timings: t };
+            // The command is the repository's own when none was given and none is configured here (the target's file names it).
+            const none = r.code === 0 && r.output === "(no test command configured)";
+            return { command: none ? "" : command.trim() || "(the repository's check command)", result: r, timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS) || 0, envKeys: ["CAPCOMD_RUN_ID", "CAPCOMD_TASK_ID", "CAPCOMD_TARGET"] };
+          },
+        })] : []),
+        legacyJudge({
+          async judge() {
+            if (!out && integrated) out = recordedOutcome(evidence(), runId, vfyId, integrated, claimIdOf(runId, integrated.tree, "checks_pass", check), t);
+            if (!out) return null;
+            const j = await judges();
+            const r = review(j)?.review ?? null;
+            return j || r ? { plugins: j?.plugins ?? [], deniedBy: j?.deniedBy ?? null, reasons: j?.reasons ?? [], review: r } : null;
+          },
+        }),
+      ],
+      // pr mode: the checks' result that call gave, as the command verifier's record.
+      ...(seam ? {} : { fallback: async (claim) => {
+        const o = out!;
+        if (o.status !== "verified") return null;
+        return { claimIds: [claim.claimId], recipe: null, outcome: "pass" as const, reach: null, sensitivity: { kind: "none" as const, detail: "" }, fidelity: null, attempt: 1, attemptsAgree: null,
+          summary: `${check}: passed (pr mode: the result of the one verify call)`, excerpt: o.output.trim() ? excerptOf(o.output) : null, artifacts: [], durationMs: o.timings?.checksMs ?? 0, queuedMs: o.timings?.lockWaitMs ?? 0, cost: null, fingerprint: null };
+      } }),
+      onEvidence: told,
+    }).then((p) => {
+      // A resumed verification whose check is on record: today's outcome, from that record.
+      if (!out && integrated) out = recordedOutcome(evidence(), runId, vfyId, integrated, claimIdOf(runId, integrated.tree, "checks_pass", check), t);
+      return p;
+    }, (e) => {
+      // The pipeline failing after the checks ended changes nothing of today's verification: it has no claims.
+      if (!out || failure) throw failure ?? e;
+      console.warn(`capcomd: the verification pipeline of ${vfyId} failed, so it has no claims or decision: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+      return null;
+    });
+  }
+  return {
+    async run() {
+      const p = await run();
+      if (failure) throw failure;
+      if (!out) throw new Error(`the checks of ${vfyId} did not run`);
+      await checked();
+      return p;
+    },
+    out: () => out!,
+    checksEnded: () => checksEnd,
+    judges, review,
+    /** verification.claim_judged for each claim, then verification.decided, and verify.changed `decided`. */
+    async decided(p: PipelineResult) {
+      for (const v of p.verdicts) await verificationEvent(runId, "VERIFICATION_CLAIM_JUDGED", { vfyId, claimId: v.claimId, kind: v.kind, key: v.key, outcome: v.outcome, ...(v.cause ? { cause: v.cause } : {}), strengths: v.strengths, required: v.required }, `judged-${vfyId}-${v.claimId}`);
+      const dec = p.decision!;
+      await verificationEvent(runId, "VERIFICATION_DECIDED", { vfyId, verdict: dec.verdict, policy: dec.policy, mode: dec.mode, reasons: dec.reasons }, `decided-${vfyId}`);
+      if (hooks.listening("verify.changed")) verifyChanged(runId, op, { kind: "decided", verdict: dec.verdict, mode: dec.mode });
+    },
+  };
+}
+
+/** Today's outcome of a check that is on record (a resumed verification does not run it again): what `directVerify`
+ *  answered for it, from the `command` verifier's last record for the claim. undefined: there is none. */
+function recordedOutcome(store: EvidenceStore, runId: string, vfyId: string, i: Extract<Integration, { ok: true }>, claimId: string, t: MergeTimings): MergeOutcome | undefined {
+  const e = store.listRecords(runId, { vfyId, claimId }).filter((r) => r.verifier.name === COMMAND_VERIFIER && r.subject.tree === i.tree).at(-1);
+  if (!e) return undefined;
+  const blob = e.artifacts[0] ? store.readBlob(e.artifacts[0].digest) : null;
+  const output = (blob ? Buffer.from(blob).toString("utf8") : e.recipe ? e.excerpt ?? e.summary : "(no test command configured)").slice(-4000);
+  t.checksMs = e.durationMs;
+  t.checksWhere = !e.recipe ? "none" : e.environment.place === "vm" ? "vm" : "host";
+  // Exit 0 passed before, whatever it counted; no command configured passed too.
+  if (e.outcome === "pass" || e.outcome === "not_run" || (e.outcome === "inconclusive" && e.cause === "vacuous")) return { status: "verified", sha: i.sha, output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t };
+  const stage = /could not run \((setup|deps)\)/.exec(e.summary)?.[1] as "setup" | "deps" | undefined;
+  return { ...checksFailure({ ...(stage ? { stage } : {}), output }), timings: t };
 }
 
 /** The plugins' judges of a verification (§6.6.13), in order: the first deny fails it, with its reasons (at most 20 of
