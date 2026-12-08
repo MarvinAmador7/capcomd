@@ -390,8 +390,6 @@ package enum PlaceNames {
   }
   /// An AI by its CLI's name, as Accounts heads its logins: "Claude Code", "Codex", "fx" (another by its name).
   package static func provider(_ p: String) -> String { Provider(wire: p)?.harnessName ?? p }
-  /// Whose plan a subscription login uses.
-  package static func plan(_ p: String) -> String? { p == "codex" ? "ChatGPT" : p == "claude" ? "Claude" : nil }
   /// "No boxd API key (run capcomd setup)" → "No boxd API key": the row's button is the way to fix it.
   package static func reason(_ r: String?) -> String? {
     guard let r else { return nil }
