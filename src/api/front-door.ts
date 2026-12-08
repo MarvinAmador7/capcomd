@@ -52,6 +52,7 @@ export function kernelFrontDoor(): FrontDoorOps {
         runId, ref: b.ref ?? "", id, ...(b.check !== undefined ? { check: b.check } : {}), ...(b.checks !== undefined ? { checks: b.checks } : {}),
         ...(b.acceptance !== undefined ? { acceptance: b.acceptance } : {}), ...(b.target !== undefined ? { target: b.target } : {}),
         ...(b.reviewProfile !== undefined ? { reviewProfile: b.reviewProfile } : {}), ...(b.key !== undefined ? { key: b.key } : {}),
+        ...(b.claims !== undefined ? { claims: b.claims } : {}),
       })) as Promise<Record<string, unknown>>;
       return { id, done };
     },

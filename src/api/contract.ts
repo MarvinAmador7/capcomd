@@ -794,6 +794,11 @@ export const FrontVerifyBody = z.object({
 	acceptance: z.unknown().optional().describe("Acceptance criteria for the reviewer"),
 	target: z.string().min(1).max(255).optional(),
 	reviewProfile: z.string().min(1).max(128).optional().describe("The reviewer profile, instead of the run's"),
+	claims: z.array(z.object({
+		kind: ClaimKind,
+		key: z.string().max(200).optional().describe("Tells claims of one kind apart; default: none"),
+		params: z.record(z.string(), z.unknown()).optional().describe("The kind's parameters: for fails_without_change, `command` (one of the run's checks, or a narrowing of one the run's policy allows) and optionally `testPaths`"),
+	}).strict()).max(20).optional().describe("Claims to test beside the policy's (`capcomd verify --red`, `--claim`); only when starting it. Today: fails_without_change"),
 	key: FrontKey,
 	driveEnv: FrontDriveEnv,
 	waitMs: FrontWait,

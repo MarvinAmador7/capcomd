@@ -314,12 +314,12 @@ export async function check(a: { runId: string; ref?: string; id?: string; check
   return { ...v, next: opNext(a.runId, v) };
 }
 
-export async function verify(a: { runId: string; ref?: string; id?: string; check?: string; acceptance?: unknown; key?: string; timeoutMs?: number }) {
+export async function verify(a: { runId: string; ref?: string; id?: string; check?: string; acceptance?: unknown; key?: string; timeoutMs?: number; claims?: Array<{ kind: string; key?: string; params?: Record<string, unknown> }> }) {
   if (!a.ref && !a.id) throw new RelayError("usage", "ref or id required", "Pass the agent to verify (ref), or the vfy-… id of a verification to poll.");
   // Checks are named by the operator, the reviewer is the run's: a driver picks a check, never writes one.
   // A call without a key or id gets an id of its own up front, so the answer names it and later calls poll that one.
   const id = a.id ?? O.verifyIdFor(a.runId, a.ref!, a.key ?? `drv-${crypto.randomUUID()}`);
-  const r = await (await F()).frontVerify({ runId: a.runId, ref: a.ref ?? "", id, ...(a.check ? { check: a.check } : {}), ...(a.acceptance !== undefined ? { acceptance: a.acceptance } : {}), ...(a.key ? { key: a.key } : {}) }, { waitMs: waitMs(a.timeoutMs), what: "capcomd_verify" });
+  const r = await (await F()).frontVerify({ runId: a.runId, ref: a.ref ?? "", id, ...(a.check ? { check: a.check } : {}), ...(a.acceptance !== undefined ? { acceptance: a.acceptance } : {}), ...(a.key ? { key: a.key } : {}), ...(a.claims?.length ? { claims: a.claims } : {}) }, { waitMs: waitMs(a.timeoutMs), what: "capcomd_verify" });
   if (!r.done) return { id, state: "running", next: still(a.runId, id, "The checks (and the review, if the run has a reviewer) are") };
   const v: any = r.value;
   return { ...v, ...notConsulted(r.skipped, NO_DAEMON), next: opNext(a.runId, v) };

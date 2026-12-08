@@ -52,11 +52,13 @@ const CHECKS: Record<string, string> = { unit: "bun test", quiet: "sh quiet.sh",
 const POLICY = { testGlobs: ["**/*.test.ts"], protected: [], narrow: { unit: "bun test [\\w./-]+", fake: "sh fake\\.sh \\w+" } };
 
 withoutEngine();
-const saved = { checks: process.env.CAPCOMD_CHECKS };
+const saved = { checks: process.env.CAPCOMD_CHECKS, bunOptions: process.env.BUN_OPTIONS };
+const restore = (name: string, value: string | undefined) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
 let tmp: string;
-// The checks run on this host whatever sandbox the shell that runs the tests names.
-beforeAll(() => { process.env.CAPCOMD_CHECKS = "host"; tmp = mkdtempSync(join(tmpdir(), "capcomd-red-green-")); });
-afterAll(() => { if (saved.checks === undefined) delete process.env.CAPCOMD_CHECKS; else process.env.CAPCOMD_CHECKS = saved.checks; rmSync(tmp, { recursive: true, force: true }); });
+// The checks run on this host whatever sandbox the shell that runs the tests names. BUN_OPTIONS: `bun test --isolate`
+// hands its own flags to its children in it, and a check's `bun test <file>` then answers `Script not found "test"`.
+beforeAll(() => { process.env.CAPCOMD_CHECKS = "host"; delete process.env.BUN_OPTIONS; tmp = mkdtempSync(join(tmpdir(), "capcomd-red-green-")); });
+afterAll(() => { restore("CAPCOMD_CHECKS", saved.checks); restore("BUN_OPTIONS", saved.bunOptions); rmSync(tmp, { recursive: true, force: true }); });
 
 let n = 0;
 let store: EvidenceStore;
@@ -272,8 +274,8 @@ describe("red-green verifier: the change's tests fail without the change", () =>
 		expect(record.summary).toContain("adds or modifies no test file");
 		expect(ran).toEqual([]);
 		// Named in the claim, they are what is overlaid.
-		const named = await verified("rg-named", { ...FIX, "checks/add.ts": REAL_TEST.replace("./add", "../add") }, "bun test ./checks/add.ts", { params: { testPaths: ["checks/add.ts"] } });
-		expect(named.record).toMatchObject({ outcome: "pass", sensitivity: { kind: "red_green" }, recipe: { overlay: { paths: ["checks/add.ts"] } } });
+		const named = await verified("rg-named", { ...FIX, "checks/add_test.ts": REAL_TEST.replace("./add", "../add") }, "bun test ./checks/add_test.ts", { params: { testPaths: ["checks/add_test.ts"] } });
+		expect(named.record).toMatchObject({ outcome: "pass", sensitivity: { kind: "red_green" }, recipe: { overlay: { paths: ["checks/add_test.ts"] } } });
 	}, 60_000);
 
 	test("the red run's machinery failing: inconclusive/infrastructure, and the worktree is the change's again", async () => {

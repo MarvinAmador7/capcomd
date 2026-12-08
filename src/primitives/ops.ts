@@ -58,6 +58,7 @@ import { DEFAULT_POLICY } from "../verification/policy-types";
 import { excerptOf, openStore, type Evidence, type EvidenceStore } from "../verification/store";
 import { COMMAND_VERIFIER, commandVerifier } from "../verification/verifiers/command";
 import { judgeClaims, legacyJudge } from "../verification/verifiers/legacy-judge";
+import { allowedCheck, redGreenVerifier } from "../verification/verifiers/red-green";
 import { isInternalActorError } from "../utils/actor-errors";
 export { startDriver };
 
@@ -1944,6 +1945,29 @@ export interface VerifyOpts {
   /** A plugin's verify (`ctx.gates.verify`): `plugin:<name>`, kept beside the record as who asked (its hooks' principal);
    *  the run pays for its reviewer, as for the operator's. */
   requester?: string;
+  /** Claims asked for beside the policy's (`capcomd verify --red`, `--claim`): today `fails_without_change` only. */
+  claims?: RequestedClaim[];
+}
+
+/** A claim a verification was asked for: its kind, its key ("" when there is one of the kind) and the kind's params. */
+export interface RequestedClaim { kind: string; key?: string; params?: Record<string, unknown> }
+
+/** The claims as a verification records them (kind, key, params; one per kind and key); undefined: none asked. */
+function requestedClaims(claims: RequestedClaim[] | undefined): Array<Required<RequestedClaim>> | undefined {
+  if (!claims?.length) return undefined;
+  for (const c of claims) {
+    if (c.kind !== "fails_without_change") throw new RelayError("usage", `a verification can't be asked for a ${c.kind} claim yet`, "Only fails_without_change can be asked for: `capcomd verify --red '<command>'`.");
+    if (typeof c.params?.command !== "string" || !c.params.command.trim()) throw new RelayError("usage", "a fails_without_change claim needs the command that runs the change's tests", "Pass it: `capcomd verify --red '<command>'`, or --claim fails_without_change --params '{\"command\":\"…\"}'.");
+  }
+  return [...new Map(claims.map((c) => [`${c.kind}\0${c.key ?? ""}`, { kind: c.kind, key: c.key ?? "", params: c.params ?? {} }])).values()];
+}
+
+/** The checks a verification's claims may name, by name: the run's operator-named ones, and the verification's own
+ *  (`check`: its name, "default" for the repository's or a --checks command; `command`: what it runs, when known here). */
+async function checksByName(runId: string, check: string, command: string): Promise<Record<string, string>> {
+  const set = (await (await import("./state")).kvGet(runId, CHECKS_KV)).value as Record<string, unknown> | null;
+  const named = Object.fromEntries(Object.entries(set ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
+  return { ...named, ...(command.trim() || !Object.hasOwn(named, check) ? { [check]: command } : {}) };
 }
 
 export const verifyIdFor = (runId: string, ref: string, key?: string) => stableId("vfy", `${runId}\0${ref}`, key);
@@ -2001,7 +2025,9 @@ function assertSameOp(id: string, op: import("../actors/scope").ScopeOp, given: 
 export function verifyRef(o: VerifyOpts): Promise<any> {
   const id = o.id ?? verifyIdFor(o.runId, o.ref, o.key);
   if (!/^vfy-[A-Za-z0-9]+$/.test(id)) return Promise.reject(new RelayError("usage", `${id} isn't a verification id`, "Pass the vfy-… id capcomd verify returned."));
-  const given = { ref: o.ref || undefined, check: o.check, checks: o.check === undefined ? o.checks : undefined, acceptance: o.acceptance, target: o.target, reviewProfile: o.reviewProfile ?? o.judgeProfile };
+  let claims: ReturnType<typeof requestedClaims>;
+  try { claims = requestedClaims(o.claims); } catch (e) { return Promise.reject(e); }
+  const given = { ref: o.ref || undefined, check: o.check, checks: o.check === undefined ? o.checks : undefined, acceptance: o.acceptance, target: o.target, reviewProfile: o.reviewProfile ?? o.judgeProfile, claims };
   const live = inflightOps.get(id);
   if (live) return (async () => { const op = await client().scope.getOrCreate([o.runId]).getOp({ opId: id }); if (op) assertSameOp(id, op, given); return live; })();
   return track(id, async () => {
@@ -2090,7 +2116,13 @@ async function verifyOnce(o: VerifyOpts, vfyId: string) {
   const reviewProfile = o.reviewProfile ?? o.judgeProfile ?? (await runReviewer(o.runId));
   if (reviewProfile) reviewerSpec(reviewProfile); // an unknown reviewer is refused before anything runs
   // The record names the check and the exact command it ran; merge --require re-runs that command.
-  const data = { ref: o.ref, agentId, branch, target, ...(o.check !== undefined ? { check: o.check } : {}), checks: checks ?? null, acceptance: o.acceptance ?? null, reviewProfile: reviewProfile ?? null };
+  // A claim's command is one of the checks, or a narrowing of one the run's policy allows: refused before anything runs.
+  const claims = requestedClaims(o.claims);
+  if (claims) {
+    const [policy, known] = [await runPolicy(o.runId), await checksByName(o.runId, o.check ?? "default", checks ?? cfg?.testCommand ?? "")];
+    for (const c of claims) if (allowedCheck(policy, known, String(c.params.command).trim()) === null) throw new RelayError("usage", `\`${String(c.params.command).slice(0, 200)}\` isn't one of the run's checks or an allowed narrowing of one`, "A fails_without_change claim runs a check's command as it is, or a command the `narrow` pattern of that check allows (.capcomd/verify.json on the run's base).");
+  }
+  const data = { ref: o.ref, agentId, branch, target, ...(o.check !== undefined ? { check: o.check } : {}), checks: checks ?? null, acceptance: o.acceptance ?? null, reviewProfile: reviewProfile ?? null, ...(claims ? { claims } : {}) };
   // Who asked (an in-VM verify's agent) isn't a parameter of the verification, as for a merge: it is kept beside it, so
   // its changes name the agent that caused them (plugin API §3.2) and a resume asks the gates as that agent again.
   const st = await s.startOp({ opId: vfyId, kind: "verify", paramsHash: paramsHash(data), data: { ...data, ...askers(o) } }).catch(asRelay);
@@ -2180,6 +2212,8 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
     // mode, and how much evidence there is.
     outcome: verificationOutcome(pass, shadow?.verdicts ?? []),
     ...(shadow?.subject ? { claims: shadow.verdicts.map(({ kind: _kind, key: _key, required: _required, fidelities: _f, places: _p, ...verdict }) => verdict), decision: shadow.decision, evidence: shadow.evidence } : {}),
+    // The claims it was asked for (verify --red), each with its verdict's id: a verdict names only its claim.
+    ...(shadow?.subject && Array.isArray(op.data.claims) ? { asked: (op.data.claims as Array<Required<RequestedClaim>>).map((c) => ({ kind: c.kind, key: c.key, claimId: claimIdOf(runId, shadow.subject!.tree, c.kind as "fails_without_change", c.key) })) } : {}),
   };
   if (shadow?.subject) await sv.decided(shadow);
   const fin = opView(await s.finishOp({ opId: vfyId, state: pass ? "passed" : "failed", result }));
@@ -2220,7 +2254,8 @@ const once = <T>(fn: () => Promise<T>) => { let p: Promise<T> | undefined; retur
 function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp; label: string; direct: boolean; pushed: string | undefined; acceptance: unknown; reviewProfile: string | undefined; author: ScopeAgent | null; asker: string | undefined }) {
   const { runId, op, reviewProfile } = a;
   const vfyId = op.id;
-  const d = op.data as { agentId: string | null; branch: string; target: string; checks: string | null };
+  const d = op.data as { agentId: string | null; branch: string; target: string; checks: string | null; claims?: Array<Required<RequestedClaim>> };
+  const asked = d.claims ?? [];
   const actor = client().verifier.getOrCreate([runId, vfyId]);
   const req = { runId, taskId: a.label, branch: d.branch, target: d.target };
   const t: MergeTimings = {};
@@ -2281,6 +2316,8 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
       claims: (subject) => [
         { claimId: claimIdOf(runId, subject.tree, "checks_pass", check), kind: "checks_pass", key: check, statement: `the ${check} check passes`, origin: "policy", madeBy: null, params: { check } },
         ...judgeClaims({ runId, tree: subject.tree, plugins, reviewer: reviewProfile ?? null }),
+        // What this verification was asked for (verify --red): the task's claims, beside the policy's.
+        ...asked.map((c) => ({ claimId: claimIdOf(runId, subject.tree, c.kind as "fails_without_change", c.key), kind: c.kind as "fails_without_change", key: c.key, statement: "the change's tests fail without the change", origin: "task" as const, madeBy: a.asker ?? null, params: c.params })),
       ],
       async integrate() {
         if (!seam) {
@@ -2303,7 +2340,7 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
         let whole = r.output;
         if (r.outputFile) { try { whole = readFileSync(r.outputFile, "utf8"); } catch { /* gone */ } rmSync(r.outputFile, { force: true }); }
         return { ...r, whole };
-      }) : null),
+      }, asked.length ? hostGit(i.worktree) : undefined) : null),
       also: [
         ...(seam ? [commandVerifier({
           async runCheck() {
@@ -2319,6 +2356,12 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
             const none = r.code === 0 && r.output === "(no test command configured)";
             return { command: none ? "" : command.trim() || "(the repository's check command)", result: r, timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS) || 0, envKeys: ["CAPCOMD_RUN_ID", "CAPCOMD_TASK_ID", "CAPCOMD_TARGET"] };
           },
+        })] : []),
+        // The red run is in the integrate worktree too, switched to the base with the change's tests (the same place).
+        ...(seam && asked.length ? [redGreenVerifier({
+          checks: () => checksByName(runId, check, command),
+          output: (ref) => { const blob = evidence().readBlob(ref.digest); return blob ? Buffer.from(blob).toString("utf8") : null; },
+          envKeys: ["CAPCOMD_RUN_ID", "CAPCOMD_TASK_ID", "CAPCOMD_TARGET"], timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS) || 0,
         })] : []),
         legacyJudge({
           async judge() {

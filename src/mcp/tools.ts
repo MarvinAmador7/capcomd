@@ -322,10 +322,12 @@ export function kernelTools(): KernelTool[] {
       id: z.string().min(1).optional().describe("vfy-… id of a verification to poll (from an earlier call)"),
       check: z.string().optional().describe("A check name; default: the one pinned at spawn"),
       acceptance: z.unknown().optional().describe("Acceptance criteria for the reviewer (only when starting it)"),
+      red: z.string().min(1).optional().describe("For a fix: the command that runs the change's tests (one of the run's checks, or a narrowing of one the project's policy allows, e.g. one test file). capcomd also runs it on the base with only the change's test files: they must fail there and pass on the change. The verdict is the result's fails_without_change claim (only when starting it)"),
+      claims: z.array(z.object({ kind: z.string().min(1), key: z.string().optional(), params: z.record(z.string(), z.unknown()).optional() })).max(20).optional().describe("Claims to test beside the policy's; red is short for [{kind: \"fails_without_change\", params: {command}}]"),
       key, timeoutMs: wait, project,
     },
     annotations: WRITE,
-  }, routed("capcomd_verify", (a) => D.verify(a)));
+  }, routed("capcomd_verify", ({ red, claims, ...a }) => D.verify({ ...a, ...(red || claims?.length ? { claims: [...(red ? [{ kind: "fails_without_change", params: { command: red } }] : []), ...(claims ?? [])] } : {}) })));
 
   register("capcomd_merge", {
     title: "Merge",
