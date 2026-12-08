@@ -12,7 +12,7 @@
 // its home isn't the real ~/.capcomd (every path it writes there comes from that home).
 import fs from "node:fs";
 import net from "node:net";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { userInfo } from "node:os";
 
 /** A developer's daemon: the engine's guard port, its api-peer (+1) and its metrics (+10). */
@@ -22,6 +22,14 @@ const LOOPBACK = new Set(["", "localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0
  *  developer's) works it out and hands it to its children (CAPCOMD_TEST_REAL_HOME). */
 export const REAL_CAPCOMD_HOME = process.env.CAPCOMD_TEST_REAL_HOME || join(userInfo().homedir, ".capcomd");
 export const GUARDED = Symbol.for("capcomd.test-guard");
+/** This checkout. capcomd's own agents work in checkouts it keeps under its home (~/.capcomd/host/work/<agent>/repo):
+ *  there the repository's files are inside the real ~/.capcomd without being the developer's state, so they are let
+ *  through (only under the real home: a directory CAPCOMD_TEST_GUARD_DIRS adds is guarded whole). So is what a walk up
+ *  from the checkout looks for in each folder above it, as it would above a checkout anywhere else: a project's
+ *  .capcomd/ (src/config/store.ts projectConfigPath) and node_modules/ (`bun run` puts every parent's .bin on PATH).
+ *  Everything else under the real home (config.json, state/, profiles/, another agent's checkout) stays refused. */
+const CHECKOUT = resolve(import.meta.dir, "..", "..");
+const WALKED_UP = [".capcomd", "node_modules"];
 
 const appendRaw = fs.appendFileSync;
 const realOr = (p: string) => { try { return fs.realpathSync(p); } catch { return p; } };
@@ -30,7 +38,22 @@ const realOr = (p: string) => { try { return fs.realpathSync(p); } catch { retur
 // going near the real ones; read at each check, so it can set them after the preload ran.
 const extra = (k: string) => (process.env[k] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 export const forbiddenPorts = (): number[] => [...FORBIDDEN_PORTS, ...extra("CAPCOMD_TEST_GUARD_PORTS").map(Number)];
-export const guardedRoots = (): string[] => [...new Set([REAL_CAPCOMD_HOME, realOr(REAL_CAPCOMD_HOME), ...extra("CAPCOMD_TEST_GUARD_DIRS").map((d) => resolve(d))])];
+const realRoots = (): string[] => [REAL_CAPCOMD_HOME, realOr(REAL_CAPCOMD_HOME)];
+export const guardedRoots = (): string[] => [...new Set([...realRoots(), ...extra("CAPCOMD_TEST_GUARD_DIRS").map((d) => resolve(d))])];
+const under = (p: string, root: string) => p === root || p.startsWith(`${root}/`);
+const checkouts = [...new Set([CHECKOUT, realOr(CHECKOUT)])];
+/** Is `abs` a file of this checkout, or a walk-up lookup in a folder between it and `root`, with the checkout under `root`? */
+export function ofCheckout(abs: string, root: string, of: string[] = checkouts): boolean {
+  for (const c of of) {
+    if (!under(c, root)) continue;
+    if (under(abs, c)) return true;
+    for (let d = dirname(c); under(d, root); d = dirname(d)) {
+      if (WALKED_UP.some((n) => under(abs, join(d, n)))) return true;
+      if (d === root) break;
+    }
+  }
+  return false;
+}
 
 /** Record a violation (CAPCOMD_TEST_GUARD_LOG) and return the error to throw. */
 export function violation(what: string): Error {
@@ -62,7 +85,12 @@ function insideGuarded(p: unknown): string | null {
   else if (Buffer.isBuffer(p)) s = p.toString();
   else return null;
   const abs = resolve(s);
-  for (const root of guardedRoots()) if (abs === root || abs.startsWith(`${root}/`)) return abs;
+  const real = realRoots();
+  for (const root of guardedRoots()) {
+    if (!under(abs, root)) continue;
+    if (real.includes(root) && ofCheckout(abs, root)) continue;
+    return abs;
+  }
   return null;
 }
 const checkPath = (p: unknown, via: string) => { const bad = insideGuarded(p); if (bad) throw violation(`${via} ${bad}: inside the real ${REAL_CAPCOMD_HOME}; tests use their own CAPCOMD_HOME`); };

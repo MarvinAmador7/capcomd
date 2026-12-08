@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ThemeContext } from "./hooks/use-theme";
 import type { RunData } from "./adapters/types";
 import type { IconSet } from "./icons";
-import { cost, dur, usd } from "./format";
+import { costSummary, dur } from "./format";
 import { c, capcomTheme, statusColor, statusGlyph } from "./theme";
 import { Events } from "./views/Events";
 import { Live } from "./views/Live";
@@ -68,7 +68,7 @@ export function App({ data: initial, initialTab = "waterfall", width: w, height:
   const state = data.state ?? (subscribe ? "running" : "finished");
   const cur = TABS.find((t) => t.key === tab)!;
   // One header line at any width: the data source is the first thing to go when the run id, state and totals need the room.
-  const stats = `${dur(total.wallMs)} · ${cost(total.usd, total.notionalUsd)} · ${total.turns} turns`;
+  const stats = `${dur(total.wallMs)} · ${costSummary(total.usd, total.notionalUsd)} · ${total.turns} turns`;
   const showSource = 13 + data.runId.length + state.length + 4 + stats.length + 3 + data.source.length <= width - 2;
 
   return (

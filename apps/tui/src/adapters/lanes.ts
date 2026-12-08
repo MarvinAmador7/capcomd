@@ -1,4 +1,4 @@
-import { familyOf } from "./trace";
+import { coveredMs, familyOf } from "./trace";
 import { flattenAgents } from "./tree";
 import type { AgentNode, PendingApproval, RunEvent, Span, Trace } from "./types";
 
@@ -20,8 +20,9 @@ export function lanesOf(trace: Trace, events: RunEvent[] = [], agents: AgentNode
     const l = get(id);
     l.spans.push(s);
     if (s.status === "error" || /fail/.test(String(s.attrs["agent.status"] ?? ""))) l.errors++;
-    if (familyOf(s.name) === "agent") l.busyMs += s.durationMs;
   }
+  // An agent's time: what its agent spans cover, each moment once (its CLI span is inside its agent.run).
+  for (const l of lanes.values()) l.busyMs = coveredMs(l.spans.filter((s) => familyOf(s.name) === "agent"));
   const open = new Map<string, number>();
   for (const e of events) {
     const t = (e.data.taskId as string) ?? e.entity;
@@ -58,7 +59,7 @@ function byTree(lanes: Lane[], agents: AgentNode[], get: (id: string) => Lane): 
     if (!l.spans.some((s) => s.name === "agent.run") && a.startedAt) {
       const end = a.endedAt ?? Date.now();
       l.spans.push({ id: `tree:${a.agentId}`, parentId: null, name: "agent.run", start: a.startedAt, end, durationMs: end - a.startedAt, offsetMs: 0, depth: 0, status: /fail/.test(a.status) ? "error" : "ok", attrs: { "relay.agent_id": a.agentId, "relay.synthesized": "tree" }, events: [] });
-      l.busyMs += end - a.startedAt;
+      l.busyMs = coveredMs(l.spans.filter((s) => familyOf(s.name) === "agent"));
       if (/fail/.test(a.status)) l.errors++;
     }
     out.push(l);

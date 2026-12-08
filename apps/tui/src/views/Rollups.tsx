@@ -1,18 +1,21 @@
 import { Box, Text } from "ink";
 import { BarChart } from "../components/ui/bar-chart";
 import { Sparkline } from "../components/ui/sparkline";
-import { familyOf } from "../adapters/trace";
+import { coveredMs, familyOf } from "../adapters/trace";
 import { flattenAgents } from "../adapters/tree";
 import type { AgentNode, RunData } from "../adapters/types";
-import { cost, dur, usd } from "../format";
+import { costSummary, dur } from "../format";
 import { c, familyColor } from "../theme";
 import { Section, type ViewProps } from "./common";
 
 export function rollupStats(data: RunData) {
   const agents = flattenAgents(data.agents);
   const spans = data.trace?.spans ?? [];
-  const families = new Map<string, number>();
-  for (const s of spans) if (s.depth > 0 || s.name !== "relay.run") families.set(familyOf(s.name), (families.get(familyOf(s.name)) ?? 0) + s.durationMs);
+  // Per family, the time its spans cover (each moment once): nested and overlapping spans of a family (an agent's CLI
+  // span inside its agent.run, a sub-agent's inside its parent's) are not added up, so no family exceeds the wall time.
+  const byFamily = new Map<string, typeof spans>();
+  for (const s of spans) if (s.depth > 0 || s.name !== "relay.run") byFamily.set(familyOf(s.name), [...(byFamily.get(familyOf(s.name)) ?? []), s]);
+  const families = new Map([...byFamily].map(([f, list]) => [f, coveredMs(list)] as const));
   const total = {
     wallMs: data.trace?.durationMs ?? (data.events.length ? data.events[data.events.length - 1]!.at - data.events[0]!.at : 0),
     usd: agents.reduce((a, n) => a + (n.spent.usd ?? 0), 0),
@@ -29,7 +32,7 @@ export function Rollups({ data, width }: ViewProps & { data: RunData }) {
   const { agents, families, total } = rollupStats(data);
   const half = Math.max(30, Math.floor((width - 4) / 2));
   const kpis: Array<[string, string, string?]> = [
-    ["wall time", dur(total.wallMs)], ["cost", cost(total.usd, total.notionalUsd)], ["turns", String(total.turns)],
+    ["wall time", dur(total.wallMs)], ["cost", costSummary(total.usd, total.notionalUsd)], ["turns", String(total.turns)],
     ["agents", String(total.agents)], ["spans", String(total.spans)], ["errors", String(total.errors), total.errors ? c.err : undefined],
   ];
   // Billed spend when there is any; else the API-price estimate of subscription-billed work.
@@ -61,7 +64,7 @@ export function Rollups({ data, width }: ViewProps & { data: RunData }) {
       </Box>
       <Box gap={4}>
         <Box width={half} flexDirection="column">
-          <Section title="Time in span family" hint="summed, overlaps counted">
+          <Section title="Time in span family" hint="time covered · overlaps counted once">
             <BarChart width={half - 4} data={families.filter(([, ms]) => ms >= 100).slice(0, 6).map(([f, ms]) => ({ label: f, value: Math.round(ms / 100) / 10, color: familyColor(f) }))} />
             <Text color={c.faint}>seconds</Text>
           </Section>

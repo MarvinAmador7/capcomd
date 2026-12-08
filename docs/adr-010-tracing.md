@@ -31,12 +31,20 @@
   spans to a real OTLP exporter later is a mapping job, not a redesign.
 
 **What is instrumented** (all automatic, no per-call code in the actors):
-- `actor.<actor>.<action>`: every mutating actor action, via `traceActions()` (`get*` reads are skipped).
+- `actor.<actor>.<action>`: every mutating actor action, via `traceActions()` (`get*` reads are skipped). One span
+  is named for what it waits on, not for its action: the worker's `pushBranch` action runs the agent and then pushes
+  its branch, so its span is `actor.worker.runAgent` (`relay.action` stays `pushBranch`), and
+  `actor.worker.pushBranch` is the push alone, inside it.
 - `transition.<machine>`: every `transitionLifecycle`, with `relay.state_from`, `relay.state_to`,
   `relay.event_type` and `relay.machine_version`. The span ids are also written to
   `lifecycle_events.trace_id/span_id`.
 - `model.generate`: `gen_ai.*` tokens and cost (a proxy over the model client).
 - `sandbox.<op>`: every provider call (a proxy over the provider). `exec` of `git …` becomes `git.<subcommand>`.
+  An `exec` span says which command ran (`sandbox.command`): at most 120 characters, with secrets redacted before it
+  is cut: the token shapes of `src/agents/redact.ts`, credentials in a URL, and values that stand where a secret
+  does (after `Authorization:`, `Bearer` or `Basic`; of an assignment or flag with a secret's name, `spanCommand` in
+  `src/dependencies.ts`, `withoutPlacedSecrets` in the redactor; a quoted value or a simple `$(…)` is one value). Only
+  the first 4 KB of a command are read. A secret passed another way (a bare argument, `-p`, `curl -u`, JSON) is not recognized.
 - `git.merge_cas`: the verifier's compare-and-swap window, which brackets the two merge killpoints.
 - `cli.run`: one per `capcomd run` invocation. A resumed run has several.
 
@@ -77,7 +85,7 @@ We will use **OpenTelemetry** for distributed tracing with:
 
 **External Calls:**
 - Model calls follow `gen_ai.*` semantic conventions (model, tokens, cost)
-- Sandbox ops: `sandbox.provider`, `sandbox.vm_id`, `sandbox.operation`
+- Sandbox ops: `sandbox.provider`, `sandbox.vm_id`, `sandbox.operation`, and for `exec` `sandbox.command`
 - Git ops: `git.operation`, `git.ref`, `git.sha`
 
 **Lease Operations:**

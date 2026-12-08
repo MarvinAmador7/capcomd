@@ -8,7 +8,7 @@ import type { Git } from "./git";
 import { hostGit } from "./host-git";
 import { cloneDir, findExistingMerge, openClone, withCloneLock, withWorktree } from "./repo";
 import { integrate } from "./integrate";
-import { checksFailReason, runTests } from "./verify";
+import { checksFailReason, checksFailure, runTests } from "./verify";
 import type { MergeOutcome, MergeRequest, MergeTimings } from "./types";
 import type { Forge, LandOutcome, LandRequest } from "../../packages/plugin/src/seams";
 import { forgeFor, land } from "../plugins/forges";
@@ -79,7 +79,7 @@ export async function directVerify(baseCfg: MergeConfig, req: MergeRequest, clon
     if (req.expectSha && taskSha !== req.expectSha) return { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` };
     const { merged, tests } = await trial(git, baseCfg, req, targetSha, taskSha, t);
     if (!merged.ok) return { status: "conflict", files: merged.files, targetSha, taskSha };
-    if (!tests!.passed) return { status: "failed", reason: checksFailReason(tests!), output: tests!.output };
+    if (!tests!.passed) return checksFailure(tests!);
     return { status: "verified", sha: merged.head, output: tests!.output, taskSha, targetSha, how: merged.how };
   }, req.branchSha ? { has: { ref: `refs/remotes/origin/${req.branch}`, sha: req.branchSha } } : {});
   return { ...(out ?? { status: "failed", reason: `target branch ${req.target} not found on ${baseCfg.remote}` }), timings: t };
