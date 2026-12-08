@@ -4,7 +4,8 @@ import { actor } from "rivetkit";
 import { db } from "./db";
 import { setupLifecycleTables, transitionLifecycle, getLifecycle } from "../utils/lifecycle";
 import { mergeTask } from "../merge/service";
-import type { MergeOutcome } from "../merge/types";
+import type { Integration, MergeOutcome } from "../merge/types";
+import type { ChecksResult } from "../merge/verify";
 import type { CheckOutcome } from "../merge/check";
 
 /** The verify/merge runs in progress in this process, by (run, op). */
@@ -113,6 +114,40 @@ export const verifierActor = actor({
 
       return { verifierId, passed: state === "passed", commitSha, outcome };
       }
+    },
+
+    /**
+     * A verification's first step, by itself (src/merge/direct.ts `integrate`): the branch on the latest target in a
+     * private worktree of the run's clone, which stays for `runCheck` until `release`. The caller owes that `release`
+     * for every answer that is `ok`. `verify` with testOnly is these three in one call (directVerify), and records the
+     * outcome; these record nothing. Always a direct integration (nothing is pushed, no pull request is opened).
+     */
+    async integrate(_c, params: { runId: string; taskId: string; branch: string; target?: string; expectSha?: string; branchSha?: string; scopeBacked?: false }): Promise<Integration> {
+      const { runId, taskId, branch } = params;
+      const cfg = await (await import("../merge/run-config")).mergeConfigFor(params.scopeBacked === false ? undefined : runId);
+      // No repository: nothing to integrate, and a verify passes saying so (src/merge/service.ts mergeTask).
+      if (!cfg) return { ok: false, outcome: { status: "verified", sha: "", output: "(no repository configured)" } };
+      const { integrate } = await import("../merge/direct");
+      return withSpan("git.integrate", { "relay.run_id": runId, "git.operation": "integrate", "git.ref": branch, "git.target": params.target ?? "" },
+        () => integrate(cfg, { runId, taskId, branch, target: params.target ?? "main", testOnly: true, ...(params.expectSha ? { expectSha: params.expectSha } : {}), ...(params.branchSha ? { branchSha: params.branchSha } : {}) }, `${runId}-merge`));
+    },
+
+    /**
+     * A verification's second step: one check run in the worktree `integrate` answered with (src/merge/direct.ts
+     * `runCheck`). The answer has the exit code, the stage it stopped at when it never started, whether it was stopped at
+     * its time limit, and `outputFile`, a temporary file with the whole output that the caller deletes. Named `runCheck`
+     * because `check` is `capcomd check`'s action, below.
+     */
+    async runCheck(_c, params: { worktree: string; runId: string; taskId: string; branch: string; target?: string; testCommand?: string }): Promise<ChecksResult> {
+      const { runCheck } = await import("../merge/direct");
+      return withSpan("git.run_check", { "relay.run_id": params.runId, "git.operation": "check", "git.ref": params.branch, "git.target": params.target ?? "" },
+        () => runCheck(params.worktree, { runId: params.runId, taskId: params.taskId, branch: params.branch, target: params.target ?? "main", testOnly: true, ...(params.testCommand ? { testCommand: params.testCommand } : {}) }));
+    },
+
+    /** The worktree `integrate` answered with, removed. Asked again, or for one that is gone: nothing. */
+    async release(_c, params: { worktree: string }) {
+      await (await import("../merge/direct")).releaseWorktree(params.worktree);
+      return { released: true };
     },
 
     /**
