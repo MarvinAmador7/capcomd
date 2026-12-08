@@ -39,10 +39,11 @@ async function landDirect(forge: Forge, cfg: MergeConfig, req: MergeRequest, clo
 }
 
 /**
- * The branch on the target, checked: integrate it per the repo's strategy onto `targetSha` (detached, in `git`'s
- * worktree) and run the checks on the result. `merged` is the commit made (its tree is what passed).
+ * The branch on the target: integrated per the repo's strategy onto `targetSha` (detached, in `git`'s worktree).
+ * `merged` is the commit made. `cfg`: the repository's own settings as the target has them (read before the branch is
+ * put on it, so a branch never names its own checks).
  */
-async function trial(git: Git, baseCfg: MergeConfig, req: MergeRequest, targetSha: string, taskSha: string, t: MergeTimings) {
+async function integrateOn(git: Git, baseCfg: MergeConfig, req: MergeRequest, targetSha: string, taskSha: string, t: MergeTimings) {
   const key = taskKey(req.runId, req.taskId);
   await git.ok(["checkout", "-q", "--detach", "-f", targetSha]);
   const cfg = withRepoFile(baseCfg, git.cwd);
@@ -51,53 +52,87 @@ async function trial(git: Git, baseCfg: MergeConfig, req: MergeRequest, targetSh
   const subject = (await git.ok(["log", "-1", "--format=%s", taskSha])) || `capcomd ${key}`;
   const merged = await span("merge.integrate", req, () => integrateBranch(git, cfg, cfg.strategy, targetSha, taskSha, key, subject));
   t.integrateMs = (t.integrateMs ?? 0) + since(i0);
-  if (!merged.ok) return { cfg, merged, tests: null };
+  return { cfg, merged };
+}
+
+/** The checks on what `integrateOn` left in `git`'s worktree (its tree is what passes or fails). */
+async function checkOn(git: Git, cfg: MergeConfig, req: MergeRequest, t: MergeTimings, o: { keepOutput?: boolean } = {}): Promise<ChecksResult> {
   const c0 = Date.now();
-  const tests = await span("merge.checks", req, () => runTests(git, req.testCommand ?? cfg.testCommand, { CAPCOMD_RUN_ID: req.runId, CAPCOMD_TASK_ID: req.taskId, CAPCOMD_TARGET: req.target }));
+  const tests = await span("merge.checks", req, () => runTests(git, req.testCommand ?? cfg.testCommand, { CAPCOMD_RUN_ID: req.runId, CAPCOMD_TASK_ID: req.taskId, CAPCOMD_TARGET: req.target }, o));
   t.checksMs = (t.checksMs ?? 0) + since(c0);
   t.checksWhere = tests.where ?? "none";
-  return { cfg, merged, tests };
+  return tests;
 }
 
-/** A verify's first step: the branch on the latest target, in a private worktree that stays until it is released. */
-export async function integrate(_baseCfg: MergeConfig, _req: MergeRequest, _cloneName: string, _t: MergeTimings = {}): Promise<Integration> {
-  throw new Error("not implemented");
-}
+/** The worktrees `integrate` made in this process that aren't released yet, by path: the git that works there, the
+ *  repository's settings as the target had them, and what removes it. */
+const integrated = new Map<string, { git: Git; cfg: MergeConfig; release: () => Promise<void> }>();
 
-/** A verify's second step: a check run in a worktree `integrate` made. */
-export async function runCheck(_worktree: string, _req: MergeRequest, _t: MergeTimings = {}, _o: { outputFile?: boolean } = {}): Promise<ChecksResult> {
-  throw new Error("not implemented");
-}
-
-/** The worktree `integrate` made, removed. */
-export async function releaseWorktree(_worktree: string): Promise<void> {
-  throw new Error("not implemented");
+/**
+ * A verify's first step (direct mode): the branch on the latest target, in a private worktree of the run's clone, so
+ * verifies of one target run side by side (only the fetch and the worktree's setup share a lock). Nothing is pushed;
+ * the commit it makes stays in the clone, for the merge's fast path. When `ok`, the worktree is left at that commit
+ * until `releaseWorktree(worktree)`: the caller owes that call, whatever happens next. Otherwise none is kept.
+ */
+export async function integrate(baseCfg: MergeConfig, req: MergeRequest, cloneName: string, t: MergeTimings = {}): Promise<Integration> {
+  const key = taskKey(req.runId, req.taskId);
+  const f0 = Date.now();
+  return new Promise<Integration>((resolve, reject) => {
+    let found = false;
+    const ended = withWorktree(baseCfg, cloneName, `refs/remotes/origin/${req.target}`, async (git): Promise<Integration | null> => {
+      found = true;
+      t.fetchMs = since(f0);
+      // The worktree is at the target as this fetch saw it (a later fetch by another verify moves only the shared refs).
+      const targetSha = (await git.ok(["rev-parse", "HEAD"])).trim();
+      const taskSha = await git.revParse(`refs/remotes/origin/${req.branch}`);
+      const existing = await findExistingMerge(git, targetSha, taskSha, key);
+      if (existing) return { ok: false, outcome: { status: "merged", sha: existing.sha, already: true, how: existing.how, strategy: baseCfg.strategy, mode: "direct", attempts: 0 } };
+      if (!taskSha) return { ok: false, outcome: { status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}` } };
+      if (req.expectSha && taskSha !== req.expectSha) return { ok: false, outcome: { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` } };
+      const { cfg, merged } = await integrateOn(git, baseCfg, req, targetSha, taskSha, t);
+      if (!merged.ok) return { ok: false, conflictFiles: merged.files, targetSha, taskSha, outcome: { status: "conflict", files: merged.files, targetSha, taskSha } };
+      const tree = (await git.ok(["rev-parse", "HEAD^{tree}"])).trim();
+      // Handed to the caller: this callback, and so the worktree, lasts until it is released.
+      await new Promise<void>((release) => {
+        integrated.set(git.cwd, { git, cfg, release: () => { integrated.delete(git.cwd); release(); return ended.then(() => {}, () => {}); } });
+        resolve({ ok: true, sha: merged.head, tree, targetSha, taskSha, worktree: git.cwd, how: merged.how });
+      });
+      return null;
+    }, req.branchSha ? { has: { ref: `refs/remotes/origin/${req.branch}`, sha: req.branchSha } } : {});
+    // Not handed over: the worktree is gone by the time the caller hears.
+    ended.then((out) => resolve(out ?? { ok: false, outcome: { status: "failed", reason: found ? "the verify's worktree was released" : `target branch ${req.target} not found on ${baseCfg.remote}` } }), reject);
+  });
 }
 
 /**
- * direct-mode verify (testOnly): the branch on the latest target, checked, never pushed. In a private worktree of the
- * run's clone, so verifies of one target run side by side (only the fetch and the worktree's setup share a lock); the
- * commit it makes stays in the clone, for the merge's fast path.
+ * A verify's second step: a check run in a worktree `integrate` made and that isn't released yet, on the commit it
+ * left there. The command is `req.testCommand`, else the repository's as the target has it. With `outputFile` (the
+ * default) the result names a temporary file with the whole output, which the caller deletes.
+ */
+export async function runCheck(worktree: string, req: MergeRequest, t: MergeTimings = {}, o: { outputFile?: boolean } = {}): Promise<ChecksResult> {
+  const held = integrated.get(worktree);
+  if (!held) throw new Error(`${worktree} isn't a worktree integrate made, or it was released`);
+  return checkOn(held.git, held.cfg, req, t, { keepOutput: o.outputFile !== false });
+}
+
+/** The worktree `integrate` made, removed (with the clone's lock). One that is gone already, or never was: nothing. */
+export async function releaseWorktree(worktree: string): Promise<void> {
+  await integrated.get(worktree)?.release();
+}
+
+/**
+ * direct-mode verify (testOnly): the branch on the latest target, checked, never pushed: `integrate`, then `runCheck`
+ * in its worktree, which is removed whatever the checks did.
  */
 export async function directVerify(baseCfg: MergeConfig, req: MergeRequest, cloneName: string): Promise<MergeOutcome> {
-  const key = taskKey(req.runId, req.taskId);
   const t: MergeTimings = {};
-  const f0 = Date.now();
-  const out = await withWorktree(baseCfg, cloneName, `refs/remotes/origin/${req.target}`, async (git): Promise<MergeOutcome> => {
-    t.fetchMs = since(f0);
-    // The worktree is at the target as this fetch saw it (a later fetch by another verify moves only the shared refs).
-    const targetSha = (await git.ok(["rev-parse", "HEAD"])).trim();
-    const taskSha = await git.revParse(`refs/remotes/origin/${req.branch}`);
-    const existing = await findExistingMerge(git, targetSha, taskSha, key);
-    if (existing) return { status: "merged", sha: existing.sha, already: true, how: existing.how, strategy: baseCfg.strategy, mode: "direct", attempts: 0 };
-    if (!taskSha) return { status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}` };
-    if (req.expectSha && taskSha !== req.expectSha) return { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` };
-    const { merged, tests } = await trial(git, baseCfg, req, targetSha, taskSha, t);
-    if (!merged.ok) return { status: "conflict", files: merged.files, targetSha, taskSha };
-    if (!tests!.passed) return checksFailure(tests!);
-    return { status: "verified", sha: merged.head, output: tests!.output, taskSha, targetSha, how: merged.how };
-  }, req.branchSha ? { has: { ref: `refs/remotes/origin/${req.branch}`, sha: req.branchSha } } : {});
-  return { ...(out ?? { status: "failed", reason: `target branch ${req.target} not found on ${baseCfg.remote}` }), timings: t };
+  const i = await integrate(baseCfg, req, cloneName, t);
+  if (!i.ok) return { ...i.outcome, timings: t };
+  try {
+    const tests = await runCheck(i.worktree, req, t, { outputFile: false });
+    if (!tests.passed) return { ...checksFailure(tests), timings: t };
+    return { status: "verified", sha: i.sha, output: tests.output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t };
+  } finally { await releaseWorktree(i.worktree); }
 }
 
 /**
@@ -174,9 +209,10 @@ export async function directMerge(baseCfg: MergeConfig, req: MergeRequest, clone
     if (!taskSha) return done({ status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}` });
 
     if (req.expectSha && taskSha !== req.expectSha) return done({ status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` });
-    const { cfg, merged, tests } = await trial(git, baseCfg, req, targetSha, taskSha, t);
+    const { cfg, merged } = await integrateOn(git, baseCfg, req, targetSha, taskSha, t);
     if (!merged.ok) return done({ status: "conflict", files: merged.files, targetSha, taskSha });
-    if (!tests!.passed) return done({ status: "failed", reason: checksFailReason(tests!), output: tests!.output });
+    const tests = await checkOn(git, cfg, req, t);
+    if (!tests.passed) return done({ status: "failed", reason: checksFailReason(tests), output: tests.output });
     if (merged.head === targetSha) {
       return done({ status: "merged", sha: targetSha, already: true, how: "noop", strategy: cfg.strategy, mode: "direct", attempts });
     }

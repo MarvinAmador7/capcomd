@@ -129,13 +129,13 @@ describe("verify seam: integrate and run-check as two steps", () => {
     process.env.CAPCOMD_CHECKS_TIMEOUT_MS = "1000";
     const t0 = Date.now();
     let c;
-    try { c = await runCheck(i.worktree, req("seam-timeout", "t", { testCommand: "echo started-slow; sleep 30; echo finished-late" })); }
+    try { c = await runCheck(i.worktree, req("seam-timeout", "t", { testCommand: "echo started-slow; sleep 30; echo late-$((40 + 2))" })); }
     finally { restore("CAPCOMD_CHECKS_TIMEOUT_MS", saved.limit); }
     if (c.outputFile) files.push(c.outputFile);
     expect(Date.now() - t0).toBeLessThan(15_000);
-    expect(c).toMatchObject({ passed: false, timedOut: true, where: "host" });
+    expect(c).toMatchObject({ passed: false, timedOut: true, code: 124, where: "host" });
     expect(c.output).toContain("started-slow");
-    expect(c.output).not.toContain("finished-late");
+    expect(c.output).not.toContain("late-42");
     expect(c.output).toContain("didn't finish within 1 s");
     // A check that ends in time, and one that exits 124 of its own, did not time out.
     const own = await runCheck(i.worktree, req("seam-timeout", "t", { testCommand: "exit 124" }));
@@ -163,6 +163,14 @@ describe("verify seam: integrate and run-check as two steps", () => {
     await expect(runCheck(r.root, req("seam-pass", "t"))).rejects.toThrow(/integrate/);
     await releaseWorktree(i.worktree);
     await expect(runCheck(i.worktree, req("seam-pass", "t"))).rejects.toThrow(/integrate/);
+  });
+
+  test("verify that ends before the checks (no branch, a moved branch, no target) leaves no worktree", async () => {
+    const { r } = await fixture("seam-early");
+    expect(await mergeTask({ ...req("seam-early", "t", { testOnly: true }), branch: "capcomd/seam-early/none" }, r.cfg)).toMatchObject({ status: "failed", reason: expect.stringContaining("not found") });
+    expect(await mergeTask(req("seam-early", "t", { testOnly: true, expectSha: "0".repeat(40) }), r.cfg)).toMatchObject({ status: "failed", reason: expect.stringContaining("moved since verification") });
+    expect(await mergeTask({ ...req("seam-early", "t", { testOnly: true }), target: "no-such-target" }, r.cfg)).toMatchObject({ status: "failed", reason: expect.stringContaining("target branch no-such-target not found") });
+    expect(await worktreesLeft(r, "seam-early")).toEqual([]);
   });
 
   describe("6. verify answers as it did on base", () => {
