@@ -94,6 +94,8 @@ export const SCOPE_EVENT_TYPES = [
 	"PLUGIN_GATE_DENIED", "PLUGIN_GATE_BYPASSED",
 	"TASK_ADDED", "TASK_CLAIMED", "TASK_LEASE_EXPIRED", "TASK_DONE", "TASK_RELEASED",
 	"KV_PUT", "KV_DELETE", "KV_CAS",
+	// The verification layer's (ADR-030): listed, nothing emits them yet. Their payloads are in contract.ts (EventData).
+	"EVIDENCE_RECORDED", "VERIFICATION_CLAIM_JUDGED", "VERIFICATION_DECIDED",
 ] as const;
 export type ScopeEventType = (typeof SCOPE_EVENT_TYPES)[number];
 

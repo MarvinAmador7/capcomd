@@ -3141,7 +3141,7 @@
     "/v1/runs/{runId}/lifecycle": {
       "get": {
         "operationId": "runs.lifecycle",
-        "description": "Lifecycle feed: only run and agent state changes, and what the run and its agents are called (run.created, run.started, run.paused, run.resumed, run.completed, run.failed, run.cancelled, run.deleted, run.goal_completed, run.pr_opened, run.branch_kept, run.titled, run.archived, run.restored, agent.spawned, agent.titled, agent.started, agent.paused, agent.resumed, agent.done, agent.failed, agent.cancelled, agent.reaped, agent.wake_armed, agent.woken, agent.wake_cancelled, agent.continued, agent.asked, agent.answered, agent.question_passed, agent.question_withdrawn, approval.requested, approval.decided). Tool calls and messages are not here; they stay in step and thread events.\nEach event carries a trusted `data.cause` code and the envelope's trusted `text`; `seq` is the source event's seq (a run.* event shares the seq of the agent event that caused it, sent right after it), so Last-Event-ID resume works the same.\nActivity is not a state change, so it is not in this feed by default: a stream client opts in with `?activity=1` (Agent activity, below).",
+        "description": "Lifecycle feed: only run and agent state changes, and what the run and its agents are called (run.created, run.started, run.paused, run.resumed, run.completed, run.failed, run.cancelled, run.deleted, run.goal_completed, run.pr_opened, run.branch_kept, run.titled, run.archived, run.restored, agent.spawned, agent.titled, agent.started, agent.paused, agent.resumed, agent.done, agent.failed, agent.cancelled, agent.reaped, agent.wake_armed, agent.woken, agent.wake_cancelled, agent.continued, agent.asked, agent.answered, agent.question_passed, agent.question_withdrawn, approval.requested, approval.decided, evidence.recorded, verification.claim_judged, verification.decided). Tool calls and messages are not here; they stay in step and thread events.\nEach event carries a trusted `data.cause` code and the envelope's trusted `text`; `seq` is the source event's seq (a run.* event shares the seq of the agent event that caused it, sent right after it), so Last-Event-ID resume works the same.\nActivity is not a state change, so it is not in this feed by default: a stream client opts in with `?activity=1` (Agent activity, below).",
         "parameters": [
           {
             "name": "runId",
@@ -21290,6 +21290,238 @@
         ],
         "additionalProperties": {},
         "x-event-type": "run.deleted"
+      },
+      "EvidenceRecordedData": {
+        "type": "object",
+        "properties": {
+          "evidenceId": {
+            "type": "string"
+          },
+          "vfyId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "claimIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "verifier": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "version"
+            ]
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "runner",
+              "agent",
+              "judge",
+              "person",
+              "service"
+            ],
+            "description": "Who produced the record. An agent's is an exhibit: stored and shown, never enough for a required claim"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "inconclusive",
+              "not_run"
+            ],
+            "description": "fail always means the product is wrong; anything else that stops a check is inconclusive or not_run, with a cause"
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "environment",
+              "unsupported_environment",
+              "infrastructure",
+              "conflict",
+              "timeout",
+              "cancelled",
+              "budget",
+              "vacuous",
+              "flaky",
+              "unexamined",
+              "verifier_error",
+              "waived",
+              "not_applicable",
+              "skipped_by_policy",
+              "upstream_failed"
+            ],
+            "description": "Why an outcome is inconclusive or not_run (required with those). environment: the place could not start the check; unsupported_environment (not_run only): the place lacks a capability the verifier needs; infrastructure: the verifier's own machinery failed part-way; conflict (merges_cleanly only): the branch does not merge onto the current target; vacuous: it ran but exercised nothing; flaky: attempts on one tree disagreed; unexamined: a judge passed without opening the change or the evidence; verifier_error: the verifier threw or gave an answer that cannot be read; waived (not_run only): a person waived the claim for this run"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 240
+          },
+          "bytes": {
+            "type": "number",
+            "description": "The record's stored size, its artifacts included"
+          }
+        },
+        "required": [
+          "evidenceId",
+          "vfyId",
+          "claimIds",
+          "verifier",
+          "origin",
+          "outcome",
+          "summary",
+          "bytes"
+        ],
+        "additionalProperties": {},
+        "description": "Durable: one evidence record was written. The record's excerpt is not here (an event stays small): read the record for it",
+        "x-event-type": "evidence.recorded"
+      },
+      "VerificationClaimJudgedData": {
+        "type": "object",
+        "properties": {
+          "vfyId": {
+            "type": "string"
+          },
+          "claimId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "checks_pass",
+              "fails_without_change",
+              "no_regression",
+              "tests_not_weakened",
+              "scope_respected",
+              "behavior_observed",
+              "accepted_by_judge",
+              "accepted_by_person",
+              "premise_holds",
+              "merges_cleanly",
+              "findings_addressed"
+            ],
+            "description": "checks_pass: a named operator check exits 0 on the subject; fails_without_change: named tests fail on base + the change's tests, pass on the subject; no_regression: tests that passed on base still pass on the subject; tests_not_weakened: the diff does not remove, skip or loosen existing assertions; scope_respected: the diff touches only paths the task allows; behavior_observed: a named user-visible behavior was reached and observed on the built artifact; accepted_by_judge: an independent model judged the change against the acceptance criteria; accepted_by_person: a person approved; premise_holds: a statement in the brief was confirmed against the repository; merges_cleanly: the branch merges onto the current target with no conflict; findings_addressed: every finding of the verification that rejected an earlier tree is answered"
+          },
+          "key": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "inconclusive",
+              "not_run"
+            ],
+            "description": "fail always means the product is wrong; anything else that stops a check is inconclusive or not_run, with a cause"
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "environment",
+              "unsupported_environment",
+              "infrastructure",
+              "conflict",
+              "timeout",
+              "cancelled",
+              "budget",
+              "vacuous",
+              "flaky",
+              "unexamined",
+              "verifier_error",
+              "waived",
+              "not_applicable",
+              "skipped_by_policy",
+              "upstream_failed"
+            ],
+            "description": "Why an outcome is inconclusive or not_run (required with those). environment: the place could not start the check; unsupported_environment (not_run only): the place lacks a capability the verifier needs; infrastructure: the verifier's own machinery failed part-way; conflict (merges_cleanly only): the branch does not merge onto the current target; vacuous: it ran but exercised nothing; flaky: attempts on one tree disagreed; unexamined: a judge passed without opening the change or the evidence; verifier_error: the verifier threw or gave an answer that cannot be read; waived (not_run only): a person waived the claim for this run"
+          },
+          "strengths": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "reproduced",
+                "discriminating",
+                "independent"
+              ],
+              "description": "A property of passing evidence: reproduced (capcomd ran the recipe on the subject tree itself), discriminating (it failed without the change), independent (the examiner did none of the work)"
+            }
+          },
+          "required": {
+            "type": "boolean",
+            "description": "Whether the policy requires this claim"
+          }
+        },
+        "required": [
+          "vfyId",
+          "claimId",
+          "kind",
+          "key",
+          "outcome",
+          "strengths",
+          "required"
+        ],
+        "additionalProperties": {},
+        "description": "Durable: a claim's verdict, after the fold; one per claim of a verification",
+        "x-event-type": "verification.claim_judged"
+      },
+      "VerificationDecidedData": {
+        "type": "object",
+        "properties": {
+          "vfyId": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "deny",
+              "hold"
+            ]
+          },
+          "policy": {
+            "type": "string",
+            "description": "The policy file's blob hash, or \"default\""
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "shadow",
+              "enforce"
+            ],
+            "description": "shadow: reported only, gates nothing; enforce: it gates"
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "vfyId",
+          "verdict",
+          "policy",
+          "mode",
+          "reasons"
+        ],
+        "additionalProperties": {},
+        "description": "Durable: what the policy decided from the verdicts; once per verification",
+        "x-event-type": "verification.decided"
       },
       "SandboxSettingsChangedData": {
         "type": "object",
