@@ -1,5 +1,7 @@
 // The evidence store's bounds (docs/specs/verification-layer/evidence-store.md §3): the spec's defaults, and the
 // `evidence.*` settings of the user config over them.
+import { readConfig, userConfigPath } from "../config/store";
+
 const MiB = 1024 * 1024;
 
 export interface StoreLimits {
@@ -25,6 +27,14 @@ export const DEFAULT_LIMITS: StoreLimits = {
 };
 
 /** The limits a user config gives (its `evidence` object); with no argument, the user's config file. */
-export function storeLimits(_config?: { evidence?: Record<string, unknown> }): StoreLimits {
-	throw new Error("not implemented");
+/** The bounds a user may set (open-questions.md Q6); the others are fixed. */
+const SETTABLE = ["artifactBytes", "verificationBytes", "runBytes", "storeBytes", "retentionDays"] as const;
+
+/** The limits a user config gives (its `evidence` object); with no argument, the user's config file. A value that is
+ *  not a positive number is ignored. */
+export function storeLimits(config: { evidence?: Record<string, unknown> } = readConfig(userConfigPath()) as { evidence?: Record<string, unknown> }): StoreLimits {
+	const set = config.evidence && typeof config.evidence === "object" ? config.evidence : {};
+	const limits = { ...DEFAULT_LIMITS };
+	for (const k of SETTABLE) { const v = set[k]; if (typeof v === "number" && Number.isFinite(v) && v > 0) limits[k] = v; }
+	return limits;
 }

@@ -84,7 +84,7 @@ describe("artifacts", () => {
 	test("row 2: a 10 MiB text artifact is kept as its first 1 MiB, one elision line and its last 3 MiB", () => {
 		// 16-byte lines, each with its number, so the head and the tail are known exactly.
 		const lines = (10 * MiB) / 16;
-		const text = Array.from({ length: lines }, (_, i) => `line ${String(i).padStart(9, "0")}\n`).join("");
+		const text = Array.from({ length: lines }, (_, i) => `line ${String(i).padStart(10, "0")}\n`).join("");
 		expect(Buffer.byteLength(text)).toBe(10 * MiB);
 		const ref = store.putArtifact("output.txt", text, "text/plain");
 		expect(ref.kept).toBe("head_tail");
@@ -133,7 +133,7 @@ describe("artifacts", () => {
 		expect(hit.lines.every((l) => l.text.startsWith("warn"))).toBe(true);
 		expect(hit).toMatchObject({ total: 5000, matched: 2500, truncated: true });
 		// from/lines, tail, and the default are bounded the same way.
-		expect(store.readArtifact(ref.digest, { from: 120, lines: 3 })!.lines).toEqual([{ n: 120, text: "ok 120" }, { n: 121, text: "warn 121" }, { n: 122, text: "ok 122" }]);
+		expect(store.readArtifact(ref.digest, { from: 120, lines: 3 })!.lines).toEqual([{ n: 120, text: "warn 120" }, { n: 121, text: "ok 121" }, { n: 122, text: "warn 122" }]);
 		expect(store.readArtifact(ref.digest, { from: 1, lines: 4000 })!.lines.length).toBe(400);
 		expect(store.readArtifact(ref.digest, { tail: 2 })!.lines).toEqual([{ n: 4999, text: "ok 4999" }, { n: 5000, text: "warn 5000" }]);
 		expect(store.readArtifact(ref.digest, { tail: 4000 })!.lines.length).toBe(400);

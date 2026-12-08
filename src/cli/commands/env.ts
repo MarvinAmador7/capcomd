@@ -64,6 +64,8 @@ export async function envCommand(command: string, pos: string[], values: Record<
     const { drift, notes } = await templateNotes(readLedger().current);
     // This Mac (ADR-028 §4): Codex's sandbox and the iOS Simulator, said once.
     if ((await import("../../providers/registry")).sandboxName() === "host") { const h = (await import("./setup")).hostSimulatorHint(); if (h) notes.push(h); }
+    // The evidence store's storage report (evidence-store.md §3): one line; a store that cannot be read says nothing.
+    try { const { openStore, formatUsage } = await import("../../verification/store"); notes.push(formatUsage(openStore((await import("../../utils/home")).stateDir()).usage())); } catch { /* not the doctor's to report */ }
     emit(json, { ok, ...rep, drift, notes }, [formatDoctor(rep), ...(drift ? [`  ${drift.message}`] : []), ...notes.map((n) => `  ${n}`)].join("\n"));
     return ok ? 0 : 1;
   }
