@@ -66,6 +66,12 @@ export const Policy = z.strictObject({
 	enforceProtected: z.boolean().optional(),
 	holdOnInvariant: z.array(z.string()).optional(),
 	budgets: z.strictObject({ perVerificationUsd: z.number().optional(), perVerificationMinutes: z.number().optional() }).optional(),
+}).superRefine((p, ctx) => {
+	// policies.md §4 step 6: an open requirement may pass with a note only where nothing is required.
+	if (p.inconclusive.then !== "allow_with_note") return;
+	p.rules.forEach((r, i) => {
+		if (r.require.length > 0) ctx.addIssue({ code: "custom", path: ["rules", i, "require"], message: `inconclusive.then "allow_with_note" is only valid for advised claims: rule ${r.id} has required ones` });
+	});
 });
 export type Policy = z.infer<typeof Policy>;
 

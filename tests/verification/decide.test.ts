@@ -183,7 +183,7 @@ describe("decide steps 2-6: the verdict", () => {
 	test("decide step 5: any other not_run is open", () => {
 		const d = decide([verdict("checks_pass", { key: "unit", outcome: "not_run", cause: "budget", reasons: [], evidenceIds: [] }), verdict("tests_not_weakened")], policy(), change());
 		expect(d.verdict).toBe("hold");
-		expect(d.reasons).toEqual(["always: checks_pass:unit not_run/budget — no verdict for this claim (no evidence)"]);
+		expect(d.reasons).toEqual(["always: checks_pass:unit not_run/budget — no reason recorded (no evidence)"]);
 	});
 	test("an advised claim never blocks", () => {
 		const p = Policy.parse({ version: 1, rules: [{ id: "always", when: {}, advise: [{ claim: "tests_not_weakened" }, { claim: "scope_respected" }] }] });
