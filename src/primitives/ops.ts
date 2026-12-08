@@ -381,6 +381,7 @@ export async function runNew(o: RunNewOpts) {
   await (await import("../context/project")).recordRunContext(runId, process.cwd()).catch(() => {});
   // Written on every (idempotent) call, so a crash between init and this put heals on retry.
   if (hasChecks) await (await import("./state")).kvWrite(runId, { k: CHECKS_KV, value: o.checks, writer: "operator" });
+  await (await import("../verification/policy")).pinRunPolicy(runId, o.base ?? o.targetFrom ?? o.target); // kv _policy, once: the base's .capcomd/verify.json
   if (o.reviewer) await (await import("./state")).kvWrite(runId, { k: REVIEWER_KV, value: { profile: o.reviewer }, writer: "operator" });
   if (o.target) {
     if (o.targetFrom) {
