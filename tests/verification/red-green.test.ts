@@ -32,14 +32,24 @@ if grep -q "a + b" add.ts; then echo " 1 pass"; echo " 1 fail"; echo "Ran 2 test
 [ "$1" = both ] && echo "(fail) add > adds [0.10ms]"
 echo " 0 pass"; echo " 2 fail"; echo "Ran 2 tests across 1 file. [1.00ms]"; exit 1
 `;
-/** The base: `add()` is wrong, and there is no test of it. */
+/** `sh t.sh <test file>`: the rows that are not about bun's own output "run" a test file without starting bun (this
+ *  file is in test:fast, beside tests that are timed): a test of `add(2, 3)` passes when add.ts adds, one that expects
+ *  `true` always passes, and what it prints is what bun test prints. Rows 1, 2 and 3 run the real `bun test`. */
+const T_SH = `f=$1
+[ -f "$f" ] || { echo "error: no test file $f"; echo " 0 pass"; echo " 1 fail"; echo "Ran 1 tests across 1 file. [1.00ms]"; exit 1; }
+if grep -q "expect(true)" "$f" || grep -q "a + b" add.ts; then echo " 1 pass"; echo " 0 fail"; echo "Ran 1 tests across 1 file. [1.00ms]"; exit 0; fi
+echo "error: expect(received).toBe(expected)"; echo "(fail) add > adds [0.10ms]"; echo " 0 pass"; echo " 1 fail"; echo "Ran 1 tests across 1 file. [1.00ms]"; exit 1
+`;
+/** The base: `add()` is wrong, and there is no test of it (`old.test.ts` is another test, which one change deletes). */
 const BASE: Files = {
 	"add.ts": "export const add = (a: number, b: number) => a - b;\n",
 	"notes.txt": "base\n",
+	"old.test.ts": `import { expect, test } from "bun:test";\ntest("is old", () => { expect(true).toBe(true); });\n`,
+	"t.sh": T_SH,
 	// A runner whose output is not parsed: the exit code is all it says.
-	"quiet.sh": "bun test add.test.ts >/dev/null 2>&1\n",
+	"quiet.sh": "sh t.sh add.test.ts >/dev/null 2>&1\n",
 	// Row 6: what a file the fix changes (and that is no test) says during the run.
-	"probe.sh": 'echo "notes: $(cat notes.txt)"\nbun test add.test.ts\n',
+	"probe.sh": 'echo "notes: $(cat notes.txt)"\nsh t.sh add.test.ts\n',
 	"fake.sh": FAKE_SH,
 	// Row 4: a program that is there only with the fix: without it the shell answers 127.
 	"needs.sh": "if [ -f helper.txt ]; then echo ok; else capcomd-no-such-helper; fi\n",
@@ -48,8 +58,8 @@ const FIX: Files = { "add.ts": "export const add = (a: number, b: number) => a +
 const REAL_TEST = `import { describe, expect, test } from "bun:test";\nimport { add } from "./add";\ndescribe("add", () => { test("adds", () => { expect(add(2, 3)).toBe(5); }); });\n`;
 const TRUE_TEST = `import { expect, test } from "bun:test";\ntest("is true", () => { expect(true).toBe(true); });\n`;
 /** The operator's checks, by name. `unit` may be narrowed to test files (the policy's `narrow`). */
-const CHECKS: Record<string, string> = { unit: "bun test", quiet: "sh quiet.sh", probe: "sh probe.sh", fake: "sh fake.sh", needs: "sh needs.sh", missing: "capcomd-no-such-tool add.test.ts" };
-const POLICY = { testGlobs: ["**/*.test.ts"], protected: [], narrow: { unit: "bun test [\\w./-]+", fake: "sh fake\\.sh \\w+" } };
+const CHECKS: Record<string, string> = { unit: "bun test", t: "sh t.sh", quiet: "sh quiet.sh", probe: "sh probe.sh", fake: "sh fake.sh", needs: "sh needs.sh", missing: "capcomd-no-such-tool add.test.ts" };
+const POLICY = { testGlobs: ["**/*.test.ts"], protected: [], narrow: { unit: "bun test [\\w./-]+", t: "sh t\\.sh [\\w./-]+", fake: "sh fake\\.sh \\w+" } };
 
 withoutEngine();
 const saved = { checks: process.env.CAPCOMD_CHECKS, bunOptions: process.env.BUN_OPTIONS };
@@ -62,17 +72,25 @@ afterAll(() => { restore("CAPCOMD_CHECKS", saved.checks); restore("BUN_OPTIONS",
 
 let n = 0;
 let store: EvidenceStore;
-let repos: Repo[] = [];
+/** One repository for the file, with the base on its main: each case pushes its change as a branch of its own and is
+ *  integrated in a worktree of its own, in the one clone (`RUN`'s) the cases share. */
+let repo: Repo;
+const RUN = "rg";
 let held: string[] = [];
 let outputFiles: string[] = [];
+beforeAll(async () => {
+	repo = await bareRepo();
+	await commit(repo, BASE, "the base");
+	await repo.seed.ok(["push", "-q", "origin", "HEAD:main"]);
+}, 60_000);
+afterAll(() => { if (repo) rmSync(repo.root, { recursive: true, force: true }); });
 // A fresh store per test, so the file can run in any order.
 beforeEach(() => { store = openStore(join(tmp, `case-${++n}`)); });
 afterEach(async () => {
 	try { for (const w of held) await releaseWorktree(w); }
 	finally {
 		for (const f of outputFiles) rmSync(f, { force: true });
-		for (const r of repos) rmSync(r.root, { recursive: true, force: true });
-		repos = []; held = []; outputFiles = [];
+		held = []; outputFiles = [];
 	}
 });
 
@@ -86,16 +104,16 @@ async function commit(r: Repo, files: Files, message: string) {
 	await r.seed.ok(["commit", "-q", "-m", message]);
 }
 
-/** The change `change` on the base, put on the target in a worktree, with a workspace over it. */
-async function integrated(runId: string, change: Files, o: { base?: Files; failRun?: (nth: number) => boolean } = {}) {
-	const r = await bareRepo();
-	repos.push(r);
-	await commit(r, { ...BASE, ...o.base }, "the base");
-	await r.seed.ok(["push", "-q", "origin", "HEAD:main"]);
-	const req = { runId, taskId: "t", branch: taskBranch(runId, "t"), target: "main" };
-	await r.seed.ok(["checkout", "-q", "-b", "change"]);
-	await commit(r, change, "the change");
-	await r.seed.ok(["push", "-q", "origin", `HEAD:refs/heads/${req.branch}`]);
+/** The change `change` on the base, put on the target in a worktree, with a workspace over it. `id` names the case:
+ *  its branch, and a file of its own in the change, so no two cases have the same tree (a pass one case's run left in
+ *  the clone is never another's). */
+async function integrated(id: string, change: Files, o: { failRun?: (nth: number) => boolean } = {}) {
+	const r = repo, runId = RUN;
+	const req = { runId, taskId: id, branch: taskBranch(runId, id), target: "main" };
+	await r.seed.ok(["checkout", "-q", "-f", "-B", `change-${id}`, "main"]);
+	await commit(r, { ...change, "case.txt": `${id}\n` }, `the change of ${id}`);
+	await r.seed.ok(["push", "-q", "-f", "origin", `HEAD:refs/heads/${req.branch}`]);
+	await r.seed.ok(["checkout", "-q", "-f", "main"]);
 	const i = await integrate(r.cfg, req, `${runId}-merge`);
 	if (!i.ok) throw new Error(`integrate: ${JSON.stringify(i)}`);
 	held.push(i.worktree);
@@ -116,8 +134,9 @@ async function integrated(runId: string, change: Files, o: { base?: Files; failR
 }
 
 /** A `fails_without_change` claim with `command` verified on `change`: the records it left. */
-async function verified(runId: string, change: Files, command: string, o: { base?: Files; params?: Record<string, unknown>; failRun?: (nth: number) => boolean } = {}) {
-	const w = await integrated(runId, change, o);
+async function verified(id: string, change: Files, command: string, o: { params?: Record<string, unknown>; failRun?: (nth: number) => boolean } = {}) {
+	const runId = RUN;
+	const w = await integrated(id, change, o);
 	const claim: Claim = { claimId: "clm-red", kind: "fails_without_change", key: "", statement: "the change's tests fail without the change", origin: "task", madeBy: null, params: { command, ...o.params } };
 	const verifier = redGreenVerifier({ checks: () => CHECKS, output: (ref) => { const b = store.readBlob(ref.digest); return b ? Buffer.from(b).toString("utf8") : null; } });
 	const d = verifier.describe();
@@ -253,7 +272,7 @@ describe("red-green verifier: the change's tests fail without the change", () =>
 	}, 60_000);
 
 	test("6. the overlay tree: the base's files, the change's test files, and a test the change deleted is gone", async () => {
-		const w = await integrated("rg-tree", { ...FIX, "add.test.ts": REAL_TEST, "old.test.ts": null }, { base: { "old.test.ts": TRUE_TEST } });
+		const w = await integrated("rg-tree", { ...FIX, "add.test.ts": REAL_TEST, "old.test.ts": null });
 		const { commit: sha, tree } = await overlayCommit(w.git, w.i.targetSha, { fromTree: w.subject.tree, paths: ["add.test.ts", "old.test.ts"] });
 		expect(await w.treeOf(sha)).toBe(tree);
 		const show = async (path: string) => (await w.git.run(["show", `${sha}:${path}`])).stdout;
@@ -274,12 +293,12 @@ describe("red-green verifier: the change's tests fail without the change", () =>
 		expect(record.summary).toContain("adds or modifies no test file");
 		expect(ran).toEqual([]);
 		// Named in the claim, they are what is overlaid.
-		const named = await verified("rg-named", { ...FIX, "checks/add_test.ts": REAL_TEST.replace("./add", "../add") }, "bun test ./checks/add_test.ts", { params: { testPaths: ["checks/add_test.ts"] } });
+		const named = await verified("rg-named", { ...FIX, "checks/add_test.ts": REAL_TEST.replace("./add", "../add") }, "sh t.sh checks/add_test.ts", { params: { testPaths: ["checks/add_test.ts"] } });
 		expect(named.record).toMatchObject({ outcome: "pass", sensitivity: { kind: "red_green" }, recipe: { overlay: { paths: ["checks/add_test.ts"] } } });
 	}, 60_000);
 
 	test("the red run's machinery failing: inconclusive/infrastructure, and the worktree is the change's again", async () => {
-		const { record, ran } = await verified("rg-broken", { ...FIX, "add.test.ts": REAL_TEST }, "bun test add.test.ts", { failRun: (nth) => nth === 2 });
+		const { record, ran } = await verified("rg-broken", { ...FIX, "add.test.ts": REAL_TEST }, "sh t.sh add.test.ts", { failRun: (nth) => nth === 2 });
 		expect(ran.length).toBe(2);
 		expect(record).toMatchObject({ outcome: "inconclusive", cause: "infrastructure" });
 		expect(record.summary).toContain("the checks sandbox went away");
