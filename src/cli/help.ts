@@ -19,6 +19,8 @@ Usage:
   capcomd events <runId> [--cursor N] [--limit N]
                                        List lifecycle events (alias: replay)
   capcomd trace <runId>                  Show the span waterfall
+  capcomd evidence list <runId> [--vfy ID] [--claim ID] [--failed] [--limit 20] [--cursor ID] | show <evidenceId> | cat <evidenceId> [<artifact>] [--lines 120:180 | --grep RE | --tail 60] | add <file|-> --run-id <runId> --summary TEXT [--claim ID] [--name N]
+                                       What a run's verifications recorded: its evidence records, one record with its excerpt, an artifact's lines; add attaches a file as an exhibit
   capcomd approve <runId> <taskId|mrgId> [--deny] [--reason R]
                                        Approve (or deny) a merge parked in awaiting_approval
   capcomd env build [--force]            Bake agent CLIs + repo deps into a snapshot (no secrets)

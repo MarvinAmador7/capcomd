@@ -19,6 +19,7 @@ export const FRONT_RUN = kernelGroup({
     { name: "events", summary: "A run's lifecycle events, paged or followed" },
     { name: "replay", summary: "The same as events" },
     { name: "trace", summary: "A run's span waterfall" },
+    { name: "evidence", summary: "A run's evidence: list its records, show one, read an artifact, add an exhibit" },
     { name: "inspect", summary: "A run's bundle (status, tree, trace, events), or one agent's record and logs" },
     { name: "logs", summary: "An agent's logs, or follow them" },
     { name: "agent-drive", summary: "Drive one agent of a run in this process (the driver's own step)" },
