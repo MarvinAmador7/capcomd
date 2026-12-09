@@ -1,7 +1,7 @@
 // A sandbox provider outage of a few minutes (boxd's API not answering, 2026-10-29) must not fail agents or leak
 // machines: transient provider errors are told from permanent ones, repeatable calls are tried again with backoff for
 // the outage window, an exec is never repeated (a probe tells an outage from a command that ran out of time).
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -13,6 +13,7 @@ import { FakeProvider } from "../../src/providers/fake";
 import { providerLabel, rawProvider, resilientProvider, retryTransient, withOutageListener, type Outage } from "../../src/providers/resilient";
 import { DockerProvider } from "../../src/providers/docker";
 import { providerFromEnv } from "../../src/dependencies";
+import { createSleepLedger, fakeClock, setSleepLedgerForTests, type FakeClock, type SleepLedger } from "../../src/utils/clock";
 
 const saved = { o: process.env.CAPCOMD_SANDBOX_OUTAGE_MS, b: process.env.CAPCOMD_SANDBOX_RETRY_BASE_MS };
 beforeAll(() => { process.env.CAPCOMD_SANDBOX_OUTAGE_MS = "1500"; process.env.CAPCOMD_SANDBOX_RETRY_BASE_MS = "20"; });
@@ -187,5 +188,70 @@ describe("Docker: a daemon that isn't answering is an outage, not a configuratio
       expect(e).toBeInstanceOf(SandboxUnavailableError);
       expect(isTransientSandboxError(e)).toBe(true);
     }
+  });
+});
+
+// The laptop sleeping (docs: src/utils/clock.ts): a call in flight across the sleep fails once on the wake, with an
+// hour of wall time behind it. That hour is not an outage: the window counts the time this process was awake.
+describe("retryTransient across a machine sleep", () => {
+  const TEN_MIN = 10 * 60_000, HOUR = 3_600_000;
+  let clock: FakeClock, ledger: SleepLedger | null = null, dateNow: ReturnType<typeof spyOn> | null = null;
+  const start = () => {
+    clock = fakeClock();
+    ledger = createSleepLedger({ clock });
+    setSleepLedgerForTests(ledger);
+    dateNow = spyOn(Date, "now").mockImplementation(() => clock.now());
+  };
+  afterEach(() => {
+    dateNow?.mockRestore(); dateNow = null;
+    setSleepLedgerForTests(null);
+    ledger?.stop(); ledger = null;
+  });
+  const down = () => new SandboxTimeoutError("machines.get failed: Deadline exceeded after 60.000s");
+
+  test("a call that fails once right after a 1 h sleep is tried again, not declared unreachable", async () => {
+    start();
+    let n = 0;
+    const r = await retryTransient("machines.get", async () => {
+      if (n++ === 0) { clock.sleep(HOUR); throw down(); } // in flight when the lid closed: it fails on the wake
+      return "ok";
+    }, { provider: "boxd", windowMs: TEN_MIN }).catch((x) => x);
+    expect(r).toBe("ok");
+    expect(n).toBe(2);
+  });
+
+  test("the first failure after a resume starts a fresh window: 9 min of outage before the sleep don't count after it", async () => {
+    start();
+    let n = 0;
+    const r = await retryTransient("machines.get", async () => {
+      n++;
+      if (n === 1) { clock.advance(9 * 60_000); throw down(); } // the outage starts: 9 min into the call
+      if (n === 2) { clock.sleep(HOUR); throw down(); }         // asleep, then the first failure after the wake
+      if (n === 3) { clock.advance(2 * 60_000); throw down(); } // 2 min awake after it: 11 min in all, 2 in this window
+      return "ok";
+    }, { provider: "boxd", windowMs: TEN_MIN }).catch((x) => x);
+    expect(r).toBe("ok");
+    expect(n).toBe(4);
+  });
+
+  test("control: 10 min of failures while awake still is an outage", async () => {
+    start();
+    let n = 0;
+    const e = await retryTransient("machines.get", async () => { n++; clock.advance(TEN_MIN / 2); throw down(); }, { provider: "boxd", windowMs: TEN_MIN }).catch((x) => x);
+    expect(e).toBeInstanceOf(SandboxUnreachableError);
+    expect(e.message).toMatch(/^the sandbox provider \(boxd\) didn't answer for 10 min /);
+    expect(n).toBe(2); // the calls fail 5 and 10 awake minutes after the first one started
+  });
+
+  test("an outage that goes on after the wake is still declared, 10 awake minutes after the first failure after it", async () => {
+    start();
+    let n = 0;
+    const e = await retryTransient("machines.get", async () => {
+      if (n++ === 0) { clock.sleep(HOUR); throw down(); }
+      clock.advance(TEN_MIN / 2); throw down();
+    }, { provider: "boxd", windowMs: TEN_MIN }).catch((x) => x);
+    expect(e).toBeInstanceOf(SandboxUnreachableError);
+    expect(e.message).toMatch(/didn't answer for 10 min /);
+    expect(n).toBe(3);
   });
 });

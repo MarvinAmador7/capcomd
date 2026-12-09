@@ -28,7 +28,7 @@ import { agentOf, approvalOf, mergeOf, verificationOf } from "./shapes";
 export function asPluginError(e: unknown): never {
   if (e instanceof PluginError) throw e;
   if (e instanceof RelayError) {
-    const code = e.reason === "unsupported" ? "unsupported" : e.code === "usage" || e.code === "config" ? "invalid" : e.code === "not_found" ? "not_found" : e.code === "engine_unreachable" ? "unavailable" : e.reason === "forbidden" ? "forbidden" : "conflict";
+    const code = e.reason === "unsupported" ? "unsupported" : e.code === "usage" || e.code === "config" ? "invalid" : e.code === "not_found" ? "not_found" : e.code === "engine_unreachable" || e.code === "engine_recovering" ? "unavailable" : e.reason === "forbidden" ? "forbidden" : "conflict";
     throw new PluginError(code, e.message, e.hint, code === "unavailable");
   }
   throw e;

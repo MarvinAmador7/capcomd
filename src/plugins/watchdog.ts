@@ -20,11 +20,14 @@
 // counted from the last progress) cancels the agent and its descendants, and says so once on the run's stream
 // (`plugin.watchdog.stopped`, the one message §16.5 allows). Progress clears the notice.
 // Its clock is one plugin timer (§16.2, re-armed by the daemon after a restart); what it knows of each agent is kept in
-// its storage, and the time the daemon was down doesn't count.
+// its storage, and the time the daemon was down doesn't count. Neither does the time the machine slept (the sleep
+// ledger, src/utils/clock.ts): every clock moves on by each sleep, as across a restart, and for RESUME_GRACE_MS after a
+// resume nothing is flagged or stopped.
 import { definePlugin, type PluginContext } from "../../packages/plugin/src/context";
 import { PluginError } from "../../packages/plugin/src/errors";
 import type { PluginManifest } from "../../packages/plugin/src/manifest";
 import type { Agent } from "../../packages/plugin/src/shapes";
+import { sleepLedger, type SleepLedger } from "../utils/clock";
 import { VERSION } from "../utils/self";
 
 export interface WatchdogConfig { stalledAfterMs: number; stopAfterMs: number; everyMs: number }
@@ -51,6 +54,13 @@ export const manifest: PluginManifest = {
 /** How often a working agent's progress is seen at the longest: its supervisor's heartbeat (30 s) says its files changed
  *  or that it waits on a command, with room for a slow look. A stall limit below it flags agents that are working. */
 export const PROGRESS_SIGNAL_MS = 60_000;
+
+/** After the machine wakes, nobody is flagged or stopped for this long (awake time; at most stalledAfterMs). What it
+ *  waits for: the engine coming back (20-30 s on a fresh daemon, minutes on a large data directory), then every agent's
+ *  first report (a supervisor heartbeat, 30 s; for an agent in a remote sandbox that kept working, the progress it made
+ *  meanwhile, which the host could not see) and one look (everyMs, 60 s). A third of the stall limit: a real stall is
+ *  flagged at most this much later. Past it, a look that can't reach the engine still judges nobody. */
+export const RESUME_GRACE_MS = 5 * 60_000;
 
 /** What the watchdog knows of one agent (kept in its storage as `agents/<runId>/<agentId>`). */
 export interface Watched {
@@ -140,6 +150,8 @@ export interface WatchdogOptions {
   /** Whether the agent's work shows as its files changing (the kernel's answer, src/plugins/services.ts
    *  `showsFileChanges`); without it every agent is judged. A rejection: ask again at the next look. */
   showsWork?: (runId: string, agentId: string) => Promise<boolean>;
+  /** The machine's sleeps (tests pass their own). Default: the process's ledger, `sleepLedger()`. */
+  sleeps?: SleepLedger;
 }
 
 export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions = {}) {
@@ -150,6 +162,10 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
   if (warning) ctx.log.warn(warning);
   const watched = new Map<string, Watched>();
   const keyOf = (runId: string, agentId: string) => `${runId}/${agentId}`;
+  const sleeps = o.sleeps ?? sleepLedger();
+  const graceMs = Math.min(RESUME_GRACE_MS, cfg.stalledAfterMs);
+  /** Up to when the machine's sleeps are taken off every clock (the last resume accounted for). */
+  let awakeTo = sleeps.lastResume()?.at ?? 0;
 
   // ---- what it remembers -------------------------------------------------------------------------------------------
   const dirty = new Set<string>();
@@ -165,6 +181,29 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
         else await ctx.storage.delete("daemon", `${PREFIX}${k}`);
       }
     }).catch((e) => ctx.log.warn("couldn't keep what the watchdog knows", { error: String((e as Error)?.message ?? e) }));
+  };
+
+  /** The time the machine slept doesn't count: every clock moves on by each sleep not yet accounted for, as `start`
+   *  does with the time the daemon was down (a stamp taken after the resume, before the sleep was noticed, stays
+   *  put). Called before anything reads or moves a clock: at every look and every signal. */
+  const awake = () => {
+    sleeps.poke();
+    let moved = false;
+    for (const s of sleeps.sleeps()) {
+      if (s.to <= awakeTo) continue;
+      awakeTo = s.to;
+      const move = (t: number) => (t < s.to ? Math.min(t + s.sleptMs, s.to) : t);
+      for (const w of watched.values()) {
+        w.since = move(w.since);
+        if (typeof w.creditedTo === "number") w.creditedTo = move(w.creditedTo);
+        if (typeof w.heldAt === "number") w.heldAt = move(w.heldAt);
+        if (w.command) w.command.seenAt = move(w.command.seenAt);
+        save(w);
+        moved = true;
+      }
+    }
+    // After the clocks are kept: a restart right now must not take the sleep off a second time, nor miss it.
+    if (moved) { const at = awakeTo; saving = saving.then(() => ctx.storage.put("daemon", "clock", { at })).then(() => {}, () => {}); }
   };
 
   /** The agent as the watchdog knows it, learned now when it doesn't yet (its clock starts now). */
@@ -279,6 +318,7 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
 
   // ---- the signals ---------------------------------------------------------------------------------------------------
   ctx.hooks.on("agent.changed", ({ payload: { agent, change } }) => {
+    awake();
     switch (change.kind) {
       case "ended":
         forget(agent.runId, agent.id);
@@ -336,6 +376,7 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
 
   ctx.hooks.on("job.changed", ({ payload: { job, change } }) => {
     // Its own clock: the look runs on its own, outside this call's deadline (it may cancel agents).
+    awake();
     if (job.plugin === ctx.plugin.name) { if (change.kind === "fired") void tick().catch((e) => ctx.log.warn("the watchdog's look failed", { error: String((e as Error)?.message ?? e) })); return; }
     // An agent's command run as a job, in the foreground or the background: while it runs the agent waits, and that
     // time doesn't count (for up to stalledAfterMs with its commands, `hold`); its end, like its output, isn't progress
@@ -348,12 +389,14 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
 
   ctx.hooks.on("verify.changed", ({ principal, payload: { verification: v, change } }) => {
     if (principal.kind !== "agent") return;
+    awake();
     if (change.kind === "started") wait(learn(v.runId, principal.agentId), `verify:${v.vfyId}`);
     else if (change.kind === "finished") unwait(v.runId, principal.agentId, `verify:${v.vfyId}`);
   });
 
   ctx.hooks.on("approval.changed", ({ payload: { approval: a, change } }) => {
     if (!a.agentId) return;
+    awake();
     if (change.kind === "requested") wait(learn(a.runId, a.agentId), `approval:${a.approvalId}`);
     else unwait(a.runId, a.agentId, `approval:${a.approvalId}`);
   });
@@ -364,7 +407,10 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
     if (ticking) return;
     ticking = true;
     try {
+      awake();
       const now = Date.now();
+      // Just woke: nobody is flagged or stopped until the engine and the agents had time to report (RESUME_GRACE_MS).
+      const woke = sleeps.inGrace(graceMs);
       await ctx.storage.put("daemon", "clock", { at: now }).catch(() => {});
       const all = [...watched.values()];
       for (const w of all) hold(w, now);
@@ -384,7 +430,7 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
         // whose ending nobody told, is forgotten).
         const stale = now - (w.checkedAt ?? 0) >= cfg.stalledAfterMs;
         // One being stopped is only looked up (it is forgotten once it ended, even if nobody said so).
-        const judged = !w.stopping && !held(w) && !(children.get(keyOf(w.runId, w.agentId)) ?? []).length && quiet >= cfg.stalledAfterMs;
+        const judged = !woke && !w.stopping && !held(w) && !(children.get(keyOf(w.runId, w.agentId)) ?? []).length && quiet >= cfg.stalledAfterMs;
         if (!judged && !stale) continue;
         const a = await ctx.agents.get(w.runId, w.agentId).catch((e: unknown) => (e instanceof PluginError && (e.code === "not_found" || e.code === "invalid") ? null : undefined));
         if (a === undefined) continue; // the engine didn't answer: next time
@@ -469,6 +515,7 @@ export function watchdog(ctx: PluginContext<WatchdogConfig>, o: WatchdogOptions 
             ...(typeof w.creditedTo === "number" ? { creditedTo: w.creditedTo + down } : {}),
           });
         }
+        awakeTo = sleeps.lastResume()?.at ?? 0; // a sleep before now is part of `down`
       } catch (e) {
         if (e instanceof PluginError && e.code === "unsupported") return; // not the daemon: no clock here
         ctx.log.warn("couldn't read what the watchdog knew", { error: String((e as Error)?.message ?? e) });

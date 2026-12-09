@@ -313,10 +313,15 @@ async function prCommand({ positionals, values, json }: Cmd): Promise<number> {
 /** `capcomd status` */
 async function statusCommand({ positionals, json }: Cmd): Promise<number> {
   const runId = positionals[1] ?? usage("runId required: capcomd status <runId>");
+  // What the daemon is recovering from (after the machine slept), null when nothing is or no daemon can be asked.
+  // Asked before and after, as `doctor` does: the answer may have waited the recovery out.
+  const { daemonRecovery } = await import("../daemon");
+  const before = await daemonRecovery();
   const s = await getStatus(runId);
-  if (json) out({ run: s });
+  const recovery = (await daemonRecovery()) ?? before;
+  if (json) out({ run: s, recovery });
   else {
-    console.log((await import("../status-text")).statusText(s).join("\n"));
+    console.log((await import("../status-text")).statusText(s, recovery).join("\n"));
     if (s.tasks.length) {
       console.log(`\nTasks:`);
       for (const t of s.tasks) console.log(`  ${t.taskId}: ${t.state}${t.targetBranch ? ` → ${t.targetBranch}` : ""}`);

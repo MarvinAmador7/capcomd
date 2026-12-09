@@ -25,6 +25,7 @@ import { isoTs, type HarnessEvent } from "./envelope";
 import { agentIds, EVENTS_PAGE_MAX, eventTypes, listParam, matches, reachedStates, type EventFilter } from "./events-wait";
 import { lifecycleEvents } from "./lifecycle";
 import { daemonEnvelope, harnessState, type HarnessState } from "./state";
+import { currentRecovery } from "../utils/recovery";
 import { parseSettingsPatch } from "./sandboxes";
 import { daemonBoxdConnect, type BoxdConnect } from "./boxd-connect";
 import { runFiles } from "./run-files";
@@ -121,7 +122,7 @@ const PLUGIN_ROUTES = "/v1/x/";
 const FRONT_DECISION = /^\/v1\/runs\/[^/]+\/merges\/[^/]+\/decision$/;
 /** A front door's operation refused: its relay.v1 code as the gateway's status and code (ApiError `relay` keeps it). */
 const FRONT_STATUS: Record<ErrorCode, [422 | 404 | 409 | 503, string]> = {
-	usage: [422, "invalid"], config: [422, "invalid"], not_found: [404, "not_found"], conflict: [409, "conflict"], run_failed: [409, "conflict"], engine_unreachable: [503, "unavailable"],
+	usage: [422, "invalid"], config: [422, "invalid"], not_found: [404, "not_found"], conflict: [409, "conflict"], run_failed: [409, "conflict"], engine_unreachable: [503, "unavailable"], engine_recovering: [503, "unavailable"],
 };
 
 /** A plugin route's request body is at most this many bytes; a bigger one is 413 before the handler runs (§4.7.3). */
@@ -281,7 +282,7 @@ export function harnessApp(o: ServerOptions) {
 	};
 	const router = {
 		// The kernel's features, then the flags active plugins added (x.<plugin>.<flag>, plugin API §4.7.3).
-		health: os.health.handler(() => ({ ok: true as const, api: "harness.v1" as const, version: src.version, capabilities: [...CAPABILITY_NAMES, ...(o.pluginHost?.contributions.list("capability").map((e) => e.key) ?? [])] })),
+		health: os.health.handler(() => ({ ok: true as const, api: "harness.v1" as const, version: src.version, capabilities: [...CAPABILITY_NAMES, ...(o.pluginHost?.contributions.list("capability").map((e) => e.key) ?? [])], recovery: currentRecovery() })),
 		projects: {
 			list: os.projects.list.handler(() => src.projects()),
 			inspect: os.projects.inspect.handler(({ input }) => src.inspectProject(input.path)),

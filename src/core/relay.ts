@@ -4,7 +4,8 @@ import { parseAgentDirective } from "../profiles";
 import { sandboxAuthError } from "../plugins/sandboxes";
 import { createClient } from "rivetkit/client";
 import type { Registry } from "../registry";
-import { RelayError, SCHEMA, toRelayError } from "./errors";
+import { RelayError, SCHEMA, engineRecovering, isEngineRecovering, toRelayError } from "./errors";
+import { currentRecovery } from "../utils/recovery";
 import { withSpan } from "../utils/tracing-simple";
 import { isProtectedBranch } from "../utils/protected";
 import { env } from "../utils/env";
@@ -52,9 +53,20 @@ export async function assertEngine(): Promise<void> {
   try {
     await fetch(endpoint() + "/", { signal: AbortSignal.timeout(2000) });
   } catch (error) {
+    const said = `Rivet engine not reachable at ${endpoint()}`;
+    // The daemon is starting its engine again (after the machine slept): the same code, for callers that match on it,
+    // but it says so, in the words `doctor` prints, and never "start the engine": a second daemon would fight this one
+    // over the ports.
+    const recovery = currentRecovery() ?? (await (await import("../cli/daemon")).daemonRecovery().catch(() => null));
+    if (recovery) throw new RelayError(
+      "engine_unreachable",
+      `${said}: the daemon is ${recovery.text}${recovery.recovering.length ? ` (recovering: ${recovery.recovering.join(", ")})` : ""}`,
+      "Retry in a few seconds: the daemon brings its engine and agents back by itself, and nothing was lost. Don't start another daemon.",
+      { retryable: true, recovery }
+    );
     throw new RelayError(
       "engine_unreachable",
-      `Rivet engine not reachable at ${endpoint()}`,
+      said,
       "Start the engine with `capcomd serve` (or set CAPCOMD_ENDPOINT) and retry."
     );
   }
@@ -454,9 +466,11 @@ async function getRunOrThrow(runId: string) {
   try {
     run = await c.run.get([runId]).getRun({ runId });
   } catch (error) {
-    const e = toRelayError(error);
-    if (e.code === "engine_unreachable") throw e;
-    throw new RelayError("not_found", `Run ${runId} not found`, "List your run ids from `capcomd run --json` output, or start one with `capcomd run <goal>`.");
+    // Only the engine's own "no such actor" means the run doesn't exist. An engine that is up but not answering (after
+    // the machine slept) is recovering: say so, with what the daemon reports, and never "not found".
+    if (isActorNotFound(error)) throw new RelayError("not_found", `Run ${runId} not found`, "List your run ids from `capcomd run --json` output, or start one with `capcomd run <goal>`.");
+    if (isEngineRecovering(error)) throw engineRecovering(error, (currentRecovery() ?? (await (await import("../cli/daemon")).daemonRecovery().catch(() => null)))?.text);
+    throw toRelayError(error);
   }
   if (!run) throw new RelayError("not_found", `Run ${runId} not found`, "Start one with `capcomd run <goal>`.");
   return { c, run };
