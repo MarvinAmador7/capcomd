@@ -345,6 +345,9 @@ export async function serve(opts: { port: number; harnessSocket?: string }) {
   const budget = restartBudget({ ledger }), watch = engineWatch({ ledger });
   let restarting = false;
   const restartEngine = async (old: number) => {
+    // One restart at a time: a watchdog tick that was waiting on its answer check while another tick began this
+    // restart would otherwise start a second one for the same exit, count it as an engine crash and kill the new engine.
+    if (restarting) return;
     const how = launch();
     if (!how) return die(`${serveTag()} the engine on :${port} exited (pid ${old}) and can't be started again in place (no launch record); exiting`);
     restarting = true;
@@ -413,6 +416,7 @@ export async function serve(opts: { port: number; harnessSocket?: string }) {
       return die(`${serveTag()} engine never answered on :${port} within 90s; exiting`, tail && `  the engine's last words:\n${tail.replace(/^/gm, "    ")}`);
     }
     // Not answering because it exited (its pid file names a process that is gone): start it again in place.
+    if (dying || restarting) return;
     const pid = enginePid();
     if (pid && gone(pid)) return restartEngine(pid);
     if (watch.missed() === "stopped-answering") return die(`${serveTag()} engine on :${port} stopped answering; exiting`);
