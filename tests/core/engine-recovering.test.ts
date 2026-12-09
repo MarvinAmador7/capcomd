@@ -114,3 +114,47 @@ test("archive and restore: a recovering engine is not \"no such run\"", async ()
     expect((await thrown(() => op("run-missing"))).code).toBe("not_found");
   }
 });
+
+// The engine's port is closed (serve is starting it again after a sleep, or nothing runs at all): assertEngine, the
+// first thing `status`, `tree` and every other command do.
+const closedPort = async <T>(run: () => Promise<T>): Promise<T> => {
+  const gone = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  const before = process.env.CAPCOMD_ENDPOINT;
+  process.env.CAPCOMD_ENDPOINT = `http://127.0.0.1:${gone.port}`;
+  await gone.stop(true);
+  try { return await run(); } finally { process.env.CAPCOMD_ENDPOINT = before; }
+};
+
+test("assertEngine: an engine that doesn't answer while the daemon restarts it says so, under the same code, and never \"start the engine\"", async () => {
+  const { assertEngine } = await import("../../src/core/relay");
+  const state = createRecoveryState({ clock: { now: () => 1_000_000 } });
+  state.noteResumed({ sleptMs: 12 * 60_000, at: 1_000_000 });
+  state.noteEngineRestarting({ reason: "sleep" });
+  setRecoveryStateForTests(state);
+  await closedPort(async () => {
+    const e = await thrown(() => assertEngine());
+    // The code old clients match on; retryable; the row `doctor` prints, whole.
+    expect([e.code, e.exitCode, e.retryable]).toEqual(["engine_unreachable", 4, true]);
+    expect(e.message).toMatch(/^Rivet engine not reachable at http:\/\/127\.0\.0\.1:\d+: the daemon is resuming after sleep \(slept 12 min\): engine restarting \(recovering: engine, actors\)$/);
+    expect(e.hint).toBe("Retry in a few seconds: the daemon brings its engine and agents back by itself, and nothing was lost. Don't start another daemon.");
+    expect(e.hint).not.toMatch(/capcomd serve|Start the engine/);
+    expect(e.toJSON().error).toMatchObject({ code: "engine_unreachable", retryable: true, recovery: { phase: "resuming", sleptMs: 12 * 60_000, recovering: ["engine", "actors"], text: "resuming after sleep (slept 12 min): engine restarting" } });
+    // And through a command: status says the same.
+    const s = await thrown(() => getStatus("run-exists"));
+    expect([s.code, s.retryable]).toEqual(["engine_unreachable", true]);
+    expect(s.message).toContain("resuming after sleep (slept 12 min): engine restarting (recovering: engine, actors)");
+  });
+});
+
+test("assertEngine: an engine that doesn't answer with no daemon recovering is engine_unreachable, as before", async () => {
+  const { assertEngine } = await import("../../src/core/relay");
+  setRecoveryStateForTests(createRecoveryState()); // nothing noted: nothing is recovering
+  await closedPort(async () => {
+    const e = await thrown(() => assertEngine());
+    expect([e.code, e.exitCode, e.retryable]).toEqual(["engine_unreachable", 4, undefined]);
+    expect(e.message).toMatch(/^Rivet engine not reachable at http:\/\/127\.0\.0\.1:\d+$/);
+    expect(e.hint).toBe("Start the engine with `capcomd serve` (or set CAPCOMD_ENDPOINT) and retry.");
+    // Byte for byte what it was.
+    expect(JSON.stringify(e.toJSON())).toBe(`{"schema":"relay.v1","ok":false,"error":{"code":"engine_unreachable","message":"${e.message}","hint":"Start the engine with \`capcomd serve\` (or set CAPCOMD_ENDPOINT) and retry."}}`);
+  });
+});
