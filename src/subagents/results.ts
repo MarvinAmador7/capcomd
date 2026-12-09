@@ -1,6 +1,7 @@
 // ADR-017 pure helpers: structured child results, size caps with explicit truncation,
 // fencing of agent-authored text, tree rollups and stuck detection.
 import { TERMINAL_AGENT, UNITS, type Budget } from "../primitives/policy";
+import { sleepLedger, type SleepLedger } from "../utils/clock";
 import { env } from "../utils/env";
 
 export const RESULT_MAX_BYTES = Number(env("RESULT_MAX_BYTES") ?? 8192);
@@ -116,12 +117,21 @@ export function rollups(agents: TreeAgent[]): Map<string, Rollup> {
 }
 const round = (x: number) => Math.round(x * 1e6) / 1e6;
 
-/** Running agent with no heartbeat (in-VM call / log line) for STUCK_AFTER_MS, or no live driver. */
-export function stuckReason(a: TreeAgent, now = Date.now(), after = stuckAfterMs()): string | null {
+/** What `stuckReason` asks about the machine's sleeps: the sleep ledger (src/utils/clock.ts), or a test's own answers. */
+export type Sleeps = Pick<SleepLedger, "sleptMsBetween" | "lastResume">;
+
+/** Running agent with no heartbeat (in-VM call / log line) for STUCK_AFTER_MS, or no live driver. The time the machine
+ *  slept is nobody's silence: the heartbeat's age is awake time (`sleeps`, by default this process's ledger), and for
+ *  one window (`after`) after a resume nothing is said, so the driver can renew its lease and the agent (one in a
+ *  remote sandbox too, whose heartbeats the sleeping host could not record) can report first. */
+export function stuckReason(a: TreeAgent, now = Date.now(), after = stuckAfterMs(), sleeps: Sleeps = sleepLedger()): string | null {
   if (TERMINAL_AGENT.has(a.status) || a.status === "pending" || a.status === "paused") return null;
+  const resume = sleeps.lastResume();
+  if (resume && now >= resume.at && now - resume.at < after) return null;
   if ((a.driverUntil ?? 0) < now) return "no live driver (lease expired); the next await takes it over";
   const last = a.heartbeatAt || a.createdAt || 0;
-  if (last && now - last > after) return `no heartbeat for ${Math.round((now - last) / 1000)}s`;
+  const silent = last ? now - last - sleeps.sleptMsBetween(last, now) : 0;
+  if (silent > after) return `no heartbeat for ${Math.round(silent / 1000)}s`;
   return null;
 }
 

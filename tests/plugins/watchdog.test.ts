@@ -7,7 +7,8 @@
 // its own judged through them, its memory across a restart (the time the daemon was down doesn't count), its one timer,
 // its config refused when the stop comes before the notice and warned about when the notice would come before progress
 // can show, and an agent it stopped forgotten even when nobody said it ended. The same against a daemon:
-// tests/scenarios/watchdog.test.ts and tests/scenarios/watchdog-progress.test.ts.
+// tests/scenarios/watchdog.test.ts and tests/scenarios/watchdog-progress.test.ts. The machine sleeping (the last
+// block): the time asleep isn't anybody's quiet time, and nobody is flagged or stopped just after a resume.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,7 @@ import type { AgentChange } from "../../packages/plugin/src/hooks";
 import type { StorageService } from "../../packages/plugin/src/context";
 import { configWarning, manifest, plugin, stalledDetail, watchdog, watchdogPlugin, type WatchdogConfig, type WatchdogOptions } from "../../src/plugins/watchdog";
 import { pluginStore, storageService } from "../../src/plugins/storage";
+import { createSleepLedger, fakeClock, setSleepLedgerForTests, type SleepLedger } from "../../src/utils/clock";
 
 const MIN = 60_000;
 const T0 = Date.parse("2026-11-06T10:00:00.000Z");
@@ -26,8 +28,11 @@ const CFG: WatchdogConfig = { stalledAfterMs: 15 * MIN, stopAfterMs: 45 * MIN, e
 const RUN = "run-wd1";
 let now = T0;
 const at = (ms: number) => { now = T0 + ms; setSystemTime(new Date(now)); };
-beforeEach(() => at(0));
-afterEach(() => setSystemTime());
+// `at` moves the system clock by hand, which the process's real sleep ledger would read as the machine sleeping: these
+// tests' time is awake time, so the ledger they see is one on a clock that never jumps (the sleep rows make their own).
+let ledger: SleepLedger;
+beforeEach(() => { at(0); setSleepLedgerForTests(ledger = createSleepLedger({ clock: fakeClock(T0) })); });
+afterEach(() => { setSystemTime(); ledger.stop(); setSleepLedgerForTests(null); });
 
 /** The kernel, faked: agents by id, the notices and cancels asked for, the plugin's timers. */
 function kernel() {
@@ -569,5 +574,93 @@ describe("the watchdog", () => {
   test("it loads and disposes cleanly, and answers every hook it declares", async () => {
     await testkit.loadDispose(manifest, plugin as never);
     await testkit.hookContract(manifest, plugin as never);
+  });
+});
+
+describe("the watchdog and the machine sleeping", () => {
+  /** A clock the test moves (`awake`: time passes; `asleep`: the wall clock jumps, no timer fires), its sleep ledger,
+   *  and the system clock (what the watchdog stamps with) kept on it. */
+  function machine() {
+    const clock = fakeClock(T0);
+    const sleeps = createSleepLedger({ clock });
+    const sync = () => { now = clock.now(); setSystemTime(new Date(now)); };
+    return { sleeps, awake: (ms: number) => { clock.advance(ms); sync(); }, asleep: (ms: number) => { clock.sleep(ms); sync(); } };
+  }
+
+  test("an hour asleep is nobody's quiet time: no agent is flagged or stopped at the first look, and its clock goes on from where it was", async () => {
+    const k = kernel(), m = machine();
+    const a = k.agent("agt-s1"), b = k.agent("agt-s2");
+    const { changed, tick } = await boot(k, { options: { sleeps: m.sleeps } });
+    await changed(a, started()); await changed(b, started());
+    m.awake(4 * MIN); await changed(b, ckpt());
+    m.awake(6 * MIN); await tick(); // a: 10 min quiet, b: 6
+    m.asleep(3_600_000);
+    await tick();
+    expect(k.notices).toEqual([]);
+    expect(k.cancels).toEqual([]);
+    // Awake again: a reaches 15 min of awake quiet 5 min later, b 4 min after it; neither was an hour quiet.
+    m.awake(5 * MIN - 1); await tick();
+    expect(k.notices).toEqual([]);
+    m.awake(1); await tick();
+    expect(k.notices).toEqual([{ agentId: "agt-s1", notice: { kind: "stalled", detail: stalledDetail(15 * MIN, CFG) } }]);
+    m.awake(4 * MIN); await tick();
+    expect(kinds(k)).toEqual(["agt-s1:stalled", "agt-s2:stalled"]);
+    expect(k.cancels).toEqual([]);
+    m.awake(26 * MIN); await tick(); // a: 45 min awake without progress
+    expect(k.cancels).toEqual([{ agentId: "agt-s1", reason: stalledDetail(45 * MIN, { ...CFG, stopAfterMs: 0 }) }]);
+    m.sleeps.stop();
+  });
+
+  test("control: an hour awake without progress is still flagged, then stopped", async () => {
+    const k = kernel(), m = machine();
+    const a = k.agent("agt-s3");
+    const { changed, tick } = await boot(k, { options: { sleeps: m.sleeps } });
+    await changed(a, started());
+    m.awake(10 * MIN); await tick();
+    m.awake(10 * MIN); await tick();
+    expect(kinds(k)).toEqual(["agt-s3:stalled"]);
+    m.awake(40 * MIN); await tick();
+    expect(k.cancels).toEqual([{ agentId: "agt-s3", reason: stalledDetail(60 * MIN, { ...CFG, stopAfterMs: 0 }) }]);
+    m.sleeps.stop();
+  });
+
+  test("just after a resume nobody is flagged or stopped for 5 min, however close to its limit; then the limits hold", async () => {
+    const k = kernel(), m = machine();
+    const near = k.agent("agt-s4"), late = k.agent("agt-s5"), remote = k.agent("agt-s6");
+    const { changed, tick } = await boot(k, { options: { sleeps: m.sleeps } });
+    await changed(late, started()); await changed(remote, started());
+    m.awake(30 * MIN); await changed(near, started());
+    m.awake(14 * MIN); // late and remote: 44 min quiet (under the stop), near: 14 (under the notice); nobody looked yet
+    m.asleep(3_600_000);
+    await tick(); // (the look that notices the sleep: the 5 min count from it)
+    // Two minutes awake: by its awake clock near is past 15 min and late past 45, but the machine just woke.
+    m.awake(2 * MIN); await tick();
+    expect(k.notices).toEqual([]);
+    expect(k.cancels).toEqual([]);
+    // One in a remote sandbox kept working meanwhile: its first report after the resume is its progress.
+    await changed(remote, worked({ files: true }));
+    m.awake(3 * MIN - 1); await tick();
+    expect(k.notices).toEqual([]);
+    expect(k.cancels).toEqual([]);
+    m.awake(1); await tick();
+    expect(kinds(k)).toEqual(["agt-s4:stalled"]);
+    expect(k.cancels.map((c) => c.agentId)).toEqual(["agt-s5"]);
+    m.sleeps.stop();
+  });
+
+  test("the sleep is taken off once across a restart too: what it keeps is already moved on", async () => {
+    const k = kernel(), m = machine();
+    const a = k.agent("agt-s7");
+    const first = await boot(k, { options: { sleeps: m.sleeps } });
+    await first.changed(a, started());
+    m.awake(10 * MIN); await first.tick();
+    m.asleep(3_600_000);
+    await first.tick();
+    // The daemon restarts 10 min later (down for none of it, as far as its kept clock says: 10 min more of quiet).
+    m.awake(10 * MIN); await first.tick();
+    expect(kinds(k)).toEqual(["agt-s7:stalled"]);
+    const second = await boot(k, { storage: first.storage, options: { sleeps: m.sleeps } });
+    expect(second.w.watched.get(`${RUN}/agt-s7`)!.since).toBe(T0 + 3_600_000);
+    m.sleeps.stop();
   });
 });
