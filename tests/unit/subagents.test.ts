@@ -6,6 +6,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { mint, verifyToken, opsFor, mayRunCommands, mayRunJobs } from "../../src/subagents/token";
 import { capText, fence, normalizeResult, rollups, stuckReason, textTree, treeView, subtree } from "../../src/subagents/results";
+import { createSleepLedger, fakeClock, setSleepLedgerForTests } from "../../src/utils/clock";
 import { LocalSpool, VmSpool, startPump } from "../../src/subagents/spool";
 import { hasVmCapcomd, orchestrationSkill, workerSkill } from "../../src/subagents/skill";
 import { FakeProvider } from "../../src/providers/fake";
@@ -129,6 +130,56 @@ test("rollups, subtree, stuck detection", () => {
   expect(stuckReason(agents[0] as any, now)).toBeNull();
   const t = treeView(agents as any, undefined, now);
   expect(t[0].children[0].stuck).toBeTruthy();
+});
+
+// The machine sleeping (the sleep ledger on a clock the test moves: `advance` is awake time, `sleep` the wall clock
+// jumping): a silence that is only the sleep isn't said.
+const sleeping = () => {
+  const clock = fakeClock();
+  const sleeps = createSleepLedger({ clock });
+  const t0 = clock.now();
+  const base = { parent: null, status: "running", spent: {}, budget: {} };
+  return {
+    clock, sleeps,
+    /** Driven by its workflow (a 6 h lease), last heard at the start. */
+    wf: { ...base, agentId: "wf", heartbeatAt: t0, driverUntil: t0 + 6 * 3_600_000 } as any,
+    /** Driven by a host driver (a 15 s lease, renewed every 5 s while the host is awake), last heard at the start. */
+    host: { ...base, agentId: "host", heartbeatAt: t0, driverUntil: t0 + 15_000 } as any,
+  };
+};
+
+test("stuck detection: an hour asleep is neither 'no heartbeat' nor 'no live driver'; after it the silence is counted in awake time", () => {
+  const { clock, sleeps, wf, host } = sleeping();
+  try {
+    clock.advance(60_000); // a minute of awake silence
+    host.driverUntil = clock.now() + 15_000; // its driver renewed its lease just before the lid closed
+    clock.sleep(3_600_000);
+    expect(stuckReason(wf, clock.now(), 300_000, sleeps)).toBeNull();
+    expect(stuckReason(host, clock.now(), 300_000, sleeps)).toBeNull();
+    // The same through the process's ledger (what tree, inspect and the app read).
+    setSleepLedgerForTests(sleeps);
+    expect(stuckReason(wf, clock.now(), 300_000)).toBeNull();
+    expect(treeView([wf, host], undefined, clock.now()).map((n: any) => n.stuck ?? null)).toEqual([null, null]);
+    // Still nothing while the first reports can come (one window after the resume)...
+    clock.advance(299_000);
+    expect(stuckReason(wf, clock.now(), 300_000, sleeps)).toBeNull();
+    expect(stuckReason(host, clock.now(), 300_000, sleeps)).toBeNull();
+    // ...then one that reported is fine, and one that didn't is said, with its awake silence (not the hour).
+    clock.advance(2000);
+    expect(stuckReason({ ...wf, heartbeatAt: clock.now() - 20_000 }, clock.now(), 300_000, sleeps)).toBeNull();
+    expect(stuckReason(wf, clock.now(), 300_000, sleeps)).toBe("no heartbeat for 361s");
+    expect(stuckReason(host, clock.now(), 300_000, sleeps)).toMatch(/no live driver/);
+    // Without a ledger: the slept amount alone.
+    expect(stuckReason({ ...wf, heartbeatAt: 1000, driverUntil: 9e15 }, 4_000_000, 300_000, { sleptMsBetween: () => 3_700_000, lastResume: () => null })).toBeNull();
+  } finally { setSleepLedgerForTests(null); sleeps.stop(); }
+});
+
+test("stuck detection, control: an hour awake in silence is 'no heartbeat for 3600s', and an expired lease 'no live driver'", () => {
+  const { clock, sleeps, wf, host } = sleeping();
+  clock.advance(3_600_000);
+  expect(stuckReason(wf, clock.now(), 300_000, sleeps)).toBe("no heartbeat for 3600s");
+  expect(stuckReason(host, clock.now(), 300_000, sleeps)).toMatch(/no live driver/);
+  sleeps.stop();
 });
 
 test("subscription work: notional (API-price) cost rolls up separately from billed usd", () => {
