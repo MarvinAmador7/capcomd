@@ -1,16 +1,17 @@
 // What a person sees when the lid opens: `capcomd status <run>`, `capcomd doctor` and `capcomd tree <run>` asked again
 // and again from the moment of the wake, with an agent mid-turn, until that agent ends. The machine "slept" 40 s,
 // longer than rivet-engine's 30 s lease, so the engine fences itself and exits on the wake and `capcomd serve` starts it
-// again in place. Before, a status asked in that window said the run was "not found" (any engine error read as that),
-// and nothing said the daemon was coming back. Now every answer in the window is either the run or "resuming after
-// sleep" (src/utils/recovery.ts, src/cli/status-text.ts, src/core/errors.ts), and the state clears by itself.
+// again in place. Before, a status or tree asked in that window said "Rivet engine not reachable … Start the engine
+// with `capcomd serve`" (and people did, and the second daemon fought the first over the ports), and nothing said the
+// daemon was coming back. Now every answer in the window is either the run or "resuming after sleep"
+// (src/utils/recovery.ts, src/cli/status-text.ts, assertEngine in src/core/relay.ts), and the state clears by itself.
 //
 // The sleep is emulated as in sleep-cycles.test.ts: SIGSTOP of the daemon (serve, its engine host), the engine's tree
 // and the agent's driver, then SIGCONT. It is NOT a real sleep: under SIGSTOP every clock runs on, which is why serve
 // tells a sleep by a late timer tick (src/utils/clock.ts). A real lid close can't be made by a test.
 // Takes about two and a half minutes; it lives under tests/subagents, which only `bun run test:scenarios` runs.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine, serveRunnerPids } from "../helpers/test-engine";
@@ -25,6 +26,9 @@ const POLL_MS = 500;
 // The recovery state is gone this long after the wake, at most (the task's bound: the engine is back in about 20 s
 // and the state settles 30 s after that, src/utils/recovery.ts settleMs).
 const CLEAR_MS = 90_000;
+// Each polled command answers within this (the bound sleep-cycles.test.ts gives `tree` after a wake: three times the
+// 19.9 s one engine restart took on the unmodified branch).
+const ANSWER_MS = 60_000;
 // The polls stop when the agent has ended and the state has cleared, or here.
 const POLL_MAX_MS = 240_000;
 
@@ -197,6 +201,9 @@ test(`the lid opens after ${STOP_MS / 1000} s: status, doctor and tree say "resu
   const bare = seen.filter((s) => ENGINE_ERROR.test(s.text) && !RESUMING.test(s.text));
   if (bare.length) console.log(`    engine errors without the resuming text (${bare.length}):\n${bare.slice(0, 3).map((s) => `${one(s)}\n${s.text}`).join("\n")}`);
   expect(bare.map(one)).toEqual([]);
+  // Nor does any answer tell the person to start the engine: the daemon is bringing it back, and a second one would
+  // fight it over the ports.
+  expect(seen.filter((s) => /Start the engine with|capcomd serve/.test(s.text)).map(one)).toEqual([]);
   // And status and tree, when they fail at all, fail saying so.
   expect(seen.filter((s) => s.cmd !== "doctor" && s.code !== 0 && !RESUMING.test(s.text)).map(one)).toEqual([]);
 
@@ -219,6 +226,19 @@ test(`the lid opens after ${STOP_MS / 1000} s: status, doctor and tree say "resu
   expect(during.length).toBeGreaterThan(0);
   expect(during.some((s) => s.answered >= restarted.at - woke && s.asked <= ready.at - woke)).toBe(true);
   expect(by("doctor").some((s) => /^\s*daemon: resuming after sleep \(slept \d+ s\)/m.test(s.text))).toBe(true);
+
+  // status says it too, as its last row, when it is the answer that waited for the engine.
+  expect(by("status").some((s) => s.code === 0 && /^Daemon: resuming after sleep \(slept \d+ s\)/m.test(s.text))).toBe(true);
+
+  // Every answer came within ANSWER_MS of being asked.
+  const slowest = seen.reduce((a, b) => (b.answered - b.asked > a.answered - a.asked ? b : a));
+  say(`slowest answer: ${((slowest.answered - slowest.asked) / 1000).toFixed(1)} s (${slowest.cmd}, asked +${(slowest.asked / 1000).toFixed(1)}s)`);
+  if (process.env.SHOW_OUTPUT) {
+    const logs = join(dataDir, ".rivetkit", "var", "logs", "rivet-engine");
+    console.log(`--- the daemon's log\n${strip(readFileSync(engine!.logPath, "utf8")).slice(-30_000)}`);
+    for (const f of existsSync(logs) ? readdirSync(logs).sort().slice(-2) : []) console.log(`--- ${f}\n${strip(readFileSync(join(logs, f), "utf8")).slice(-30_000)}`);
+  }
+  expect(seen.filter((s) => s.answered - s.asked > ANSWER_MS).map(one)).toEqual([]);
 
   // (c) The state clears by itself: within CLEAR_MS of the wake status and doctor no longer say it, and the daemon is
   // healthy (doctor's report and the daemon's own health answer: nothing recovering).
