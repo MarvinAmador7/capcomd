@@ -8,6 +8,7 @@
 // While a call waits, whoever started the work hears of it (withOutageListener: the worker turns it into the agent's
 // notice), and hears again when the provider answers.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { sleepLedger } from "../utils/clock";
 import { env } from "../utils/env";
 import {
   SandboxExecTimeoutError, SandboxTimeoutError, SandboxUnavailableError, SandboxUnreachableError, isTransientSandboxError,
@@ -48,12 +49,15 @@ export function unreachable(provider: string, what: string, sinceMs: number, las
 }
 
 /**
- * `fn`, tried again while it fails transiently, for at most `windowMs` from its first failure. A permanent error is
+ * `fn`, tried again while it fails transiently, for at most `windowMs` of awake time from its first failure (the time
+ * the machine slept isn't counted, and the first failure after it woke starts the window again). A permanent error is
  * thrown at once; a wait that runs out throws SandboxUnreachableError.
  */
 export async function retryTransient<T>(what: string, fn: () => Promise<T>, o: { provider?: string; windowMs?: number; vmId?: string } = {}): Promise<T> {
   const windowMs = o.windowMs ?? outageWindowMs();
   const provider = o.provider ?? "sandbox";
+  // Taken before the first try: the ledger knows nothing of a sleep before its first use.
+  const ledger = sleepLedger();
   let since = 0, n = 0;
   for (;;) {
     const started = Date.now();
@@ -64,7 +68,11 @@ export async function retryTransient<T>(what: string, fn: () => Promise<T>, o: {
     } catch (e) {
       if (!isTransientSandboxError(e)) throw e;
       since ||= started;
-      const waited = Date.now() - since;
+      // The window counts awake time, and the first failure after the machine woke starts a new one: a call that was
+      // in flight across the sleep fails once and proves nothing about the provider.
+      const resumed = ledger.lastResume();
+      if (resumed && resumed.at > since) since = Date.now();
+      const waited = ledger.awakeElapsedSince(since);
       if (waited >= windowMs) throw unreachable(provider, what, waited, e, o.vmId);
       if (n === 0) reportOutage({ since, what, error: String((e as Error)?.message ?? e).slice(0, 300), windowMs, provider });
       await sleep(Math.max(10, Math.min(backoffMs(n++), windowMs - waited)));
