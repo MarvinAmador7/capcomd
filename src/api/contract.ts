@@ -1538,8 +1538,14 @@ export const AGENT_TITLE_DOC = "Capability agents.title. The user's title for th
 export const AGENT_TITLE_CLEAR_DOC = "Capability agents.title. Clear the user's title for the agent (no body): Agent.title goes back to the latest title the agent, its parent or the driving harness set, else the derived one. Confirmed by agent.titled (by cleared) on the run's streams; `changed: false` when there was none. " + WRITE_DOC;
 
 export const contract = {
-	health: oc.route({ method: "GET", path: "/v1/health", description: "Liveness; no token needed. `capabilities` is how a client feature-detects (Capabilities in docs/harness-contract.md)." })
-		.output(z.object({ ok: z.literal(true), api: z.literal("harness.v1"), version: z.string(), capabilities: z.array(z.string()).optional().describe(`Features this daemon has: ${CAPABILITIES_DOC} This daemon always sends it; optional because daemons from before capabilities don't: treat a missing list as empty`) })),
+	health: oc.route({ method: "GET", path: "/v1/health", description: "Liveness; no token needed. `capabilities` is how a client feature-detects (Capabilities in docs/harness-contract.md). `recovery` is what the daemon is recovering from after the machine slept, null when nothing is." })
+		.output(z.object({ ok: z.literal(true), api: z.literal("harness.v1"), version: z.string(), capabilities: z.array(z.string()).optional().describe(`Features this daemon has: ${CAPABILITIES_DOC} This daemon always sends it; optional because daemons from before capabilities don't: treat a missing list as empty`), recovery: z.object({
+			phase: z.literal("resuming"),
+			since: z.number().describe("When this recovery began (epoch ms)"),
+			sleptMs: z.number().nullable().describe("How long the machine slept before it (ms); null when no sleep started it (the engine exited by itself)"),
+			recovering: z.array(z.string()).describe("What isn't back yet: `engine`, `actors`. Empty right after a wake, while it isn't known yet whether the engine survived. More may be added"),
+			text: z.string().describe("The same as one line to show, daemon-written: \"resuming after sleep (slept 12 min): engine restarting\""),
+		}).nullable().optional().describe("What the daemon is recovering from right now (after the machine slept, or its engine exited), null when nothing is. While it is set, calls that need the engine may answer 503 `unavailable`: show `text` and retry, and never read such an answer as a run that is gone. The daemon events daemon.resumed, engine.restarted and engine.ready (GET /v1/events?scope=daemon) tell the same story durably. This daemon always sends it; optional because older daemons don't: treat a missing one as null") })),
 	projects: {
 		list: oc.route({ method: "GET", path: "/v1/projects" }).output(z.array(Project)),
 		known: oc.route({ method: "GET", path: "/v1/projects/known", description: PROJECTS_KNOWN_DOC }).output(KnownProjects),

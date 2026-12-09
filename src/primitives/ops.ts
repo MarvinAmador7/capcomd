@@ -1773,7 +1773,7 @@ export function turnChangeProblem(a: Pick<ScopeAgent, "agentId" | "spec">, model
 /** Capability runs.archive: archive a run (read-only, its agents take no messages) or restore it. */
 export async function archiveRun(runId: string, by = "operator") {
   await assertEngine();
-  const s = await existingActor("scope", [runId]).catch(() => null) as any;
+  const s = await existingActor("scope", [runId]) as any; // null only when the engine says there is no such run
   if (!s) throw new RelayError("not_found", `run ${runId} not found`, "Check run ids with `capcomd runs`.");
   const r = await s.archive({ by }).catch(asRelay);
   // ADR-026 §6: its parked machines go (nothing wakes an archived run's agents); their saved sessions stay, since a
@@ -1783,7 +1783,7 @@ export async function archiveRun(runId: string, by = "operator") {
 }
 export async function restoreRun(runId: string, by = "operator") {
   await assertEngine();
-  const s = await existingActor("scope", [runId]).catch(() => null) as any;
+  const s = await existingActor("scope", [runId]) as any; // null only when the engine says there is no such run
   if (!s) throw new RelayError("not_found", `run ${runId} not found`, "Check run ids with `capcomd runs`.");
   return { runId, ...(await s.restore({ by }).catch(asRelay)) };
 }

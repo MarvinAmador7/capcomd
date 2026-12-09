@@ -56,7 +56,10 @@ export async function envCommand(command: string, pos: string[], values: Record<
       let m = "auto"; try { m = credentialModeFor(k); } catch {}
       if (m === "subscription") { modes[k] = "subscription"; const pr = profileFor(k); if (pr?.snapshot) snapshots[k] = pr.snapshot; }
     }
-    const rep = await doctor(p, { cfg: toolCfg(), snapshot, modes, snapshots });
+    // What the daemon is recovering from (after the machine slept), asked before and after: the check takes a while.
+    const { daemonRecovery } = await import("../daemon");
+    const before = await daemonRecovery();
+    const rep = { ...(await doctor(p, { cfg: toolCfg(), snapshot, modes, snapshots })), recovery: (await daemonRecovery()) ?? before };
     // --strict (scripts): every checked agent must pass; default: at least one usable agent.
     const ok = values.strict ? rep.agents.length > 0 && rep.agents.every((a) => a.ok) : rep.agents.some((a) => a.ok);
     // Docker: how far the warm template is behind (informational: a stale one only means agents clone).
