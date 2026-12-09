@@ -22,6 +22,7 @@ import type { ThreadAttachment } from "../actors/scope";
 import { withSkills, type AttachedSkill } from "./skills";
 import { isTransientSandboxError } from "../providers/boxd-errors";
 import { outageWindowMs, providerLabel, reportOutage, unreachable } from "../providers/resilient";
+import { sleepLedger, type SleepLedger } from "../utils/clock";
 import type { SetupState } from "./activity";
 import { PICKED_UP_TEXT, threadPrompt, wakePrompt, type ContinueHooks } from "./continue";
 import { chooseWorkspace, LOCKFILES, parseTemplateMarker, sameRepo, startRef, TEMPLATE_CLAIM, TEMPLATE_LOCKHASH, TEMPLATE_MARKER, type WorkspaceChoice } from "./workspace";
@@ -176,6 +177,9 @@ export interface AgentRunOptions {
   onNotice?: (n: { kind: Stuck["kind"]; detail: string } | null) => void;
   secrets?: string[];
   now?: () => number;
+  /** What tells the time this process was not running (the laptop asleep): it is not charged to the agent's wall
+   *  time or its timeout, and an outage window does not count it. Default: the process's own (`sleepLedger()`). */
+  sleepLedger?: Pick<SleepLedger, "sleptMsBetween" | "lastResume">;
   /** ADR-017: install in-VM capcomd (CLI + MCP), for every agent that may spawn or does work of its own
    *  (src/subagents/skill.ts `hasVmCapcomd`). An orchestration skill is in `cfg.appendSystemPrompt` (agent.preparing);
    *  `skill`, when given (the worker's lines for one that may not spawn), is appended after it. `maySpawn: false`: its
@@ -729,6 +733,10 @@ async function hostWorktree(main: string, task: AgentTask, machine: string, path
 export async function runAgent(adapter: AgentAdapter, provider: SandboxProvider, vmId: VmId, task: AgentTask, cfg: AgentConfig, opts: AgentRunOptions): Promise<AgentResult> {
   const r = new Redactor([opts.apiKey, ...(opts.secrets ?? [])]);
   const now = opts.now ?? Date.now;
+  // Taken here, before the agent starts: the ledger knows nothing of a sleep before its first use.
+  const ledger = opts.sleepLedger ?? sleepLedger();
+  /** Milliseconds this process was awake since the wall-clock stamp `from` (the machine's sleep taken out). */
+  const awakeSince = (from: number) => { const t = now(); return Math.max(0, t - from - ledger.sleptMsBetween(from, t)); };
   // ADR-026 §2: an agent keeps one checkout path across attempts and machines (its CLI session is keyed by it), so a
   // continued attempt finds its conversation where it left it. A task of the `capcomd run` recipe (no agent) as before.
   const W = task.agentId ? `${cfg.workdir}/${task.agentId}` : `${cfg.workdir}/${task.taskId}-e${task.epoch}`;
@@ -1132,7 +1140,7 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
       { ...(cfg.pluginEnv ?? {}), ...hostWorktreeEnv, ...baseEnv, ...adapter.baseEnv(), ...(adapter.kind === "claude-code" && opts.subagents && opts.subagents.maySpawn !== false ? BLOCKING_WAIT_ENV : {}), ...(credential ? adapter.credentialEnv(credential) : {}) }, 120_000, true), `start ${name}`, "failed");
 
     const kill = async () => { await sh(`p=$(cat ${sq(pidFile)} 2>/dev/null) && kill -TERM -"$p" 2>/dev/null; sleep 1; [ -n "$p" ] && kill -KILL -"$p" 2>/dev/null; true`).catch(() => {}); };
-    const deadline = cfg.timeoutMs ? now() + cfg.timeoutMs + 30_000 : Infinity;
+    const timeoutFrom = now();
     const state: AgentRunState = { events: 0, turns: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, done: false };
     live = state;
     const logLines: string[] = [];
@@ -1155,8 +1163,10 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     if (cont?.lastSeq) { inboxSeq = cont.lastSeq; opts.messages?.delivered(cont.lastSeq); }
     // ADR-026: time its CLI sleeps between turns (its turn ended, a wake it armed pending) isn't wall time.
     let sleptMs = 0, asleepSince: number | null = null, turnEndedAt: number | null = null;
-    const wallMs = () => now() - startedAt - sleptMs - (asleepSince !== null ? now() - asleepSince : 0);
-    const wake = () => { if (asleepSince !== null) { sleptMs += now() - asleepSince; asleepSince = null; } };
+    // Nor is the time the machine itself slept (the ledger): both are counted in awake time, so a machine sleep during
+    // the agent's own is taken out once.
+    const wallMs = () => awakeSince(startedAt) - sleptMs - (asleepSince !== null ? awakeSince(asleepSince) : 0);
+    const wake = () => { if (asleepSince !== null) { sleptMs += awakeSince(asleepSince); asleepSince = null; } };
     // Plugin API §16.4: what the agent works on, reported up at most once a heartbeat: its files changing (a new tree in
     // a supervisor's heartbeat; the first is where it started) and the foreground commands it waits on (by call id).
     const workEveryMs = opts.heartbeatMs ?? 30_000;
@@ -1349,19 +1359,24 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
         await provider.extendTtl(vmId, ttl).then(() => opts.onRenew?.(ttl), () => { renewedAt = now() - TTL_RENEW_MS + 60_000; });
       }
       await new Promise<void>((res) => { const t = setTimeout(() => { wakeLoop = null; res(); }, msgDirty && mailbox ? 0 : cfg.pollMs); wakeLoop = () => { wakeLoop = null; clearTimeout(t); res(); }; });
-      const looked = Date.now();
+      const looked = now();
       try {
         await drain(false);
         if (outageSince) { outageSince = 0; reportOutage(null); addSpanEvent(span, "agent.sandbox_answered"); }
       } catch (e) {
         if (!isTransientSandboxError(e)) throw e;
-        const t = Date.now(), windowMs = outageWindowMs(), msg = r.text(String((e as Error)?.message ?? e)).slice(0, 300);
+        const t = now(), windowMs = outageWindowMs(), msg = r.text(String((e as Error)?.message ?? e)).slice(0, 300);
         if (!outageSince) {
           outageSince = looked;
           addSpanEvent(span, "agent.sandbox_outage", { "agent.text": msg });
           reportOutage({ since: looked, what: "exec", error: msg, windowMs, provider: providerLabel(provider) });
         }
-        if (t - outageSince >= windowMs) throw unreachable(providerLabel(provider), "exec", t - outageSince, msg, vmId);
+        // The window counts awake time, and the first failure after the machine woke starts a new one: a call that
+        // was in flight across the sleep fails once and proves nothing about the provider.
+        const resumed = ledger.lastResume();
+        if (resumed && resumed.at > outageSince) outageSince = t;
+        const waited = awakeSince(outageSince);
+        if (waited >= windowMs) throw unreachable(providerLabel(provider), "exec", waited, msg, vmId);
         if (opts.isCancelled && (await opts.isCancelled().catch(() => false))) {
           await kill();
           addSpanEvent(span, "agent.cancelled");
@@ -1429,7 +1444,8 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
         limit = "paused";
         break;
       }
-      if (now() > deadline) {
+      // The timeout counts awake time too: a sleeping machine doesn't move the agent toward it.
+      if (cfg.timeoutMs && awakeSince(timeoutFrom) > cfg.timeoutMs + 30_000) {
         await kill(); await drain(true);
         limit = "timeout";
         break;
