@@ -53,9 +53,20 @@ export async function assertEngine(): Promise<void> {
   try {
     await fetch(endpoint() + "/", { signal: AbortSignal.timeout(2000) });
   } catch (error) {
+    const said = `Rivet engine not reachable at ${endpoint()}`;
+    // The daemon is starting its engine again (after the machine slept): the same code, for callers that match on it,
+    // but it says so, in the words `doctor` prints, and never "start the engine": a second daemon would fight this one
+    // over the ports.
+    const recovery = currentRecovery() ?? (await (await import("../cli/daemon")).daemonRecovery().catch(() => null));
+    if (recovery) throw new RelayError(
+      "engine_unreachable",
+      `${said}: the daemon is ${recovery.text}${recovery.recovering.length ? ` (recovering: ${recovery.recovering.join(", ")})` : ""}`,
+      "Retry in a few seconds: the daemon brings its engine and agents back by itself, and nothing was lost. Don't start another daemon.",
+      { retryable: true, recovery }
+    );
     throw new RelayError(
       "engine_unreachable",
-      `Rivet engine not reachable at ${endpoint()}`,
+      said,
       "Start the engine with `capcomd serve` (or set CAPCOMD_ENDPOINT) and retry."
     );
   }

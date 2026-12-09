@@ -1,4 +1,4 @@
-import { currentRecovery } from "../utils/recovery";
+import { currentRecovery, type Recovery } from "../utils/recovery";
 
 export const SCHEMA = "relay.v1" as const;
 
@@ -32,18 +32,21 @@ export class RelayError extends Error {
   /** Additive detail (ADR-017): a finer reason (e.g. backpressure, deadlock, forbidden) and whether a retry may succeed. */
   readonly reason?: string;
   readonly retryable?: boolean;
-  constructor(code: ErrorCode, message: string, hint: string, extra?: { code?: string; retryable?: boolean }) {
+  /** What the daemon was recovering from when this was thrown (src/utils/recovery.ts), when that is why. */
+  readonly recovery?: Recovery;
+  constructor(code: ErrorCode, message: string, hint: string, extra?: { code?: string; retryable?: boolean; recovery?: Recovery }) {
     super(message);
     this.code = code;
     this.hint = hint;
     this.reason = extra?.code;
     this.retryable = extra?.retryable;
+    this.recovery = extra?.recovery;
   }
   get exitCode(): number {
     return EXIT_FOR[this.code];
   }
   toJSON() {
-    return { schema: SCHEMA, ok: false, error: { code: this.code, message: this.message, hint: this.hint, ...(this.reason ? { reason: this.reason } : {}), ...(this.retryable ? { retryable: true } : {}) } };
+    return { schema: SCHEMA, ok: false, error: { code: this.code, message: this.message, hint: this.hint, ...(this.reason ? { reason: this.reason } : {}), ...(this.retryable ? { retryable: true } : {}), ...(this.recovery ? { recovery: this.recovery } : {}) } };
   }
 }
 
