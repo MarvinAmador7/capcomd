@@ -70,7 +70,7 @@ async function opOf(runId: string, vfyId: string): Promise<{ branch: string; age
  * nor the kernel's (a RelayError: an unknown profile, the budget, a conflict), which would only fail again.
  */
 export function reviewerInfraFailure(e: unknown): boolean {
-  if (e instanceof RelayError) return e.code === "engine_unreachable";
+  if (e instanceof RelayError) return e.code === "engine_unreachable" || e.code === "engine_recovering";
   if (internalActorError(e)) return true;
   const group = (e as { group?: unknown } | null)?.group;
   if (typeof group === "string") return group !== "user";

@@ -7,6 +7,7 @@ import { egressFor, type EgressAuth, type RealAgent } from "../agents/config";
 import { activeAdapters } from "../agents/adapters";
 import { agentHome, agentPath, detectScript, parseDetect, SECRET_PLACEHOLDER_PREFIX } from "../agents/runner";
 import { Redactor } from "../agents/redact";
+import type { Recovery } from "../utils/recovery";
 
 export interface DoctorAgent {
   agent: string;
@@ -18,7 +19,9 @@ export interface DoctorAgent {
   api: { ok: boolean; status?: number; detail: string; hint?: string };
   ok: boolean;
 }
-export interface DoctorReport { vm: string; fromSnapshot?: string; bootMs: number; agents: DoctorAgent[] }
+/** `recovery`: what the daemon is recovering from (after the machine slept) when the check ran, null when nothing
+ *  (`capcomd doctor` asks the daemon; absent when it wasn't asked). */
+export interface DoctorReport { vm: string; fromSnapshot?: string; bootMs: number; agents: DoctorAgent[]; recovery?: Recovery | null }
 type Mode = "subscription" | "api";
 
 export interface DoctorOptions {
@@ -127,6 +130,7 @@ async function doctorOne(p: SandboxProvider, o: DoctorOptions, kinds: string[]):
 
 export function formatDoctor(rep: DoctorReport): string {
   const lines = [`doctor: vm from ${rep.fromSnapshot ?? "default image"} (boot ${rep.bootMs}ms)`];
+  if (rep.recovery) lines.push(`  daemon: ${rep.recovery.text}${rep.recovery.recovering.length ? ` (recovering: ${rep.recovery.recovering.join(", ")})` : ""}`);
   for (const a of rep.agents) {
     lines.push(`  ${a.ok ? "ok  " : "FAIL"} ${a.agent.padEnd(12)} cli=${a.cli.ok ? `${a.cli.version ?? "?"}` : "missing"}  ${a.credential.mode === "subscription" ? `auth=subscription (${a.from ?? "image"})` : `key-in-vm=${a.credential.mode}`}  ${a.credential.mode === "subscription" ? "check" : "api"}=${a.api.detail}`);
     if (a.api.hint) lines.push(`       hint: ${a.api.hint}`);

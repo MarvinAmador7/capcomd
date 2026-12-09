@@ -1,8 +1,19 @@
 import type { RunStatus } from "../core/relay";
+import type { Recovery } from "../utils/recovery";
+
+/** What the daemon is recovering from, as one line: its own words, then what isn't back yet. */
+export function recoveryLine(r: Recovery): string {
+  return `${r.text}${r.recovering.length ? ` (recovering: ${r.recovering.join(", ")})` : ""}`;
+}
 
 /** `capcomd status`'s first lines. A run of agents (`run new`: an MCP driver's, a planner's) is described by its agents'
- *  state, budget and spend; a recipe run by its own lifecycle and ledger. */
-export function statusText(s: RunStatus): string[] {
+ *  state, budget and spend; a recipe run by its own lifecycle and ledger. `recovery`: what the daemon is recovering
+ *  from (after the machine slept), as a last line. */
+export function statusText(s: RunStatus, recovery?: Recovery | null): string[] {
+  return [...runText(s), ...(recovery ? [`Daemon: ${recoveryLine(recovery)}`] : [])];
+}
+
+function runText(s: RunStatus): string[] {
   const usd = (n: number) => `$${n.toFixed(n && n < 0.01 ? 4 : 2)}`;
   const sc = s.scope;
   if (!sc) return [`Run: ${s.runId}`, `State: ${s.state}`, `Goal: ${s.goal ?? "-"}`, `Budget: $${s.budget.spent.toFixed(4)} / $${s.budget.maxCost.toFixed(2)}`];

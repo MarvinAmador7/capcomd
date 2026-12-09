@@ -54,7 +54,14 @@ commit that was tested), `checks {passed, status, reason?, files?, output}`, and
 `review {profile, agentId, passed, reasons[], error?}` plus `judge {profile, passed, feedback}`, a mirror
 for callers of the old `--judge-profile` contract. A review with no verdict has `passed: false` and an `error`.
 
-## Status: `capcomd status <runId> --json` → `{run}`
+## Status: `capcomd status <runId> --json` → `{run, recovery}`
+
+`recovery`: what the daemon is recovering from right now (after the machine slept, or its engine exited), `null` when
+nothing is or no daemon can be asked: `{phase:"resuming", since, sleptMs, recovering[], text}`, where `text` is the
+line to show ("resuming after sleep (slept 12 min): engine restarting") and `recovering` what isn't back yet
+(`engine`, `actors`). While the engine comes back, `status` may fail instead with `error.code: "engine_recovering"`
+(`retryable: true`, exit 5): the run is still there; ask again in a few seconds. `run`:
+
 
 `runId, state` (run lifecycle), `goal`, `startedAt`/`startedAtMs` (first run event), `budget{spent,maxCost}`,
 `tasks[]`, `pendingApprovals[] {taskId, kind:"merge", targetBranch, since, ref?}` (recipe tasks, and agents'

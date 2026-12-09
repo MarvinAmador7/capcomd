@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import type { ClientScope } from "../api/clients";
 import type { PluginsSnapshot } from "../plugins/snapshot";
+import type { Recovery } from "../utils/recovery";
 
 /** What a call came to: no daemon runs (`none`), it answered (`status`, `body`), or it runs and couldn't be asked. */
 export type DaemonCall =
@@ -63,6 +64,22 @@ export async function engineDaemon(): Promise<PluginsSnapshot | null> {
   return sameEngine(snap.endpoint, endpoint()) ? snap : null;
 }
 
+/**
+ * What the daemon that hosts this process's engine says it is recovering from (GET /v1/health `recovery`: after the
+ * machine slept, or its engine exited), or null: nothing is, no such daemon runs, it is one from before it said, or it
+ * didn't answer in `timeoutMs`. Health needs no token. `capcomd status` and `capcomd doctor` show it.
+ */
+export async function daemonRecovery(timeoutMs = 1500): Promise<Recovery | null> {
+  const snap = await engineDaemon();
+  if (!snap) return null;
+  try {
+    const socket = typeof snap.socket === "string" && snap.socket ? snap.socket : await (await import("./commands/serve")).harnessSocket();
+    const r = await fetch("http://localhost/v1/health", { unix: socket, signal: AbortSignal.timeout(timeoutMs) } as RequestInit);
+    const got = ((await r.json()) as { recovery?: Recovery | null } | null)?.recovery;
+    return got && typeof got.text === "string" && Array.isArray(got.recovering) ? got : null;
+  } catch { return null; }
+}
+
 /** What a front door's operation came to in the daemon: no daemon could take it (`none`: the caller may run it itself,
  *  nothing was sent), it ended (`done`, its record) or it still runs there (`running`). A refusal throws its RelayError. */
 export type DaemonOp = { kind: "none"; reason: string } | { kind: "done"; id: string; value: Record<string, unknown> } | { kind: "running"; id: string };
@@ -89,7 +106,7 @@ export async function daemonOp(daemon: PluginsSnapshot, path: string, body: Reco
   if (r.status === 200 && b.done === true && typeof b.id === "string" && b.op && typeof b.op === "object") return { kind: "done", id: b.id, value: b.op as Record<string, unknown> };
   if (r.status === 202 && typeof b.id === "string") return { kind: "running", id: b.id };
   const rel = b.relay;
-  if (rel && typeof rel.message === "string" && ["usage", "config", "not_found", "conflict", "run_failed", "engine_unreachable"].includes(rel.code ?? ""))
+  if (rel && typeof rel.message === "string" && ["usage", "config", "not_found", "conflict", "run_failed", "engine_unreachable", "engine_recovering"].includes(rel.code ?? ""))
     throw new RelayError(rel.code as import("../core/errors").ErrorCode, rel.message, rel.hint ?? "", { ...(rel.reason ? { code: rel.reason } : {}), ...(rel.retryable ? { retryable: true } : {}) });
   // A daemon from before these routes: no such route (404), or, for a decision, the scope it asked of every other POST
   // (403). Nothing ran there. (The operation's own refusals carry `relay`.)
