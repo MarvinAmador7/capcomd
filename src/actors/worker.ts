@@ -37,6 +37,7 @@ import { profileFor } from "../auth/profiles";
 import { effectiveAgentRecord, type ProfileMachine } from "../profiles";
 import { ENGINE_INSTANCE } from "../utils/engine-instance";
 import { env as envVar } from "../utils/env";
+import { sleepLedger, type SleepLedger } from "../utils/clock";
 import type { SandboxProvider, VmId } from "../providers/sandbox";
 import type { MergeConfig } from "../merge/config";
 import { admitStart, agentVmIdemKey, agentWorkflowOn, agentWorkflowParts, queueStart, stepWakeActions, workflowStats, type StartAgent } from "./agent-workflow";
@@ -72,6 +73,40 @@ async function workerDeadline(db: RawAccess, workerId: string, ctx: Record<strin
     const rows = await db.execute("SELECT until FROM worker_lease WHERE worker_id = ?", workerId);
     return Math.max(made, Number(rows[0]?.until ?? 0));
   } catch { return made; }
+}
+
+/**
+ * How long after the host resumes from a sleep the reaper leaves an agent's machine alone. The lease is renewed by the
+ * runner's loop every 10 minutes (a refused renewal again a minute later), and that loop only runs once the engine is
+ * back and the worker's actor is awake again: minutes after a wake (7 were measured). 15 minutes covers both, and is
+ * the shortest lease a renewal is expected to beat (src/agents/runner.ts).
+ */
+export const REAP_RESUME_GRACE_MS = 15 * 60_000;
+
+/**
+ * Whether the worker's machine is due to be reaped at `now`, and when to look again if it isn't. An agent machine's
+ * lifetime counts awake time: the sleeps the ledger saw since the lease was taken (its deadline less the lifetime)
+ * push the deadline back, so a lease that ran out only because the host slept isn't reaped, and nothing is reaped
+ * within REAP_RESUME_GRACE_MS of a resume (the runner renews first). A parked machine's retention is an absolute time
+ * (its place deletes it then, asleep or not): never moved. The ledger knows nothing of a sleep before this process
+ * started (src/utils/clock.ts): such a lease counts in wall time, as before.
+ */
+export async function reapDue(db: RawAccess, workerId: string, ctx: Record<string, unknown>, o: { now?: number; ledger?: SleepLedger } = {}): Promise<{ due: boolean; lookAt: number }> {
+  const now = o.now ?? Date.now(), ledger = o.ledger ?? sleepLedger();
+  const wall = await workerDeadline(db, workerId, ctx);
+  const parked = ctx.parked as { deleteAt?: unknown } | undefined;
+  if (parked && Number.isFinite(Number(parked.deleteAt))) return { due: now >= wall, lookAt: wall };
+  const deadline = wall + ledger.sleptMsBetween(wall - Number(ctx.ttlMs ?? 3_600_000), now);
+  if (now < deadline) return { due: false, lookAt: deadline };
+  const resume = ledger.lastResume();
+  const graceLeft = resume ? REAP_RESUME_GRACE_MS - ledger.awakeElapsedSince(resume.at) : 0;
+  return graceLeft > 0 ? { due: false, lookAt: now + graceLeft } : { due: true, lookAt: deadline };
+}
+
+/** Wall seconds (one decimal) since the wall-clock stamp `startedAt`, without the time the host was asleep and without
+ *  `pausedMs` (ADR-026: what its CLI slept between turns). */
+export function wallSecondsSince(startedAt: number, pausedMs = 0, ledger: SleepLedger = sleepLedger()): number {
+  return Math.max(0, Math.round((ledger.awakeElapsedSince(startedAt) - pausedMs) / 100) / 10);
 }
 
 async function remoteBranchSha(remote: string, branch: string): Promise<string | null> {
@@ -692,7 +727,7 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
   if (!sha && fakeWork()) sha = await pushSpan(() => produceFakeWork(cfg!, fakeWork()!));
 
   killpoint("push.after.before_event");
-  const wallSeconds = Math.max(0, Math.round((Date.now() - pushStarted - sleptMs) / 100) / 10);
+  const wallSeconds = wallSecondsSince(pushStarted, sleptMs);
 
   await c.db.transaction(async (tx: RawAccess) => {
     await transitionLifecycle(
@@ -1061,19 +1096,19 @@ export const workerActor = actor({
       const life = await getLifecycle(c.db, params.workerId);
       if (!life || life.state === "destroyed" || life.state === "released") return { reaped: false, state: life?.state ?? null };
       const ctx = JSON.parse(life.context as string);
-      const expired = (params.now ?? Date.now()) >= await workerDeadline(c.db, params.workerId, ctx);
+      const expired = (await reapDue(c.db, params.workerId, ctx, { now: params.now })).due;
       if (!params.terminal && !expired) return { reaped: false, state: life.state };
       await drainWorkerImpl(c, params.workerId, params.terminal ? "run_ended" : life.state === "parked" ? "retention" : "idle_lifetime");
       return { reaped: true, reason: params.terminal ? "terminal" : "ttl" };
     },
 
-    async reapIfExpired(c, params: { workerId: string }) {
+    async reapIfExpired(c, params: { workerId: string; now?: number }) {
       const life = await getLifecycle(c.db, params.workerId);
       if (!life || life.state === "destroyed" || life.state === "released") return { reaped: false };
       const ctx = JSON.parse(life.context as string);
-      const deadline = await workerDeadline(c.db, params.workerId, ctx);
-      // Renewed while its agent ran (or parked since: its retention): look again at the new deadline.
-      if (Date.now() < deadline) { await c.schedule.at(deadline, "reapIfExpired", { workerId: params.workerId }); return { reaped: false }; }
+      const { due, lookAt } = await reapDue(c.db, params.workerId, ctx, { now: params.now });
+      // Renewed while its agent ran (or parked since: its retention), or the host slept: look again at the new deadline.
+      if (!due) { await c.schedule.at(lookAt, "reapIfExpired", { workerId: params.workerId }); return { reaped: false }; }
       await drainWorkerImpl(c, params.workerId, life.state === "parked" ? "retention" : "idle_lifetime");
       return { reaped: true, reason: "ttl" };
     },
