@@ -96,6 +96,7 @@
     "tests/subagents/profile-skills.test.ts": 17380,
     "tests/subagents/project-profiles.test.ts": 22338,
     "tests/subagents/skill-injection.test.ts": 20200,
+    "tests/subagents/sleep-cycles.test.ts": 320870,
     "tests/subagents/sleep.test.ts": 67511,
     "tests/subagents/thread.test.ts": 16259,
     "tests/subagents/titles.test.ts": 15600,
