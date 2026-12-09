@@ -133,8 +133,9 @@ Every result is `{"schema":"relay.v1","ok":true,…}`, capped at 20,000 characte
 {"schema":"relay.v1","ok":false,"error":{"code":"usage","reason":"forbidden","message":"approving merges into protected branches is left to a person in this project","hint":"Ask the user to run `capcomd approve run-… mrg-…` (or approve in the TUI). …"}}
 ```
 
-`code` is one of `usage`, `not_found`, `engine_unreachable`, `run_failed`, `conflict` or `config`; `reason`
-refines it (`forbidden`, `backpressure`, …); `retryable: true` means the same call may succeed later. `hint` is
+`code` is one of `usage`, `not_found`, `engine_unreachable`, `engine_recovering`, `run_failed`, `conflict` or
+`config` (`engine_recovering`: the engine is coming back, e.g. after the machine slept; always `retryable`, and it says
+nothing about whether the run exists); `reason` refines it (`forbidden`, `backpressure`, …); `retryable: true` means the same call may succeed later. `hint` is
 always a concrete next step.
 
 ### A session
@@ -341,6 +342,7 @@ Exit codes:
 | 2 | usage error |
 | 3 | not found (run, task or trace) |
 | 4 | engine unreachable |
+| 5 | engine recovering (up, but not answering yet, e.g. after the machine slept): retry in a few seconds |
 
 ### Trace span contract
 

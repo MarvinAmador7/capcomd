@@ -1408,8 +1408,8 @@ by default, then they answer what is so now, not `timeout`; `agents.await` at mo
 ### 8.3 Errors
 
 Primitives reject `PluginError` (§5.6). The kernel's `RelayError` codes map onto them: `usage` → `invalid`,
-`not_found` → `not_found`, `conflict` → `conflict`, `config` → `invalid` (with the hint), `engine_unreachable` →
-`unavailable`, `forbidden` (a `reason`) → `forbidden`. A route handler's thrown `PluginError` maps to HTTP as in §4.7.3.
+`not_found` → `not_found`, `conflict` → `conflict`, `config` → `invalid` (with the hint), `engine_unreachable` and
+`engine_recovering` (the engine is up but not answering yet, e.g. after the machine slept) → `unavailable`, `forbidden` (a `reason`) → `forbidden`. A route handler's thrown `PluginError` maps to HTTP as in §4.7.3.
 
 ### 8.4 Rules per service
 
