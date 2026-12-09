@@ -24,6 +24,7 @@ import { client } from "../core/relay";
 import { hooks, iso } from "../plugins/hooks";
 import { asPluginError } from "../plugins/services";
 import { paramsHash, stableId, TERMINAL_AGENT } from "../primitives/policy";
+import { sleepLedger } from "../utils/clock";
 import { env } from "../utils/env";
 import { stateDir } from "../utils/home";
 import { launch, look, noMessage, readFrom, signal, tails, type JobMachine } from "./machine";
@@ -238,6 +239,13 @@ interface Attached {
 }
 const machines = new Map<string, Attached>();
 const machineKey = (runId: string, agentId: string) => `${runId}/${agentId}`;
+/**
+ * How long after the host resumes from a sleep no job is stopped for a limit. A job's limits count awake time, but the
+ * agent's steps reach this host through the engine, which restarts after a wake, and through its spool's backlog: for
+ * minutes after a resume (7 were measured before the engine was back) "no step seen" says nothing about the agent. 15
+ * minutes covers that; a limit already used up when the host went to sleep is enforced once they passed.
+ */
+const RESUME_GRACE_MS = 15 * 60_000;
 /** When each attached agent last took a step (noteStep), for `afterTurnMs`. */
 const lastSteps = new Map<string, number>();
 
@@ -343,13 +351,18 @@ async function tick(at: Attached) {
     }
     if (w.killAt !== null && now >= w.killAt) { w.killAt = null; await signal(at.m, w.rec.jobId, "KILL").catch(() => {}); continue; }
     if (w.rec.state === "stopping") continue;
+    // Its limits count this host's awake time (asleep, it saw none of its agent's steps and could stop nothing; a job
+    // in a remote machine ran on meanwhile), and none is enforced just after a resume. The ledger knows nothing of a
+    // sleep before this daemon started.
+    const ledger = sleepLedger();
+    if (ledger.inGrace(RESUME_GRACE_MS)) continue;
     const timeout = w.rec.timeoutMs;
-    if (timeout != null && now - msOf(w.rec) > timeout) { void stopExec(at, w, `its timeout (${secs(timeout)}) passed`); continue; }
+    if (timeout != null && ledger.awakeElapsedSince(msOf(w.rec)) > timeout) { void stopExec(at, w, `its timeout (${secs(timeout)}) passed`); continue; }
     // §16.2 rule 2: an agent's job runs at most afterTurnMs past its agent's last step (or its own start, if later).
     const turn = w.rec.afterTurnMs;
     if (turn != null && ownerAgent(w.rec)) {
       const last = Math.max(msOf(w.rec), at.since, lastSteps.get(machineKey(at.m.runId, at.m.agentId)) ?? 0);
-      if (now - last > turn) void stopExec(at, w, `its agent took no step for ${secs(turn)} (jobs.afterTurnMs)`);
+      if (ledger.awakeElapsedSince(last) > turn) void stopExec(at, w, `its agent took no step for ${secs(turn)} (jobs.afterTurnMs)`);
     }
   }
 }
