@@ -15,6 +15,24 @@ if [ -n "$DATA" ]; then
   export RIVET__OBJECT_STORAGE__PRIMARY__FILE_SYSTEM__PATH="$DATA/db/objects"
 fi
 [ -n "$CAPCOMD_ENGINE_PIDFILE" ] && echo $$ > "$CAPCOMD_ENGINE_PIDFILE"
+# How long the engine puts up with a `capcomd serve` that says nothing (a busy machine, a brief sleep, a slow first
+# init after an engine start). Two engine settings, both too short for that as rivetkit starts it:
+# - RIVET__PEGBOARD__NODE_LOST_THRESHOLD, which rivetkit sets to 7000 (it overrides serve's own environment, so only
+#   this script can change it). The engine tells the envoy inside serve that value, and an envoy that went longer
+#   without a ping stops ALL its actors when it reconnects ("reconnected after the envoy lost threshold without a
+#   ping; stopping all actors"): agents' databases close mid-turn and everything reloads.
+# - RIVET__PEGBOARD__NODE_PING_TIMEOUT (the engine's default: 15000). Past it the engine closes the envoy's connection
+#   ("closing envoy connection with no pong within the ping timeout"); a SQLite commit an agent makes before the
+#   envoy has reconnected then has no known result, and rivetkit closes that agent's database and restarts its actor
+#   ("attempt 1 failed (push_failed): Database is closed").
+# 30 s for both by default; CAPCOMD_ENGINE_NODE_LOST_THRESHOLD_MS (milliseconds, in serve's environment) overrides it.
+# Why not more: the engine also keeps a dead serve's actors for the lost threshold, so after a serve that was killed
+# and started again its existing actors are unreachable for about that long (measured: a call after a restart took
+# ~10 s at 7000, ~25 s at 30000, over 60 s at 60000). And the engine exits by itself once the whole machine slept past
+# its own 30 s lease, so more than 30 s would only help when serve alone is paused.
+# Set before the launch record below, so an engine that serve restarts in place keeps them.
+export RIVET__PEGBOARD__NODE_LOST_THRESHOLD="${CAPCOMD_ENGINE_NODE_LOST_THRESHOLD_MS:-30000}"
+export RIVET__PEGBOARD__NODE_PING_TIMEOUT="$RIVET__PEGBOARD__NODE_LOST_THRESHOLD"
 # And how rivetkit launched it, so `capcomd serve` can start it again in place when it exits under rivetkit (rivet-engine
 # 3.x fences itself and exits when the machine slept past its topology lease; rivetkit doesn't restart it): this
 # script's argv, and only the RIVET__* settings rivetkit gave it (the rest of the environment, API keys included, is

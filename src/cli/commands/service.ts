@@ -13,6 +13,8 @@ import { RelayError } from "../../core/errors";
 
 export const LABEL = "dev.capcomd.engine";
 export const UNIT = "capcomd-engine.service";
+/** launchd: seconds between two starts of the service, at least (its default is 10). */
+export const THROTTLE_SECONDS = 30;
 
 /** `argv`: the command that runs the engine (the single executable, or bun with the CLI's entry). `atLogin` false: the
  *  service runs when it's started (now), not at login; unset means at login. */
@@ -53,8 +55,13 @@ export function serviceFile(s: ServiceSpec): { path: string; body: string } {
   if (s.platform === "darwin") {
     // Not at login: RunAtLoad off and no KeepAlive (SuccessfulExit implies RunAtLoad), so launchd loads it at the next
     // login without starting it; `install` starts it now with kickstart.
+    // ThrottleInterval: the least time between two starts. launchd restarts a serve that exited non-zero; one that
+    // exits at once (its previous engine still holds the ports) came back every 10 s (launchd's default), each start
+    // loading the machine again while the old engine was still letting go. 30 s leaves that engine time to stop.
+    // A serve that ran longer than that before it crashed is still restarted immediately.
     const start = atLogin ? `<key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>` : `<key>RunAtLoad</key><false/>`;
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>${THROTTLE_SECONDS}</integer>` : `<key>RunAtLoad</key><false/>`;
     return {
       path: servicePath("darwin", s.home)!,
       body: `<?xml version="1.0" encoding="UTF-8"?>
