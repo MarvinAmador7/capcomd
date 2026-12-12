@@ -55,23 +55,46 @@ async function awaitCommand({ command, positionals, values, json }: Cmd): Promis
   return relevant.every((a: any) => a.status === "done") ? EXIT.ok : EXIT.run_failed;
 }
 
+/** What a verify that asked for claims prints after its first lines: each asked claim's verdict (with its strengths, or
+ *  why it did not pass), then the policy's decision. */
+function claimLines(r: any): string {
+  const verdicts = (r.result?.claims ?? []) as Array<{ claimId: string; outcome: string; cause?: string; strengths?: string[]; reasons?: string[] }>;
+  const lines = ((r.result?.asked ?? []) as Array<{ kind: string; key: string; claimId: string }>).map((c) => {
+    const v = verdicts.find((x) => x.claimId === c.claimId);
+    return v ? `${c.kind}${c.key ? `:${c.key}` : ""}: ${v.outcome}${v.cause ? `/${v.cause}` : ""}${v.outcome === "pass" && v.strengths?.length ? ` (${v.strengths.join(", ")})` : ""}${v.reasons?.[0] ? `: ${v.reasons[0]}` : ""}` : null;
+  }).filter(Boolean);
+  const d = r.result?.decision;
+  return [...lines, ...(d ? [`decision: ${d.verdict} (${d.mode}, policy ${String(d.policy).slice(0, 12)})${d.reasons?.length ? `: ${d.reasons.join("; ")}` : ""}`] : [])].map((l) => `\n  ${l}`).join("");
+}
+
 /** `capcomd verify` */
 async function verifyCommand({ positionals, values, json }: Cmd): Promise<number> {
-  const runId = positionals[1] ?? usage("runId required: capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--acceptance JSON|file] [--judge-profile P]");
+  const runId = positionals[1] ?? usage("runId required: capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--red CMD] [--acceptance JSON|file] [--judge-profile P]");
   const ref = (values.ref as string | undefined) ?? positionals[2] ?? usage("--ref required (an agent id or a branch)");
   let acceptance: unknown;
   if (values.acceptance) {
     const raw = String(values.acceptance);
     try { acceptance = raw.trim().startsWith("{") || raw.trim().startsWith("[") ? JSON.parse(raw) : existsSync(raw) ? JSON.parse(readFileSync(raw, "utf8")) : raw; } catch (e) { usage(`bad --acceptance: ${(e as Error).message}`); }
   }
+  // Claims to test beside the policy's: --red CMD is --claim fails_without_change with that command; --claim
+  // <kind>[:<key>] takes the kind's parameters from --params JSON.
+  const claims: Array<{ kind: string; key?: string; params?: Record<string, unknown> }> = [];
+  if (values.red !== undefined) claims.push({ kind: "fails_without_change", params: { command: String(values.red) } });
+  if (values.claim !== undefined) {
+    const [kind, ...key] = String(values.claim).split(":");
+    let params: unknown = {};
+    if (values.params !== undefined) { try { params = JSON.parse(String(values.params)); } catch (e) { usage(`bad --params: ${(e as Error).message}`); } }
+    if (!params || typeof params !== "object" || Array.isArray(params)) usage("--params takes a JSON object, e.g. --params '{\"command\":\"bun test tests/x.test.ts\"}'");
+    claims.push({ kind: kind!, ...(key.length ? { key: key.join(":") } : {}), params: params as Record<string, unknown> });
+  } else if (values.params !== undefined) usage("--params goes with --claim <kind>[:<key>]");
   // In the daemon that hosts the engine, so every plugin's judge is asked (plugin API §6.1); else here.
   const a = await (await import("../../primitives/front-door")).frontVerify({
     runId, ref, checks: values.checks as string | undefined, check: values.check as string | undefined, acceptance, reviewProfile: (values["review-profile"] ?? values["judge-profile"]) as string | undefined,
-    target: values.target as string | undefined, key: values.key as string | undefined,
+    target: values.target as string | undefined, key: values.key as string | undefined, ...(claims.length ? { claims } : {}),
   }, { what: "capcomd verify", skipping: (s, why) => saySkipped("capcomd verify", s, why) });
   const r: any = a.done ? a.value : null;
   if (json) out(r);
-  else console.log(`${r.id}: ${r.state}${r.result?.commit ? ` (${String(r.result.commit).slice(0, 12)})` : ""}${r.result?.checks?.reason ? ` ${r.result.checks.reason}` : ""}${r.result?.combined?.text ? `\n  ${r.result.combined.text}` : ""}`);
+  else console.log(`${r.id}: ${r.state}${r.result?.commit ? ` (${String(r.result.commit).slice(0, 12)})` : ""}${r.result?.checks?.reason ? ` ${r.result.checks.reason}` : ""}${r.result?.combined?.text ? `\n  ${r.result.combined.text}` : ""}${claims.length ? claimLines(r) : ""}`);
   return r.state === "passed" ? EXIT.ok : EXIT.run_failed;
 }
 
