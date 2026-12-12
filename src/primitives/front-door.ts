@@ -42,6 +42,7 @@ export async function frontVerify(o: VerifyOpts, w: Wait): Promise<FrontAnswer> 
     ...(o.ref ? { ref: o.ref } : {}), ...(o.id ? { id: o.id } : {}), ...(o.check !== undefined ? { check: o.check } : {}), ...(o.checks !== undefined ? { checks: o.checks } : {}),
     ...(o.acceptance !== undefined ? { acceptance: o.acceptance } : {}), ...(o.target !== undefined ? { target: o.target } : {}),
     ...((o.reviewProfile ?? o.judgeProfile) !== undefined ? { reviewProfile: o.reviewProfile ?? o.judgeProfile } : {}), ...(o.key !== undefined ? { key: o.key } : {}),
+    ...(o.claims?.length ? { claims: o.claims } : {}),
     ...(await ownDriveEnv()),
   };
   return front(`/v1/runs/${encodeURIComponent(o.runId)}/verifications`, "steer", body, (id) => ({ id }), FRONT_HOOKS.verify, w, async () => {
