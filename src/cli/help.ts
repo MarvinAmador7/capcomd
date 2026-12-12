@@ -100,8 +100,10 @@ Usage:
   capcomd pause <runId> [agt]                   pause agents (and their descendants): each stops with its work kept on its branch
   capcomd resume <runId> [agt]                  run paused agents (and their paused descendants) again now (paused with \`capcomd pause\` or by a provider usage limit)
   capcomd grant <runId> [agt] --budget usd=…,turns=…,wallSeconds=… [--key K]   give a live agent more budget (from its parent's), or raise the run's
-  capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--acceptance JSON|file] [--review-profile P] [--target T] [--key K]  → vfy-…
+  capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--red CMD] [--acceptance JSON|file] [--review-profile P] [--target T] [--key K]  → vfy-…
                                        (checks, then the reviewer agent: the run's --reviewer or --review-profile; both must pass)
+                                       --red '<command>': for a fix, also run that command (a check, or a narrowing of one the policy allows) on the
+                                       base with only the change's test files: they must fail there and pass on the change
   capcomd merge <runId> --ref <agt|branch> --require <vfyId> [--target T] [--operator] [--key K]   (only the verified commit lands)
                                        a protected target needs --request-approval (parked for \`capcomd approve\`, every
                                        plugin's gate still asked) or --operator (lands it, recorded as bypassing their vetoes)

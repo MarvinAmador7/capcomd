@@ -4,11 +4,12 @@
 // verification's `state`: in shadow mode that is the caller's, as before (src/primitives/ops.ts runVerify).
 // Keyed by the verification id: a second call for one reuses the records the first wrote and runs what is missing.
 import { createHash } from "crypto";
-import type { Cause, Claim, ClaimKind, Evidence, Subject, Untrusted, Verification, VerificationDecision } from "../../packages/plugin/src/shapes";
+import type { Cause, Claim, ClaimKind, Evidence, Recipe, Subject, Untrusted, Verification, VerificationDecision } from "../../packages/plugin/src/shapes";
 import type { EvidenceDraft, Verifier, VerifierContext, VerifierDescriptor, Workspace } from "../../packages/plugin/src/verifier";
 import type { Integration } from "../merge/types";
 import { decide, matchRules } from "./decide";
 import { foldClaim } from "./fold";
+import { withOverlay, type OverlayGit } from "./overlay";
 import type { JudgedClaim, Policy, PolicyChange } from "./policy-types";
 import { runVerifierSafely, verifiersFor } from "./registry";
 import type { EvidenceStore } from "./store";
@@ -273,20 +274,29 @@ export async function gitDiff(git: GitRead, base: string, head: string): Promise
 
 /**
  * The `Workspace` of a verification, over the worktree its integrate step made: `exec` runs a recipe's command there
- * through `run` (WP-46's `runCheck`: the place's check environment, a VM or the host), and stores the output. Only the
- * verification's own tree, as it is: another tree or an overlay (red-green's base checkout) is not built yet (WP-10b).
+ * through `run` (WP-46's `runCheck`: the place's check environment, a VM or the host), and stores the output. With `git`
+ * (over that worktree) a recipe may name another tree with an overlay (red-green's base with the change's tests): the
+ * worktree is switched to it for the run and put back whatever happens (overlay.ts), one run at a time. Without `git`,
+ * only the verification's own tree, as it is.
  */
-export function worktreeWorkspace(i: Integrated, subject: Subject, store: Pick<EvidenceStore, "putArtifact">, run: (command: string) => Promise<{ code: number | null; stage?: "setup" | "deps"; timedOut: boolean; output: string; whole?: string }>): Workspace {
-	const only = (tree: string, overlay: unknown) => { if (tree !== subject.tree || overlay) throw new Error("this workspace has the verification's own tree only: another tree or an overlay is not supported yet"); };
+export function worktreeWorkspace(i: Integrated, subject: Subject, store: Pick<EvidenceStore, "putArtifact">, run: (command: string) => Promise<{ code: number | null; stage?: "setup" | "deps"; timedOut: boolean; output: string; whole?: string }>, git?: OverlayGit): Workspace {
+	const own = (tree: string, overlay: unknown) => tree === subject.tree && !overlay;
+	const only = (tree: string, overlay: Recipe["overlay"]) => { if (!own(tree, overlay) && !(git && overlay)) throw new Error(git ? "this workspace has the verification's own tree, or another tree with an overlay: no other is supported yet" : "this workspace has the verification's own tree only: another tree or an overlay is not supported yet"); };
+	// The runs share one checkout: each waits for the one before it.
+	let last: Promise<unknown> = Promise.resolve();
+	const inTurn = <T>(fn: () => Promise<T>): Promise<T> => { const p = last.then(fn, fn); last = p.catch(() => {}); return p; };
 	return {
-		async checkout(tree, o) { only(tree, o?.overlay); return { path: i.worktree, dispose: async () => {} }; },
+		async checkout(tree, o) { if (!own(tree, o?.overlay)) throw new Error("this workspace checks out the verification's own tree only: another tree is switched to for a run (exec)"); return { path: i.worktree, dispose: async () => {} }; },
 		async exec(recipe) {
 			only(recipe.tree, recipe.overlay);
 			if (recipe.cwd !== "." && recipe.cwd !== "") throw new Error(`this workspace runs at the checkout's root, not in ${recipe.cwd}`);
-			const t0 = Date.now();
-			const r = await run(recipe.command);
-			// No exit code (it never started, or the run gave none) is -1: `stage` says which when it is known.
-			return { code: r.code ?? -1, ...(r.stage ? { stage: r.stage } : {}), timedOut: r.timedOut, output: store.putArtifact("output.txt", r.whole ?? r.output, "text/plain"), durationMs: Date.now() - t0 };
+			const once = async () => {
+				const t0 = Date.now();
+				const r = await run(recipe.command);
+				// No exit code (it never started, or the run gave none) is -1: `stage` says which when it is known.
+				return { code: r.code ?? -1, ...(r.stage ? { stage: r.stage } : {}), timedOut: r.timedOut, output: store.putArtifact("output.txt", r.whole ?? r.output, "text/plain"), durationMs: Date.now() - t0 };
+			};
+			return inTurn(() => (own(recipe.tree, recipe.overlay) ? once() : withOverlay(git!, { base: recipe.tree, overlay: recipe.overlay!, back: i.sha }, once)));
 		},
 	};
 }
