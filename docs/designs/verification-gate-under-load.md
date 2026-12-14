@@ -23,10 +23,10 @@ complete plan on the newly identified tree. The review logs cannot clear it.
    all, bound the cost, release resources and give the owner a recoverable hold.
 3. A real counterexample survives a timeout elsewhere, a green rerun, a restart
    and a new verify key. Every required test is accounted for. No missing proof
-   can turn green. A test that changes its answer has a path to repair or
-   replacement with equivalent evidence.
+   can turn green. A confirmed flaky test triggers an autonomous repair.
+   It stays in the gate and counts on every run, including the repair itself.
 4. Show what ran, where, against which target, what failed or still needs proof,
-   who owns the next action and what a merge would mean. Keep review mandatory
+   which task runs next and what a merge would mean. Keep review mandatory
    wherever it is required today.
 
 ## What happened
@@ -172,7 +172,7 @@ policy, pinned from the run's base, decides what suffices for a merge.
 
 1. After integration, persist the subject even if setup later fails. Include
    the agent commit, target commit and tree, combined commit and tree. Freeze
-   the named check, resolved command, test discovery rules, allowed skips,
+   the named check, resolved command, test discovery rules, applicability,
    expected cases, dependencies, toolchain, runner and policy versions.
    Probe the actual provider, checkout, capabilities and resource limits.
    Record unknowns explicitly. Compare discovery with the base, flag removed
@@ -309,9 +309,9 @@ stop and a failed assertion may coexist in one command.
 
 | Observation | Evidence and action |
 |---|---|
-| All required cases reached and completed, clean teardown and consistent exit | `pass` for that scope. Record approved skips separately. |
+| All required cases reached and completed, clean teardown and consistent exit | `pass` for that scope. Report all skips. A skipped required case leaves coverage open. |
 | A valid expected/actual mismatch, wrong exit under an explicit contract, or an independently witnessed invariant violation | `fail` for that requirement. Keep the first counterexample even if a later phase breaks. Load is never an excuse to discard it. |
-| Wall-dependent assertion with a demonstrated invalid premise | Keep the raw assertion. Require a reviewed test-specific ruling or replacement. Until then treat an ordinary assertion as a failure. Never downgrade by regex, duration or load. |
+| Wall-dependent assertion with a demonstrated invalid premise | Keep the failed assertion and open a test repair. A controlled schedule must show how correct behavior violates the test's clock assumption. No downgrade by regex, duration or load. |
 | Missing tool, failed setup/install, unavailable resources | `inconclusive/environment` with stage and diagnostic. A missing required capability known before running is `not_run/unsupported_environment`. A separately proved invalid dependency declaration may fail its own claim. |
 | Lost sandbox, corrupt stream, harness crash or unexplained signal | `inconclusive/infrastructure` or `verifier_error` for a broken verifier. A confirmed resource kill records the resource and limit. Investigate repeatable growth as a possible product bug. |
 | Inner test limit, outer safety stop or stalled wait without proof of a defect | `inconclusive/timeout` with layer, progress and service data. Exit 124 alone is insufficient. |
@@ -319,11 +319,13 @@ stop and a failed assertion may coexist in one command.
 | Spend exhausted, cancelled or blocked upstream | Record `inconclusive` for interrupted work or `not_run` for unstarted work, with `budget`, `cancelled` or `upstream_failed` as applicable. |
 
 Run a matched baseline on the exact target for comparison, cached by its
-own inputs. A baseline defect is reported once to the project owner.
+own inputs. Record a baseline defect once and link affected verifications.
 It still makes an absolute `checks_pass` false. Only an explicit baseline
 comparison policy may instead require `no_regression`. Compare identities
 and failure signatures, include new tests and hold on missing, unstable or
-weakened coverage. Never subtract a count of failures.
+weakened coverage. A disagreement on the base also triggers diagnosis.
+Neither baseline policy can exempt a flaky test. Never subtract a count of
+failures.
 
 **Attempts.** Append immutable records with sequence numbers allocated
 before dispatch. Group by subject, claim, verifier version, recipe, case,
@@ -341,8 +343,9 @@ admission can help. Repeat the smallest safe independent group from a clean
 fixture. If setup, order or teardown could leak across groups, repeat the
 whole dependent scope. A narrowed diagnostic run never fills a full-suite
 requirement by itself. Spend at most the pinned recovery budget, then hold
-with the owner and next action. Do not repeat valid failures seeking a pass.
-Use controlled diagnostic repeats for suspected races and proof by contrast.
+with the blocking condition and next action. Do not repeat valid failures
+seeking a pass. Use controlled diagnostic repeats for suspected races and
+proof by contrast.
 
 **Proposed amendment to `model.md` V7 and §7.** The pilot's `fold.ts` already
 allows mixed pass/fail to pass with `attemptsAgree: false` for `checks_pass`,
@@ -354,8 +357,10 @@ Version the fold and use these rules for each comparable case.
    Order by recorded sequence. Agreement compares conclusive answers only.
    An interruption supplies no answer. Record recovery separately.
 2. Any established counterexample remains blocking. If both pass and fail
-   exist, set `attemptsAgree: false`, retain both, record
-   `inconclusive/flaky` for the unstable observation and hold for diagnosis.
+   exist, set `attemptsAgree: false`, retain both and hold for diagnosis.
+   Use `inconclusive/flaky` for confirmed instability as defined below.
+   While diagnosis is pending, use the proposed cause
+   `inconclusive/disagreement` to distinguish it from a confirmed flake.
    A separately confirmed product violation still fails and denies.
    A later timeout never erases a failure or disagreement.
 3. Only interruptions followed by valid complete coverage can recover to
@@ -373,7 +378,7 @@ on the base with only the candidate tests overlaid. Exclude pre-existing
 failures. Record both legs and their paired attempt. Run a fresh confirming
 pair for a required contrast, bypassing pass reuse. Disagreement or a leg
 that needs a retry to pass leaves the proof open. No timeout, arbitrary
-nonzero exit or quarantined case can supply the red. Repetition cannot rule
+nonzero exit or contradictory case can supply the red. Repetition cannot rule
 out rare races.
 
 Keep the ADR strengths separate. `reproduced` needs runner or service evidence
@@ -383,38 +388,126 @@ Report fidelity as real user path, logical automation, isolated fixture or
 mock as applicable. A clock-driven unit test proves logic at fixture fidelity.
 A real CLI test keeps its own evidence and cannot borrow a fixture's result.
 
-### A flaky test has an owner and an exit
+### Distinguish unfinished work, a broken clock assumption and a flake
 
-Adopt the reliability record in `policies.md` §6. Show the last 50 outcomes
-by project, verifier version and test ID, disagreements, interruptions by
-cause, median duration and links to both sides. Assign a new disagreement to
-the test owner immediately, defaulting to the project maintainer. Stop
-automatic attempts. Ask for a disposition within one working day and escalate
-overdue items to the owner.
+Keep the reliability history from `policies.md` §6, with the last 50 outcomes
+per project, verifier version and case ID. Separate interruptions from
+disagreements and link the original evidence. This history helps find issues.
+The full evidence for an open issue survives rotation of that window.
+Replace §6's quarantine mechanism with the following routing rules.
 
-Narrow the spec's quarantine exception. Only a person can quarantine a proven
-test defect. Require the test ID, matching failure signature, affected
-versions, owner, issue, reason, replacement proof and expiry (proposed maximum
-seven days). No automatic renewal. Keep running and displaying it. A different
-failure, edited test, change to the behavior it protects or expiration reopens
-the requirement. No quarantine for an unresolved product race.
+| Evidence | Decision and next action |
+|---|---|
+| **Could not finish.** The worker was stopped before it answered, with no counterexample. | Record the interruption and its cause. Resume the missing work when service returns. Even repeated timeouts followed by a pass contribute zero disagreements and create no flake task. |
+| **Clock defect.** A controlled schedule shows the behavior is correct but the test requires a particular wall time or number of OS turns. | Keep the failure. Open a clock repair straight away, even if every run fails. Drive the same requirement by events or injected time as in rollout step 2. Testing an explicit performance contract remains separate. |
+| **Confirmed flake.** The same case both passes and fails on a quiet, controlled machine with matching inputs, no interruption and no demonstrated clock defect. | Record `inconclusive/flaky`, hold and open a repair task. The inconsistency may be in the product. Never assume the test is at fault. |
 
-Publish **both** the raw suite result and the policy decision. A reviewed,
-pinned alternative must test the same requirement on this tree at the required
-fidelity, for example a deterministic jobs invariant plus real process
-completion. Only that alternative can satisfy the requirement while the
-defective observation stays visible. Record which rule authorized it.
-Without equivalent proof the owner can repair the test, stop the run, or,
-where allowed, explicitly waive the missing proof for integration under
-`policies.md` §10. Show `passed_with_waiver`, the exact owed recipe and
-owner. Block goal readiness until paid on the goal tip. Never waive a known
-product failure. Expiry restores blocking and invalidates reuse. Restore
-the repaired test after shadow comparison and owner review.
+A quiet control means the worker demonstrably received service without
+throttling or competing heavy work in its pool. Use a reserved allocation
+and record the probe. The owner's laptop need never go idle. Keep the same
+tree, recipe, environment, seed, order and fixture setup, using fresh
+processes. A single credible conflict starts bounded diagnosis. If the
+conflict appears only under contention, keep it blocking and dispatch a
+diagnosis task to reproduce the interleaving. A healthy control pass cannot
+clear a loaded failure. If the control cannot run, record what is missing.
+A proved product bug follows the normal failing-change path.
 
-This gives good work a way forward without waiting for a lucky run. If no
-one can distinguish a race from a broken test and no substitute exists,
-there is no safe guarantee of both automatic merge and detection. Return
-a finite, actionable hold instead of looping.
+### Repair is a dependency of the held verification
+
+**Open once.** When the daemon records a case needing diagnosis or repair,
+persist a pending task request in the same transaction, even if another
+case denies the merge or the clock defect failed consistently. Replay
+undelivered requests after a crash. Use a stable key over project, target line, check,
+case ID, test revision, normalized failure signature and compatible recipe.
+Exclude timestamps, durations, worker IDs and verify keys. Match across
+candidate trees only for a shared test on the same base lineage. Scope a
+candidate-only problem to that change. Store every affected subject and
+verification as a separate link. Sharing a task never transfers a verdict.
+
+**While waiting**, keep running the case as part of every applicable check.
+Show each attempt and evaluate all other cases normally. A matching open
+issue keeps the requirement open even on an otherwise green new candidate.
+Only a candidate containing a reviewed fix can satisfy it through the
+stability proof below. Unrelated checks and independent work can proceed.
+The daemon wakes the planner on state changes instead of repeatedly running
+an unchanged suite. A baseline comparison cannot clear this dependency.
+
+Use one durable active-task index per project and one executing run per
+issue. Concurrent reports attach to its task ID. Reclassifying a diagnosis
+updates the same issue. Create the run's board entry through `taskAdd` in
+`src/actors/scope.ts` with immutable initial parameters. Append observations
+separately so replay cannot conflict with the original request. A recurrence
+after closure opens a linked new generation. Transfer an abandoned run's
+work to an eligible run under a new generation, rejecting stale hand-backs.
+
+**Dispatch and track.** The planner schedules a worker under the run's
+existing permissions. The daemon records the task ID, state, affected trees,
+evidence IDs, reproduction recipe, worker, lease generation, proposed patch,
+review and stability results. Use the board's claim and renewal operations.
+A lease gives one worker the right to work on the task. Reclaiming it changes
+the generation so the old worker cannot complete it. Add repair states
+`queued → diagnosing → repairing → reviewing → proving → landed → closed`.
+Review rejection or a failed proof returns to the same task with findings.
+Route reports from proving that fix back to the active issue even when
+the patch changed the test revision. This prevents recursive repair tasks.
+Only the daemon can mark this task done after checking the evidence.
+
+**Make the defect reproducible first.** Give the worker the recorded outcomes,
+the exact original inputs and the controlled load schedule. Require a
+failing demonstration before the fix, such as a barrier that forces the bad
+interleaving or a delayed poll that breaks the jobs assertion. A random red
+on a flaky run cannot prove a fix. Repair the test if its premise is wrong,
+or the product if the assertion exposed a race. Keep the original case
+traceable and check the behavior it protects with a seeded defect. An
+independent reviewer agent examines the red evidence, patch, coverage and
+green evidence. Reject removal, suppression, weakened assertions, hidden
+retries or a changed identity that evades the record. If diagnosis stalls,
+keep it visible and blocked.
+
+**Prove stability on the repaired tree.** Pin the attempt plan before the
+worker starts. Proposed default per affected case is **10 fresh completed
+attempts**, five under the control and five under reproducible contention,
+interleaved, including the original triggering schedule. Run the affected
+group with its real setup and teardown, preserve the seed and record actual
+service. Require all ten passes, no contrary result on that repair revision,
+a passing deterministic regression demonstration and the full normal gate
+including independent review. Cache hits do not count. An interruption
+leaves its slot unfinished. A failure rejects that revision, even on attempt
+ten. More passes cannot erase it. A revised patch or changed combined tree
+starts a new proof. The sample can still miss rare races.
+
+**Land without a circular wait.** For a shared defect, verify the repair on
+the latest target independently of the waiting change. For a candidate-only
+defect, stack the repair on the candidate and verify the complete corrected
+change as one unit. The repair can land on its own evidence without waiting
+for the original hold to clear. Run every required case, including the
+repaired one. There is no bypass for the repair branch. If another unstable
+case surfaces, link its issue and combine dependent fixes into one reviewed
+candidate when separate merges would wait on each other.
+
+After landing, confirm the landed tree matches the proof, seal the task's
+closure record and wake all waiting verifications. Reintegrate each waiting
+change on the repaired target and run its full gate anew. For an already
+landed combined repair, link its verified result to the superseded request.
+The old contradictory tree never turns green. A changed target, recurrence
+or missing proof prevents stale closure.
+
+**When no worker or independent reviewer is available**, the daemon keeps
+the task queued with the exact reason, releases idle slots and wakes the
+planner on eligibility, capacity or budget changes. Give repairs that unblock
+work higher priority as they wait and reserve dispatch capacity within
+existing limits. A waiting task must release its worker before review so
+a one-worker run can admit a different reviewer agent.
+Continue independent work. Do not consume builder retries or spawn duplicate
+repairs. If the run exhausts its wait or work allowance, end the wait with
+`blocked_on_repair`, retain the resumable task and report the missing
+resource. The test always counts. Neither elapsed time, a waiver nor a
+person's approval can clear the conflict.
+
+The way forward is an automatically repaired and reverified tree. Without
+an eligible agent, a reproducible fix or enough service, progress cannot be
+guaranteed. End the wait explicitly in that case. Never turn lack of capacity
+into a pass or a defect attributed to the waiting change.
 
 ### Contract and owner experience
 
@@ -425,28 +518,34 @@ and commands below are design targets.
 |---|---|
 | Check plan | `planId`, subject, check and recipe digest, case manifest digest, environment fingerprint, policy and fold version, required fidelity, pool, resource ceilings and recovery allowance. Pin by the operator, never by the candidate. |
 | Attempt | `attemptId`, parent, sequence, phase, scope, reason, actual place and checkout, grant, concurrency, queue and service measurements, last progress, exit/signal and stop source. Case report and logs are sealed, size-bounded artifacts referenced by digest. Preserve structured failures even if raw logs are truncated. |
-| Verdict | Existing outcome and cause, `attemptsAgree`, coverage, unresolved IDs, evidence links, alternative proof, quarantine or debt and decision reasons. Bind the decision to the exact evidence revision. Recompute it from the same inputs in CLI, daemon and replay. |
+| Verdict | Existing outcome and cause, `attemptsAgree`, coverage, unresolved IDs, evidence links, repair ID, blocking condition and decision reasons. Bind the decision to the exact evidence revision. Recompute it from the same inputs in CLI, daemon and replay. |
+| Repair | Issue key, generation, task ID, linked verifications, state, worker and reviewer IDs, red evidence, patch tree, planned and completed attempts by condition, landing and closure evidence. Emit creation, assignment, blocked, proof, closed and recurrence events. |
 | Lifecycle | Queued, running, recovering, held, decided. Add a held event and resume action to scope, task board, waits, plugin hooks and clients. A hold wakes the planner without consuming a builder retry. Old clients must see a non-mergeable result and a clear upgrade message. Enable enforcement only after all writers understand holds. |
-| Owner tools | `capcomd verify --explain <vfy>` shows the first cause, coverage, attempts and next action. `capcomd evidence list --vfy <vfy>` and `show` drill down. `capcomd ps` shows grants and queues. Extend `capcomd verifier quarantine` with signature, issue and replacement. `verify resume` continues open work after revalidation. |
+| Owner tools | `capcomd verify --explain <vfy>` shows the first cause, coverage, attempts and next action. `capcomd evidence list --vfy <vfy>` and `show` drill down. `capcomd ps` shows grants and queues. Show the linked task, agent availability and stability counts in `capcomd task list`. `verify resume` continues open work after revalidation. |
 
 Expose the same data through the versioned verify and check responses,
 event stream and evidence API. Add an idempotent resume request keyed by
-verification ID and expected revision. Reject stale requests. Keep quarantine,
-waiver and promotion behind operator authority. Record actor and reason.
+verification ID and expected revision. Reject stale requests. Expose no
+repair action that marks a required case optional or clears a hold by hand.
+Record the actor and reason for each transition.
 The first status line should give the owner enough context to act.
 
 > **Held · unit · 1 group incomplete** — Worker stopped with 0.2 CPU seconds
 > over 24 seconds elapsed. No failed assertions observed. Resuming requires
 > a new machine grant. Evidence evd-42.
 
+> **Held · unit · repair task 37** — Same test passed and failed under control.
+> The repair passed 5 of 5 control runs and 3 of 5 loaded runs so far.
+> Two loaded runs remain. The daemon will resume when capacity returns.
+
 Replace pass-only reuse with references to complete eligible evidence.
 Include the full plan identity and effective environment. Forbid reuse for
-fresh contrasts, diagnostics, open disputes, invalid seals or expired
-exceptions. Check the latest evidence revision, approval, policy and both
+fresh contrasts, diagnostics, stability attempts, open disputes or invalid
+seals. Check the latest evidence revision, approval, policy and both
 refs on every landing path, including fast merge and PR mode. A moved target
 requires fresh integration and a decision for the new subject. Fence concurrent
 decisions so a stale pass cannot outrun an already recorded contradiction.
-Hold if the required command is missing, coverage shrank without approval
+Hold if the required command is missing, a required case disappeared
 or evidence cannot be read.
 
 ## Rollout and failure containment
@@ -461,15 +560,23 @@ change runs its installed logic until it is upgraded.
 2. **Remove known timing dependencies.** Convert the two jobs tests and the
    nested timeout test first. Add event waits and deterministic partitions
    where traces justify them. Prove the new tests catch seeded defects.
-   Deploy shared admission with the original full suite before splitting it.
+   Use the same red-first worker and independent review process for these
+   clock defects as for other fixes. Deploy shared admission with the original
+   full suite before splitting it.
 3. **Run the managed recipe in shadow.** Validate the Bun adapter, watchdog,
    coverage and recovery against the same pinned work. Use scheduled paired
    samples, never a second uncontrolled suite. Compare old and new decisions
    and expose differences. Start experimental, then observe in `soak` mode
-   where disagreements are counted but do not decide merges.
+   where disagreements are counted but do not decide merges. Replay repair
+   creation and deduplication without dispatch, then exercise real worker,
+   reviewer and stability runs on disposable projects. Verify that stopped
+   workers generate recovery work only.
 4. **Enforce by project and recipe.** Upgrade daemon, actors, clients,
-   merge paths and replay together. Promote only after the measures below
-   pass and a person approves. Keep the old path for unmigrated projects.
+   merge paths and replay together. Enable durable task dispatch, independent
+   review, closure checks and automatic re-verification before switching on
+   holds. Promote the verifier once per project after the measures below
+   pass. Individual repairs need no human assignment or approval. Keep
+   the old path for unmigrated projects.
    Roll back admission changes separately. If enforcement breaks, park open
    verifications and restore the prior policy explicitly for new runs.
    Never fall through to a cached green.
@@ -484,6 +591,14 @@ work), dependency deadlock (capture wait chain), and a full evidence store
 pressure. Batch metadata, bound artifacts, redact secrets before storage and
 measure the overhead. A split suite may conceal order bugs. Keep an unsplit
 comparison sample and withdraw the split on disagreement.
+
+Crash the daemon between recording a hold and adding its task, during lease
+takeover and after landing before closure. Replaying each event must leave
+one active repair, reject stale completions and wake each waiting check
+once. Exhaust worker slots and reviewer eligibility separately. The planner
+must release idle resources, show the blocked stage and resume on a capacity
+event. Simulate two repairs that would wait on each other and verify their
+combined fix passes both proof plans without excluding either test.
 
 **Rejected alternatives.** Longer fixed cutoffs shift the cliff and leave
 the look-count bug intact. Blind retries and majority votes reward intermittent
@@ -507,11 +622,14 @@ experiments for implementation. This investigation used existing records only.
 
 | Red-first scenario | Required result |
 |---|---|
-| Known-good async case, signal ready, pause only its worker with `SIGSTOP` across the old 20 s boundary, then `SIGCONT`. Also pause a child the test awaits. | Today an elapsed limit can win. Managed execution finishes with the same coverage and pass as the control. Time without service is visible. A safety stop produces recoverable incomplete evidence. |
+| Known-good async case, signal ready, pause only its worker with `SIGSTOP` across the old 20 s boundary, then `SIGCONT`. Also pause a child the test awaits. | Today an elapsed limit can win. Managed execution finishes with the same coverage and pass as the control. Time without service is visible. A safety stop produces recoverable incomplete evidence. Repeated interruptions followed by completion create no flake or repair task. |
 | Sustain bounded CPU contention through completion. Launch verify, check and a reviewer job together, first local, then with a shared guest. | One pool accounts for all grants, queue advances while still busy, no duplicate work, no target lock held while queued, no false red. Exercise an independent remote pool too. |
-| Drive jobs with few, late and coalesced ticks. Then introduce an early read, a read with no listener and lost output. | Correct behavior passes every schedule. Each seeded defect fails the corresponding invariant. |
+| Drive jobs with few, late and coalesced ticks. Then introduce an early read, a read with no listener and lost output. | The old count assertion triggers a clock repair even without contradictory answers. The corrected test passes every valid schedule and catches each seeded defect. |
 | Mix an actual wrong value with dozens of inner limits and a truncated tail. Repeat with only limits, then with an outer kill, deliberate exit 124, missing Bun, zero cases and forged summary text. | The wrong value denies with its ID. Each incomplete variant has the right cause and never passes. An exit number or printed text cannot impersonate a supervisor stop. |
-| Alternate a case deterministically on successive attempts for the same tree. Reverse the order, use a fresh key, restart and try both red-green legs. | Same disagreement, both records, no ordinary pass or discriminating proof. A green-only cache cannot erase the finding. Quarantine still runs it, rejects a new signature, requires replacement and expires. |
+| Alternate a case under quiet control on the same tree. Reverse the order, use a fresh key, report concurrently, restart and try both red-green legs. | One linked repair, both answers retained, no pass or contrast proof. Every run still includes the case. Waiting longer, removing it or supplying only green reruns cannot clear the hold. |
+| Expose a race only under load. Run the control successfully. | Hold for diagnosis. Force the race with a barrier, demonstrate the violation, repair the product and preserve the original assertion. |
+| Withhold the worker, then the reviewer. Restore capacity, interrupt a proof slot and fail the final loaded attempt. | No duplicate task or self-review. Resume the missing slot. Reject the failed revision even if the next run passes. No task closes on a worker's report. |
+| Land a valid shared repair with two changes waiting. Repeat with a candidate-only repair, move the target during proof and trigger a recurrence after closure. | Require every planned pass, full checks and independent review on the exact landed tree. Both waiting changes get fresh verification. The combined repair needs no prior merge. Stale evidence cannot close a task. Recurrence creates a linked generation. |
 | Block on a dependency, spin with logging, crash after recording a failure and move the target before fast landing. | Bounded resource use, no orphan or leaked grant, no lost failure, no stale landing. Replay reproduces every decision. |
 
 ### Before and after
@@ -523,6 +641,9 @@ peak memory, lag, I/O, worker overlap, interrupted cases, recoveries, lost
 coverage, discarded reviewer work and stale reuse. Report by provider and
 pressure band, including the busiest band. Compare median and 95th percentile
 time to decision and time to useful feedback. Do not drop incomplete runs.
+Measure repair queue age, time to a reviewed fix and to release each waiting
+change, duplicate dispatches, missing agents, false flake classifications,
+proof failures and recurrences after closure.
 
 The following proposed promotion thresholds need owner approval.
 
@@ -532,6 +653,9 @@ The following proposed promotion thresholds need owner approval.
 - Across 100 seeded bad-tree trials, zero allows. Every reached deterministic
   defect must deny even when mixed with interruptions. All deliberate
   disagreements must be visible. Zero stale passes or leaked processes.
+- In the repair drills, exactly one active task per confirmed issue, zero
+  tasks for interruptions alone, zero premature closures and zero omitted
+  required cases. All eligible waiting changes resume after a verified fix.
 - Every planned case accounted for and every recorded decision reproducible.
   No increase in peak concurrent heavy grants above capacity. Target at
   most 10% extra median unloaded wall time for instrumentation, measured
@@ -542,15 +666,16 @@ The following proposed promotion thresholds need owner approval.
   by the owner before expanding enforcement. These samples cannot establish
   a zero underlying error rate.
 
-## Decisions for the owner
+## Owner decisions and remaining choices
 
-| Decision | Recommendation |
+| Decision | Status or recommendation |
 |---|---|
-| Can a required claim pass after contradictory answers? | Amend the fold. Hold disagreement, deny confirmed violations and allow recovery of unanswered work only. |
+| Can a required claim pass after contradictory answers? | **Decided.** Hold disagreement, deny confirmed violations and allow automatic recovery of unanswered work only. |
 | How much capacity should verification own? | Reserve interactive headroom, begin with one heavy local allocation and size its workers from measured service. Set spend and wait ceilings after the baseline. |
-| Who can release a flaky test from blocking? | A person, with a named owner, equivalent proof and seven-day maximum quarantine. Permit explicit integration debt only where policy allows. Keep readiness blocked until paid. |
-| What happens on a red base? | Ask once per baseline. Default to fixing it first. Require explicit approval for comparison by case. |
-| When does this become the gate? | Start with capcomd's fast suite, require the controlled targets and human promotion, then expand one recipe at a time. |
+| How is a confirmed flake resolved? | **Decided.** A worker repairs the test or product, an independent agent reviews it and the daemon verifies stability and closes the task. No human assignment, skipping or expiry. The original disagreement stays recorded. |
+| How much stability evidence is enough? | Propose ten completed passes per affected case, five control and five loaded, plus the full gate. Pin the count and schedules in policy before dispatch. |
+| What happens on a consistently red base? | Default to fixing it first. Require an explicit policy for comparison by case. A flaky baseline always follows the repair process. |
+| When does this become the gate? | Start with capcomd's fast suite, require the controlled targets and project-level promotion, then expand one recipe at a time. |
 
 Remaining engineering questions are which Bun reporting and timer controls
 pass conformance, which groups are genuinely independent, which providers
