@@ -137,11 +137,40 @@ export const verifierActor = actor({
      * `runCheck`). The answer has the exit code, the stage it stopped at when it never started, whether it was stopped at
      * its time limit, and `outputFile`, a temporary file with the whole output that the caller deletes. Named `runCheck`
      * because `check` is `capcomd check`'s action, below.
+     *
+     * The command takes the machine slot `capcomd check` takes (checkSlot), only when it really runs (not for a reused
+     * pass, nor with no command), held while it runs and given back however it ends; `slot.waitedMs` says how long it
+     * waited. No slot within CAPCOMD_CHECK_SLOT_WAIT_MS: the command never runs, and the answer is checks that couldn't
+     * run (stage "setup", `slot.refused` saying why), never the branch's failure. The wait never holds the target's lock
+     * (a verify takes none; a merge's own recheck, under that lock, takes no slot).
      */
     async runCheck(_c, params: { worktree: string; runId: string; taskId: string; branch: string; target?: string; testCommand?: string }): Promise<ChecksResult> {
       const { runCheck } = await import("../merge/direct");
-      return withSpan("git.run_check", { "relay.run_id": params.runId, "git.operation": "check", "git.ref": params.branch, "git.target": params.target ?? "" },
-        () => runCheck(params.worktree, { runId: params.runId, taskId: params.taskId, branch: params.branch, target: params.target ?? "main", testOnly: true, ...(params.testCommand ? { testCommand: params.testCommand } : {}) }));
+      const { basename } = await import("path");
+      let waitedMs = 0;
+      let refused: { reason: string; message: string; where: import("../merge/verify").ChecksMode } | null = null;
+      // One name per integrate worktree (its path is unique in this engine): a red-green run's two legs take it in turn.
+      const name = `verify-${basename(params.worktree)}`;
+      const beforeRun = async (where: import("../merge/verify").ChecksMode, source: Record<string, string | undefined>) => {
+        const t0 = Date.now();
+        try { const s = await checkSlot(params.runId, name, source); waitedMs = s.waitedMs; return s.release; }
+        catch (e) {
+          const message = String((e as Error)?.message ?? e);
+          refused = { reason: message.replace(/, so the checks didn't run$/, ""), message, where };
+          waitedMs = Date.now() - t0;
+          throw e;
+        }
+      };
+      return withSpan("git.run_check", { "relay.run_id": params.runId, "git.operation": "check", "git.ref": params.branch, "git.target": params.target ?? "" }, async (): Promise<ChecksResult> => {
+        try {
+          const r = await runCheck(params.worktree, { runId: params.runId, taskId: params.taskId, branch: params.branch, target: params.target ?? "main", testOnly: true, ...(params.testCommand ? { testCommand: params.testCommand } : {}) }, {}, { beforeRun });
+          return waitedMs ? { ...r, slot: { waitedMs } } : r;
+        } catch (e) {
+          const no = refused as { reason: string; message: string; where: import("../merge/verify").ChecksMode } | null;
+          if (!no) throw e;
+          return { passed: false, output: no.message, stage: "setup", code: null, timedOut: false, where: no.where, slot: { waitedMs, refused: no.reason } };
+        }
+      });
     },
 
     /** The worktree `integrate` answered with, removed. Asked again, or for one that is gone: nothing. */

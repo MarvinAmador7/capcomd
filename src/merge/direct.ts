@@ -13,6 +13,10 @@ import type { Integration, MergeOutcome, MergeRequest, MergeTimings } from "./ty
 import type { Forge, LandOutcome, LandRequest } from "../../packages/plugin/src/seams";
 import { forgeFor, land } from "../plugins/forges";
 
+/** verify.ts `runTests`'s `beforeRun`: called just before the command really runs; may wait (a machine slot), and returns
+ *  what to call after it ran. */
+type BeforeRun = NonNullable<NonNullable<Parameters<typeof runTests>[3]>["beforeRun"]>;
+
 /** Test seam: runs right before the push (e.g. to move the target and force a lease rejection). `beforeFastPush`: before
  *  the fast path's push of a verified commit. */
 export const testHooks: { beforePush?: (attempt: number) => Promise<void>; beforeFastPush?: () => Promise<void> } = {};
@@ -56,7 +60,7 @@ async function integrateOn(git: Git, baseCfg: MergeConfig, req: MergeRequest, ta
 }
 
 /** The checks on what `integrateOn` left in `git`'s worktree (its tree is what passes or fails). */
-async function checkOn(git: Git, cfg: MergeConfig, req: MergeRequest, t: MergeTimings, o: { keepOutput?: boolean } = {}): Promise<ChecksResult> {
+async function checkOn(git: Git, cfg: MergeConfig, req: MergeRequest, t: MergeTimings, o: { keepOutput?: boolean; beforeRun?: BeforeRun } = {}): Promise<ChecksResult> {
   const c0 = Date.now();
   const tests = await span("merge.checks", req, () => runTests(git, req.testCommand ?? cfg.testCommand, { CAPCOMD_RUN_ID: req.runId, CAPCOMD_TASK_ID: req.taskId, CAPCOMD_TARGET: req.target }, o));
   t.checksMs = (t.checksMs ?? 0) + since(c0);
@@ -107,12 +111,13 @@ export async function integrate(baseCfg: MergeConfig, req: MergeRequest, cloneNa
 /**
  * A verify's second step: a check run in a worktree `integrate` made and that isn't released yet, on the commit it
  * left there. The command is `req.testCommand`, else the repository's as the target has it. With `outputFile` (the
- * default) the result names a temporary file with the whole output, which the caller deletes.
+ * default) the result names a temporary file with the whole output, which the caller deletes. `beforeRun`: as
+ * `runTests`'s (the verifier actor's `runCheck` takes a machine slot with it).
  */
-export async function runCheck(worktree: string, req: MergeRequest, t: MergeTimings = {}, o: { outputFile?: boolean } = {}): Promise<ChecksResult> {
+export async function runCheck(worktree: string, req: MergeRequest, t: MergeTimings = {}, o: { outputFile?: boolean; beforeRun?: BeforeRun } = {}): Promise<ChecksResult> {
   const held = integrated.get(worktree);
   if (!held) throw new Error(`${worktree} isn't a worktree integrate made, or it was released`);
-  return checkOn(held.git, held.cfg, req, t, { keepOutput: o.outputFile !== false });
+  return checkOn(held.git, held.cfg, req, t, { keepOutput: o.outputFile !== false, ...(o.beforeRun ? { beforeRun: o.beforeRun } : {}) });
 }
 
 /** The worktree `integrate` made, removed (with the clone's lock). One that is gone already, or never was: nothing. */

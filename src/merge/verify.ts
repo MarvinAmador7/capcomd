@@ -23,14 +23,16 @@ export function checksMode(source: Record<string, string | undefined> = process.
  * How a check run ended. `passed`, `output` (the output's end), `where`, `stage` and `fix` are as they always were.
  * `code`: the command's exit code (0 with no command or a reused pass; 124 when it was stopped at the limit), null when
  * it never started (`stage`). `timedOut`: it was stopped at CAPCOMD_CHECKS_TIMEOUT_MS. `outputFile`: a temporary file
- * with the whole output, written only when asked for (`keepOutput`); the caller deletes it.
+ * with the whole output, written only when asked for (`keepOutput`); the caller deletes it. `slot`: how long the command
+ * waited for a machine slot (a direct verify's check takes one: src/actors/verifier.ts `runCheck`), and `refused`, what
+ * the slot service said when none came free in time (then the command never ran: `stage` is "setup", `code` null).
  */
-export interface ChecksResult { passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string; code: number | null; timedOut: boolean; outputFile?: string }
+export interface ChecksResult { passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string; code: number | null; timedOut: boolean; outputFile?: string; slot?: { waitedMs: number; refused?: string } }
 
 /** Run the repo's test command in the merged worktree. No command configured = pass (reported). `outputChars`: how much
  *  of the output's end is kept (default 4000). `beforeRun`: called just before the command really runs (not when a
- *  passing result is reused, nor with no command), with where it will run; it may wait (`capcomd check` takes a machine
- *  slot there) and returns what to call after. */
+ *  passing result is reused, nor with no command), with where it will run; it may wait (`capcomd check` and a direct
+ *  verify take a machine slot there) and returns what to call after. */
 export async function runTests(git: Git, command: string, env: Record<string, string>, o: { outputChars?: number; beforeRun?: (where: ChecksMode, source: Record<string, string | undefined>) => Promise<() => void>; keepOutput?: boolean } = {}): Promise<ChecksResult> {
   // `whole`: all of the output, where there is more than `output` keeps.
   const done = (r: ChecksResult, whole = r.output): ChecksResult => (o.keepOutput ? { ...r, outputFile: outputFile(whole) } : r);

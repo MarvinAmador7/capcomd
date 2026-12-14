@@ -2348,13 +2348,17 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
             let r: ChecksResult;
             // The actor not answering is not the check failing: as before, the verification stays running for a retry.
             try { r = await checkRun(d.checks); } catch (e) { failure = e; throw e; }
-            t.checksMs = Date.now() - c1;
+            // The wait for a machine slot is the record's queue time, not the check's.
+            const queuedMs = r.slot?.waitedMs ?? 0;
+            t.checksMs = Math.max(0, Date.now() - c1 - queuedMs);
             t.checksWhere = r.where ?? "none";
             const i = integrated!;
-            out = r.passed ? { status: "verified", sha: i.sha, output: r.output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t } : { ...checksFailure(r), timings: t };
+            // No slot came free: the checks couldn't run, which is not the branch's tests failing.
+            const refused = r.slot?.refused ? { reason: `checks couldn't run: ${r.slot.refused} (not the branch's tests)` } : {};
+            out = r.passed ? { status: "verified", sha: i.sha, output: r.output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t } : { ...checksFailure(r), ...refused, timings: t };
             // The command is the repository's own when none was given and none is configured here (the target's file names it).
             const none = r.code === 0 && r.output === "(no test command configured)";
-            return { command: none ? "" : command.trim() || "(the repository's check command)", result: r, timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS) || 0, envKeys: ["CAPCOMD_RUN_ID", "CAPCOMD_TASK_ID", "CAPCOMD_TARGET"] };
+            return { command: none ? "" : command.trim() || "(the repository's check command)", result: r, timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS) || 0, envKeys: ["CAPCOMD_RUN_ID", "CAPCOMD_TASK_ID", "CAPCOMD_TARGET"], queuedMs };
           },
         })] : []),
         // The red run is in the integrate worktree too, switched to the base with the change's tests (the same place).
