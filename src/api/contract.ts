@@ -619,7 +619,7 @@ const VerificationEventData = {
 /** Capability evidence: the most records one page of GET …/evidence returns, and how many it returns unless `limit` says. */
 export const EVIDENCE_PAGE_MAX = 200;
 export const EVIDENCE_PAGE_DEFAULT = 50;
-/** The most lines one read of an artifact returns (the store's `readMaxLines`), and the longest `grep` pattern a caller may send: the pattern runs over an artifact of up to 8 MiB. */
+/** The most lines one read of an artifact returns (the store's `readMaxLines`), and the longest `grep` text a caller may send: it is looked for in an artifact of up to 8 MiB. */
 export const EVIDENCE_SLICE_MAX_LINES = 400;
 export const EVIDENCE_GREP_MAX_CHARS = 200;
 /** An exhibit's bytes, decoded: the store's bound on one artifact. */
@@ -647,7 +647,7 @@ export const EvidenceSliceQuery = z.object({
 	from: SliceCount.optional().describe("The first line, from 1 (default 1); with `grep`, where matching starts"),
 	lines: SliceCount.max(EVIDENCE_SLICE_MAX_LINES).optional().describe(`How many lines from \`from\`, at most ${EVIDENCE_SLICE_MAX_LINES}`),
 	tail: SliceCount.max(EVIDENCE_SLICE_MAX_LINES).optional().describe(`The last lines instead, at most ${EVIDENCE_SLICE_MAX_LINES}`),
-	grep: z.string().min(1).max(EVIDENCE_GREP_MAX_CHARS).optional().describe(`Only the lines matching this regular expression, at most ${EVIDENCE_GREP_MAX_CHARS} characters`),
+	grep: z.string().min(1).max(EVIDENCE_GREP_MAX_CHARS).optional().describe(`Only the lines that contain this text, without regard to case: a fixed string, not a regular expression (\`a.b\` matches only a, a dot and b). At most ${EVIDENCE_GREP_MAX_CHARS} characters`),
 });
 export const EvidenceSlice = z.object({
 	name: z.string(), mediaType: z.string(),
@@ -1863,7 +1863,7 @@ export const contract = {
 	evidence: {
 		list: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence", description: EVIDENCE_DOC + "The run's evidence records, newest first. 404 for an unknown run." }).input(EvidenceListQuery).output(EvidencePage),
 		get: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence/{evidenceId}", description: EVIDENCE_DOC + "One record, with its excerpt." }).input(z.object({ runId: z.string(), evidenceId: EvidenceId })).output(Evidence),
-		artifact: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", description: EVIDENCE_DOC + `A text artifact: a slice of its lines as JSON (the first ${EVIDENCE_SLICE_MAX_LINES} unless \`from\`, \`lines\`, \`tail\` or \`grep\` say; \`tail\` goes with neither \`grep\` nor \`from\` and \`lines\`). Any other artifact: its bytes, and Content-Type says what they are. 422 \`invalid\` for more than ${EVIDENCE_SLICE_MAX_LINES} lines, a pattern over ${EVIDENCE_GREP_MAX_CHARS} characters or one that is not a regular expression. 404 when the record has no artifact of that name, or its bytes were swept.` })
+		artifact: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", description: EVIDENCE_DOC + `A text artifact: a slice of its lines as JSON (the first ${EVIDENCE_SLICE_MAX_LINES} unless \`from\`, \`lines\`, \`tail\` or \`grep\` say; \`tail\` goes with neither \`grep\` nor \`from\` and \`lines\`). Any other artifact: its bytes, and Content-Type says what they are. \`grep\` is a fixed string matched without regard to case, never a regular expression. 422 \`invalid\` for more than ${EVIDENCE_SLICE_MAX_LINES} lines or a pattern over ${EVIDENCE_GREP_MAX_CHARS} characters. 404 when the record has no artifact of that name, or its bytes were swept.` })
 			.input(EvidenceSliceQuery.extend({ runId: z.string(), evidenceId: EvidenceId, name: z.string() })).output(EvidenceSlice),
 		add: oc.route({ method: "POST", path: "/v1/runs/{runId}/evidence", successStatus: 201, inputStructure: "detailed", description: EVIDENCE_ADD_DOC })
 			.input(z.object({ params: z.object({ runId: z.string() }), body: ExhibitBody })).output(Evidence),

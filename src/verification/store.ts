@@ -17,10 +17,13 @@ export type Evidence = z.infer<typeof EvidenceSchema>;
 export type ArtifactRef = z.infer<typeof ArtifactRefSchema>;
 
 /** `code`: artifact_too_large, too_many_artifacts, verification_full, run_full, invalid_result (a record the contract
- *  refuses), invalid_digest, invalid_run, invalid_grep, bad_key. */
+ *  refuses), invalid_digest, invalid_run, invalid_grep (a `regex` grep that is not one), bad_key. */
 export class EvidenceStoreError extends Error {
 	constructor(readonly code: string, message: string) { super(message); this.name = "EvidenceStoreError"; }
 }
+
+/** What a `grep` of readArtifact is: a fixed string, matched without regard to case, or a regular expression. */
+export type GrepMatch = "fixed" | "regex";
 
 /** Lines of a text artifact, numbered from 1. `total`: the artifact's lines; `matched`: how many the request selects;
  *  `truncated`: more were selected than one read returns. */
@@ -43,8 +46,10 @@ export interface EvidenceStore {
 	/** In the order written. */
 	listRecords(runId: string, filter?: { vfyId?: string; claimId?: string; outcome?: Evidence["outcome"] }): Evidence[];
 	/** A slice of a text artifact, at most `limits.readMaxLines` lines: the lines matching `grep`, or the last `tail`,
-	 *  or `lines` from line `from`. null when the blob is not there (never stored, or swept). */
-	readArtifact(digest: string, o: { from?: number; lines?: number; grep?: string; tail?: number }): ArtifactSlice | null;
+	 *  or `lines` from line `from`. null when the blob is not there (never stored, or swept). `match` says what `grep`
+	 *  is: a fixed string found in a line without regard to case (`fixed`, the default: what the daemon's route runs,
+	 *  where a caller's regular expression could backtrack over 8 MiB), or a regular expression (`regex`). */
+	readArtifact(digest: string, o: { from?: number; lines?: number; grep?: string; tail?: number; match?: GrepMatch }): ArtifactSlice | null;
 	readBlob(digest: string): Uint8Array | null;
 	/** A blob's size on disk; 0 when it is not there. */
 	blobBytes(digest: string): number;
@@ -191,10 +196,14 @@ export function openStore(stateDir: string, o: { limits?: Partial<StoreLimits>; 
 			const count = (v: number | undefined, d: number) => (typeof v === "number" && v >= 1 ? Math.floor(v) : d);
 			let picked = all;
 			if (o.grep !== undefined) {
-				let re: RegExp;
-				try { re = new RegExp(o.grep); } catch { throw new EvidenceStoreError("invalid_grep", `not a regular expression: ${o.grep.slice(0, 80)}`); }
+				let hit: (text: string) => boolean;
+				if (o.match === "regex") {
+					let re: RegExp;
+					try { re = new RegExp(o.grep); } catch { throw new EvidenceStoreError("invalid_grep", `not a regular expression: ${o.grep.slice(0, 80)}`); }
+					hit = (text) => re.test(text);
+				} else { const needle = o.grep.toLowerCase(); hit = (text) => text.toLowerCase().includes(needle); }
 				const from = count(o.from, 1);
-				picked = all.filter((l) => l.n >= from && re.test(l.text));
+				picked = all.filter((l) => l.n >= from && hit(l.text));
 			} else if (o.tail !== undefined) picked = all.slice(-count(o.tail, max));
 			else if (o.from !== undefined || o.lines !== undefined) { const from = count(o.from, 1); picked = all.slice(from - 1, from - 1 + count(o.lines, max)); }
 			const lines = o.grep === undefined && o.tail !== undefined ? picked.slice(-max) : picked.slice(0, max);

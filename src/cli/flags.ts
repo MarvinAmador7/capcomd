@@ -154,5 +154,5 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   "delete-branch": { type: "boolean" },
   "no-setup": { type: "boolean" },
   red: { type: "string" }, params: { type: "string" }, // capcomd verify --red, --claim … --params
-  vfy: { type: "string" }, claim: { type: "string" }, failed: { type: "boolean" }, lines: { type: "string" }, grep: { type: "string" }, name: { type: "string" }, // capcomd evidence
+  vfy: { type: "string" }, claim: { type: "string" }, failed: { type: "boolean" }, lines: { type: "string" }, grep: { type: "string" }, name: { type: "string" }, local: { type: "boolean" }, // capcomd evidence
 };

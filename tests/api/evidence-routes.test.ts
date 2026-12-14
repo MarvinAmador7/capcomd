@@ -173,7 +173,7 @@ describe("GET /v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", () => {
 		const whole = await (await get(base)).json() as any;
 		expect(whole.lines.length).toBe(400);
 		expect(whole).toMatchObject({ total: 1000, truncated: true });
-		const grep = await (await get(`${base}?grep=${encodeURIComponent("error$")}`)).json() as any;
+		const grep = await (await get(`${base}?grep=ERROR`)).json() as any;
 		expect(grep.lines.map((l: any) => l.n)).toEqual([100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
 		const tail = await (await get(`${base}?tail=3`)).json() as any;
 		expect(tail.lines.map((l: any) => l.n)).toEqual([998, 999, 1000]);
@@ -182,7 +182,7 @@ describe("GET /v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", () => {
 	test("what a caller may ask is bounded: 400 lines, a pattern of at most 200 characters", async () => {
 		const id = await seeded();
 		const base = `/v1/runs/${RUN}/evidence/${id}/artifacts/output.txt`;
-		for (const q of ["lines=401", "tail=401", "lines=0", "from=0", "from=x", `grep=${"a".repeat(201)}`, `grep=${encodeURIComponent("(")}`, "grep="]) {
+		for (const q of ["lines=401", "tail=401", "lines=0", "from=0", "from=x", `grep=${"a".repeat(201)}`, "grep="]) {
 			const res = await get(`${base}?${q}`);
 			expect([q, res.status]).toEqual([q, 422]);
 			expect(await res.json()).toMatchObject({ code: "invalid" });

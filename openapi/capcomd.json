@@ -8880,7 +8880,7 @@
     "/v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}": {
       "get": {
         "operationId": "evidence.artifact",
-        "description": "Capability evidence. A text artifact: a slice of its lines as JSON (the first 400 unless `from`, `lines`, `tail` or `grep` say; `tail` goes with neither `grep` nor `from` and `lines`). Any other artifact: its bytes, and Content-Type says what they are. 422 `invalid` for more than 400 lines, a pattern over 200 characters or one that is not a regular expression. 404 when the record has no artifact of that name, or its bytes were swept.",
+        "description": "Capability evidence. A text artifact: a slice of its lines as JSON (the first 400 unless `from`, `lines`, `tail` or `grep` say; `tail` goes with neither `grep` nor `from` and `lines`). Any other artifact: its bytes, and Content-Type says what they are. `grep` is a fixed string matched without regard to case, never a regular expression. 422 `invalid` for more than 400 lines or a pattern over 200 characters. 404 when the record has no artifact of that name, or its bytes were swept.",
         "parameters": [
           {
             "name": "runId",
@@ -8953,7 +8953,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Only the lines matching this regular expression, at most 200 characters"
+              "description": "Only the lines that contain this text, without regard to case: a fixed string, not a regular expression (`a.b` matches only a, a dot and b). At most 200 characters"
             },
             "allowEmptyValue": true,
             "allowReserved": true

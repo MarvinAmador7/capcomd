@@ -692,7 +692,8 @@ export function harnessApp(o: ServerOptions) {
 	});
 
 	// Capability evidence (verification layer, evidence-store.md §7). An artifact: a text one as a slice of its lines,
-	// within the contract's bounds (EvidenceSliceQuery: the pattern runs over up to 8 MiB); any other as its bytes.
+	// within the contract's bounds (EvidenceSliceQuery: the text is looked for in up to 8 MiB, as a fixed string, so no
+	// caller's regular expression runs here); any other as its bytes.
 	app.get("/v1/runs/:runId/evidence/:evidenceId/artifacts/:name", async (c) => {
 		const runId = c.req.param("runId"), id = c.req.param("evidenceId"), name = c.req.param("name");
 		const record = (await src.agents(runId)) !== null && /^evd-[0-9a-f]{16}$/.test(id) ? evidence().getRecord(runId, id) : null;
@@ -701,7 +702,7 @@ export function harnessApp(o: ServerOptions) {
 		const gone = () => err(c, 404, "not_found", `${name}'s bytes are no longer stored`);
 		if (!isTextArtifact(artifact)) { const bytes = evidence().readBlob(artifact.digest); return bytes ? raw(bytes, artifact.mediaType) : gone(); }
 		try {
-			const slice = artifactSlice(evidence(), artifact, c.req.query());
+			const slice = artifactSlice(evidence(), artifact, c.req.query(), "fixed");
 			return slice ? c.json({ name: artifact.name, mediaType: artifact.mediaType, ...slice }, 200) : gone();
 		} catch (e) {
 			if (e instanceof EvidenceStoreError) return err(c, 422, "invalid", e.message);
