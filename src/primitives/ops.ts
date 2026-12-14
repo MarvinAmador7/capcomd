@@ -52,7 +52,8 @@ import { sameHold, type Integration, type MergeOutcome, type MergeTimings, type 
 import { checksFailure, checksMode, type ChecksResult } from "../merge/verify";
 import { hostGit } from "../merge/host-git";
 import { cloneDir } from "../merge/repo";
-import { claimIdOf, gitDiff, runPipeline, verificationOutcome, worktreeWorkspace, type PipelineResult } from "../verification/pipeline";
+import { claimIdOf, gitDiff, MERGE_UP, runPipeline, verificationOutcome, worktreeWorkspace, type PipelineResult } from "../verification/pipeline";
+import type { FailureReport } from "../verification/reach";
 import { POLICY_KV, runPolicy } from "../verification/policy";
 import { DEFAULT_POLICY } from "../verification/policy-types";
 import { excerptOf, openStore, type Evidence, type EvidenceStore } from "../verification/store";
@@ -2037,7 +2038,7 @@ export function verifyRef(o: VerifyOpts): Promise<any> {
     if (op) {
       if (op.kind !== "verify") throw new RelayError("not_found", `${id} is a ${op.kind}, not a verification`, "Pass the vfy-… id capcomd verify returned.");
       assertSameOp(id, op, given);
-      return op.state === "running" ? runVerify(o.runId, op, o.reviewParent) : opView(op);
+      return op.state === "running" ? runVerify(o.runId, op, o.reviewParent, true) : opView(op);
     }
     if (!o.ref) throw new RelayError("not_found", `verification ${id} not found in ${o.runId}`, "Pass the vfy-… id capcomd verify returned, or a ref to start one.");
     return verifyOnce(o, id);
@@ -2127,11 +2128,12 @@ async function verifyOnce(o: VerifyOpts, vfyId: string) {
   // its changes name the agent that caused them (plugin API §3.2) and a resume asks the gates as that agent again.
   const st = await s.startOp({ opId: vfyId, kind: "verify", paramsHash: paramsHash(data), data: { ...data, ...askers(o) } }).catch(asRelay);
   if (st.op.state !== "running") return opView(st.op);
-  return runVerify(o.runId, st.op, o.reviewParent);
+  return runVerify(o.runId, st.op, o.reviewParent, !st.created);
 }
 
-/** Run (or resume: everything it calls is keyed by the op) a recorded verification, from its recorded parameters. */
-async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, reviewParent: string | undefined = typeof op.data.askedBy === "string" ? op.data.askedBy : undefined) {
+/** Run (or resume: everything it calls is keyed by the op) a recorded verification, from its recorded parameters.
+ *  `resumed`: the verification was running before this call (a call for it whose process went away, a restart). */
+async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, reviewParent: string | undefined = typeof op.data.askedBy === "string" ? op.data.askedBy : undefined, resumed = false) {
   const t0 = Date.now();
   const c = client();
   const s = c.scope.getOrCreate([runId]);
@@ -2170,6 +2172,7 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   // verify.judging (plugin API §6.6.13): the judges (the reviewer gate among them) judge the tree the checks passed; the
   // checks and every judge must pass, and a reviewer configured for the verify must have passed that same tree.
   const judges = await sv.judges();
+  const judgedAt = Date.now();
   const judged = sv.review(judges);
   const review = judged?.review ?? null;
   const reviewStarted = judged?.startedAt ?? null;
@@ -2177,13 +2180,37 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   const pass = checksPassed && (review ? review.passed : true) && (judges ? judges.passed : true);
   const g = out.timings ?? {};
   const end = Date.now();
+  // What the checks ran on and what they found, from the pipeline's records (also for a check a resumed call read).
+  // Best effort: the record not being readable changes nothing of the verification.
+  const facts = await verifyFacts(runId, op, shadow, direct).catch((e: unknown) => {
+    console.warn(`capcomd: the records of ${vfyId} could not be read for its result: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+    return { report: null } as Awaited<ReturnType<typeof verifyFacts>>;
+  });
+  const subject = subjectOf(shadow);
+  // A check on record from an earlier call (a resumed verification reads it, never runs it again): its times are that
+  // call's, so the total runs from the verification's start, and the checks step from it to that check's end.
+  const earlier = facts.checksFrom === "earlier_call" && facts.checks ? facts.checks : null;
+  const span = (from: number, to: number, call: "this" | "earlier") => ({ startedAt: new Date(from).toISOString(), endedAt: new Date(to).toISOString(), ms: to - from, call });
+  const recorded = (e: Evidence) => { const at = Date.parse(e.startedAt); return span(at, at + e.durationMs, at < t0 ? "earlier" : "this"); };
   // Where the time went: the checks (fetch, integrate, run), the review (from its start; with the checks when it ran
   // alongside them), and the wait for the target's lock.
   const timings = {
-    totalMs: end - t0, checksMs, queueMs: g.lockWaitMs ?? 0,
-    ...(g.fetchMs !== undefined ? { fetchMs: g.fetchMs } : {}), ...(g.integrateMs !== undefined ? { integrateMs: g.integrateMs } : {}),
+    totalMs: end - (resumed ? Math.min(op.createdAt, t0) : t0), callMs: end - t0, resumed,
+    checksMs: earlier ? Date.parse(earlier.startedAt) + earlier.durationMs - Math.min(op.createdAt, t0) : checksMs, queueMs: g.lockWaitMs ?? 0,
+    ...(g.fetchMs !== undefined ? { fetchMs: g.fetchMs } : {}),
+    ...(earlier && facts.integrate ? { integrateMs: facts.integrate.durationMs } : g.integrateMs !== undefined ? { integrateMs: g.integrateMs } : {}),
     ...(g.checksMs !== undefined ? { checksRunMs: g.checksMs, checksWhere: g.checksWhere } : {}),
+    ...(facts.checksFrom ? { checksFrom: facts.checksFrom } : {}),
     ...(review && reviewStarted ? { reviewMs: end - reviewStarted, reviewWith: reviewStarted < c0 + checksMs ? "checks" : "after_checks" } : {}),
+    // Each stage's start and end: the integrate step and the check run as their records say (`call`: this call, or the
+    // earlier one whose record a resumed call read), the judges (from the checks' end to when this call had their
+    // answer) and the review (from its start).
+    stages: {
+      ...(facts.integrate ? { integrate: recorded(facts.integrate) } : {}),
+      ...(facts.checks ? { checks: recorded(facts.checks) } : {}),
+      ...(judges && sv.checksEnded() ? { judges: span(sv.checksEnded(), judgedAt, "this") } : {}),
+      ...(review && reviewStarted ? { review: span(reviewStarted, end, reviewStarted < t0 ? "earlier" : "this") } : {}),
+    },
   };
   // Said plainly: the checks ran on this change put on the target as it is now, the run's earlier merges included.
   const ranChecks = out.status === "verified" || (out.status === "failed" && g.checksMs !== undefined);
@@ -2199,10 +2226,13 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
     .catch(() => null) : null;
   const result = {
     pass, branch, target, commit: out.status === "verified" ? (out.taskSha ?? null) : null, ...(alreadyMerged ? { alreadyMerged: true, mergedSha: out.sha } : {}),
+    // What the checks ran on, pass or fail (`commit` and `tested` stay a passing verification's, as before).
+    ...(subject ? { subject } : {}),
     ...(combined ? { combined } : {}),
     // What the checks ran on: the branch put on the target (`sha`, the commit a merge pushes when the target is still `targetSha`).
     ...(out.status === "verified" && out.sha && out.targetSha ? { tested: { sha: out.sha, targetSha: out.targetSha, ...(out.how ? { how: out.how } : {}) } } : {}),
-    checks: { passed: checksPassed, status: out.status, ...environment, ...(out.status === "failed" ? { reason: out.reason } : {}), ...(out.status === "conflict" ? { files: out.files } : {}), output: "output" in out && out.output ? String(out.output).slice(-2000) : null },
+    checks: { passed: checksPassed, status: out.status, ...environment, ...(out.status === "failed" ? { reason: out.reason, ...failureFacts(facts.report) } : {}), ...(out.status === "conflict" ? { files: out.files } : {}), output: "output" in out && out.output ? String(out.output).slice(-2000) : null,
+      ...(facts.checks ? { evidence: evidenceRef(facts.checks) } : {}) },
     // `judge` mirrors `review` for callers of the old --judge-profile contract.
     ...(review ? { review, judge: { profile: review.profile, passed: review.passed, feedback: (review.error ?? review.reasons.join("; ")).slice(0, 1000) } } : {}),
     ...(judges ? { judges: { passed: judges.passed, plugins: judges.plugins, deniedBy: judges.deniedBy, reasons: judges.reasons } } : {}),
@@ -2216,6 +2246,9 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
     ...(shadow?.subject && Array.isArray(op.data.claims) ? { asked: (op.data.claims as Array<Required<RequestedClaim>>).map((c) => ({ kind: c.kind, key: c.key, claimId: claimIdOf(runId, shadow.subject!.tree, c.kind as "fails_without_change", c.key) })) } : {}),
   };
   if (shadow?.subject) await sv.decided(shadow);
+  // Chaos (CAPCOMD_KILLPOINT): the process running the verification dies after its check is on record and before its
+  // end is, so the next call for it resumes it (tests/scenarios/verify-resume-timings.test.ts).
+  killpoint("verify.before_finish");
   const fin = opView(await s.finishOp({ opId: vfyId, state: pass ? "passed" : "failed", result }));
   if (reviewProfile) stopReviewers(runId, vfyId, alreadyMerged ? "not needed: the work is on the target already" : !checksPassed ? "not needed: the checks failed" : "not needed: the verification ended");
   // A failed check says how on the agent's result too, with the lines of its output that name the failure (the app's card).
@@ -2413,10 +2446,62 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
   };
 }
 
+/** A verification's last record of verifier `name` on `tree` (for `claimId`, when given). */
+function lastRecord(store: EvidenceStore, runId: string, vfyId: string, tree: string, name: string, claimId?: string): Evidence | undefined {
+  return store.listRecords(runId, { vfyId, ...(claimId ? { claimId } : {}) }).filter((r) => r.verifier.name === name && r.subject.tree === tree).at(-1);
+}
+
+/** What a verification's result says of its subject (`result.subject`): the agent's commit (`commit`), the target commit
+ *  it was put on (`targetSha`) and that commit's tree, the combined commit and tree the checks ran on, and how they were
+ *  combined (squash, rebase, merge). A null field is one that never existed: a conflict has no combined commit or tree,
+ *  nor a `how`; `targetTree` is null when the run's clone could not read it. null (no `subject`) when nothing was
+ *  integrated: no repository, the branch missing, the work already on the target, a pr-mode verify whose checks
+ *  failed (its one call names no tree), or the pipeline failed before it said. */
+function subjectOf(p: PipelineResult | null) {
+  if (!p?.subject) return null;
+  const i = p.integration;
+  return { commit: p.subject.commit, targetSha: p.subject.targetSha, targetTree: p.subject.baseTree, combinedSha: i.ok ? i.sha : null, combinedTree: i.ok ? i.tree : null, how: i.ok && i.how ? i.how : null };
+}
+
+/** The records of a verification's integrate step and its check run on the subject (direct mode: a pr-mode verify's one
+ *  call has none of its own), the check's failing tests (its failures.json), and whether that check ran in this call
+ *  or an earlier one's record was read. Nothing when the pipeline gave no subject. */
+async function verifyFacts(runId: string, op: import("../actors/scope").ScopeOp, p: PipelineResult | null, direct: boolean): Promise<{ integrate?: Evidence; checks?: Evidence; report: FailureReport | null; checksFrom?: "this_call" | "earlier_call" }> {
+  if (!p?.subject) return { report: null };
+  const cfg = await (await import("../merge/run-config")).mergeConfigFor(runId).catch(() => null);
+  if (cfg && cfg.mode !== "direct" && !direct) return { report: null };
+  const store = openStore(stateDir());
+  const tree = p.subject.tree;
+  const checks = lastRecord(store, runId, op.id, tree, COMMAND_VERIFIER, claimIdOf(runId, tree, "checks_pass", checkNameOf(op)));
+  const integrate = lastRecord(store, runId, op.id, tree, MERGE_UP);
+  return { ...(integrate ? { integrate } : {}), ...(checks ? { checks, checksFrom: p.ran.includes(COMMAND_VERIFIER) ? "this_call" as const : "earlier_call" as const } : {}), report: checks ? failuresOf(store, checks) : null };
+}
+
+/** A check record's failures.json (src/verification/verifiers/command.ts): every failing test of the whole output.
+ *  null when it has none (the check passed, could not start, was stopped at its limit, its output isn't bun's), or the
+ *  artifact can't be read whole (over the store's artifact bound, 8 MiB by default, it is cut, so it isn't JSON). */
+function failuresOf(store: EvidenceStore, e: Evidence): FailureReport | null {
+  const a = e.artifacts.find((x) => x.name === "failures.json");
+  const blob = a && a.kept === "full" ? store.readBlob(a.digest) : null;
+  try { return blob ? (JSON.parse(Buffer.from(blob).toString("utf8")) as FailureReport) : null; } catch { return null; }
+}
+
+/** A failed check's cause (`timeout`: only tests that ran out of time failed; `failure`; null: nothing says) and the
+ *  rest of its failure report as the command verifier wrote it (src/verification/reach.ts FailureReport, field for
+ *  field: every failing test, the timed-out files…), beside the 2000 characters of output old clients read. */
+function failureFacts(r: FailureReport | null) {
+  return { ...r, cause: r?.cause ?? null };
+}
+
+/** Where a check's whole output is: its evidence record (`capcomd evidence show`) and the record's artifacts. */
+function evidenceRef(e: Evidence) {
+  return { evidenceId: e.evidenceId, outcome: e.outcome, ...(e.cause ? { cause: e.cause } : {}), artifacts: e.artifacts.map(({ name, digest, bytes, mediaType, kept }) => ({ name, digest, bytes, mediaType, kept })) };
+}
+
 /** Today's outcome of a check that is on record (a resumed verification does not run it again): what `directVerify`
  *  answered for it, from the `command` verifier's last record for the claim. undefined: there is none. */
 function recordedOutcome(store: EvidenceStore, runId: string, vfyId: string, i: Extract<Integration, { ok: true }>, claimId: string, t: MergeTimings): MergeOutcome | undefined {
-  const e = store.listRecords(runId, { vfyId, claimId }).filter((r) => r.verifier.name === COMMAND_VERIFIER && r.subject.tree === i.tree).at(-1);
+  const e = lastRecord(store, runId, vfyId, i.tree, COMMAND_VERIFIER, claimId);
   if (!e) return undefined;
   const blob = e.artifacts[0] ? store.readBlob(e.artifacts[0].digest) : null;
   const output = (blob ? Buffer.from(blob).toString("utf8") : e.recipe ? e.excerpt ?? e.summary : "(no test command configured)").slice(-4000);
