@@ -18441,6 +18441,49 @@
                     "maxLength": 128,
                     "description": "The reviewer profile, instead of the run's"
                   },
+                  "claims": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "checks_pass",
+                            "fails_without_change",
+                            "no_regression",
+                            "tests_not_weakened",
+                            "scope_respected",
+                            "behavior_observed",
+                            "accepted_by_judge",
+                            "accepted_by_person",
+                            "premise_holds",
+                            "merges_cleanly",
+                            "findings_addressed"
+                          ],
+                          "type": "string",
+                          "description": "checks_pass: a named operator check exits 0 on the subject; fails_without_change: named tests fail on base + the change's tests, pass on the subject; no_regression: tests that passed on base still pass on the subject; tests_not_weakened: the diff does not remove, skip or loosen existing assertions; scope_respected: the diff touches only paths the task allows; behavior_observed: a named user-visible behavior was reached and observed on the built artifact; accepted_by_judge: an independent model judged the change against the acceptance criteria; accepted_by_person: a person approved; premise_holds: a statement in the brief was confirmed against the repository; merges_cleanly: the branch merges onto the current target with no conflict; findings_addressed: every finding of the verification that rejected an earlier tree is answered"
+                        },
+                        "key": {
+                          "type": "string",
+                          "maxLength": 200,
+                          "description": "Tells claims of one kind apart; default: none"
+                        },
+                        "params": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {},
+                          "description": "The kind's parameters: for fails_without_change, `command` (one of the run's checks, or a narrowing of one the run's policy allows) and optionally `testPaths`"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "description": "Claims to test beside the policy's (`capcomd verify --red`, `--claim`); only when starting it. Today: fails_without_change"
+                  },
                   "key": {
                     "type": "string",
                     "minLength": 1,
