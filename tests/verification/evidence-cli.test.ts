@@ -1,12 +1,18 @@
 // WP-05, the pilot cut (docs/specs/verification-layer/work-packages/wave-1.md): `capcomd evidence list|show|cat|add`
 // (evidence-store.md §7). Rows 4 and 5 of the package's acceptance test and its reviewer check (list and show print
 // under 60 lines), on the real CLI: each case runs `bun src/cli/index.ts evidence …` with its own temporary
-// CAPCOMD_HOME, whose store the test seeds. No engine and no daemon: the command reads the store.
+// CAPCOMD_HOME, whose store the test seeds and the command reads with --local (no engine, no daemon); the last block
+// runs the same commands against a daemon, their default.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
+import { loadClients } from "../../src/api/clients";
+import { harnessApp } from "../../src/api/server";
+import { memorySource } from "../../src/api/source";
+import { harnessState } from "../../src/api/state";
 import { capcomd } from "../helpers/engine";
+import { privateHarnessSocket } from "../helpers/harness-socket";
 import { openStore, type EvidenceStore } from "../../src/verification/store";
 import { evidenceWriter, type EvidenceDraft } from "../../src/verification/writer";
 
@@ -27,7 +33,10 @@ const draft = (over: Partial<EvidenceDraft> = {}): EvidenceDraft => ({
 	fidelity: null, attempt: 1, attemptsAgree: null, summary: "3 pass, 0 fail", excerpt: "3 pass\n0 fail", artifacts: [], durationMs: 1900, queuedMs: 0, cost: null, fingerprint: null,
 	...over,
 });
-const cli = (...args: string[]) => capcomd(["evidence", ...args], { CAPCOMD_HOME: home });
+/** The fixture is this computer's store: these cases read it with --local (the daemon's store is the last block's). */
+const cli = (...args: string[]) => capcomd(["evidence", ...args, "--local"], { CAPCOMD_HOME: home });
+/** The line --local prints on stderr, naming the store it read. */
+const localStore = () => `evidence: local store ${join(home, "state", "evidence")} (--local)\n`;
 const lines = (text: string) => text.replace(/\n$/, "").split("\n");
 
 beforeAll(async () => {
@@ -54,7 +63,7 @@ afterAll(() => {
 describe("capcomd evidence list", () => {
 	test("row 4: on a run with 30 records it prints 20 lines and the footer with the count", async () => {
 		const r = await cli("list", RUN);
-		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: localStore() });
 		const out = lines(r.stdout);
 		expect(out.length).toBe(21);
 		// One line per record, newest first.
@@ -91,6 +100,14 @@ describe("capcomd evidence list", () => {
 		expect(next.records.map((x: any) => x.evidenceId)).toEqual([ids[27], ids[26]]);
 	});
 
+	test("with no daemon running and no --local, it says so and how to go on, and reads nothing", async () => {
+		const r = await capcomd(["evidence", "list", RUN], { CAPCOMD_HOME: home });
+		expect(r.code).toBe(4);
+		expect(r.stdout).toBe("");
+		expect(r.stderr).toContain("daemon");
+		expect(r.stderr).toContain("--local");
+	});
+
 	test("no run, or an unknown subcommand, is a usage error", async () => {
 		expect((await cli("list")).code).toBe(2);
 		expect((await cli("frobnicate")).code).toBe(2);
@@ -100,7 +117,7 @@ describe("capcomd evidence list", () => {
 describe("capcomd evidence show", () => {
 	test("prints the record, its outcome line and its excerpt, under 60 lines", async () => {
 		const r = await cli("show", failed);
-		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: localStore() });
 		const out = lines(r.stdout);
 		expect(out.length).toBeLessThan(60);
 		expect(Buffer.byteLength(r.stdout)).toBeLessThan(6 * 1024);
@@ -131,7 +148,7 @@ describe("capcomd evidence show", () => {
 describe("capcomd evidence cat", () => {
 	test("row 5: --lines 120:180 prints 61 lines", async () => {
 		const r = await cli("cat", failed, "--lines", "120:180");
-		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: localStore() });
 		const out = lines(r.stdout);
 		expect(out.length).toBe(61);
 		expect(out[0]).toBe("line 120");
@@ -164,7 +181,7 @@ describe("capcomd evidence add", () => {
 		const file = join(home, "out.log");
 		writeFileSync(file, "ran it by hand\nok\n");
 		const r = await cli("add", file, "--run-id", ADDED, "--summary", "the output of my own run", "--claim", "clm-0123456789abcdef", "--json");
-		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: "" });
+		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: localStore() });
 		const body = JSON.parse(r.stdout);
 		expect(body).toMatchObject({ schema: "relay.v1", ok: true, runId: ADDED });
 		const stored = store.getRecord(ADDED, body.evidenceId)!;
@@ -188,5 +205,108 @@ describe("capcomd evidence add", () => {
 		expect((await cli("add", "--run-id", ADDED, "--summary", "s")).code).toBe(2);
 		expect((await cli("add", join(home, "nonesuch.log"), "--run-id", ADDED, "--summary", "s")).code).toBe(3);
 		expect(store.listRecords(ADDED).length).toBe(before);
+	});
+});
+
+// The default: the daemon's routes. A daemon in this process (the harness app on a private socket, its own store),
+// named in the listing the CLI looks for (`<home>/state/plugins.json`), and a local store at the CLI's own state dir
+// that holds other records, so each case shows which one it read.
+describe("capcomd evidence through the daemon", () => {
+	const DRUN = "run-daemon-1", DADD = "run-daemon-add", EMPTY = "run-daemon-empty";
+	const BINARY = new Uint8Array([0, 1, 2, 98, 105, 110]);
+	let dhome: string, sock: string, server: ReturnType<typeof Bun.serve> | undefined;
+	let daemonStore: EvidenceStore, ownStore: EvidenceStore;
+	/** A record only the daemon's store has, and one only the local store has (same run, same artifacts). */
+	let theirs: string, mine: string;
+	const dcli = (...args: string[]) => capcomd(["evidence", ...args], { CAPCOMD_HOME: dhome });
+	const daemonLine = () => `evidence: from the daemon at ${sock}\n`;
+	const localLine = () => `evidence: local store ${join(dhome, "state", "evidence")} (--local)\n`;
+
+	beforeAll(async () => {
+		dhome = mkdtempSync(join(tmpdir(), "capcomd-evidence-daemon-"));
+		daemonStore = openStore(join(dhome, "daemon-state"));
+		ownStore = openStore(join(dhome, "state"));
+		const seed = async (s: EvidenceStore, summary: string) => {
+			const w = evidenceWriter(s, { runId: DRUN, vfyId: "vfy-d", verifier: { name: "command", version: "1", kind: "command" }, subject, environment: { envId: "env-1", place: "host", checkout: "worktree" } });
+			const text = await w.artifact("grep.txt", ["a.b one", "A.B two", "axb three", "(a+)+$ written out"].join("\n") + "\n", "text/plain");
+			const bin = await w.artifact("blob.bin", BINARY, "application/octet-stream");
+			return w.record(draft({ summary, artifacts: [text, bin] }));
+		};
+		theirs = await seed(daemonStore, "only the daemon's store has this");
+		mine = await seed(ownStore, "only the local store has this");
+		const run = (id: string) => ({ id, projectId: null, label: "demo", state: "running", goal: null, repo: "/r", createdAt: "2026-12-08T07:00:00.000Z" });
+		const app = harnessApp({
+			source: memorySource({ runs: [DRUN, DADD, EMPTY].map(run), agents: { [DRUN]: [], [DADD]: [], [EMPTY]: [] } }),
+			clients: () => loadClients(join(dhome, "harness-clients.json")), state: harnessState(null), evidence: daemonStore,
+		});
+		sock = privateHarnessSocket();
+		server = Bun.serve({ unix: sock, fetch: (req) => app.fetch(req) });
+		mkdirSync(join(dhome, "state"), { recursive: true });
+		writeFileSync(join(dhome, "state", "plugins.json"), JSON.stringify({ pid: process.pid, at: new Date().toISOString(), plugins: [], socket: sock }));
+	});
+	afterAll(() => {
+		server?.stop(true);
+		if (sock) rmSync(dirname(sock), { recursive: true, force: true });
+		if (dhome) rmSync(dhome, { recursive: true, force: true });
+	});
+
+	test("list reads the daemon's store and names it on stderr; --local reads this computer's", async () => {
+		const r = await dcli("list", DRUN);
+		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: daemonLine() });
+		expect(lines(r.stdout)[0]).toStartWith(theirs);
+		expect(r.stdout).not.toContain(mine);
+		expect(lines(r.stdout).at(-1)).toStartWith("1 of 1. ");
+		const l = await dcli("list", DRUN, "--local");
+		expect({ code: l.code, stderr: l.stderr }).toEqual({ code: 0, stderr: localLine() });
+		expect(lines(l.stdout)[0]).toStartWith(mine);
+		expect(l.stdout).not.toContain(theirs);
+		// stdout stays the envelope alone.
+		const j = await dcli("list", DRUN, "--json");
+		expect(j.stderr).toBe(daemonLine());
+		expect(JSON.parse(j.stdout)).toMatchObject({ schema: "relay.v1", ok: true, runId: DRUN, total: 1, next: null });
+		expect(JSON.parse(j.stdout).records.map((x: any) => x.evidenceId)).toEqual([theirs]);
+		expect(lines((await dcli("list", EMPTY)).stdout)).toEqual([`No evidence for ${EMPTY}.`]);
+		expect((await dcli("list", "run-nowhere")).code).toBe(3);
+	});
+
+	test("show and cat read the record from the daemon, in the run --run-id names", async () => {
+		const r = await dcli("show", theirs, "--run-id", DRUN);
+		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: daemonLine() });
+		expect(r.stdout).toContain("only the daemon's store has this");
+		expect(r.stdout).toContain(`capcomd evidence cat ${theirs} grep.txt --run-id ${DRUN}`);
+		expect(JSON.parse((await dcli("show", theirs, "--run-id", DRUN, "--json")).stdout)).toMatchObject({ ok: true, record: daemonStore.getRecord(DRUN, theirs) as any });
+		const noRun = await dcli("show", theirs);
+		expect(noRun.code).toBe(2);
+		expect(noRun.stderr).toContain("--run-id");
+		expect((await dcli("show", mine, "--run-id", DRUN)).code).toBe(3);
+		expect((await dcli("show", mine, "--local")).code).toBe(0);
+		const c = await dcli("cat", theirs, "--run-id", DRUN, "--lines", "2:3");
+		expect({ code: c.code, stderr: c.stderr, out: lines(c.stdout) }).toEqual({ code: 0, stderr: daemonLine(), out: ["A.B two", "axb three"] });
+		expect(lines((await dcli("cat", theirs, "--run-id", DRUN, "--tail", "1")).stdout)).toEqual(["(a+)+$ written out"]);
+		// A binary artifact: its bytes on stdout, and nothing else there.
+		const b = await dcli("cat", theirs, "blob.bin", "--run-id", DRUN);
+		expect({ code: b.code, stderr: b.stderr, out: b.stdout }).toEqual({ code: 0, stderr: daemonLine(), out: new TextDecoder().decode(BINARY) });
+		expect((await dcli("cat", theirs, "nonesuch.txt", "--run-id", DRUN)).code).toBe(3);
+	});
+
+	test("cat --grep is a fixed string matched without regard to case; with --local it is a regular expression", async () => {
+		const fixed = await dcli("cat", theirs, "--run-id", DRUN, "--grep", "A.B");
+		expect({ code: fixed.code, out: lines(fixed.stdout) }).toEqual({ code: 0, out: ["a.b one", "A.B two"] });
+		const paren = await dcli("cat", theirs, "--run-id", DRUN, "--grep", "(");
+		expect({ code: paren.code, out: lines(paren.stdout) }).toEqual({ code: 0, out: ["(a+)+$ written out"] });
+		const re = await dcli("cat", mine, "--local", "--grep", "A.B");
+		expect({ code: re.code, stderr: re.stderr, out: lines(re.stdout) }).toEqual({ code: 0, stderr: localLine(), out: ["A.B two"] });
+		expect((await dcli("cat", mine, "--local", "--grep", "(")).code).toBe(2);
+	});
+
+	test("add stores the exhibit in the daemon's store, not this computer's", async () => {
+		const file = join(dhome, "out.log");
+		writeFileSync(file, "ran it by hand\nok\n");
+		const r = await dcli("add", file, "--run-id", DADD, "--summary", "the output of my own run", "--json");
+		expect({ code: r.code, stderr: r.stderr }).toEqual({ code: 0, stderr: daemonLine() });
+		const id = JSON.parse(r.stdout).evidenceId as string;
+		expect(daemonStore.getRecord(DADD, id)).toMatchObject({ origin: "agent", verifier: { name: "exhibit" }, summary: "the output of my own run" });
+		expect(ownStore.listRecords(DADD)).toEqual([]);
+		expect(lines((await dcli("cat", id, "--run-id", DADD)).stdout)).toEqual(["ran it by hand", "ok"]);
 	});
 });

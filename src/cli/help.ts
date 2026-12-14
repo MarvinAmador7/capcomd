@@ -19,8 +19,10 @@ Usage:
   capcomd events <runId> [--cursor N] [--limit N]
                                        List lifecycle events (alias: replay)
   capcomd trace <runId>                  Show the span waterfall
-  capcomd evidence list <runId> [--vfy ID] [--claim ID] [--failed] [--limit 20] [--cursor ID] | show <evidenceId> | cat <evidenceId> [<artifact>] [--lines 120:180 | --grep RE | --tail 60] | add <file|-> --run-id <runId> --summary TEXT [--claim ID] [--name N]
-                                       What a run's verifications recorded: its evidence records, one record with its excerpt, an artifact's lines; add attaches a file as an exhibit
+  capcomd evidence list <runId> [--vfy ID] [--claim ID] [--failed] [--limit 20] [--cursor ID] | show <evidenceId> --run-id <runId> | cat <evidenceId> [<artifact>] --run-id <runId> [--lines 120:180 | --grep TEXT | --tail 60] | add <file|-> --run-id <runId> --summary TEXT [--claim ID] [--name N] [--local]
+                                       What a run's verifications recorded: its evidence records, one record with its excerpt, an artifact's lines; add attaches a file as an exhibit.
+                                       Asks the running daemon (--grep: a fixed string, any case). --local reads and writes this computer's store directly instead
+                                       (show and cat then find the run without --run-id; --grep is a regular expression). stderr names the store used
   capcomd approve <runId> <taskId|mrgId> [--deny] [--reason R]
                                        Approve (or deny) a merge parked in awaiting_approval
   capcomd env build [--force]            Bake agent CLIs + repo deps into a snapshot (no secrets)

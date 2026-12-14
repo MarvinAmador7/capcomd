@@ -173,7 +173,7 @@ describe("GET /v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", () => {
 		const whole = await (await get(base)).json() as any;
 		expect(whole.lines.length).toBe(400);
 		expect(whole).toMatchObject({ total: 1000, truncated: true });
-		const grep = await (await get(`${base}?grep=${encodeURIComponent("error$")}`)).json() as any;
+		const grep = await (await get(`${base}?grep=ERROR`)).json() as any;
 		expect(grep.lines.map((l: any) => l.n)).toEqual([100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
 		const tail = await (await get(`${base}?tail=3`)).json() as any;
 		expect(tail.lines.map((l: any) => l.n)).toEqual([998, 999, 1000]);
@@ -182,7 +182,7 @@ describe("GET /v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", () => {
 	test("what a caller may ask is bounded: 400 lines, a pattern of at most 200 characters", async () => {
 		const id = await seeded();
 		const base = `/v1/runs/${RUN}/evidence/${id}/artifacts/output.txt`;
-		for (const q of ["lines=401", "tail=401", "lines=0", "from=0", "from=x", `grep=${"a".repeat(201)}`, `grep=${encodeURIComponent("(")}`, "grep="]) {
+		for (const q of ["lines=401", "tail=401", "lines=0", "from=0", "from=x", `grep=${"a".repeat(201)}`, "grep="]) {
 			const res = await get(`${base}?${q}`);
 			expect([q, res.status]).toEqual([q, 422]);
 			expect(await res.json()).toMatchObject({ code: "invalid" });
@@ -190,6 +190,36 @@ describe("GET /v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", () => {
 		expect((await get(`${base}?lines=400`)).status).toBe(200);
 		expect((await get(`${base}?grep=${"a".repeat(200)}`)).status).toBe(200);
 	});
+
+	test("grep is a fixed string, matched without regard to case: no regular expression runs on the daemon", async () => {
+		const w = runner();
+		const text = await w.artifact("grep.txt", ["a.b one", "A.B two", "axb three", "(a+)+$ written out", "nothing here"].join("\n") + "\n", "text/plain");
+		const id = await w.record(draft({ artifacts: [text] }));
+		const base = `/v1/runs/${RUN}/evidence/${id}/artifacts`;
+		const grep = async (name: string, pattern: string) => {
+			const res = await get(`${base}/${name}?grep=${encodeURIComponent(pattern)}`);
+			expect([pattern, res.status]).toEqual([pattern, 200]);
+			return (await res.json()) as any;
+		};
+		// The dot is a dot: "axb" is not a match; "A.B" finds both cases.
+		expect((await grep("grep.txt", "A.B")).lines.map((l: any) => l.text)).toEqual(["a.b one", "A.B two"]);
+		expect((await grep("grep.txt", "(A+)+$")).lines.map((l: any) => l.n)).toEqual([4]);
+		// What is not a regular expression is still a pattern: no 422.
+		expect((await grep("grep.txt", "(")).lines.map((l: any) => l.n)).toEqual([4]);
+	});
+
+	test("a pattern a regular expression would backtrack on answers at once", async () => {
+		const w = runner();
+		// Lines a backtracking pattern takes long over (JSC gives up on each after about 400 ms).
+		const slow = await w.artifact("slow.txt", Array.from({ length: 10 }, () => `${"a".repeat(5000)}!`).join("\n") + "\n", "text/plain");
+		const id = await w.record(draft({ artifacts: [slow] }));
+		const started = performance.now();
+		const res = await get(`/v1/runs/${RUN}/evidence/${id}/artifacts/slow.txt?grep=${encodeURIComponent("(a+)+$")}`);
+		const took = performance.now() - started;
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ matched: 0, total: 10 });
+		expect(took).toBeLessThan(1000);
+	}, 30_000);
 
 	test("a binary artifact is served as its bytes; an unknown artifact or record is 404", async () => {
 		const id = await seeded();

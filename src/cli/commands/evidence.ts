@@ -1,14 +1,17 @@
 // `capcomd evidence list|show|cat|add` and what the evidence routes (src/api/server.ts) share with it (WP-05, the
-// pilot cut; docs/specs/verification-layer/evidence-store.md §7). The command reads the store on this computer, the
-// one the daemon's routes read: `<state>/evidence` (src/utils/home.ts stateDir).
+// pilot cut; docs/specs/verification-layer/evidence-store.md §7). The command asks the running daemon's routes (the
+// store it reads is `<state>/evidence` of the daemon's home); `--local` reads and writes the store at this process's
+// own state dir (src/utils/home.ts stateDir) instead. Either way one line on stderr says which store it used.
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
 import type { z } from "zod";
-import { EVIDENCE_FIELDS, EVIDENCE_GREP_MAX_CHARS, EVIDENCE_SLICE_MAX_LINES, EvidenceId, EvidenceSliceQuery, ExhibitBody } from "../../api/contract";
+import { EVIDENCE_FIELDS, EVIDENCE_GREP_MAX_CHARS, EVIDENCE_PAGE_MAX, EVIDENCE_SLICE_MAX_LINES, EvidenceId, EvidenceSliceQuery, ExhibitBody } from "../../api/contract";
+import type { ClientScope } from "../../api/clients";
 import { EXIT, RelayError } from "../../core/errors";
+import type { PluginsSnapshot } from "../../plugins/snapshot";
 import { stateDir } from "../../utils/home";
 import { strengthsOf } from "../../verification/fold";
-import { EvidenceStoreError, excerptOf, openStore, type ArtifactRef, type ArtifactSlice, type Evidence, type EvidenceStore } from "../../verification/store";
+import { EvidenceStoreError, excerptOf, openStore, type ArtifactRef, type ArtifactSlice, type Evidence, type EvidenceStore, type GrepMatch } from "../../verification/store";
 import { evidenceWriter } from "../../verification/writer";
 import { out, usage, type Cmd, type KernelCommand } from "../groups/common";
 
@@ -31,15 +34,21 @@ export function evidencePage(records: Evidence[], q: { fields?: string[]; limit?
 	return { records: page.map(row), total: newest.length, next: at + 1 + page.length < newest.length ? page.at(-1)!.evidenceId : null };
 }
 
-/** A slice of a text artifact, within what a caller may ask for (the contract's EvidenceSliceQuery: at most
- *  EVIDENCE_SLICE_MAX_LINES lines, a pattern of at most EVIDENCE_GREP_MAX_CHARS characters): `invalid_slice` outside it,
- *  the store's `invalid_grep` for a pattern that is not a regular expression. null when the bytes are not there. */
-export function artifactSlice(store: EvidenceStore, artifact: ArtifactRef, asked: Record<string, unknown>): ArtifactSlice | null {
+/** What a caller asked of an artifact, within what it may ask (the contract's EvidenceSliceQuery: at most
+ *  EVIDENCE_SLICE_MAX_LINES lines, a pattern of at most EVIDENCE_GREP_MAX_CHARS characters): `invalid_slice` outside it. */
+export function sliceQuery(asked: Record<string, unknown>): z.infer<typeof EvidenceSliceQuery> {
 	const q = EvidenceSliceQuery.safeParse(asked);
 	if (!q.success) throw new EvidenceStoreError("invalid_slice", `${q.error.issues[0]!.path.join(".") || "slice"}: from, lines and tail are whole numbers from 1 (lines and tail at most ${EVIDENCE_SLICE_MAX_LINES}), grep a pattern of 1 to ${EVIDENCE_GREP_MAX_CHARS} characters`);
 	if (q.data.tail !== undefined && (q.data.grep !== undefined || q.data.from !== undefined || q.data.lines !== undefined)) throw new EvidenceStoreError("invalid_slice", "tail goes alone: not with grep, from or lines");
 	if (q.data.grep !== undefined && q.data.lines !== undefined) throw new EvidenceStoreError("invalid_slice", "grep goes with from, not with lines");
-	return store.readArtifact(artifact.digest, q.data);
+	return q.data;
+}
+
+/** A slice of a text artifact, within what a caller may ask (sliceQuery). `match`: what `grep` is, a fixed string
+ *  matched without regard to case (the daemon's route) or a regular expression (`--local`: the store's
+ *  `invalid_grep` for one that is not). null when the bytes are not there. */
+export function artifactSlice(store: EvidenceStore, artifact: ArtifactRef, asked: Record<string, unknown>, match: GrepMatch): ArtifactSlice | null {
+	return store.readArtifact(artifact.digest, { ...sliceQuery(asked), match });
 }
 
 /** Stores an exhibit (evidence-store.md §7): one artifact and a record of it. The record is an agent's, whoever asks:
@@ -105,33 +114,175 @@ const refused = (e: unknown): never => {
 	if (e instanceof EvidenceStoreError) throw new RelayError(e.code.startsWith("invalid") ? "usage" : "conflict", e.message, HINT);
 	throw e;
 };
-const recordOr404 = (store: EvidenceStore, id: string | undefined, runId: string | undefined, how: string): Evidence => {
-	if (!id) usage(`evidenceId required: ${how}`);
-	return findRecord(store, id, runId) ?? (() => { throw new RelayError("not_found", `No evidence record ${id}${runId ? ` in ${runId}` : ""}`, "List a run's records: capcomd evidence list <runId>"); })();
+
+/** A page of a run's records as `list` prints it; `limit` 0 is every record. */
+type Page = { records: Array<Partial<Evidence>>; total: number; next: string | null };
+type ListQuery = { vfyId?: string; claimId?: string; outcome?: "fail"; limit: number; cursor?: string; excerpt: boolean };
+/**
+ * Where the records are: the running daemon's routes, or (`--local`) the store at this process's state dir. `where`
+ * is the stderr line that says which. `again`: what a printed command adds to reach the same record the same way.
+ */
+interface Source {
+	readonly local: boolean;
+	readonly where: string;
+	again(runId: string): string;
+	list(runId: string, q: ListQuery): Promise<Page>;
+	/** The record `evidenceId` names, in `runId` (the daemon needs it; the local store finds the run when absent). */
+	record(evidenceId: string, runId: string | undefined): Promise<Evidence | null>;
+	/** A text artifact's slice (a query sliceQuery accepts); null when its bytes are gone. */
+	slice(r: Evidence, a: ArtifactRef, q: Record<string, unknown>): Promise<ArtifactSlice | null>;
+	bytes(r: Evidence, a: ArtifactRef): Promise<Uint8Array | null>;
+	add(runId: string, body: z.infer<typeof ExhibitBody>): Promise<Evidence>;
+}
+
+function localSource(store: EvidenceStore): Source {
+	return {
+		local: true, where: `evidence: local store ${store.dir} (--local)`,
+		again: (runId) => ` --run-id ${runId} --local`,
+		async list(runId, q) {
+			let all: Evidence[] = [];
+			try { all = store.listRecords(runId, { ...(q.vfyId ? { vfyId: q.vfyId } : {}), ...(q.claimId ? { claimId: q.claimId } : {}), ...(q.outcome ? { outcome: q.outcome } : {}) }); } catch (e) { refused(e); }
+			try { return evidencePage(all, { ...(q.excerpt ? { fields: EVIDENCE_FIELDS } : {}), ...(q.limit > 0 ? { limit: q.limit } : {}), ...(q.cursor ? { cursor: q.cursor } : {}) }); } catch (e) { return refused(e); }
+		},
+		async record(id, runId) { return findRecord(store, id, runId); },
+		async slice(_r, a, q) { try { return artifactSlice(store, a, q, "regex"); } catch (e) { return refused(e); } },
+		async bytes(_r, a) { return store.readBlob(a.digest); },
+		async add(runId, body) { return addExhibit(store, runId, body).catch(refused); },
+	};
+}
+
+const START = "Start the daemon (capcomd serve, or capcomd service install) and retry, or pass --local to read and write the evidence store on this computer directly.";
+/** The daemon's answer as the CLI's error: what was asked is wrong (400, 422: usage), the store is full (409, 413), or it
+ *  refused the call. A 404 is the caller's to say. */
+const refusedBy = (status: number, body: Record<string, unknown>): never => {
+	const message = typeof body.message === "string" ? body.message : `HTTP ${status}`;
+	if (status === 400 || status === 422) throw new RelayError("usage", message, HINT);
+	if (status === 404) throw new RelayError("not_found", message, "List a run's records: capcomd evidence list <runId>");
+	if (status === 409 || status === 413) throw new RelayError("conflict", message, HINT);
+	throw new RelayError("run_failed", `the daemon refused the call (HTTP ${status}): ${message}`, "Retry; if it keeps failing, see the daemon's log.");
 };
 
-function list(store: EvidenceStore, { positionals, values, json }: Cmd): number {
+/** The running daemon's routes (src/cli/daemon.ts callDaemon, one token per call). */
+function daemonSource(daemon: PluginsSnapshot, socket: string): Source {
+	const enc = encodeURIComponent;
+	const call = async (method: "GET" | "POST", path: string, scope: ClientScope, body?: unknown) => {
+		const { callDaemon } = await import("../daemon");
+		const ask = () => callDaemon(method, path, { scope, snapshot: daemon, ...(body !== undefined ? { body } : {}) });
+		let r = await ask();
+		// Another process rewrote the clients file between this one's write and the daemon's read: a new token is.
+		if (r.kind === "answered" && r.status === 401) r = await ask();
+		if (r.kind === "none") throw new RelayError("engine_unreachable", "No capcomd daemon is running: capcomd evidence reads the daemon's evidence store.", START);
+		if (r.kind === "unreachable") throw new RelayError("engine_unreachable", `The daemon (pid ${r.pid}) didn't answer: ${r.reason}`, START);
+		return r;
+	};
+	const artifactPath = (r: Evidence, a: ArtifactRef) => `/v1/runs/${enc(r.runId)}/evidence/${enc(r.evidenceId)}/artifacts/${enc(a.name)}`;
+	return {
+		local: false, where: `evidence: from the daemon at ${socket}`,
+		again: (runId) => ` --run-id ${runId}`,
+		async list(runId, q) {
+			const records: Page["records"] = [];
+			let cursor = q.cursor, total = 0, next: string | null = null;
+			// The route returns at most EVIDENCE_PAGE_MAX a page: a longer list (or all of it, limit 0) is several.
+			do {
+				const take = q.limit > 0 ? Math.min(EVIDENCE_PAGE_MAX, q.limit - records.length) : EVIDENCE_PAGE_MAX;
+				const params = new URLSearchParams({ ...(q.vfyId ? { vfyId: q.vfyId } : {}), ...(q.claimId ? { claimId: q.claimId } : {}), ...(q.outcome ? { outcome: q.outcome } : {}), limit: String(take), ...(cursor ? { cursor } : {}) });
+				const r = await call("GET", `/v1/runs/${enc(runId)}/evidence?${params}`, "read");
+				if (r.status === 404) throw new RelayError("not_found", `The daemon has no run ${runId}`, "Check the run's id: capcomd status <runId>");
+				if (r.status !== 200) refusedBy(r.status, r.body);
+				const page = r.body as unknown as Page;
+				records.push(...page.records);
+				total = page.total; next = page.next; cursor = next ?? undefined;
+			} while (next !== null && (q.limit === 0 || records.length < q.limit));
+			return { records, total, next };
+		},
+		async record(id, runId) {
+			if (!EvidenceId.safeParse(id).success || runId === undefined) return null;
+			const r = await call("GET", `/v1/runs/${enc(runId)}/evidence/${enc(id)}`, "read");
+			if (r.status === 404) return null;
+			if (r.status !== 200) refusedBy(r.status, r.body);
+			return r.body as unknown as Evidence;
+		},
+		async slice(r, a, q) {
+			const params = new URLSearchParams(Object.entries(sliceQuery(q)).map(([k, v]): [string, string] => [k, String(v)]));
+			const got = await call("GET", `${artifactPath(r, a)}?${params}`, "read");
+			if (got.status === 404) return null;
+			if (got.status !== 200) refusedBy(got.status, got.body);
+			const { lines, total, matched, truncated } = got.body as unknown as ArtifactSlice;
+			return { lines, total, matched, truncated };
+		},
+		// A binary artifact's bytes: callDaemon reads JSON, so this one call is made here, the same way.
+		async bytes(r, a) {
+			const C = await import("../../api/clients");
+			const made = C.oneCallClient("capcomd CLI (one call)", ["read"]);
+			try {
+				let res: Response;
+				try { res = await fetch(`http://localhost${artifactPath(r, a)}`, { unix: socket, signal: AbortSignal.timeout(60_000), headers: { authorization: `Bearer ${made.token}` } } as RequestInit); } catch (e) {
+					throw new RelayError("engine_unreachable", `The daemon (pid ${daemon.pid}) didn't answer: ${socket} (${(e as { code?: string }).code ?? (e as Error).name})`, START);
+				}
+				if (res.status === 404) return null;
+				if (res.status !== 200) refusedBy(res.status, (await res.json().catch(() => ({}))) as Record<string, unknown>);
+				return new Uint8Array(await res.arrayBuffer());
+			} finally {
+				try { made.remove(); } catch { /* its token ends with this process */ }
+			}
+		},
+		async add(runId, body) {
+			const r = await call("POST", `/v1/runs/${enc(runId)}/evidence`, "steer", body);
+			if (r.status === 404) throw new RelayError("not_found", `The daemon has no run ${runId}`, "Check the run's id: capcomd status <runId>");
+			if (r.status !== 201) refusedBy(r.status, r.body);
+			return r.body as unknown as Evidence;
+		},
+	};
+}
+
+/** The source this command uses, said on stderr (stdout stays the output: text, --json or an artifact's bytes). */
+async function openSource(local: boolean): Promise<Source> {
+	let source: Source;
+	if (local) source = localSource(evidenceStore());
+	else {
+		const daemon = (await import("../../plugins/snapshot")).readSnapshot();
+		if (!daemon) throw new RelayError("engine_unreachable", "No capcomd daemon is running: capcomd evidence reads the daemon's evidence store.", START);
+		const socket = typeof daemon.socket === "string" && daemon.socket ? daemon.socket : await (await import("./serve")).harnessSocket();
+		source = daemonSource(daemon, socket);
+	}
+	console.error(source.where);
+	return source;
+}
+
+/** The run `show` and `cat` read a record of: --run-id, which the daemon's routes need (the local store finds it). */
+const runOf = (c: Cmd, how: string): string | undefined => {
+	const runId = c.values["run-id"] as string | undefined;
+	if (runId === undefined && !c.values.local) usage(`--run-id required (the daemon finds a record in its run; --local looks in every run): ${how}`);
+	return runId;
+};
+const recordOr404 = async (source: Source, id: string, runId: string | undefined): Promise<Evidence> =>
+	(await source.record(id, runId)) ?? (() => { throw new RelayError("not_found", `No evidence record ${id}${runId ? ` in ${runId}` : ""}`, "List a run's records: capcomd evidence list <runId>"); })();
+
+async function list(open: () => Promise<Source>, { positionals, values, json }: Cmd): Promise<number> {
 	const runId = positionals[2] ?? usage("runId required: capcomd evidence list <runId>");
 	const limit = count(values.limit, "--limit") ?? LIST_DEFAULT;
 	const filter = { ...(values.vfy ? { vfyId: values.vfy as string } : {}), ...(values.claim ? { claimId: values.claim as string } : {}), ...(values.failed ? { outcome: "fail" as const } : {}) };
-	let all: Evidence[] = [];
-	try { all = store.listRecords(runId, filter); } catch (e) { refused(e); }
 	const cursor = values.cursor as string | undefined;
-	const of = (fields?: string[]) => { try { return evidencePage(all, { ...(fields ? { fields } : {}), ...(limit > 0 ? { limit } : {}), ...(cursor ? { cursor } : {}) }); } catch (e) { return refused(e); } };
-	if (json) { out({ runId, ...of() }); return EXIT.ok; }
-	const page = of(EVIDENCE_FIELDS);
+	const source = await open();
+	const page = await source.list(runId, { ...filter, limit, ...(cursor ? { cursor } : {}), excerpt: !json });
+	if (json) { out({ runId, ...page }); return EXIT.ok; }
 	if (!page.total) { console.log(`No evidence for ${runId}${Object.keys(filter).length ? " matches" : ""}.`); return EXIT.ok; }
 	for (const line of table(page.records.map((r) => evidenceColumns(r as Evidence)))) console.log(line);
-	console.log(`${page.records.length} of ${page.total}. Narrow with --failed, --claim, --vfy.${page.next ? ` Next: --cursor ${page.next}. All: --limit 0.` : ""} Full record: capcomd evidence show <id>`);
+	console.log(`${page.records.length} of ${page.total}. Narrow with --failed, --claim, --vfy.${page.next ? ` Next: --cursor ${page.next}. All: --limit 0.` : ""} Full record: capcomd evidence show <id>${source.again(runId)}`);
 	return EXIT.ok;
 }
 
-function show(store: EvidenceStore, { positionals, values, json }: Cmd): number {
-	const r = recordOr404(store, positionals[2], values["run-id"] as string | undefined, "capcomd evidence show <evidenceId>");
-	if (json) { out({ record: r }); return EXIT.ok; }
-	const [id, outcome, third, verifier, , took] = evidenceColumns(r);
+async function show(open: () => Promise<Source>, c: Cmd): Promise<number> {
+	const how = "capcomd evidence show <evidenceId> --run-id <runId>";
+	const id = c.positionals[2] ?? usage(`evidenceId required: ${how}`);
+	const runId = runOf(c, how);
+	const source = await open();
+	const r = await recordOr404(source, id, runId);
+	if (c.json) { out({ record: r }); return EXIT.ok; }
+	const again = source.again(r.runId);
+	const [, outcome, third, verifier, , took] = evidenceColumns(r);
 	const lines = [
-		[id, outcome, third, verifier, took].filter(Boolean).join("  "),
+		[r.evidenceId, outcome, third, verifier, took].filter(Boolean).join("  "),
 		`run ${r.runId} · ${r.vfyId ? `vfy ${r.vfyId}` : "no verification"} · origin ${r.origin} · attempt ${r.attempt}${r.attemptsAgree === false ? " (attempts disagree)" : ""} · ${r.startedAt}`,
 		`summary: ${cut(r.summary, 240)}`,
 		...(r.claimIds.length ? [`claims: ${cut(r.claimIds.join(", "), 200)}`] : []),
@@ -139,7 +290,7 @@ function show(store: EvidenceStore, { positionals, values, json }: Cmd): number 
 		...(r.recipe ? [`recipe: ${cut(r.recipe.command, 200)}  (cwd ${r.recipe.cwd}, timeout ${seconds(r.recipe.timeoutMs)})`] : []),
 		...(r.reach ? [`reach: ${r.reach.units} units${r.reach.witness ? ` · ${cut(r.reach.witness, 120)}` : ""}`] : []),
 		...(r.sensitivity.kind !== "none" ? [`sensitivity: ${r.sensitivity.kind}${r.sensitivity.detail ? ` · ${cut(r.sensitivity.detail, 120)}` : ""}`] : []),
-		...(r.artifacts.length ? ["artifacts:", ...r.artifacts.slice(0, 8).map((a) => `  ${a.name}  ${a.mediaType}  ${size(a.bytes)}${a.kept === "head_tail" ? " (head and tail kept)" : ""}  capcomd evidence cat ${r.evidenceId} ${a.name}`), ...(r.artifacts.length > 8 ? [`  … ${r.artifacts.length - 8} more: --json`] : [])] : []),
+		...(r.artifacts.length ? ["artifacts:", ...r.artifacts.slice(0, 8).map((a) => `  ${a.name}  ${a.mediaType}  ${size(a.bytes)}${a.kept === "head_tail" ? " (head and tail kept)" : ""}  capcomd evidence cat ${r.evidenceId} ${a.name}${again}`), ...(r.artifacts.length > 8 ? [`  … ${r.artifacts.length - 8} more: --json`] : [])] : []),
 	];
 	if (r.excerpt !== null) {
 		lines.push("excerpt:");
@@ -147,21 +298,26 @@ function show(store: EvidenceStore, { positionals, values, json }: Cmd): number 
 		let bytes = Buffer.byteLength(lines.join("\n"));
 		const excerpt = r.excerpt.split("\n");
 		const fits = excerpt.findIndex((l) => (bytes += Buffer.byteLength(l) + 1) > SHOW_MAX_BYTES - 120);
-		lines.push(...(fits < 0 ? excerpt : [...excerpt.slice(0, fits), `… ${excerpt.length - fits} more lines: capcomd evidence show ${r.evidenceId} --json${r.artifacts[0] ? `, or capcomd evidence cat ${r.evidenceId}` : ""}`]));
+		lines.push(...(fits < 0 ? excerpt : [...excerpt.slice(0, fits), `… ${excerpt.length - fits} more lines: capcomd evidence show ${r.evidenceId}${again} --json${r.artifacts[0] ? `, or capcomd evidence cat ${r.evidenceId}${again}` : ""}`]));
 	}
 	console.log(lines.join("\n"));
 	return EXIT.ok;
 }
 
-function cat(store: EvidenceStore, { positionals, values }: Cmd): number {
-	const how = "capcomd evidence cat <evidenceId> [<artifact>] [--lines 120:180 | --grep <re> | --tail 60]";
-	const r = recordOr404(store, positionals[2], values["run-id"] as string | undefined, how);
+async function cat(open: () => Promise<Source>, c: Cmd): Promise<number> {
+	const { positionals, values } = c;
+	const how = "capcomd evidence cat <evidenceId> [<artifact>] --run-id <runId> [--lines 120:180 | --grep <text> | --tail 60] (--grep: a fixed string, any case; with --local, a regular expression)";
+	const id = positionals[2] ?? usage(`evidenceId required: ${how}`);
+	const runId = runOf(c, how);
+	const source = await open();
+	const r = await recordOr404(source, id, runId);
+	const again = source.again(r.runId);
 	const name = positionals[3];
 	const artifact = name === undefined ? r.artifacts[0] : r.artifacts.find((a) => a.name === name);
-	if (!artifact) throw new RelayError("not_found", name === undefined ? `${r.evidenceId} has no artifact` : `${r.evidenceId} has no artifact named ${name}`, r.artifacts.length ? `It has: ${r.artifacts.map((a) => a.name).join(", ")}` : `Its record: capcomd evidence show ${r.evidenceId}`);
-	const gone = () => new RelayError("not_found", `${artifact.name}'s bytes are no longer stored (the store's sweep removes old runs' artifacts)`, `Its record: capcomd evidence show ${r.evidenceId}`);
+	if (!artifact) throw new RelayError("not_found", name === undefined ? `${r.evidenceId} has no artifact` : `${r.evidenceId} has no artifact named ${name}`, r.artifacts.length ? `It has: ${r.artifacts.map((a) => a.name).join(", ")}` : `Its record: capcomd evidence show ${r.evidenceId}${again}`);
+	const gone = () => new RelayError("not_found", `${artifact.name}'s bytes are no longer stored (the store's sweep removes old runs' artifacts)`, `Its record: capcomd evidence show ${r.evidenceId}${again}`);
 	if (!isTextArtifact(artifact)) {
-		const bytes = store.readBlob(artifact.digest) ?? (() => { throw gone(); })();
+		const bytes = (await source.bytes(r, artifact)) ?? (() => { throw gone(); })();
 		process.stdout.write(bytes);
 		return EXIT.ok;
 	}
@@ -173,17 +329,18 @@ function cat(store: EvidenceStore, { positionals, values }: Cmd): number {
 		: values.grep !== undefined ? { grep: values.grep }
 		: values.tail !== undefined ? { tail: values.tail }
 		: { lines: CAT_DEFAULT_LINES };
-	let slice: ArtifactSlice | null = null;
-	try { slice = artifactSlice(store, artifact, asked); } catch (e) { refused(e); }
+	// What may be asked is checked here first, in either mode: the same one-line refusal.
+	try { sliceQuery(asked); } catch (e) { refused(e); }
+	const slice = await source.slice(r, artifact, asked);
 	if (!slice) throw gone();
 	if (slice.lines.length) console.log(slice.lines.map((l) => l.text).join("\n"));
 	const last = slice.lines.at(-1)?.n ?? 0;
-	if (plain && last < slice.total) console.log(`${slice.lines.length} of ${slice.total} lines. Next: --lines ${last + 1}:${Math.min(slice.total, last + CAT_DEFAULT_LINES)}. Or --grep <re>, --tail N.`);
+	if (plain && last < slice.total) console.log(`${slice.lines.length} of ${slice.total} lines. Next: --lines ${last + 1}:${Math.min(slice.total, last + CAT_DEFAULT_LINES)}. Or --grep <text>, --tail N.`);
 	else if (slice.truncated) console.log(`${slice.lines.length} of ${slice.matched} matching lines (one read returns at most ${EVIDENCE_SLICE_MAX_LINES}). Narrow the pattern, or read a range with --lines.`);
 	return EXIT.ok;
 }
 
-async function add(store: EvidenceStore, { positionals, values, json }: Cmd): Promise<number> {
+async function add(open: () => Promise<Source>, { positionals, values, json }: Cmd): Promise<number> {
 	const how = "capcomd evidence add <file|-> --run-id <runId> --summary <text> [--claim <id>] [--name <n>]";
 	const file = positionals[2] ?? usage(`a file (or - for stdin) required: ${how}`);
 	const runId = (values["run-id"] as string | undefined) ?? usage(`--run-id required: ${how}`);
@@ -199,20 +356,23 @@ async function add(store: EvidenceStore, { positionals, values, json }: Cmd): Pr
 		...(text !== null ? { mediaType: "text/plain", text } : { mediaType: "application/octet-stream", data: Buffer.from(bytes).toString("base64") }),
 	});
 	if (!body.success) usage(`${body.error.issues[0]!.path.join(".") || "exhibit"}: ${body.error.issues[0]!.message} (${how})`);
-	const record = await addExhibit(store, runId, body.data).catch(refused);
+	const source = await open();
+	const record = await source.add(runId, body.data);
 	if (json) out({ runId, evidenceId: record.evidenceId, record });
-	else console.log(`${record.evidenceId}  stored as an exhibit of ${runId}: ${record.artifacts[0]!.name} (${size(record.artifacts[0]!.bytes)}). Show it: capcomd evidence show ${record.evidenceId}`);
+	else console.log(`${record.evidenceId}  stored as an exhibit of ${runId}: ${record.artifacts[0]!.name} (${size(record.artifacts[0]!.bytes)}). Show it: capcomd evidence show ${record.evidenceId}${source.again(runId)}`);
 	return EXIT.ok;
 }
 
-/** `capcomd evidence` */
+/** `capcomd evidence`: the daemon's store, or with --local this computer's. Each subcommand checks what it was given
+ *  before it opens either. */
 export const evidenceCommand: KernelCommand = async (c) => {
-	const store = evidenceStore();
+	let opened: Promise<Source> | undefined;
+	const open = () => (opened ??= openSource(!!c.values.local));
 	switch (c.positionals[1]) {
-		case "list": return list(store, c);
-		case "show": return show(store, c);
-		case "cat": return cat(store, c);
-		case "add": return add(store, c);
-		default: return usage("capcomd evidence list <runId> | show <evidenceId> | cat <evidenceId> [<artifact>] | add <file|-> --run-id <runId> --summary <text>");
+		case "list": return list(open, c);
+		case "show": return show(open, c);
+		case "cat": return cat(open, c);
+		case "add": return add(open, c);
+		default: return usage("capcomd evidence list <runId> | show <evidenceId> --run-id <runId> | cat <evidenceId> [<artifact>] --run-id <runId> | add <file|-> --run-id <runId> --summary <text> [--local]");
 	}
 };
