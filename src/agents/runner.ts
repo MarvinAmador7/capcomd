@@ -1128,6 +1128,8 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
       "#!/bin/sh",
       `cd ${sq(repo)} || exit 97`,
       `echo $$ > ${sq(pidFile)}`,
+      // launch.err holds what kept it from starting (below); from here on its stderr goes nowhere, as before.
+      "exec 2>/dev/null",
       ...(prelude ? [prelude] : []),
       ...(capcomdPrelude ? [capcomdPrelude] : []),
       supervised ? `node ${sq(`${W}/supervisor.mjs`)} ${sq(`${W}/supervisor.json`)}` : agentLine,
@@ -1136,7 +1138,13 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     await provider.upload(vmId, `${W}/run.sh`, new TextEncoder().encode(script + "\n"));
     // The credential exists only in this exec's env (inherited by the agent). Never logged. A plugin's variables
     // (agent.preparing) go in it too, never in place of the runner's, the provider's or the credential's.
-    must(await sh(`rm -f ${sq(exitFile)} ${sq(jsonl)} ${sq(outbox)} ${sq(inboxFile)} ${sq(`${W}/checkpoint.request`)} ${sq(`${W}/${INPUT_CLOSE}`)}; chmod +x ${sq(`${W}/run.sh`)}; setsid nohup ${sq(`${W}/run.sh`)} > /dev/null 2>&1 < /dev/null & echo started`,
+    // The launch is done when run.sh has started (its pid file), not when the line that starts it in the background
+    // returned: a `setsid` that isn't there (This Mac's stand-in deleted, 2026-12-14) or a checkout that is gone left an
+    // agent `running` with no process. It waits for one or the other: run.sh writing its pid, or the background
+    // command ending without it (then why, from its exit code and stderr).
+    must(await sh(`rm -f ${sq(exitFile)} ${sq(pidFile)} ${sq(jsonl)} ${sq(outbox)} ${sq(inboxFile)} ${sq(`${W}/checkpoint.request`)} ${sq(`${W}/${INPUT_CLOSE}`)} ${sq(`${W}/launch.err`)}; chmod +x ${sq(`${W}/run.sh`)}; setsid nohup ${sq(`${W}/run.sh`)} > /dev/null 2> ${sq(`${W}/launch.err`)} < /dev/null & b=$!
+while [ ! -s ${sq(pidFile)} ] && kill -0 "$b" 2>/dev/null; do sleep 0.1; done
+if [ -s ${sq(pidFile)} ] || [ -e ${sq(exitFile)} ]; then echo started; else wait "$b"; c=$?; echo "run.sh did not start (exit $c): $(tail -c 400 ${sq(`${W}/launch.err`)} 2>/dev/null)" >&2; exit 1; fi`,
       { ...(cfg.pluginEnv ?? {}), ...hostWorktreeEnv, ...baseEnv, ...adapter.baseEnv(), ...(adapter.kind === "claude-code" && opts.subagents && opts.subagents.maySpawn !== false ? BLOCKING_WAIT_ENV : {}), ...(credential ? adapter.credentialEnv(credential) : {}) }, 120_000, true), `start ${name}`, "failed");
 
     const kill = async () => { await sh(`p=$(cat ${sq(pidFile)} 2>/dev/null) && kill -TERM -"$p" 2>/dev/null; sleep 1; [ -n "$p" ] && kill -KILL -"$p" 2>/dev/null; true`).catch(() => {}); };

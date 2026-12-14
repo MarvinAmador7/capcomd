@@ -28,6 +28,8 @@ export const MACHINE_TAG = "CAPCOMD_HOST_MACHINE";
 export const hostRoot = (env: Source = process.env) => join(capcomdHome(env), "host");
 /** The agents' work folder on This Mac (src/agents/config.ts agentWorkdir): `<CAPCOMD_HOME>/host/work`. */
 export const hostWorkdir = (env: Source = process.env) => join(hostRoot(env), "work");
+/** The in-VM CLI spools of the agents on this host (src/primitives/ops.ts): `<CAPCOMD_HOME>/host/rpc/<run>/<agent>`. */
+export const hostRpcRoot = (env: Source = process.env) => join(hostRoot(env), "rpc");
 
 /** The user's PATH for agents: the daemon's, then the usual places for Homebrew, ~/.local/bin, /usr/local/bin. A
  *  launchd service starts with a short PATH; the agent CLIs (claude, codex) and the developer's tools live there. */
@@ -75,8 +77,9 @@ export class HostProvider implements SandboxProvider {
     this.ledgerPath = join(this.root, "machines.json");
     const { tmpdir } = require("os") as typeof import("os");
     const mergeWork = o.mergeWork ?? (this.env.CAPCOMD_WORKDIR || join(capcomdHome(this.env), "work"));
-    // In this order: the agents' work, the job machines, the RPC spools (src/primitives/ops.ts), verify's checks.
-    this.tracked = [join(this.root, "work"), join(this.root, "jobs"), join(tmpdir(), "capcomd-rpc"), mergeWork].map((p) => resolve(p));
+    // In this order: the agents' work, the job machines, the RPC spools (src/primitives/ops.ts), verify's checks, and
+    // the spools' folder in TMPDIR before they moved to capcomd's home (a machine made by an older daemon).
+    this.tracked = [join(this.root, "work"), join(this.root, "jobs"), join(this.root, "rpc"), mergeWork, join(tmpdir(), "capcomd-rpc")].map((p) => resolve(p));
   }
 
   /** Runner's host path (src/agents/runner.ts): the agents run as the user. */
@@ -108,7 +111,7 @@ export class HostProvider implements SandboxProvider {
     for (const [i, r] of this.tracked.entries()) {
       if (!p.startsWith(r + "/")) continue;
       const rel = p.slice(r.length + 1).split("/");
-      const depth = i === 1 || i === 2 ? 2 : 1;
+      const depth = i === 1 || i === 2 || i === 4 ? 2 : 1;
       if (rel.length < depth) return;
       if (i === 3 && !/^checks-[0-9a-f]+(\.tar)?$/.test(rel[0]!)) return;
       const dir = join(r, ...rel.slice(0, depth));

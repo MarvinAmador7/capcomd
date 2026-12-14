@@ -10,6 +10,7 @@ import { join } from "path";
 import { Engine } from "../helpers/test-engine";
 import { capcomd, testPort } from "../helpers/engine";
 import { bareRepo } from "../merge/gitfixture";
+import { hostRpcRoot } from "../../src/providers/host";
 
 let engine: Engine;
 let repo: Awaited<ReturnType<typeof bareRepo>>;
@@ -56,7 +57,7 @@ afterAll(async () => {
   try { await engine?.stop(); } finally {
     // A cancelled agent's "VM" here is this host: its CLI, supervisor and job outlive the cancel (a real VM goes with it).
     for (const run of runs) {
-      const spool = join(tmpdir(), "capcomd-rpc", run);
+      const spool = join(hostRpcRoot(), run);
       for (const pidFile of Bun.spawnSync(["sh", "-c", `cat "$1"/*/jobs/*/pid 2>/dev/null; true`, "sh", spool]).stdout.toString().split("\n")) {
         const pid = Number(pidFile.trim());
         if (pid > 1) try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }

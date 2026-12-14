@@ -5,25 +5,26 @@ import type {
   ExecResult,
   VmInfo,
 } from "./sandbox";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "fs";
 import { SandboxAuthError, SandboxNotFoundError, SandboxNotReadyError, SandboxTimeoutError, SandboxUnavailableError } from "./boxd-errors";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
+import { capcomdHome } from "../utils/home";
 
 /**
  * hostExec runs VM scripts on this host. They target Ubuntu VMs and use GNU `timeout` and `setsid`,
  * which macOS lacks: on non-Linux hosts, put minimal perl stand-ins (and the host's node directory) first on PATH.
+ * They live in capcomd's own home (`<CAPCOMD_HOME>/host/shims`), not in TMPDIR: a daemon runs for days, and a temp
+ * folder it made at its start is gone by then (a `capcomd-*` cleanup of TMPDIR, the OS's own) while every agent launch
+ * still needs `setsid` (2026-12-14: run.sh never ran, no agent.pid, until the daemon was restarted). Each call puts back
+ * a stand-in that is missing, so a folder deleted under a running daemon is there again for the next command.
  */
-let shimDir: string | null = null;
-export function hostShimDir(): string | null {
-  if (process.platform === "linux") return null;
-  if (shimDir) return shimDir;
-  const d = mkdtempSync(join(tmpdir(), "capcomd-hostshims-"));
+const SHIMS: Record<string, string> = {
   // setsid CMD…: new session, then exec.
-  writeFileSync(join(d, "setsid"), `#!/bin/sh\nexec perl -MPOSIX -e 'POSIX::setsid(); exec { $ARGV[0] } @ARGV or exit 127' -- "$@"\n`);
+  setsid: `#!/bin/sh\nexec perl -MPOSIX -e 'POSIX::setsid(); exec { $ARGV[0] } @ARGV or exit 127' -- "$@"\n`,
   // timeout [-k KILL] SECS CMD…: TERM the command's process group after SECS, exit 124 like GNU. As GNU's, it returns
   // once the command ends: KILL only if it still runs KILL seconds after the TERM (never a fixed KILL-second wait).
-  writeFileSync(join(d, "timeout"), `#!/bin/sh
+  timeout: `#!/bin/sh
 k=0; if [ "$1" = "-k" ]; then k=$2; shift 2; fi
 s=$1; shift
 exec perl -MPOSIX=:sys_wait_h -e '
@@ -34,9 +35,29 @@ exec perl -MPOSIX=:sys_wait_h -e '
     my $t = $k * 10; select(undef, undef, undef, 0.1) while $t-- > 0 && waitpid($p, WNOHANG) == 0;
     kill "KILL", -$p if $k && $t < 0; waitpid($p, 0); exit 124 };
   alarm $s; waitpid($p, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$k" "$s" "$@"
-`);
-  for (const f of ["setsid", "timeout"]) chmodSync(join(d, f), 0o755);
-  return (shimDir = d);
+`,
+};
+/** The stand-ins whose content this process has checked (an older capcomd's are rewritten once). */
+const shimsChecked = new Set<string>();
+export function hostShimDir(): string | null {
+  if (process.platform === "linux") return null;
+  const d = join(capcomdHome(), "host", "shims");
+  for (const [name, body] of Object.entries(SHIMS)) {
+    const f = join(d, name);
+    if (shimsChecked.has(f) && existsSync(f)) continue;
+    let have: string | null = null;
+    try { have = readFileSync(f, "utf8"); } catch { /* missing */ }
+    if (have !== body) {
+      mkdirSync(d, { recursive: true });
+      // Whole or not at all: a command started meanwhile never runs half a stand-in.
+      const tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+      writeFileSync(tmp, body, { mode: 0o755 });
+      chmodSync(tmp, 0o755);
+      renameSync(tmp, f);
+    }
+    shimsChecked.add(f);
+  }
+  return d;
 }
 /**
  * PATH entry `dir` without `hide`'s tools. Decided once per directory, the first time it is seen: a tool the "VM" itself
@@ -46,7 +67,8 @@ const pathEntries = new Map<string, string>();
 function visibleDir(dir: string, hide: string[]): string {
   const key = `${dir}\0${hide.join(",")}`;
   const have = pathEntries.get(key);
-  if (have) return have;
+  // A mirror in TMPDIR that was cleaned away since is made again.
+  if (have && (have === dir || existsSync(have))) return have;
   let out = dir;
   try {
     const names = readdirSync(dir);

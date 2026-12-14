@@ -98,7 +98,7 @@ test("a report agent names its own tab with the local shim: no RPC, the daemon r
 	const out = readFileSync(join(workDir(id), "title-out.txt"), "utf8");
 	expect(out).toBe("ok: login redirect\nexit 0\n");
 	// No RPC: no spool folder, no MCP config, no orchestration skill; the shim and the naming lines instead.
-	expect(existsSync(join(tmpdir(), "capcomd-rpc", run, id))).toBe(false);
+	expect(existsSync(join(dir, "home", "host", "rpc", run, id))).toBe(false);
 	expect(existsSync(join(workDir(id), "capcomd-mcp.json"))).toBe(false);
 	expect(existsSync(join(workDir(id), "bin", "capcomd-title.mjs"))).toBe(true);
 	const system = readFileSync(join(workDir(id), "append-system.txt"), "utf8");
@@ -145,7 +145,7 @@ test("a worker that may not spawn names its tab through its in-VM capcomd: an RP
 	const { id } = await finished(run, "Fix the sum helper [title:Login Redirect]", "w", { report: false });
 	// Its capcomd answered (JSON, from the orchestrator), not the shim.
 	expect(JSON.parse(readFileSync(join(workDir(id), "title-out.txt"), "utf8").split("\n")[0]!)).toMatchObject({ ok: true });
-	expect(existsSync(join(tmpdir(), "capcomd-rpc", run, id, "bin", "capcomd"))).toBe(true);
+	expect(existsSync(join(dir, "home", "host", "rpc", run, id, "bin", "capcomd"))).toBe(true);
 	expect(existsSync(join(workDir(id), "capcomd-mcp.json"))).toBe(true);
 	expect(existsSync(join(workDir(id), "bin", "capcomd-title.mjs"))).toBe(false);
 	const system = readFileSync(join(workDir(id), "append-system.txt"), "utf8");
