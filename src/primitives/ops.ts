@@ -1233,11 +1233,15 @@ async function consolidatedOf(runId: string, a: ScopeAgent, declared: Record<str
   try {
     const st = await stageOnBranch(runId, { agentId: a.agentId, profile: a.profile, spec: a.spec, taskId: taskLabelOf(a, a.agentId) }, raw);
     const changes = st.applied.filter((x) => x.op !== "duplicate").length;
-    const text = st.sha
+    // The project ignores its memory (.gitignore): it answered, nothing could be committed, and it says why (done).
+    const text = st.unstaged ? st.unstaged.message : st.sha
       ? `Staged ${changes} memory change${changes === 1 ? "" : "s"} on ${st.branch} (${st.applied.map((x) => (x.op === "supersede" ? `supersede ${x.target} with ${x.id}` : `${x.op} ${x.id}`)).join(", ")})${st.refused.length ? `; ${st.refused.length} refused` : ""}.`
       : `Nothing to stage: ${st.applied.length ? "the project's memory says it already" : st.refused.length ? `all ${st.refused.length} of its changes were refused` : st.brain.proposals.length ? "its changes are all for the brain" : "it gave no changes"}.`;
     const brain = await brainProposalsOf(runId, a, st.brain);
-    return { staged: st, error: null, result: { ...summary(brain ? `${text} ${brain.text}` : text), context: { applied: st.applied, refused: [...st.refused, ...st.brain.refused].sort((x, y) => x.n - y.n).map(({ n, reason }) => ({ n, reason })), ignored: st.ignored, lint: { errors: st.lint.errors.length, warnings: st.lint.warnings }, ...(brain ? { brain: brain.result } : {}) } } };
+    // Its own summary kept, the notice that nothing could be committed after it: whoever reads it must see why.
+    const said = brain ? `${text} ${brain.text}` : text;
+    const sum = st.unstaged && typeof declared.summary === "string" && declared.summary ? { summary: `${declared.summary}\n\n${said}` } : summary(said);
+    return { staged: st, error: null, result: { ...sum, context: { applied: st.applied, refused: [...st.refused, ...st.brain.refused].sort((x, y) => x.n - y.n).map(({ n, reason }) => ({ n, reason })), ignored: st.ignored, lint: { errors: st.lint.errors.length, warnings: st.lint.warnings }, ...(st.unstaged ? { unstaged: st.unstaged } : {}), ...(brain ? { brain: brain.result } : {}) } } };
   } catch (e) {
     const error = `its memory changes could not be staged: ${String((e as Error)?.message ?? e).slice(0, 500)}`;
     return { staged: { sha: null }, error, result: { error, context: { applied: [], refused: [], ignored: [] } } };

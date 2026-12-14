@@ -14,6 +14,7 @@ import { CANDIDATES_KV, type Candidate, type CaptureRecord } from "./capture";
 import { brainDeltas, brainOf, CONSOLIDATOR_PROFILE, stage, type Applied, type StageRefusal } from "./consolidate";
 import type { BrainProposal } from "./brain-proposals";
 import type { LintProblem } from "./lint";
+import { CONTEXT_DIR } from "./memory";
 import { fence } from "../subagents/results";
 
 export { CONSOLIDATOR_PROFILE };
@@ -252,6 +253,45 @@ export interface StagedBranch {
   /** Its proposals to the brain its profile names (null: none named), kept in kv `_context/brain/`, and those refused;
    *  `mapped`: whether the run's project maps that brain (when it doesn't, every delta for it is refused). */
   brain: { name: string | null; mapped: boolean; proposals: BrainProposal[]; refused: StageRefusal[] };
+  /** Set when its changes couldn't be committed because the project ignores the paths they write (its .gitignore):
+   *  nothing staged, `proposed` what would have been applied, `message` what to do. */
+  unstaged?: Unstaged;
+}
+
+export interface Unstaged {
+  reason: "ignored";
+  /** The paths git ignores, the rule that ignores the first, and where it is (`.gitignore:12`). */
+  paths: string[];
+  rule: string;
+  source: string;
+  proposed: Applied[];
+  message: string;
+}
+
+/** Whether git in `git` (checked out at the branch's base) ignores any of `paths`: what it would refuse to add. */
+async function ignoredIn(git: import("../merge/git").Git, paths: string[], proposed: Applied[]): Promise<Unstaged | null> {
+  const r = await git.run(["check-ignore", "-v", "--", ...paths]);
+  // 1: none ignored; anything else but 0 is git failing, which the add would report as it always did.
+  if (r.code !== 0) return null;
+  const hits = r.stdout.split("\n").filter(Boolean).map((l) => {
+    const [where, path] = l.split("\t");
+    const m = /^(.*):(\d+):(.*)$/.exec(where ?? "");
+    return { path: path ?? "", source: m ? `${m[1]}:${m[2]}` : where ?? "", rule: m?.[3] ?? "" };
+  }).filter((h) => h.path);
+  const first = hits[0];
+  if (!first) return null;
+  const { rule, source } = first;
+  const dir = CONTEXT_DIR.replace(/\/$/, "");
+  const file = source.replace(/:\d+$/, "");
+  const n = proposed.filter((x) => x.op !== "duplicate").length;
+  // A rule ignoring a folder above it (`.capcomd/`) can't be undone below it (git doesn't look inside an ignored
+  // folder): it has to become `.capcomd/*` first. Any other rule is undone by negations after it.
+  const above = dir.split("/").slice(0, -1).map((_, k, a) => a.slice(0, k + 1).join("/"));
+  const bare = rule.replace(/^\//, "").replace(/\/$/, "");
+  const how = above.includes(bare) ? `replace "${rule}" with "${bare}/*" and add "!${dir}/" below it` : `add "!${dir}/" and "!${dir}/**" after that rule`;
+  const message = `Nothing was committed: the project ignores ${CONTEXT_DIR} (rule "${rule}" in ${source}), so its memory can't be committed. `
+    + `To keep this project's memory, un-ignore ${CONTEXT_DIR} in ${file} (${how}), then consolidate again; the ${n} change${n === 1 ? "" : "s"} it proposed are in its answer.`;
+  return { reason: "ignored", paths: hits.map((h) => h.path), rule, source, proposed, message };
 }
 
 /** Whether run `runId` was started with a mapping for brain `name` (kv `_context`, src/context/project.ts, checked as
@@ -329,6 +369,10 @@ export async function stageOnBranch(runId: string, a: { agentId: string; profile
     if (existing) return { ...out, sha: existing };
     if (!staged.writes.length) return out;
     await git.ok(["checkout", "-q", "-B", "capcomd-context", base]);
+    // The project's .gitignore (at the commit the branch is cut from) ignoring its memory: git won't add it, and
+    // capcomd doesn't force it past the project's own rule. Nothing staged, and the result says why and what to do.
+    const unstaged = await ignoredIn(git, staged.writes.map((w) => w.path), staged.applied);
+    if (unstaged) return { ...out, applied: [], unstaged };
     for (const w of staged.writes) writeIn(git.cwd, w.path, w.text);
     await git.ok(["add", "--", ...staged.writes.map((w) => w.path)]);
     const lines = staged.applied.filter((x) => x.op !== "duplicate").map((x) => `- ${x.op} ${x.op === "supersede" ? `${x.target} with ${x.id}` : x.id}`);
