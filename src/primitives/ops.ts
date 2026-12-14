@@ -2600,6 +2600,46 @@ export async function pendingMerges(runId: string) {
   return ops.map((op) => ({ taskId: op.id, kind: "merge" as const, targetBranch: (op.data.target as string) ?? null, since: new Date(op.updatedAt).toISOString(), ref: op.data.ref as string }));
 }
 
+/**
+ * Capability agents.ask, the operator's view: the run's open questions (and profile proposals), oldest first: who asked
+ * (its id and title), of whom (`to`: null is the user), since when, the question, its recommendation and options. What
+ * `capcomd status` and capcomd_runs list; an answered or withdrawn one is gone. A read: a run without a scope has none.
+ */
+export async function openQuestions(runId: string) {
+  const s = await existingActor("scope", [runId]).catch(() => null);
+  if (!s) return [];
+  const [qs, agents] = await Promise.all([s.listQuestions({ state: "open" }), s.listAgents({}).catch(() => [])]) as [import("../actors/questions").QuestionRow[], ScopeAgent[]];
+  const byId = new Map(agents.map((a) => [a.agentId, a]));
+  return [...qs].reverse().map((q) => {
+    const a = byId.get(q.agentId);
+    return { questionId: q.questionId, agentId: q.agentId, title: a ? shownTitle(a.titleState, redactShapes(a.task)).title : null, to: q.to, kind: q.kind,
+      question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds, since: new Date(q.askedAt).toISOString(), sinceMs: q.askedAt };
+  });
+}
+export type OpenQuestion = Awaited<ReturnType<typeof openQuestions>>[number];
+
+/**
+ * `capcomd answer <runId> <qst-…|agt-…> <text>` (or `recommended`): the operator answers a question by its id (or the
+ * open question of an agent), as the app's question card does (the scope's answerQuestion): the answer is a message to
+ * the asker that continues it as its next turn. The operator is a person: their answer wins over an agent's.
+ */
+export async function answerOpenQuestion(runId: string, ref: string, o: { answer?: string | null; recommended?: boolean; note?: string | null; by?: string; key?: string }) {
+  await assertEngine();
+  const s = await existingActor("scope", [runId]);
+  if (!s) throw new RelayError("not_found", `run ${runId} not found`, "List your runs with capcomd_runs, or check the run id.");
+  let questionId = ref;
+  if (!ref.startsWith("qst-") && !ref.startsWith("prp-")) {
+    const mine = (await s.listQuestions({ agentId: ref })) as import("../actors/questions").QuestionRow[];
+    const q = mine.find((x) => x.state === "open") ?? mine[0];
+    if (!q) throw new RelayError("not_found", `${ref} has no question in ${runId}`, `List the run's open questions with \`capcomd status ${runId}\`.`);
+    questionId = q.questionId;
+  }
+  const r: any = await s.answerQuestion({ questionId, by: o.by ?? "operator", ...(o.recommended ? { recommended: true } : { answer: o.answer ?? "" }), note: o.note ?? null, ...(o.key ? { key: o.key } : {}) }).catch(asRelay);
+  const q = r.question as import("../actors/questions").QuestionRow;
+  return { runId, questionId: q.questionId, agentId: q.agentId, answer: q.answer, recommended: q.answer != null && q.answer.trim().toLowerCase() === q.recommend.trim().toLowerCase(),
+    seq: r.seq ?? null, ...(r.continued ? { continued: true } : {}), ...(r.replayed ? { replayed: true } : {}) };
+}
+
 function opView(op: import("../actors/scope").ScopeOp) {
   return { id: op.id, kind: op.kind, state: op.state, ...op.data, result: op.result };
 }

@@ -14,13 +14,16 @@ Usage:
                                        unless --operator
                                        Start or resume a run (EXPERIMENTAL: the recipe's planner
                                        and judge still use a fake model; see STATUS.md)
-  capcomd status <runId>                 Show run status
+  capcomd status <runId>                 Show run status (and its agents' open questions)
   capcomd cancel <runId>                 Cancel a run
   capcomd events <runId> [--cursor N] [--limit N]
                                        List lifecycle events (alias: replay)
   capcomd trace <runId>                  Show the span waterfall
   capcomd approve <runId> <taskId|mrgId> [--deny] [--reason R]
                                        Approve (or deny) a merge parked in awaiting_approval
+  capcomd answer <runId> <qst-…|agt-…> "<answer>" [--note N] | --recommended
+                                       Answer an agent's open question (\`capcomd status\` lists them); the
+                                       agent continues with your answer as its next turn
   capcomd env build [--force]            Bake agent CLIs + repo deps into a snapshot (no secrets)
   capcomd env build --project [--repo URL] [--force]
                                        boxd: the project's template (its whole history, setup step run), which
