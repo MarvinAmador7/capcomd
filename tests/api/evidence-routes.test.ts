@@ -191,6 +191,36 @@ describe("GET /v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", () => {
 		expect((await get(`${base}?grep=${"a".repeat(200)}`)).status).toBe(200);
 	});
 
+	test("grep is a fixed string, matched without regard to case: no regular expression runs on the daemon", async () => {
+		const w = runner();
+		const text = await w.artifact("grep.txt", ["a.b one", "A.B two", "axb three", "(a+)+$ written out", "nothing here"].join("\n") + "\n", "text/plain");
+		const id = await w.record(draft({ artifacts: [text] }));
+		const base = `/v1/runs/${RUN}/evidence/${id}/artifacts`;
+		const grep = async (name: string, pattern: string) => {
+			const res = await get(`${base}/${name}?grep=${encodeURIComponent(pattern)}`);
+			expect([pattern, res.status]).toEqual([pattern, 200]);
+			return (await res.json()) as any;
+		};
+		// The dot is a dot: "axb" is not a match; "A.B" finds both cases.
+		expect((await grep("grep.txt", "A.B")).lines.map((l: any) => l.text)).toEqual(["a.b one", "A.B two"]);
+		expect((await grep("grep.txt", "(A+)+$")).lines.map((l: any) => l.n)).toEqual([4]);
+		// What is not a regular expression is still a pattern: no 422.
+		expect((await grep("grep.txt", "(")).lines.map((l: any) => l.n)).toEqual([4]);
+	});
+
+	test("a pattern a regular expression would backtrack on answers at once", async () => {
+		const w = runner();
+		// Lines a backtracking pattern takes long over (JSC gives up on each after about 400 ms).
+		const slow = await w.artifact("slow.txt", Array.from({ length: 10 }, () => `${"a".repeat(5000)}!`).join("\n") + "\n", "text/plain");
+		const id = await w.record(draft({ artifacts: [slow] }));
+		const started = performance.now();
+		const res = await get(`/v1/runs/${RUN}/evidence/${id}/artifacts/slow.txt?grep=${encodeURIComponent("(a+)+$")}`);
+		const took = performance.now() - started;
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ matched: 0, total: 10 });
+		expect(took).toBeLessThan(1000);
+	}, 30_000);
+
 	test("a binary artifact is served as its bytes; an unknown artifact or record is 404", async () => {
 		const id = await seeded();
 		const res = await get(`/v1/runs/${RUN}/evidence/${id}/artifacts/shot.png`);

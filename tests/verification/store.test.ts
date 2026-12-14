@@ -124,10 +124,22 @@ describe("artifacts", () => {
 		expect(excerptOf("\x1b[31merror\x1b[0m: boom\n")).toBe("error: boom");
 	});
 
+	test("a grep is a fixed string matched without regard to case, unless it asks for a regular expression", () => {
+		const ref = store.putArtifact("grep.txt", "a.b one\nA.B two\naxb three\n(a+)+$ written out\n", "text/plain");
+		const n = (o: Parameters<EvidenceStore["readArtifact"]>[1]) => store.readArtifact(ref.digest, o)!.lines.map((l) => l.n);
+		expect(n({ grep: "A.B" })).toEqual([1, 2]);
+		expect(n({ grep: "A.B", match: "fixed" })).toEqual([1, 2]);
+		expect(n({ grep: "(" })).toEqual([4]);
+		expect(n({ grep: "(a+)+$", from: 2 })).toEqual([4]);
+		// A regular expression, as it is written: case counts, a dot is any character.
+		expect(n({ grep: "A.B", match: "regex" })).toEqual([2]);
+		expect(n({ grep: "^a.b", match: "regex" })).toEqual([1, 3]);
+	});
+
 	test("row 9: a grep over an artifact returns at most 400 lines", () => {
 		const text = Array.from({ length: 5000 }, (_, i) => (i % 2 ? `warn ${i + 1}` : `ok ${i + 1}`)).join("\n") + "\n";
 		const ref = store.putArtifact("output.txt", text, "text/plain");
-		const hit = store.readArtifact(ref.digest, { grep: "^warn" })!;
+		const hit = store.readArtifact(ref.digest, { grep: "^warn", match: "regex" })!;
 		expect(hit.lines.length).toBe(400);
 		expect(hit.lines[0]).toEqual({ n: 2, text: "warn 2" });
 		expect(hit.lines.every((l) => l.text.startsWith("warn"))).toBe(true);
@@ -138,7 +150,7 @@ describe("artifacts", () => {
 		expect(store.readArtifact(ref.digest, { tail: 2 })!.lines).toEqual([{ n: 4999, text: "ok 4999" }, { n: 5000, text: "warn 5000" }]);
 		expect(store.readArtifact(ref.digest, { tail: 4000 })!.lines.length).toBe(400);
 		expect(store.readArtifact(ref.digest, {})!.lines.length).toBe(400);
-		expect(code(() => store.readArtifact(ref.digest, { grep: "(" }))).toBe("invalid_grep");
+		expect(code(() => store.readArtifact(ref.digest, { grep: "(", match: "regex" }))).toBe("invalid_grep");
 		// An unknown digest reads as null; one that is not a digest never becomes a path.
 		expect(store.readArtifact(`sha256:${"0".repeat(64)}`, {})).toBeNull();
 		expect(code(() => store.readArtifact("sha256:../../key", {}))).toBe("invalid_digest");
