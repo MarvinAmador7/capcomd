@@ -38,3 +38,96 @@ export function parseUnits(output: string): Units | null {
 	const failedNames = lines.map((l) => FAILED.exec(l)?.[1]).filter((n): n is string => !!n);
 	return { units: passed + failed, passed, failed, failedNames, runner: "bun" };
 }
+
+/** One failing test: its name as the runner gives it; `firstLine`: for a timeout, bun's marker ("this test timed out
+ *  after 20000ms."), else the first error line bun printed before its "(fail)" line ("" when none); `ms`: how long it
+ *  ran, as printed; `file`: the test file, as bun names it in the header it prints before that file's failures
+ *  ("tests/a.test.ts", relative to where bun ran), null when none was printed before it. */
+export interface TestFailure { name: string; file: string | null; firstLine: string; timedOut: boolean; ms?: number }
+/** Every failing test of a bun test run (complete, in the order printed) and why the run failed: `timeout` when every
+ *  failing test failed by its own time limit (or a hook's) and nothing else failed; `failure` otherwise. `failed`: bun's
+ *  count; `errors`: its count of errors outside any test; `parallel`: a `--parallel` run, where bun prints a test's error
+ *  text out of step with its "(fail)" line, so a non-timeout's `firstLine` is only the nearest error before it;
+ *  `timedOutFiles`: the distinct files of the tests that timed out, in the order printed; `filesKnown`: every test that
+ *  timed out has its file. */
+export interface FailureReport {
+	cause: "timeout" | "failure"; failed: number; errors: number; parallel: boolean; failures: TestFailure[]; timedOutFiles: string[]; filesKnown: boolean;
+}
+
+/** The line bun prints right after the "(fail)" line of a test that ran out of time (bun 1.4.3). */
+const TIMED_OUT = /^ {2}\^ (this test timed out after \d+ms\.|a beforeEach\/afterEach hook timed out for this test\.)$/;
+/** How bun begins an error it prints: "error: …", a bare "error" (a thrown non-Error), "TypeError: …". */
+const ERROR = /^(?:error|[A-Z]\w*(?:Error|Exception))(?::|$)/;
+const ERRORS = /^\s*(\d+) errors?$/;
+/** bun's line before it lists the failing tests again, at the end of a run of several files. */
+const RECAP = /^\d+ tests? failed:$/;
+const LIST = /^\d+ tests? (?:failed|skipped|todo):$/;
+const RAN = /^Ran \d+ tests? across \d+ files?\./;
+/** `bun run`'s own last line when the script it ran exited nonzero. */
+const SCRIPT_EXIT = /^error: script ".*" exited with code \d+$/;
+/** The header bun prints before a file's failures ("tests/a.test.ts:"). */
+const FILE = /^\S.*\.(?:test|spec|_test|_spec)\.[cm]?[jt]sx?:$/;
+const DURATION = /\[(\d+(?:\.\d+)?)(m?s)\]$/;
+
+/**
+ * The failing tests of a bun test run, or null when nothing says any failed (no summary: an output cut before it, or
+ * not bun's; or 0 fail and no errors). The failing tests are the ones bun lists again at the end of a run of several
+ * files ("19 tests failed:", then each "(fail)" line), else every "(fail)" line. A timeout only when all of these hold,
+ * else a failure: each of them has bun's timeout marker on the next line; they are exactly as many as bun counted; no error
+ * line anywhere (an assertion's or a throw's, wherever a parallel run printed it), no error outside a test; nothing but
+ * `bun run`'s exit line after the last summary.
+ * What it can tell: a test cannot add lines that make a real failure a timeout (its assertion's error line stays, and
+ * a forged "(fail)" pair is one more than bun counted). What it cannot: whether a timed-out test would have passed or
+ * hangs for a reason in the change (a deadlock is a timeout here too); a command that ran after the tests, failed and
+ * printed nothing at all; and a test that prints a list line of its own ("1 tests failed:") hides the failing tests
+ * printed before it when bun prints no list (still a failure, though, when any of them was not a timeout).
+ */
+export function failureReport(output: string): FailureReport | null {
+	const units = parseUnits(output);
+	if (!units) return null;
+	const lines = stripAnsi(output).split(/\r?\n/);
+	const failures: TestFailure[] = [];
+	// `unhandled`: the dashed lines left to pass of an "# Unhandled error" block (its error is no test's own).
+	// `recap`: where in `failures` bun's own list at the end begins (-1: none).
+	let counted = 0, blocks = 0, errorLines = 0, lastRan = -1, blockError = "", unhandled = 0, recap = -1;
+	let file: string | null = null;
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i]!;
+		const e = ERRORS.exec(line);
+		if (e) counted += Number(e[1]);
+		if (RAN.test(line)) lastRan = i;
+		if (/^# Unhandled error/.test(line)) { blocks++; unhandled = 2; continue; }
+		if (unhandled && /^-+$/.test(line)) { unhandled--; continue; }
+		if (FILE.test(line)) { file = line.slice(0, -1); blockError = ""; }
+		// bun's lists at the end ("12 tests skipped:", "2 tests failed:") name no file.
+		if (LIST.test(line)) file = null;
+		if (RECAP.test(line)) { recap = failures.length; blockError = ""; continue; }
+		if (ERROR.test(line) && !SCRIPT_EXIT.test(line)) { errorLines++; if (!blockError && !unhandled) blockError = line.trim(); continue; }
+		const failed = FAILED.exec(line);
+		if (!failed) continue;
+		const d = DURATION.exec(line);
+		const ms = d ? Number(d[1]) * (d[2] === "s" ? 1000 : 1) : undefined;
+		const marker = TIMED_OUT.exec(lines[i + 1] ?? "");
+		failures.push({ name: failed[1]!, file, firstLine: marker ? marker[1]! : blockError, timedOut: !!marker, ...(ms !== undefined ? { ms } : {}) });
+		blockError = "";
+		if (marker) i++;
+	}
+	// With bun's list at the end, it is the failing tests; each takes its file (and a non-timeout its first line) from
+	// where it was printed before, one for one (tests of one name in several files are told apart only by count).
+	if (recap >= 0) {
+		const inline = failures.splice(0, recap);
+		for (const f of failures) {
+			const at = inline.findIndex((x) => x.name === f.name && x.timedOut === f.timedOut);
+			const was = at < 0 ? undefined : inline.splice(at, 1)[0]!;
+			f.file = was?.file ?? null;
+			if (!f.timedOut) f.firstLine = was?.firstLine ?? "";
+		}
+	}
+	const late = failures.filter((f) => f.timedOut);
+	const timedOutFiles = [...new Set(late.map((f) => f.file).filter((f): f is string => !!f))];
+	const errors = Math.max(counted, blocks);
+	if (units.failed === 0 && errors === 0) return null;
+	const after = lastRan < 0 ? [] : lines.slice(lastRan + 1).filter((l) => l.trim() && !SCRIPT_EXIT.test(l.trim()));
+	const timeout = units.failed > 0 && failures.length === units.failed && failures.every((f) => f.timedOut) && errorLines === 0 && errors === 0 && after.length === 0;
+	return { cause: timeout ? "timeout" : "failure", failed: units.failed, errors, parallel: /^bun test .*\d+x PARALLEL/m.test(stripAnsi(output)), failures, timedOutFiles, filesKnown: late.every((f) => f.file !== null) };
+}

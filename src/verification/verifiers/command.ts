@@ -1,6 +1,7 @@
 // The `command` verifier (docs/specs/verification-layer/verifier-interface.md §4.1): kind `command`, claim
 // `checks_pass`. A check run becomes an evidence record with the whole output as an artifact, an excerpt, units of work,
-// and `inconclusive` when it could not run (outcome.ts). It runs nothing itself: the check run is WP-46's `runCheck`,
+// its failing tests as a second artifact (failures.json), and `inconclusive` when it could not run or its failing tests
+// all ran out of time (outcome.ts). It runs nothing itself: the check run is WP-46's `runCheck`,
 // handed in by whoever builds the verifier (the pipeline, over the integrated worktree), since a claim names a check
 // and the command is the run's own.
 import { readFileSync, rmSync } from "fs";
@@ -8,7 +9,7 @@ import type { Claim } from "../../../packages/plugin/src/shapes";
 import type { EvidenceDraft, Verifier, VerifierContext, VerifierDescriptor } from "../../../packages/plugin/src/verifier";
 import type { ChecksResult } from "../../merge/verify";
 import { outcomeOf } from "../outcome";
-import { parseUnits } from "../reach";
+import { failureReport, parseUnits } from "../reach";
 import { excerptOf } from "../store";
 
 /** One run of a named operator check on the subject tree. `command`: what the run's recorded checks name for it ("" when
@@ -66,15 +67,26 @@ export function commandVerifier(deps: CommandVerifierDeps): Verifier {
 				summary: cut(`${check}: no command is configured for this check`), excerpt: null, artifacts: [], durationMs, queuedMs,
 			});
 		}
-		let { outcome, cause } = outcomeOf({ code: result.code, stage: result.stage, timedOut: result.timedOut, aborted: ctx.signal.aborted });
-		// Only a command that ran to its end has a count worth reading.
-		const units = outcome === "pass" || outcome === "fail" ? parseUnits(whole) : null;
+		const end = { code: result.code, stage: result.stage, timedOut: result.timedOut, aborted: ctx.signal.aborted };
+		const ran = outcomeOf(end).outcome;
+		// Only a command that ran to its end has a count worth reading, and only a failed one its failing tests: when all
+		// of them ran out of time, it could not finish (inconclusive/timeout), which is not the change failing them.
+		const units = ran === "pass" || ran === "fail" ? parseUnits(whole) : null;
+		const report = ran === "fail" ? failureReport(whole) : null;
+		let { outcome, cause } = outcomeOf({ ...end, testTimeoutsOnly: report?.cause === "timeout" });
 		if (outcome === "pass" && units?.units === 0) { outcome = "inconclusive"; cause = "vacuous"; }
 		const counts = units ? `${units.passed} pass, ${units.failed} fail` : "";
+		const late = report?.failures.filter((f) => f.timedOut) ?? [];
+		// The real failures first, the first with its first line; then how many only ran out of time.
+		const real = report?.failures.filter((f) => !f.timedOut) ?? [];
+		const failed = report
+			? `${counts ? ` (${counts}${late.length ? `; ${late.length} timed out` : ""})` : ""}${real.length ? `: ${real.map((f, i) => (i === 0 && f.firstLine ? `${f.name}: ${f.firstLine}` : f.name)).join("; ")}` : late.length ? `: ${late.map((f) => f.name).join("; ")}` : ""}`
+			: `${counts ? ` (${counts})` : ""}${units?.failedNames.length ? `: ${units.failedNames.join("; ")}` : ""}`;
 		const said =
 			outcome === "pass" ? `passed${counts ? ` (${counts})` : ""}${result.where === "reused" ? "; this tree passed it before, not run again" : ""}`
-			: outcome === "fail" ? `failed, exit ${result.code}${counts ? ` (${counts})` : ""}${units?.failedNames.length ? `: ${units.failedNames.join("; ")}` : ""}`
+			: outcome === "fail" ? `failed, exit ${result.code}${failed}`
 			: cause === "vacuous" ? "exit 0, but 0 tests ran"
+			: cause === "timeout" && !result.timedOut ? `could not finish: ${late.length} of ${report!.failed} failing tests timed out, exit ${result.code} (${counts}): ${late.map((f) => f.name).join("; ")}`
 			: cause === "timeout" ? `stopped at its time limit${run.timeoutMs ? ` (${run.timeoutMs} ms)` : ""}`
 			: cause === "cancelled" ? "cancelled"
 			: cause === "environment" ? (result.stage ? `could not run (${result.stage}): ${firstLine(result.output)}` : `exit ${result.code}: a program the check runs was not found`)
@@ -90,6 +102,11 @@ export function commandVerifier(deps: CommandVerifierDeps): Verifier {
 			// A store at its bound refuses the artifact: the outcome is still recorded, and says the output is not there.
 			try { draft.artifacts = [await ctx.evidence.artifact("output.txt", whole, "text/plain")]; }
 			catch (e) { draft.summary = cut(`${draft.summary} (output not stored: ${firstLine(e instanceof Error ? e.message : String(e))})`); }
+		}
+		// Every failing test, named, with its first line and whether it ran out of time: the summary has room for a few.
+		if (report) {
+			try { draft.artifacts.push(await ctx.evidence.artifact("failures.json", JSON.stringify(report, null, 2), "application/json")); }
+			catch (e) { draft.summary = cut(`${draft.summary} (failing tests not stored: ${firstLine(e instanceof Error ? e.message : String(e))})`); }
 		}
 		return ctx.evidence.record(draft);
 	}
