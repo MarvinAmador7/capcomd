@@ -3,7 +3,7 @@
 // VM, a child's branch, and is refused a command of its own or a check of itself. The operator's check of the same
 // commit is the same check (one id, one run); the run's events and the router's log say what happened. A check's
 // output and its failure come back whole; identical checks running at once run once; a check waits for a machine slot
-// where the place has a cap, as an agent does.
+// where the place has a cap, as an agent does, except one an agent asks for, which runs on that agent's own slot.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -106,25 +106,34 @@ test("the output and a failure come back whole; identical checks at once run onc
   expect((await w.cj(["check", run, "../x"])).j.error.code).toBe("usage");
 }, 120_000);
 
-test("a check waits for a machine slot where the place has a cap, as an agent does", async () => {
+test("a check waits for a machine slot where the place has a cap; an agent that asks runs it on its own slot", async () => {
   const run = await newRun(w);
   const worker = w.script("slow-worker", WORKER);
   const flag = join(w.dir, `worker-done-${Date.now()}`);
-  // Two slots: the router has one, its slow worker the other; the router's check waits for the worker to finish.
+  const checked = join(w.dir, `router-checked-${Date.now()}`);
+  // Two slots: the router has one, its slow worker the other. The router's own check runs on the router's slot (it
+  // waits for it, so it lends it) while the worker still runs; the operator's check, asked then, has no slot of its own
+  // to lend and waits for the worker to give its slot back.
   const router = w.script("slot-router", `W=${JSON.stringify(worker)}
-a=$(capcomd spawn --profile worker --task "slow" --key s --children.maxChildren=0 --contract "$($S/json script="SLEEP=4 FILE=src/s.txt $W; touch ${flag}")" | $S/jget agentId)
+a=$(capcomd spawn --profile worker --task "slow" --key s --children.maxChildren=0 --contract "$($S/json script="SLEEP=6 FILE=src/s.txt $W; touch ${flag}")" | $S/jget agentId)
 sleep 1
 c=$(capcomd check trunk --key slot)
 echo "slot-wait: $(printf "%s" "$c" | $S/jget result.timings.slotWaitMs)"
 echo "worker-done-first: $([ -e ${flag} ] && echo yes || echo no)"
+touch ${checked}
 capcomd await $a >/dev/null
 capcomd result --summary checked >/dev/null`);
   const root = await spawnRoot(w, run, "router", router);
+  for (let i = 0; i < 900 && !existsSync(checked); i++) await new Promise((r) => setTimeout(r, 100));
+  const op = (await w.cj(["check", run, "trunk", "--checks", `[ -e ${flag} ] && echo ran-after-worker || echo ran-while-worker-ran`, "--key", "op-slot"])).j;
   const done = (await waitAll(w, run, [root])).agents[0];
   const logs = (await w.cj(["logs", run, root])).j.lines.map((l: any) => l.line).join("\n");
   if (done.status !== "done") console.log(logs);
   expect(done.status).toBe("done");
-  expect(logs).toContain("worker-done-first: yes");
-  expect(Number(/slot-wait: (\d+)/.exec(logs)![1])).toBeGreaterThan(1000);
+  expect(logs).toContain("worker-done-first: no");
+  expect(Number(/slot-wait: (\d+)/.exec(logs)![1])).toBeLessThan(1000);
+  expect(op).toMatchObject({ state: "passed" });
+  expect(String(op.result.checks.output)).toContain("ran-after-worker");
+  expect(op.result.timings.slotWaitMs).toBeGreaterThan(1000);
   expect(existsSync(flag)).toBe(true);
 }, 180_000);

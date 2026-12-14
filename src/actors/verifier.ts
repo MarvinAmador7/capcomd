@@ -16,18 +16,65 @@ const checking = new Map<string, Promise<CheckResult>>();
 /** A check's outcome and how long it waited for a machine slot. */
 export interface CheckResult { outcome: CheckOutcome; slotWaitMs: number }
 
+/** How long a check waits for a machine slot before it gives up, by default: `capcomd check`'s and a direct verify's
+ *  alike (CAPCOMD_CHECK_SLOT_WAIT_MS overrides it). */
+export const CHECK_SLOT_WAIT_MS = 20 * 60_000;
+/** How often a waiting check asks again, by default (CAPCOMD_CHECK_SLOT_POLL_MS overrides it). */
+export const CHECK_SLOT_POLL_MS = 2000;
+const slotWaitMs = () => Number(process.env.CAPCOMD_CHECK_SLOT_WAIT_MS ?? CHECK_SLOT_WAIT_MS);
+const slotPollMs = () => Number(process.env.CAPCOMD_CHECK_SLOT_POLL_MS ?? CHECK_SLOT_POLL_MS);
+
+/** Agents' slots lent to their own checks now, by the slot's name: one check at a time on each. */
+const lent = new Set<string>();
+
+/** The slot `agentId` holds on `slots` now (its machine's name, or its parked machine's when it was woken), or null. */
+async function slotOf(runId: string, agentId: string, slots: import("../providers/capacity").AgentSlots): Promise<string | null> {
+  const a = await (await import("../core/relay")).client().scope.getOrCreate([runId]).getAgent({ agentId }).catch(() => null);
+  if (!a || typeof a.epoch !== "number") return null;
+  const { machineNameFor } = await import("../providers/machines");
+  const { agentVmIdemKey } = await import("./agent-workflow");
+  const parked = await (await import("../agents/continue")).parkedMachine(runId, agentId).catch(() => null);
+  return [machineNameFor(agentVmIdemKey(runId, agentId, a.epoch)), parked?.name].find((n): n is string => !!n && slots.holds(n)) ?? null;
+}
+
 /**
  * A machine slot for a check's sandbox where the run's place has a cap (src/providers/capacity.ts: Docker's memory over
- * the per-agent budget), as an agent waits for one: held while the command runs, given back after. Gives up after
- * CAPCOMD_CHECK_SLOT_WAIT_MS (20 minutes), and the check fails saying so.
+ * the per-agent budget), held while the command runs, given back after. `asker`: the agent that asked for the check (a
+ * verify's or a `capcomd check`'s `askedBy`), which waits for it: when it holds a slot on that place, the check runs on
+ * that slot (lent: one of its checks at a time), so an agent never waits for a slot that only it could give back. Else
+ * (the operator, a driver, a plugin, an agent elsewhere or parked) the check waits its turn with the agents. Gives up after
+ * CAPCOMD_CHECK_SLOT_WAIT_MS (CHECK_SLOT_WAIT_MS), and the check fails saying so.
  */
-async function checkSlot(runId: string, checkId: string, source: Record<string, string | undefined>): Promise<{ waitedMs: number; release: () => void }> {
+async function checkSlot(runId: string, checkId: string, source: Record<string, string | undefined>, asker?: string | null): Promise<{ waitedMs: number; release: () => void }> {
   let place: string | null = null;
   // `source` is the run's sandbox env (verify.ts runTests): its place is the run's own, else this process's.
   try { place = (await import("../providers/registry")).sandboxName(source); } catch { /* unknown: no cap */ }
-  const { holdSlot } = await import("../providers/capacity");
-  return holdSlot(place, `capcomd-check-${runId}-${checkId}`, { pollMs: Number(process.env.CAPCOMD_CHECK_SLOT_POLL_MS ?? 2000), waitMs: Number(process.env.CAPCOMD_CHECK_SLOT_WAIT_MS ?? 20 * 60_000) })
-    .catch((e) => { throw new Error(`${(e as Error).message}, so the checks didn't run`); });
+  const { holdSlot, slotsFor } = await import("../providers/capacity");
+  const waitMs = slotWaitMs(), pollMs = slotPollMs(), since = Date.now();
+  const didnt = (e: unknown) => { throw new Error(`${(e as Error).message}, so the checks didn't run`); };
+  const slots = asker ? slotsFor(place) : null;
+  const own = slots && asker ? await slotOf(runId, asker, slots).catch(() => null) : null;
+  if (slots && own) {
+    // Its other check on that slot ends first (each is bounded by its own limits).
+    while (lent.has(own)) {
+      if (Date.now() - since > waitMs) didnt(new Error(`no machine slot came free on ${place} in ${Math.max(1, Math.round((Date.now() - since) / 60_000))} minute(s) (the slot of ${asker}, which asked, ran another of its checks all that time)`));
+      await new Promise((r) => setTimeout(r, pollMs));
+    }
+    if (slots.holds(own)) {
+      lent.add(own);
+      return { waitedMs: Date.now() - since, release: () => { lent.delete(own); } };
+    }
+    // It gave its slot back meanwhile (it ended, or was parked): a free one, as anyone waits for it.
+  }
+  return holdSlot(place, `capcomd-check-${runId}-${checkId}`, { pollMs, waitMs: Math.max(0, waitMs - (Date.now() - since)) })
+    .then((s) => ({ ...s, waitedMs: Date.now() - since }), didnt);
+}
+
+/** Who asked for the op `opId` (an agent's id, from its record's `askedBy`), or null: the operator, a driver, a plugin. */
+async function askerOf(runId: string, opId: string | undefined): Promise<string | null> {
+  if (!opId) return null;
+  const op = await (await import("../core/relay")).client().scope.getOrCreate([runId]).getOp({ opId }).catch(() => null);
+  return typeof op?.data?.askedBy === "string" ? op.data.askedBy : null;
 }
 
 export const verifierActor = actor({
@@ -138,14 +185,17 @@ export const verifierActor = actor({
      * its time limit, and `outputFile`, a temporary file with the whole output that the caller deletes. Named `runCheck`
      * because `check` is `capcomd check`'s action, below.
      *
-     * The command takes the machine slot `capcomd check` takes (checkSlot), only when it really runs (not for a reused
-     * pass, nor with no command), held while it runs and given back however it ends; `slot.waitedMs` says how long it
-     * waited. No slot within CAPCOMD_CHECK_SLOT_WAIT_MS: the command never runs, and the answer is checks that couldn't
+     * The command takes the machine slot `capcomd check` takes (checkSlot: the asking agent's own while it waits, else a
+     * free one), only when it really runs (not for a reused pass, nor with no command), held while it runs and given back
+     * however it ends; `slot.waitedMs` says how long it waited. No slot within CAPCOMD_CHECK_SLOT_WAIT_MS: the command never runs, and the answer is checks that couldn't
      * run (stage "setup", `slot.refused` saying why), never the branch's failure. The wait never holds the target's lock
      * (a verify takes none; a merge's own recheck, under that lock, takes no slot).
      */
-    async runCheck(_c, params: { worktree: string; runId: string; taskId: string; branch: string; target?: string; testCommand?: string }): Promise<ChecksResult> {
+    async runCheck(c, params: { worktree: string; runId: string; taskId: string; branch: string; target?: string; testCommand?: string }): Promise<ChecksResult> {
       const { runCheck } = await import("../merge/direct");
+      // This actor is the verification's ([run, vfy id]): its record says which agent, if any, asked and waits.
+      const key = (c as { key?: unknown }).key;
+      const vfyId = Array.isArray(key) && typeof key[1] === "string" ? key[1] : undefined;
       const { basename } = await import("path");
       let waitedMs = 0;
       let refused: { reason: string; message: string; where: import("../merge/verify").ChecksMode } | null = null;
@@ -153,7 +203,7 @@ export const verifierActor = actor({
       const name = `verify-${basename(params.worktree)}`;
       const beforeRun = async (where: import("../merge/verify").ChecksMode, source: Record<string, string | undefined>) => {
         const t0 = Date.now();
-        try { const s = await checkSlot(params.runId, name, source); waitedMs = s.waitedMs; return s.release; }
+        try { const s = await checkSlot(params.runId, name, source, await askerOf(params.runId, vfyId)); waitedMs = s.waitedMs; return s.release; }
         catch (e) {
           const message = String((e as Error)?.message ?? e);
           refused = { reason: message.replace(/, so the checks didn't run$/, ""), message, where };
@@ -183,7 +233,8 @@ export const verifierActor = actor({
      * `capcomd check` (plugin API §16.1): the run's checks on one commit as it is (src/merge/check.ts), merging nothing.
      * One per check id in the engine, whoever asks (the operator's CLI, a driver, an agent in its VM): a second call while
      * it runs shares that run, a call after it ended gets its recorded outcome, and one after an engine restart runs it
-     * again. The command waits for a machine slot where the run's sandbox has a cap (Docker's memory), as an agent does.
+     * again. The command waits for a machine slot where the run's sandbox has a cap (Docker's memory), as an agent does; an
+     * agent that asked runs it on its own slot while it waits (checkSlot).
      */
     async check(c, params: { checkId: string; runId: string; branch: string; sha: string; testCommand?: string }) {
       const key = `${params.runId}\0${params.checkId}`;
@@ -205,7 +256,7 @@ export const verifierActor = actor({
         const outcome: CheckOutcome = !cfg
           ? { status: "passed", sha: params.sha, command: "", output: "(no repository configured)", where: "none", fetchMs: 0, checksMs: 0 }
           : await withSpan("git.check", { "relay.run_id": params.runId, "git.operation": "check", "git.ref": params.branch, "git.sha": params.sha, "relay.check_id": params.checkId },
-            () => checkCommit(cfg, { ...params, beforeRun: async (_where, source) => { const s = await checkSlot(params.runId, params.checkId, source); slotWaitMs = s.waitedMs; return s.release; } }))
+            () => checkCommit(cfg, { ...params, beforeRun: async (_where, source) => { const s = await checkSlot(params.runId, params.checkId, source, await askerOf(params.runId, params.checkId)); slotWaitMs = s.waitedMs; return s.release; } }))
             .catch((e): CheckOutcome => ({ status: "error", reason: String((e as Error)?.message ?? e).slice(0, 1000), fetchMs: 0 }));
         const result: CheckResult = { outcome, slotWaitMs };
         const state = outcome.status === "passed" ? "passed" : "failed";

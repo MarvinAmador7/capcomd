@@ -2350,10 +2350,11 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
             try { r = await checkRun(d.checks); } catch (e) { failure = e; throw e; }
             // The wait for a machine slot is the record's queue time, not the check's.
             const queuedMs = r.slot?.waitedMs ?? 0;
-            t.checksMs = Math.max(0, Date.now() - c1 - queuedMs);
+            // No slot came free: the checks couldn't run (no run time, so nothing says they ran on the combined code),
+            // which is not the branch's tests failing.
+            if (!r.slot?.refused) t.checksMs = Math.max(0, Date.now() - c1 - queuedMs);
             t.checksWhere = r.where ?? "none";
             const i = integrated!;
-            // No slot came free: the checks couldn't run, which is not the branch's tests failing.
             const refused = r.slot?.refused ? { reason: `checks couldn't run: ${r.slot.refused} (not the branch's tests)` } : {};
             out = r.passed ? { status: "verified", sha: i.sha, output: r.output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t } : { ...checksFailure(r), ...refused, timings: t };
             // The command is the repository's own when none was given and none is configured here (the target's file names it).

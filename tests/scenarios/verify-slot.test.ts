@@ -92,6 +92,9 @@ test("nothing waits when nothing runs; a slot that never frees fails the verify 
     expect(v).toMatchObject({ state: "failed", result: { pass: false, checks: { passed: false, status: "failed", kind: "environment" } } });
     expect(v.result.checks.reason).toMatch(/^checks couldn't run: no machine slot came free on \S+ in 1 minute\(s\) \(1 of 1 in use\)/);
     expect(v.result.checks.reason).not.toContain("tests failed");
+    // Nothing says the checks ran: no combined-code line, no run time.
+    expect(v.result.combined).toBeUndefined();
+    expect(v.result.timings.checksRunMs).toBeUndefined();
     expect(String(v.result.checks.output)).toContain("so the checks didn't run");
     const rec = commandRecord(run, v.id)!;
     expect(rec).toMatchObject({ outcome: "inconclusive", cause: "environment" });
