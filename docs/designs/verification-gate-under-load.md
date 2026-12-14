@@ -19,9 +19,11 @@ complete plan on the newly identified tree. The review logs cannot clear it.
    unchanged. Replaying the evidence must give the same decision. If a race
    changes an actual answer, preserve the contradiction.
 2. Never sense how busy the Mac is. Bound capcomd's own work with fixed
-   slots and background priority. Let a slow check finish. Keep one generous
-   outer safety cap for a possible hang. Reaching it means **could not
-   finish**, never failure or flakiness.
+   slots and background priority. Stop suspected stalls only after both
+   output and the check's own CPU time stop advancing for a period learned
+   from that project and check. Use a separate project-specific outer cap
+   even for a spinning process. Either stop means **could not finish**,
+   never failure or flakiness.
 3. A real counterexample survives a timeout elsewhere, a green rerun, a restart
    and a new verify key. Every required test is accounted for. No missing proof
    can turn green. A confirmed flaky test triggers an autonomous repair.
@@ -29,6 +31,16 @@ complete plan on the newly identified tree. The review logs cannot clear it.
 4. Show what ran, where, against which target, what failed or still needs proof,
    which task runs next and what a merge would mean. Keep review mandatory
    wherever it is required today.
+
+## How to read the numbers
+
+Dates, IDs, paths, versions, exit codes, section references and list numbers
+identify things. The incident measurements and limits in the next sections
+describe the supplied evidence and existing code only. They are **observed
+facts**, never defaults for another project. In the proposal, quantities
+come from **project data**, **owner policy** with an explained default, or
+**calibration** required before enforcement. Counts such as no missing cases
+and a unique task per issue express correctness rules, not estimates.
 
 ## What happened
 
@@ -88,7 +100,10 @@ retained lines. There could be one in the missing output.
 The supplied files contain no load or process samples. The reported load
 averages, Chrome, Cap, WindowServer and `fseventsd` activity are useful leads.
 I could not access the linked friction notes. No live reproduction was
-attempted.
+attempted. The successful event reports 125.51 s inside Bun and 133,620 ms
+for check execution. I could not identify the separately reported 169 s
+in that event. Neither these observations nor a failed run's duration can
+set a limit for an unrelated check.
 
 ## Where the gate loses the distinction
 
@@ -198,7 +213,7 @@ policy, pinned from the run's base, decides what suffices for a merge.
    cases without an independent elapsed-time verdict. Check the global
    flag, per-case overrides, hooks and helper deadlines separately. A live
    outer supervisor cannot rescue a test that Bun has already aborted.
-   Migrate all four layers in a group before enabling recovery. If necessary use an
+   Migrate all these layers in a group before enabling recovery. If necessary use an
    instrumented runner with the same Bun semantics. Until proven, keep the
    original command intact, classify ambiguous results as open in shadow
    and retain the old gate. Never infer a clean report from a parsed tail.
@@ -218,11 +233,12 @@ clock corrections) and a scheduler into time-dependent logic. Keep calendar
 time separate. Advance test time explicitly after a known event. For jobs,
 keep a writer alive behind a barrier, supply known byte ranges and drive
 polls to completion. With no output listener assert zero reads. With one,
-drive ticks just before and at 400 ms after a frame, delay a look across
-multiple ticks and check no overlapping look or burst of early reads.
-Check the 16 KiB bound, exact ordered bytes for the frames requested, final
-complete output and event order. End the writer explicitly. This catches a
-read on every poll even if the OS never delivers ten ticks per second.
+drive ticks just before and at the configured frame interval, delay a
+look across multiple ticks and check no overlapping look or burst of early
+reads. Verify the specified frame size bound, exact ordered bytes for the
+frames requested, final complete output and event order. These bounds are
+project data from the behavior being tested. End the writer explicitly.
+This catches a read on every poll independently of OS scheduling.
 
 For real CLI and engine tests, wait on ready, socket acceptance, durable
 state change or process exit. Subscribe before triggering the action, check
@@ -234,51 +250,154 @@ wiring. A fixture with a fake clock cannot prove user-visible latency.
 A genuine performance requirement needs its own declared workload, place,
 measurement procedure and acceptance bounds.
 
-**Supervising execution.** Give each worker a progress record. Advance it
-on case results, distinct output milestones, completed chunks, child starts
-and exits, or an explicit transition such as “waiting for socket ready”.
-Watch each worker separately. A busy sibling, repeated output and heartbeats
-cannot establish that an assertion ran.
+### Learn how this check runs
 
-The supervisor can diagnose a possible stall from the process's own events.
-For example, a trace repeating the same step without advancing suggests a
-loop. An explicit child wait identifies where to look. If available, a
-change in that process's own cumulative CPU time while it repeats a step
-can help diagnose a spin. This optional detail stays out of the decision
-and scheduler. Never calculate the CPU share a worker received, estimate
-lost time or infer machine activity. No silence interval or CPU threshold
-stops work.
+The supervisor needs two histories. A long, silent compile and a chatty
+test suite of the same duration have different normal pauses. The primary
+stop uses the check's pauses. The backstop bounds the entire execution.
+Neither can supply an answer about the code.
 
-A runnable process may have had no turn. A blocked process may be waiting
-for a child that has had no turn. A deadlock can look identical. A snapshot
-of the worker's state or wait chain can explain a possible cause to the
-reader, but cannot fail a check. A test can still demonstrate a forbidden
-transition directly using a controlled sequence of events.
+**What is available today.** In this checkout, `runVerify` reports
+`timings.checksRunMs`. Standalone `check` reports `checksMs` and
+`slotWaitMs`. Its outer measurement includes the slot wait. In the pilot,
+`src/verification/verifiers/command.ts` records `durationMs` after subtracting
+any supplied `queuedMs`. The caller need not supply it. The pilot store
+keeps sealed records per run. No existing field gives normal output gaps.
+Use old durations only where identity, execution boundaries and fresh
+success can be proved. Never infer gaps from a final output excerpt.
 
-**One outer safety cap.** Use one supervisor outside the process group
-for each managed check execution, from launch through setup, all groups
-and teardown. The proposed initial ceiling is six hours for the entire fast
-check, far beyond its observed minutes. This is a resource cleanup policy.
-No estimate of how long a correct test should take enters the verdict.
-Waiting for a slot is outside execution. Starting another file, printing
-output, resuming an actor or reconnecting a client never restarts the cap.
+**Project data.** Build a derived history index over verified evidence.
+Key it by project, named check, resolved recipe including setup, runner
+and reporting versions, execution place and fixed concurrency profile.
+Separate a full run from a subset, baseline overlay or diagnostic recipe.
+Keep the subject tree in every sample, but share timing history across
+compatible revisions. A new recipe, toolchain or incompatible workload
+starts a new history. Give the project a policy revision key to reset a
+history explicitly. Never borrow another project's data.
 
-Remove the managed path's independent Bun, hook, helper and shell deadlines.
-Pass the same absolute boundary through provider execution. Use renewable
-leases and short durable actor calls so a transport timeout, the existing
-one-hour actor limit or a machine lease cannot silently become a shorter
-test limit. Persist the boundary, subject and completed groups across
-restarts. If a provider cannot support this contract, report the capability
-gap before dispatch. Unexpected infrastructure loss stays inconclusive.
+Record every attempt's actual elapsed execution, from dispatch after the
+slot grant through teardown, plus stage boundaries and output activity.
+For recovery that runs a smaller scope, select that scope's own history.
+Do not train full-check timing from a recovered fragment.
+Exclude queueing, review and client waits. Use a monotonic clock with a
+recorded clock domain. Count only distinct, complete, fresh successes with
+the required coverage and trustworthy timings in this history. Exclude
+failures, interruptions, cancelled runs, cache hits, duplicate deliveries,
+agent reports, unverifiable intervals across restarts and synthetic drills.
+Record a reused pass explicitly. Never mistake a short cache lookup for
+a successful execution. Keep the history reconstructible from evidence.
 
-When the cap fires, stop and reap the group, release the slot and record
-**could not finish** (`inconclusive/timeout`) with last progress and unfinished
-cases. The stop itself contributes no pass, failure or disagreement. Preserve
-any actual assertion failure already observed. Future recovery starts a
-separate recorded execution for unfinished work, bounded by a fixed count
-of recovery attempts. Avoid an endless series of automatic restarts.
-Cancellation remains explicit. Spending and artifact limits bound what can
-be started or retained, with no additional elapsed-time tests.
+For each independently supervised process group and phase, collect gaps
+between actual output events, including the initial and trailing gaps at
+launch and completion. A silent phase contributes its whole duration.
+Store each successful execution's longest gap for that phase. Define
+`Q`, its typical quiet interval, as the median of those longest gaps. That
+weights each execution equally and avoids treating the gap between two
+lines of verbose output as the time a compiler may legitimately be quiet.
+This is deliberately conservative. A silent interval can include useful
+CPU work. Check CPU progress separately before stopping. An opaque command
+has a single group. If timestamps are missing or too coarse to establish a
+positive gap, that sample cannot teach `Q`.
+
+### Project policy and first use
+
+Extend the base-pinned policy in `.capcomd/verify.json` (pilot
+`src/verification/policy.ts`) with per-check execution settings. These
+settings are proposed. The owner can override them without changing the
+candidate. Snapshot the resolved values, source, history revision, eligible
+sample IDs and counts before starting. Recompute only for future executions.
+A replay uses the original snapshot. Reject invalid values visibly.
+
+| Owner policy parameter | Proposed default and reason |
+|---|---|
+| `minSuccesses` | **3** distinct qualifying executions for each estimate. This is the smallest sample whose median resists a single extreme result. It is a starting policy, not statistical assurance. |
+| `unknownProjectCap` | **24 hours** of execution, explicitly labeled **unknown project**. This permits an unattended day of work while bounding an abandoned process. It is a configurable resource allowance, with no claim about typical duration. |
+| `quietIntervals` (`N`) | **2**. Allow a second entire typical pause beyond the first before interrupting. Validate against real successful gap traces during shadow operation. A project can explicitly disable the early stop for a phase that lacks reliable signals. |
+| `capMultiple` | **4**. Allow the typical duration plus three such durations of slack, keeping an outer bound even when output or CPU never stops. This margin is a policy choice to calibrate in shadow. |
+| `capFloor` | Default to the longest qualifying success in the current history, so the estimate never falls below a demonstrated completion. An owner can supply a duration instead. |
+| `absoluteCap` | Unset by default so the project learns. A positive explicit duration takes precedence, including on the first run. |
+| `historyScope` | All retained records in the current compatible history by default. Only qualifying successes train estimates. This avoids an arbitrary age or sample cutoff. A project can pin a narrower scope after measuring drift. |
+
+These are owner-editable defaults, not constants in the runner. **Calibration
+before enforcement** must replay representative project histories, including
+silent stages and long successful runs, against the proposed margins. Report
+which successes would have been interrupted and how long deliberately
+stalled fixtures would have occupied a slot. Adjust the policy or keep the
+check in shadow if the trade-off is unacceptable. For a new project with no
+samples, validate the fallback and override path with synthetic traces first.
+
+**Cold start.** With no explicit cap and fewer than `minSuccesses` usable
+durations, print “unknown project” with the effective fallback, sample count
+and policy source. Record the real duration even on the first interruption.
+Once the minimum is reached, use the project estimate on the next execution.
+For a phase without enough gap history, leave the quiet stop off for that
+phase and rely on the outer cap. Thus older valid durations can establish
+the cap before output history exists. If the fallback keeps cutting off a
+legitimate check, show the missing history and the override path. A stopped
+attempt gives only a lower bound. It cannot teach the gate a successful
+duration. An explicit project override or a fresh, qualifying completion is
+needed to escape that situation.
+
+**History can be wrong.** A new legitimate slow path can keep hitting a
+limit trained on earlier successes. Show the phase and samples behind that
+stop. Allow a project to reset that history or change its margins on the
+next plan. Conversely, an unusually long success can inflate the default
+floor. Show which run set it. Never lengthen a limit merely because a
+candidate ran out of time. A policy edit changes the conditions of the
+next attempt, never the verdict on the old one.
+
+### Stop rules and recovery
+
+**Primary stop for a suspected stall.** Track each active group and its
+descendants separately. Start a silence window at phase entry with a
+snapshot of cumulative CPU time for the group's own processes. Reset on
+actual stdout or stderr bytes, a trusted progress event such as a case
+completion or child transition, or an increase in their cumulative CPU
+time. Supervisor messages and unrelated workers do not count. No OS load
+counters, run-queue probes, CPU shares or lost-time estimates are involved.
+
+When the window reaches `N × Q`, drain pending output and events, check
+for completion and read the group's cumulative CPU again. If it advanced,
+start a fresh window. If no progress of any kind occurred throughout the
+window, stop the affected work as suspected stuck. A timer only schedules
+this recheck. It cannot decide the result alone. Preserve exited children's
+CPU accounting and distinguish process generations. If accounting is
+unavailable, incomplete, reset or ambiguous, disable this early stop for
+the affected interval. Never equate an unreadable counter with no CPU work.
+No fixed polling interval, per-test clock or additional grace is required.
+
+A worker that never gets scheduled and a deadlock can look identical.
+Process state and wait chains can help explain a suspected stall but cannot
+prove a defect. A controlled test that demonstrates a forbidden state can.
+A silent spin, a noisy loop or an active sibling within an opaque group may
+prevent the early stop. That is why the separate cap remains necessary.
+
+**Outer stop.** Let `D` be the median qualifying execution duration. In
+learned mode use `max(capFloor, capMultiple × D)`. Apply the override and
+cold-start rules above. The cap covers setup through teardown. Output,
+case starts, worker replacement and client reconnects never extend it.
+Persist the boundary across actor calls and restarts. If clock continuity
+cannot be established, report an infrastructure interruption. Check for
+already completed work before issuing a stop. If both stops are due, use
+the earlier boundary and give the absolute cap precedence on a tie.
+
+For managed recipes this replaces the existing `CAPCOMD_CHECKS_TIMEOUT_MS`
+default and nested shell and provider deadlines. Surface a legacy explicit
+setting during migration and translate it only when deliberately adopted
+as project policy. Remove Bun's `--timeout=20000`, per-case overrides,
+hook and helper timers as correctness mechanisms. Merely omitting the flag
+may leave an implicit runner timeout. Require demonstrated timer-free
+event waits before enforcement. Pass the same outer boundary to providers,
+renew leases and use resumable actor calls. A shorter mandatory provider
+limit is a capability gap, never an extra functional test.
+
+**Both stops mean could not finish** (`inconclusive/timeout`). Record
+`quiet_stall` or `absolute_cap`, the policy snapshot, last progress, CPU
+advance status and unfinished cases. Reap descendants and release grants.
+Preserve completed independent work and every witnessed failure. Stopping
+never creates a failure, disagreement or repair task by itself. A later
+completion supplies the missing answer. A new execution needs a new record.
+Cancellation and lost infrastructure retain their own causes.
 
 ### Fixed slots and background priority
 
@@ -297,18 +416,20 @@ This replaces the host load threshold and backoff in the pilot's
 exclusive resources. The only activity relevant to admission is which
 of capcomd's own slots and locks are occupied and who is next in line.
 
-**Fixed size.** At machine registration take the configured core count
-(or fixed virtual CPU allocation) and memory budget. Here is one proposed
-starting rule, with constants chosen for simplicity and open to calibration
-between deployments.
+**Fixed size from project and machine data.** At registration read the
+declared core count or virtual CPU allocation `C` and memory slots `M`.
+Clamp the project's declared file parallelism to `C` to get `W`. Use
+`min(floor(C / W), M)` simultaneous heavy slots, fixed across runs until
+configuration changes. Pass `W` explicitly and keep nested concurrency
+within the declared allocation. Never tune from execution speed.
 
-- Let `C` be the positive core count. Give each heavy job up to
-  `W = min(4, C)` file workers. Set the ceiling for simultaneous heavy jobs
-  to `min(floor(C / W), M)`, where `M` is the number of slots from the
-  existing memory calculation. For eight cores and three memory slots this
-  admits at most two heavy jobs of four workers each. A smaller recipe stays
-  smaller. Pass the fixed worker count explicitly and cap any inner test
-  concurrency. Never resize a running job or tune from observed speed.
+- **Owner policy.** `workers` defaults to the parallelism explicitly
+  declared by the pinned project recipe. If unspecified, use serial
+  execution, the minimum nonempty allocation. No inherited suite-wide
+  guesses. For capcomd, make the intended parallelism project data when
+  migrating the script. Before adopting a higher value, measure the
+  worker group's peak memory in isolated project fixtures and verify
+  that the static allowance fits the group.
 - A heavy job occupies one of those places **and** one existing memory
   slot, acquired atomically. Ordinary agents still count against the same
   memory budget. A reviewer takes the same grant before starting. Its
@@ -317,13 +438,14 @@ between deployments.
   a reviewer or let it start a second independent suite on one grant.
 - For This Mac use `hostMemTotal` and the configured per-agent memory.
   Docker uses its configured memory total. Use `agentSlots` to divide the
-  budget by the per-agent allowance, rounding down with a floor of one.
-  Keep a machine-wide limit for local guests and a separate limit per
-  guest. A remote machine
-  has its own capacity. Where the current agent cap is disabled or missing,
-  keep the fixed heavy-work limit using declared hardware and memory
-  budgets. Fall back to one heavy job with one worker for unknown capacity.
-  Record the fallback. Count grants and capcomd's own machines only.
+  budget by the per-agent allowance, rounding down. Its minimum of one
+  slot permits serial progress. If even the declared minimum cannot fit,
+  report incompatible configuration before dispatch. Apply a machine-wide
+  parent limit to local guests and a separate limit to each guest. A
+  remote machine has its own capacity. If an agent cap is disabled, still
+  apply the heavy limit from the declared budgets. For unknown capacity,
+  the owner policy default is serial admission and execution, the smallest
+  runnable option. Record that fallback. Count only capcomd's own work.
 - Queue requests fairly across runs. Replace the standalone slot wait
   cutoff with a durable, cancellable queue. Hold no target lock while
   queued. A waiting agent must yield scarce capacity before a dependent
@@ -345,8 +467,10 @@ using [`taskpolicy -b`](https://man.freebsd.org/cgi/man.cgi?manpath=macOS+26.7&q
 where available. This requests Darwin background scheduling. Keep the daemon,
 supervisor and interactive clients at normal priority. On Unix systems with
 [POSIX `nice`](https://www.man7.org/linux/man-pages/man1/nice.1p.html),
-`nice -n 10` is a portable request for lower CPU priority. It does not
-provide all Darwin background policies. Apply priority once at launch in
+use `nice` with its platform default positive increment. This owner policy
+default delegates the adjustment to the platform without guessing a value.
+It requests lower CPU priority and lacks Darwin's other background policies.
+Apply priority once at launch in
 the actual execution environment, including inside a guest. Lowering the
 host client's priority alone cannot set a remote worker's priority.
 
@@ -358,8 +482,8 @@ failed ambiguously. The OS decides who runs next. Foreground apps get
 preference, checks may take much longer, and no minimum CPU share is promised.
 The cost of this simplicity is that a fixed allocation may leave cores idle
 or keep more jobs active than is ideal. A starved but correct check could
-reach the same cap as a deadlock. Both leave missing evidence. Neither
-licenses a guess about the code.
+trigger the same quiet stop as a deadlock. Both leave missing evidence.
+Neither licenses a guess about the code.
 
 ### From observations to a decision
 
@@ -373,7 +497,7 @@ stop and a failed assertion may coexist in one command.
 | Wall-dependent assertion with a demonstrated invalid premise | Keep the failed assertion and open a test repair. A controlled schedule must show how correct behavior violates the test's clock assumption. No downgrade by regex, duration or load. |
 | Missing tool, failed setup/install, unavailable resources | `inconclusive/environment` with stage and diagnostic. A missing required capability known before running is `not_run/unsupported_environment`. A separately proved invalid dependency declaration may fail its own claim. |
 | Lost sandbox, corrupt stream, harness crash or unexplained signal | `inconclusive/infrastructure` or `verifier_error` for a broken verifier. A confirmed resource kill records the resource and limit. Investigate repeatable growth as a possible product bug. |
-| Outer safety cap or a legacy inner timeout | `inconclusive/timeout` with stop source and last progress. Silence alone leaves the check running. Exit 124 alone is insufficient. |
+| Learned quiet stop, absolute cap or legacy inner timeout | `inconclusive/timeout` with stop source and last progress. Silence without reliable CPU accounting cannot trigger the quiet stop. Exit 124 alone is insufficient. |
 | Zero tests or missing required witness, unexpected skip, partial report | `inconclusive/vacuous` for missing coverage, infrastructure for lost reporting. No configured command is `not_run/not_applicable`. |
 | Spend exhausted, cancelled or blocked upstream | Record `inconclusive` for interrupted work or `not_run` for unstarted work, with `budget`, `cancelled` or `upstream_failed` as applicable. |
 
@@ -397,15 +521,19 @@ in the recipe. Elapsed time, priorities, queue position and process
 diagnostics cannot separate contradictory answers or change a verdict.
 A replay or cache hit references its source and adds no vote.
 
-Resume interrupted work on the next eligible grant within the recovery
-allowance. Never wait for the machine to get quieter. Repeat the smallest
-safe independent group from a clean fixture. If setup, order or teardown
-could leak across groups, repeat the whole dependent scope.
-A narrowed diagnostic run never fills a full-suite
-requirement by itself. Spend at most the pinned recovery budget, then hold
-with the blocking condition and next action. Do not repeat valid failures
-seeking a pass. Use controlled diagnostic repeats for suspected races and
-proof by contrast.
+**Recovery policy.** Queue unfinished work on the next eligible slot.
+`automaticRecoveries` defaults to **1 per interrupted scope**. This is an
+owner policy choice that gives a transient interruption a fresh execution
+while bounding repeated stops. Persist the debit across resumes and new
+verify keys. Once exhausted, hold until the obstruction changes or a new
+policy or plan supplies an explicit allowance. A new key alone cannot
+reset it. Do not retry a known impossible provider limit.
+
+Repeat the smallest safe independent group from a clean fixture. If setup,
+order or teardown could leak across groups, repeat the dependent scope.
+A narrowed diagnostic run never fills a full-suite requirement by itself.
+Do not repeat valid failures seeking a pass. Use controlled diagnostic
+repeats for suspected races and proof by contrast.
 
 **Proposed amendment to `model.md` V7 and §7.** The pilot's `fold.ts` already
 allows mixed pass/fail to pass with `attemptsAgree: false` for `checks_pass`,
@@ -435,8 +563,9 @@ For WP-11 follow `verifier-interface.md` §4.3 and threat T11 in
 `independence-and-threats.md`. Require the same named test green on the
 candidate and failing for the intended reason
 on the base with only the candidate tests overlaid. Exclude pre-existing
-failures. Record both legs and their paired attempt. Run a fresh confirming
-pair for a required contrast, bypassing pass reuse. Disagreement or a leg
+failures. Record both legs and their paired attempt. For required contrast
+apply the same policy for fresh repetitions as the stability proof below,
+bypassing pass reuse. Disagreement or a leg
 that needs a retry to pass leaves the proof open. No timeout, arbitrary
 nonzero exit or contradictory case can supply the red. Repetition cannot rule
 out rare races.
@@ -450,10 +579,13 @@ A real CLI test keeps its own evidence and cannot borrow a fixture's result.
 
 ### Distinguish unfinished work, a broken clock assumption and a flake
 
-Keep the reliability history from `policies.md` §6, with the last 50 outcomes
-per project, verifier version and case ID. Separate interruptions from
-disagreements and link the original evidence. This history helps find issues.
-The full evidence for an open issue survives rotation of that window.
+Keep the reliability history from `policies.md` §6 by project, verifier
+version and case ID. Derive its view from `historyScope` with all outcomes
+visible, including interruptions and disagreements. Retention follows the
+project evidence policy by default so there is no separate count or age
+cutoff. Keep full evidence for open issues and the inputs used for decisions
+even if summaries rotate. Losing a sample can require relearning. Losing
+proof can never clear a dispute.
 Replace §6's quarantine mechanism with the following routing rules.
 
 | Evidence | Decision and next action |
@@ -521,23 +653,29 @@ green evidence. Reject removal, suppression, weakened assertions, hidden
 retries or a changed identity that evades the record. If diagnosis stalls,
 keep it visible and blocked.
 
-**Prove stability on the repaired tree.** Pin the attempt plan before the
-worker starts. The proposed default is **ten fresh completed attempts per
-affected case**. Repeat the original recipe twice. Run four deterministic
-variants twice each. Depending on the test, vary a recorded seed, reverse
-a fixed file order, advance an injected clock across a boundary or hold a
-child at a barrier until a specified event. Include the original trigger.
-Choose relevant variations, record exact inputs and release events, and
-verify each intended variation actually happened. No attempt requires a
-particular machine speed or other work running.
+**Prove stability on the repaired tree.** Derive a replay plan from the
+project's case manifest, recorded triggers and the failure mechanism.
+Include the original recipe, each distinct failing schedule and the
+relevant deterministic variations. For example, force both legal callback
+orders for a race, or exercise the boundaries of an injected clock for a
+timing defect. Pin the exact seeds, barriers and event order before proof.
+Have the independent agent check that the plan covers the original defect.
+The worker cannot shrink it after a failure.
 
-Compare agreement within identical inputs. Require every variant to pass.
-Run real setup and teardown, the deterministic regression demonstration,
-the full gate and independent review. Cache hits do not count. An
-interruption leaves that exact slot unfinished. A failure rejects the
-revision, even on attempt ten. Additional passes cannot erase it. A revised
-patch or changed combined tree starts a new proof. A finite sample can
-still miss rare races.
+**Owner policy.** `proofRepeats` defaults to **2 fresh completions per
+distinct input**, the minimum needed to observe agreement on identical
+inputs. The required total is the size of the deduplicated plan times
+`proofRepeats`. Apply the same setting to complete red-green pairs. The
+default permits a comparison. It cannot establish a statistical guarantee. Calibrate
+additional repetitions against historical recurrences and seeded races
+before making a stronger claim.
+
+Require every planned variation to happen and pass, including setup and
+teardown, the deterministic regression demonstration, the full gate and
+independent review. Cache hits do not count. An interruption leaves that
+input unfinished. A failure rejects the revision even on the final attempt.
+Additional passes cannot erase it. A revised patch or changed combined
+tree starts a fresh proof. A finite sample can still miss rare races.
 
 **Land without a circular wait.** For a shared defect, verify the repair on
 the latest target independently of the waiting change. For a candidate-only
@@ -579,8 +717,9 @@ and commands below are design targets.
 
 | Surface | Contract |
 |---|---|
-| Check plan | `planId`, subject, check and recipe digest, case manifest digest, environment fingerprint, policy and fold version, required fidelity, fixed slots and workers, outer cap, replay schedules and recovery allowance. Pin by the operator, never by the candidate. |
-| Attempt | `attemptId`, parent, sequence, phase, scope, reason, actual place and checkout, slot, worker count, priority, queue state, replay inputs, last progress, exit/signal and stop source. Case report and logs are sealed, size-bounded artifacts referenced by digest. Preserve structured failures even if raw logs are truncated. |
+| Check plan | `planId`, subject, check and recipe digest, case manifest digest, environment fingerprint, policy and fold version, required fidelity, fixed slots and workers, timing policy and history snapshot, replay schedules and recovery allowance. Pin by the operator, never by the candidate. |
+| Timing | History key, eligible records and counts for duration and each phase, quiet gap summaries, effective stall interval and absolute cap, override or fallback source, clock domain and accounting capability. Explain the calculation in status and replay. |
+| Attempt | `attemptId`, parent, sequence, phase, scope, reason, actual place and checkout, slot, worker count, priority, queue and execution durations, replay inputs, last output and CPU advance, accounting gaps, exit/signal and stop source. Case report and logs are sealed, size-bounded artifacts referenced by digest. Preserve structured failures even if raw logs are truncated. |
 | Verdict | Existing outcome and cause, `attemptsAgree`, coverage, unresolved IDs, evidence links, repair ID, blocking condition and decision reasons. Bind the decision to the exact evidence revision. Recompute it from the same inputs in CLI, daemon and replay. |
 | Repair | Issue key, generation, task ID, linked verifications, state, worker and reviewer IDs, red evidence, patch tree, planned and completed attempts by condition, landing and closure evidence. Emit creation, assignment, blocked, proof, closed and recurrence events. |
 | Lifecycle | Queued, running, recovering, held, decided. Add a held event and resume action to scope, task board, waits, plugin hooks and clients. A hold wakes the planner without consuming a builder retry. Old clients must see a non-mergeable result and a clear upgrade message. Enable enforcement only after all writers understand holds. |
@@ -599,14 +738,15 @@ When a background worker is runnable and awaiting its next turn, show
 say “running in background” with the last known step. Never infer CPU
 starvation from a quiet log. These labels are diagnostic only.
 
-> **Running · unit · waiting for CPU** — Background priority.
-> 181 of 215 files complete. Last event was a file start.
+> **Running · unit · waiting for CPU** — Background priority. Last event
+> was a file start. Unknown project. Using the policy fallback while
+> successful runs accumulate.
 
-> **Held · unit · could not finish** — Outer safety cap reached.
-> One group remains queued for recovery. Evidence evd-42.
+> **Held · unit · could not finish** — No new output or CPU progress
+> across the learned quiet window. Automatic recovery allowance spent.
 
-> **Held · unit · repair task 37** — Same test passed and failed with matching
-> inputs. Eight of ten repair attempts passed. Two barrier runs remain.
+> **Held · unit · repair in progress** — Same test passed and failed
+> with matching inputs. The reversed callback order still needs proof.
 
 Replace pass-only reuse with references to complete eligible evidence.
 Include the full plan identity and effective environment. Forbid reuse for
@@ -623,48 +763,51 @@ or evidence cannot be read.
 Follow the shadow-first order in `rollout.md`. The daemon that verifies a
 change runs its installed logic until it is upgraded.
 
-1. **Preserve facts first.** Add failed-subject identity, stage boundaries,
-   case reports, stop origin, queue events and progress to the runner and
-   evidence store. Reconcile the anomalous timings. Replay the incident as
-   partial evidence. Keep the current decision and collect a baseline.
+1. **Preserve facts first.** Add failed-subject identity, execution and
+   queue boundaries, case reports, per-phase output gaps, process-group CPU
+   advances, accounting gaps and stop origin to the runner and evidence
+   store. Reconcile the anomalous timings. Import only comparable
+   successes. Replay the incident as partial evidence. Keep the current
+   decision while collecting a baseline.
 2. **Remove known timing dependencies.** Convert the two jobs tests and the
-   nested timeout test first. Add event waits and deterministic partitions
-   where traces justify them. Prove the new tests catch seeded defects.
+   nested timeout test first. Replace the per-test clock with event waits
+   and verify that runner defaults cannot reintroduce it. Move the global
+   command deadline into the pinned project policy. Prove that the
+   converted tests catch seeded defects.
    Use the same red-first worker and independent review process for these
    clock defects as for other fixes. Wire all execution paths into the
    existing slot service and test background launch with the original suite
    before splitting it. Roll out the launcher alongside the managed runner
    so legacy per-test clocks cannot punish lower priority.
-3. **Run the managed recipe in shadow.** Validate the Bun adapter, event
-   waits, single outer cap, priority display, coverage and recovery against
-   the same pinned work. Run paired samples through the shared queue.
-   Compare old and new decisions
-   and expose differences. Start experimental, then observe in `soak` mode
-   where disagreements are counted but do not decide merges. Replay repair
-   creation and deduplication without dispatch, then exercise real worker,
-   reviewer and stability runs on disposable projects. Verify that stopped
-   workers generate recovery work only.
-4. **Enforce by project and recipe.** Upgrade daemon, actors, clients,
-   merge paths and replay together. Enable durable task dispatch, independent
-   review, closure checks and automatic re-verification before switching on
-   holds. Promote the verifier once per project after the measures below
-   pass. Individual repairs need no human assignment or approval. Keep
-   the old path for unmigrated projects.
-   Roll back admission changes separately. If enforcement breaks, park open
-   verifications and restore the prior policy explicitly for new runs.
-   Never fall through to a cached green.
+3. **Run the managed recipe in shadow.** Validate the Bun adapter,
+   background launch, missing-counter fallback and recovery. Compute
+   both stops without killing work. Replay the first-run transition and
+   historical traces in order, predicting each execution only from earlier
+   evidence. Compare predicted stops against eventual successful answers
+   and injected stalls. Exercise repair deduplication, independent review
+   and stability proof on disposable projects.
+4. **Enforce by project and check.** Upgrade the daemon, actors, clients,
+   landing paths and replay together. Enable durable repair and automatic
+   re-verification before switching on holds. Retire overlapping deadlines
+   for managed recipes. Activate the pinned outer policy when the provider
+   and fallback drills pass. Enable the primary stop per phase only when
+   its history qualifies and shadow validation passes. Keep the old path
+   explicit for unmigrated projects. On regression, suspend the suspect
+   stop, preserve open evidence and roll back for new executions. Never
+   fall through to a cached pass.
 5. **Later** add adapters for other runners and providers. Keep their
    admission rules static and their priority capability explicit.
 
-Exercise a missing priority tool, unknown machine limits, a lost lease and
-a full evidence store. Check fallback reporting, conservative admission,
-reconciliation and a hold when proof cannot be retained. Pause a worker at
-a known event, block another on a dependency and make a third repeat output
-without advancing. Diagnose each from its own record. Advance a simulated
-supervisor clock to the single safety boundary. All unfinished work must
-remain inconclusive, including the chatty loop. Bound and redact logs.
-Compare split and unsplit suites under pinned orders and withdraw a split
-that changes answers.
+Drill missing or corrupt history, changed recipes, incomplete CPU
+accounting, process replacement and a restart at the stop boundary. Compare
+a silent compiler advancing CPU, a starved child, an idle dependency, a
+noisy loop and a silent spin using recorded or synthetic process events.
+Advance a virtual supervisor clock to the learned boundaries. Incomplete
+work must remain inconclusive under every stop source. Also exercise missing
+priority tools, unknown capacity, a lost lease and a full store. Verify
+conservative fallback, bounded redacted logs and reconciliation. Compare
+split and unsplit runs under pinned orders and withdraw a split that
+changes answers.
 
 Crash the daemon between recording a hold and adding its task, during lease
 takeover and after landing before closure. Replaying each event must leave
@@ -696,10 +839,15 @@ experiments for implementation. This investigation used existing records only.
 
 | Red-first scenario | Required result |
 |---|---|
-| Gate a known-good worker and an awaited child on explicit events. Advance the harness clock past the old 20 s limit, then release them. Also exercise `SIGSTOP` and `SIGCONT` with a controller outside the group. | The old deadline can interrupt correct work. Managed tests finish with the same coverage and answer. Repeat with a virtual jump to the outer cap. That stop is inconclusive and creates no flake task. |
-| Feed a fake machine descriptor with eight cores and three memory slots to the proposed rule. Queue standalone check, direct verify, merge recheck and reviewer together using barriers. | At most two heavy jobs with four workers each. An existing agent consumes its memory slot. A nested reviewer check cannot double-acquire. Release a slot and the next job starts. No target lock is held while queued. |
+| Start with empty history. Add qualifying successes up to and across the configured minimum. Mix in duplicates, cached passes, incomplete runs, queue delay and a different project. | Only fresh comparable successes count. The labeled fallback gives way to the calculated cap on the next execution. Gap history matures independently. An explicit override wins. |
+| Replay distinct short and long checks. Change recipe revision, corrupt history, remove gap records and restart mid-check. | Each derives its own median and floor. Incompatible history cannot leak across checks. Missing data selects the documented fallback. A resumed attempt retains its snapshot and boundary. |
+| Supply a history with an extreme successful duration, then introduce a slower legitimate phase. Change the floor, multiplier and quiet policy independently. | The explanation identifies the sample setting the floor. The interrupted run cannot train either estimate. A new policy applies only to future plans. A later completion can train compatible history. |
+| Withhold output while the child consumes CPU. Separately emit output without CPU advances. Then withhold both across the learned window. | Either signal prevents an early stop. Only confirmed joint inactivity triggers `quiet_stall`. Drain a last-moment completion before interrupting. Unknown accounting disables early stopping. |
+| Simulate a silent spin, a noisy loop and a provider with no group CPU counter. Advance to the absolute boundary, including in unknown-project mode. | Even constant activity cannot reset the outer cap. Each stop is `inconclusive/timeout`, with no flake task. Exhaust the configured recovery allowance and check for a resumable hold. |
+| Pause a known-good worker and an awaited child at barriers. Release before the learned stop. Repeat holding through that stop. Test the former per-case limit independently with the runner's clock. | With no per-case timer, the first run gives the control answer even past the old limit. A confirmed stop in the second leaves unfinished work, never a defect. |
+| Queue check, direct verify, merge recheck and reviewer on a fixture with declared cores, recipe parallelism and memory. Vary which constraint binds. | Check the computed slot limit, memory accounting, serial fallback, nested grant reuse, release and queue order. No target lock is held while queued. |
 | Trace launch on macOS and inside a Unix guest. Simulate missing launchers. Feed the same case events at different speeds with different process states. | Background priority applies to checks and their workers. The supervisor remains responsive. Fallback is visible. CLI, status and app distinguish queued, waiting for CPU, child wait and unknown state. Diagnostics never change the answer. |
-| Make access to machine activity counters fail the scenario. Inject different elapsed durations below the outer cap into identical execution traces. | Zero attempted reads. Identical admission with the same slot occupancy, identical verdicts and identical repair routing. |
+| Make access to machine activity counters fail the scenario. Vary elapsed durations within both stop boundaries and replay the same completed evidence with different diagnostics. | Zero attempted reads. Identical admission with the same slot occupancy, identical verdicts and identical repair routing. |
 | Drive jobs with few, late and coalesced ticks. Then introduce an early read, a read with no listener and lost output. | The old count assertion triggers a clock repair even without contradictory answers. The corrected test passes every valid schedule and catches each seeded defect. |
 | Replay legacy records mixing an actual wrong value with dozens of inner limits and a truncated tail. Repeat with only limits, then with an outer kill, deliberate exit 124, missing Bun, zero cases and forged summary text. | The wrong value denies with its ID. Each incomplete variant has the right cause and never passes. An exit number or printed text cannot impersonate a supervisor stop. |
 | Alternate a case on the same tree with identical inputs. Reverse the arrival order of the reports, use a fresh key, report concurrently, restart and try both red-green legs. | One linked repair, both answers retained, no pass or contrast proof. Every run still includes the case. Waiting longer, removing it or supplying only green reruns cannot clear the hold. |
@@ -715,35 +863,40 @@ and deterministic event schedules in both arms. Record the first answer
 **and** the final decision including holds, interventions, queue time,
 execution duration, grant counts, worker overlap, launcher choice,
 interrupted cases, recoveries, lost coverage, discarded reviewer work and
-stale reuse. Compare median and 95th percentile time to useful feedback
-and decision by provider and recipe. Report incomplete runs. Durations
-describe the cost to the user and have no role in deciding correctness.
+stale reuse. Compare the median and full distribution of time to useful
+feedback and decision by provider and recipe, including incomplete runs.
+Also measure history eligibility, fallback use, predicted false stops,
+actual stops by source and how often recovery finishes the work. Use
+duration to supervise execution and describe cost, never to infer correctness.
 Measure repair queue age, time to a reviewed fix and to release each waiting
 change, duplicate dispatches, missing agents, false flake classifications,
 proof failures and recurrences after closure.
 
-The following proposed promotion thresholds need owner approval.
+### Acceptance for enforcement
 
-- Across 100 preselected known-good trials with replayable perturbations,
-  zero false denials and 100 automatic passes. Count any unexpected cap
-  against the completion target without reporting a code failure.
-  Separately, every forced cap must report could not finish, with zero
-  false flakes. Count a stranded queue as incomplete.
-- Across 100 seeded bad-tree trials, zero allows. Every reached deterministic
-  defect must deny even when mixed with interruptions. All deliberate
-  disagreements must be visible. Zero stale passes or leaked processes.
-- In the repair drills, exactly one active task per confirmed issue, zero
-  tasks for interruptions alone, zero premature closures and zero omitted
-  required cases. All eligible waiting changes resume after a verified fix.
-- Every planned case accounted for and every recorded decision reproducible.
-  Zero grants above the static ceiling. All supported launch paths apply
-  background priority. All unsupported paths report the fallback. Publish
-  the change in total wait including the slowest cases.
-- Keep §6's promotion floor of 30 observed project runs, under 5% inconclusive
-  and no flaky verdict in the last 20. Count forced fault drills separately.
-  Require a week of real project use without a wrong decision overridden
-  by the owner before expanding enforcement. These samples cannot establish
-  a zero underlying error rate.
+**Required invariants.** Cover every row of the scenario matrix for each
+supported provider capability profile. The number of trials comes from
+the project manifest, distinct event schedules and policy repetitions.
+Every completed good case must produce the control answer. Every reached
+deterministic defect must deny, including mixed reports. Every injected
+stop leaves missing coverage open. No false flakes, skipped requirements,
+overbooked grants, leaked processes, stale passes or duplicate active
+repairs. All eligible waiting changes resume after the verified repair.
+Replay must reproduce every recorded decision. Test both the supported
+priority launcher and the explicit fallback.
+
+**Calibration required before enforcement.** Replace the pilot's generic
+promotion counts and rates with a project-specific validation plan. Cover
+the project's distinct setup, execution and teardown phases, reporting
+modes and known incidents. Reserve later successful traces for validation,
+separate from the traces used to set the margins. Extend shadow collection
+until each required pattern has qualifying examples. Replay at each boundary
+and compare completion, recovery cost and wait distribution against the
+original records. A false stop on a reserved success requires investigation
+and recalibration before enabling that stop. Missing history keeps the
+unknown-project fallback visible. Missing quiet traces keep the early stop
+off. New projects can use the validated fallback while gathering evidence.
+A passing sample cannot prove a universal error rate.
 
 ## Owner decisions and remaining choices
 
@@ -751,16 +904,17 @@ The following proposed promotion thresholds need owner approval.
 |---|---|
 | Can a required claim pass after contradictory answers? | **Decided.** Hold disagreement, deny confirmed violations and allow automatic recovery of unanswered work only. |
 | How should checks share the machine? | **Decided.** Fixed slots from cores and the existing memory budget, shared with standalone check, plus background priority. Only capcomd's own work is bounded. No sensing or adaptive sizing. |
-| What can stop a slow check? | **Decided.** One generous outer safety cap, always inconclusive on expiry. Six hours for the fast check is a proposed initial value. |
+| What can stop a slow check? | **Decided.** Joint silence and no own CPU progress for a project-learned window first, with a project-derived or overridden absolute cap as backstop. Both mean could not finish. |
+| How should first use and margins work? | Pin the owner policy defaults above. Label unknown-project runs, learn from successful evidence and validate margins before enforcement. |
 | How is a confirmed flake resolved? | **Decided.** A worker repairs the test or product, an independent agent reviews it and the daemon verifies stability and closes the task. No human assignment, skipping or expiry. The original disagreement stays recorded. |
-| How much stability evidence is enough? | Propose ten completed passes per affected case, two original and four reproducible variants twice each, plus the full gate. Pin the inputs before dispatch. |
+| How much stability evidence is enough? | Use the reviewed, issue-specific replay plan and policy repetitions, then the full gate. Calibrate with recurrence evidence. |
 | What happens on a consistently red base? | Default to fixing it first. Require an explicit policy for comparison by case. A flaky baseline always follows the repair process. |
 | When does this become the gate? | Start with capcomd's fast suite, require the controlled targets and project-level promotion, then expand one recipe at a time. |
 
 Remaining engineering questions are which Bun reporting and timer controls
 pass conformance, which groups are genuinely independent, which providers
-support background launch and renewable execution, and which static worker
-ceiling and safety cap to pin. Resolve them with a tiny instrumented fixture,
-paired split/unsplit reports, provider conformance checks and a review of
-ordinary execution records. None requires guessing why all 51
-tests failed.
+support background launch and trustworthy group CPU accounting, and
+which history boundaries distinguish genuinely different workloads. Use
+instrumented fixtures, paired suite reports, provider conformance tests
+and replay of the project's own successful records respectively. None
+requires guessing why all 51 tests failed.
