@@ -49,12 +49,17 @@ async function watchedText(stream: ReadableStream<Uint8Array>, onChunk: (lines: 
   return text + dec.decode();
 }
 
+/** How long a stopped git (SIGTERM) has to remove its lock files and exit before it is killed. Git does that at once; this
+ *  is only how long a busy machine may take to schedule it, never how long its work takes. */
+const STOP_GRACE_MS = 10_000;
+
 export class Git {
   constructor(readonly cwd: string, readonly extraEnv: Record<string, string> = {}, readonly policy?: GitPolicy) {}
 
   /**
    * `timeoutMs` (default: none) bounds a call that can hang on the network: git runs in its own process group, and at
-   * the deadline the whole group (git, ssh, a remote helper) is killed and the result is `{ code: 124, timedOut: true }`.
+   * the deadline the whole group (git, ssh, a remote helper) is stopped (SIGTERM, so git removes its lock files; SIGKILL
+   * if it is still there after STOP_GRACE_MS) and the result is `{ code: 124, timedOut: true }`.
    * An aborted `signal` (a seam call's, docs/spec/plugin-api.md §7.1) ends it the same way, and so does `stallMs` of
    * silence on stderr (`stalled: true` too): a fetch run with `--progress` writes there while objects arrive, so a big
    * one that is slow but moving runs on, up to `timeoutMs`.
@@ -106,9 +111,17 @@ export class Git {
       kill = (why) => {
         if (fired) return;
         fired = why;
-        try { process.kill(-proc.pid, "SIGKILL"); } catch { proc.kill("SIGKILL"); }
+        // SIGTERM first: git's handler removes the lock files it holds (shallow.lock, index.lock, a ref's .lock) before it
+        // exits. SIGKILL gives it no chance, and the lock it leaves fails every later git command in that repository
+        // ("Unable to create …/shallow.lock: File exists"). What is still there after STOP_GRACE_MS is killed.
+        try { process.kill(-proc.pid, "SIGTERM"); } catch { proc.kill("SIGTERM"); }
+        const hard = setTimeout(() => { try { process.kill(-proc.pid, "SIGKILL"); } catch { proc.kill("SIGKILL"); } }, STOP_GRACE_MS);
         // Don't wait for the pipes: a grandchild outside the group could still hold them open.
-        proc.exited.then(() => resolve(null), () => resolve(null));
+        proc.exited.then(() => {
+          // The whole group gone: nothing left to kill (and its id may be reused).
+          try { process.kill(-proc.pid, 0); } catch { clearTimeout(hard); }
+          resolve(null);
+        }, () => resolve(null));
       };
       if (opts.timeoutMs) timer = setTimeout(() => kill("timeout"), opts.timeoutMs);
       onAbort = () => kill("abort");
