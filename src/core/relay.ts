@@ -495,6 +495,9 @@ export interface RunStatus {
   scope: { state: string; agents: number; byStatus: Record<string, number>; label?: string | null; goal?: string | null; budget?: Record<string, number>; spent?: Record<string, number>; notionalUsd?: number; events?: number } | null;
   /** Every event of the run (`capcomd events`): the run's, its tasks' and its scope's. */
   events: number;
+  /** Capability agents.ask: the questions (and profile proposals) its agents asked that wait on an answer, oldest first
+   *  (`capcomd answer <runId> <qst-…> <answer>`); an answered or withdrawn one isn't listed. */
+  openQuestions?: import("../primitives/ops").OpenQuestion[];
 }
 
 /** Tasks that actually landed (merged on the board). The judge sees only these. */
@@ -529,9 +532,10 @@ export async function getStatus(runId: string): Promise<RunStatus> {
     const at = evs.filter((e) => /approval/i.test(String(e.event?.type ?? ""))).map((e) => Number(e.at)).pop();
     pending.push({ taskId: t.taskId, kind: "merge", targetBranch: t.targetBranch, since: at ? new Date(at).toISOString() : null });
   }
-  // Agents' merges into protected targets (mrg-…), parked for `capcomd approve`.
-  const { pendingMerges } = await import("../primitives/ops");
+  // Agents' merges into protected targets (mrg-…), parked for `capcomd approve`; their questions, waiting on an answer.
+  const { pendingMerges, openQuestions } = await import("../primitives/ops");
   pending.push(...(await pendingMerges(runId).catch(() => [])));
+  const questions = await openQuestions(runId).catch(() => []);
   let scope: RunStatus["scope"] = null;
   let events = runEvents.length || run.seq;
   for (const t of tasks) events += ((await c.taskBoard.getOrCreate([runId]).getTaskEvents({ taskId: t.taskId }).catch(() => [])) as any[]).length;
@@ -563,6 +567,7 @@ export async function getStatus(runId: string): Promise<RunStatus> {
     tasks,
     awaitingApproval: tasks.filter((t) => t.state === "awaiting_approval").map((t) => t.taskId),
     events,
+    openQuestions: questions,
   };
 }
 

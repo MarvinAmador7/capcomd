@@ -169,14 +169,16 @@ export async function runs(a: { limit?: number; project?: { name: string; path: 
       return await within((async () => {
         // A listed run whose scope this engine doesn't have (another engine's) lists no agents: never create one.
         const s = await existingActor("scope", [r.runId]);
-        if (!s) return { ...r, state: "unknown", agents: {}, pendingApprovals: [] };
-        const [meta, agents, ops] = await Promise.all([s.getScope({}).catch(() => null), s.listAgents({}).catch(() => []), s.listOps({ state: "awaiting_approval", kind: "merge" }).catch(() => [])]) as [any, any[], any[]];
+        if (!s) return { ...r, state: "unknown", agents: {}, pendingApprovals: [], openQuestions: [] };
+        const [meta, agents, ops, questions] = await Promise.all([s.getScope({}).catch(() => null), s.listAgents({}).catch(() => []), s.listOps({ state: "awaiting_approval", kind: "merge" }).catch(() => []),
+          O.openQuestions(r.runId).catch(() => [])]) as [any, any[], any[], O.OpenQuestion[]];
         const counts: Record<string, number> = {};
         for (const x of agents) counts[x.status] = (counts[x.status] ?? 0) + 1;
-        return { ...r, state: runState(meta, agents), agents: counts, pendingApprovals: ops.map((m) => m.id) };
+        // Questions its agents asked that wait on an answer (`capcomd answer <runId> <qst-…> <answer>`).
+        return { ...r, state: runState(meta, agents), agents: counts, pendingApprovals: ops.map((m) => m.id), openQuestions: questions };
       })(), RUN_READ_MS, `reading ${r.runId}`);
     } catch {
-      return { ...r, state: "unknown", agents: null, pendingApprovals: null, note: `the engine didn't answer for this run within ${RUN_READ_MS / 1000}s; capcomd_tree reads it on its own` };
+      return { ...r, state: "unknown", agents: null, pendingApprovals: null, openQuestions: null, note: `the engine didn't answer for this run within ${RUN_READ_MS / 1000}s; capcomd_tree reads it on its own` };
     }
   }));
   return { runs: out };
@@ -185,7 +187,8 @@ export async function runs(a: { limit?: number; project?: { name: string; path: 
 export async function tree(a: { runId: string; root?: string }) {
   const t: any = await O.treeOf(a.runId, a.root);
   const { within } = await import("../utils/within");
-  return { ...t, pendingApprovals: await within(O.pendingMerges(a.runId), RUN_READ_MS).catch(() => null) };
+  const [pendingApprovals, openQuestions] = await Promise.all([within(O.pendingMerges(a.runId), RUN_READ_MS).catch(() => null), within(O.openQuestions(a.runId), RUN_READ_MS).catch(() => null)]);
+  return { ...t, pendingApprovals, openQuestions };
 }
 
 export async function inspect(a: { runId: string; agent: string; tail?: number }) {

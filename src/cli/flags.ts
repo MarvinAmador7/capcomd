@@ -84,6 +84,7 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   org: { type: "string" },
   relogin: { type: "boolean" },
   deny: { type: "boolean" },
+  recommended: { type: "boolean" },
   "target-from": { type: "string" },
   base: { type: "string" },
   "goal-branch": { type: "string" },

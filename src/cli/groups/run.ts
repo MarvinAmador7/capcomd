@@ -322,6 +322,8 @@ async function statusCommand({ positionals, json }: Cmd): Promise<number> {
   if (json) out({ run: s, recovery });
   else {
     console.log((await import("../status-text")).statusText(s, recovery).join("\n"));
+    const asked = (await import("../status-text")).openQuestionsText(s.runId, s.openQuestions);
+    if (asked.length) console.log(`\n${asked.join("\n")}`);
     if (s.tasks.length) {
       console.log(`\nTasks:`);
       for (const t of s.tasks) console.log(`  ${t.taskId}: ${t.state}${t.targetBranch ? ` → ${t.targetBranch}` : ""}`);
@@ -573,6 +575,21 @@ async function approveCommand({ positionals, values, json }: Cmd): Promise<numbe
   return EXIT.ok;
 }
 
+/** `capcomd answer <runId> <qst-…|agt-…> <answer…> [--recommended] [--note N]`: answer an agent's open question. */
+async function answerCommand({ positionals, values, json }: Cmd): Promise<number> {
+  const use = 'usage: capcomd answer <runId> <qst-…|agt-…> "<answer>" [--note N]  ·  capcomd answer <runId> <qst-…|agt-…> --recommended';
+  const runId = positionals[1] ?? usage(use);
+  const ref = positionals[2] ?? usage(use);
+  const text = positionals.slice(3).join(" ").trim();
+  if (!text && !values.recommended) usage(`an answer needs its text, or --recommended to take the question's recommendation (\`capcomd status ${runId}\` shows it). ${use}`);
+  if (text && values.recommended) usage("give the answer's text or --recommended, not both");
+  const r = await (await import("../../primitives/ops")).answerOpenQuestion(runId, ref, { ...(values.recommended ? { recommended: true } : { answer: text }), ...(values.note ? { note: String(values.note) } : {}),
+    by: (values.by as string | undefined) ?? "operator", ...(values.key ? { key: String(values.key) } : {}) });
+  if (json) out(r);
+  else console.log(`answered ${r.questionId} (${r.agentId})${r.recommended ? " with its recommendation" : ""}: ${r.answer}${r.continued ? `; ${r.agentId} continues with it` : ""}`);
+  return EXIT.ok;
+}
+
 export const COMMANDS: Record<string, KernelCommand> = {
   "run": runCommand,
   "goal": goalCommand,
@@ -588,5 +605,6 @@ export const COMMANDS: Record<string, KernelCommand> = {
   "replay": eventsCommand,
   "trace": traceCommand,
   "approve": approveCommand,
+  "answer": answerCommand,
   "triggers": triggersCommand,
 };
