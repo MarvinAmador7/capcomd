@@ -390,17 +390,78 @@ describe("a running job's output is read only for a plugin that wants it (§6.6.
     };
     return { records, messages, client: { scope: { getOrCreate: () => scope } } };
   }
-  /** The host machine, counting each kind of exec the jobs service runs in it (with when it started). */
-  function countingMachine() {
+  /**
+   * The host machine with the jobs service's time in the test's hands: its watch loop's ticks (the `setInterval` it
+   * arms with POLL_MS, a day: it never fires by itself) are fired by `tick()`, and its clock (`Date.now`) only moves
+   * by `advance()`. Every exec it runs is counted by kind, with the clock's time it started at; `hold()` keeps the
+   * next look from answering until it is let go, and `inflight` says how many looks were ever under way at once.
+   * The job it runs is a writer behind a barrier: `write(bytes)` hands it a chunk and waits until it is in its output
+   * file, `end()` lets it exit and waits for its exit code. No step depends on how fast the OS runs anything.
+   */
+  const POLL_MS = 86_400_000;
+  function drivenMachine() {
     const m = hostMachine();
     const execs: Array<{ kind: "look" | "readFrom" | "other"; at: number }> = [];
-    const exec = m.exec;
+    const running = new Set<Promise<unknown>>();
+    let looking = 0, mostLooking = 0, gate: Promise<void> | null = null, held: (() => void) | null = null;
+    const exec0 = m.exec;
     m.exec = (cmd, o) => {
       const script = cmd[2] ?? "";
-      execs.push({ kind: script.includes("@@J") ? "look" : script.startsWith("tail -c +") ? "readFrom" : "other", at: Date.now() });
-      return exec(cmd, o);
+      const kind = script.includes("@@J") ? "look" : script.startsWith("tail -c +") ? "readFrom" : "other";
+      execs.push({ kind, at: Date.now() });
+      if (kind === "look") mostLooking = Math.max(mostLooking, ++looking);
+      const wait = kind === "look" && gate ? gate : null;
+      gate = null;
+      const p = (async () => { if (wait) await wait; return exec0(cmd, o); })().finally(() => { if (kind === "look") looking--; running.delete(p); });
+      running.add(p);
+      return p;
     };
-    return { m, execs, count: (k: string) => execs.filter((e) => e.kind === k).length };
+    // The clock and the loop: installed before the job starts, so its record, its watch and its frames all read it.
+    let clock = Date.now();
+    const now = spyOn(Date, "now").mockImplementation(() => clock);
+    const ticks: Array<() => void> = [];
+    const setInterval0 = globalThis.setInterval;
+    const loop = spyOn(globalThis, "setInterval").mockImplementation(((f: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === POLL_MS) ticks.push(f);
+      return setInterval0(f, ms, ...rest);
+    }) as typeof setInterval);
+    /** Every exec under way has answered and what it set going has run (its microtasks, then a turn of the loop). */
+    const settle = async () => {
+      await new Promise((r) => setImmediate(r));
+      while (running.size) { await Promise.allSettled([...running]); await new Promise((r) => setImmediate(r)); }
+    };
+    const file = (name: string) => join(m.cwd, name);
+    let chunks = 0;
+    return {
+      m, execs,
+      count: (k: string) => execs.filter((e) => e.kind === k).length,
+      mostLooking: () => mostLooking,
+      looking: () => looking,
+      now: () => clock,
+      advance: (ms: number) => { clock += ms; },
+      /** One tick of the job's watch loop, run to its end (unless its look is held). */
+      tick: async () => { expect(ticks.length).toBe(1); ticks[0]!(); await settle(); },
+      /** One tick whose look stays under way until `release()`. */
+      hold: async () => {
+        gate = new Promise((r) => { held = r; });
+        expect(ticks.length).toBe(1); ticks[0]!();
+        await until(async () => looking === 1);
+      },
+      /** A tick while a look is under way: it is let run as far as it goes (a turn of the loop), not to an end. */
+      fire: async () => { expect(ticks.length).toBe(1); ticks[0]!(); await new Promise((r) => setImmediate(r)); },
+      release: async () => { held!(); held = null; await settle(); },
+      settle,
+      /** The writer: chunk i is written when go-i appears; it notes wrote-i after; it exits 0 once `end` appears. */
+      writer: `i=1; while :; do if [ -e go-$i ]; then cat c-$i; : > wrote-$i; i=$((i+1)); elif [ -e end ]; then exit 0; else sleep 0.01; fi; done`,
+      write: async (bytes: string) => {
+        const i = ++chunks;
+        writeFileSync(file(`c-${i}`), bytes);
+        writeFileSync(file(`go-${i}`), "");
+        await until(async () => existsSync(file(`wrote-${i}`)));
+      },
+      end: async (jobId: string) => { writeFileSync(file("end"), ""); await until(async () => existsSync(join(m.dir, jobId, "exit"))); },
+      restore: () => { loop.mockRestore(); now.mockRestore(); },
+    };
   }
   async function withRun(decl: Record<string, unknown>, f: (o: { told: HookCall<"job.changed">[]; run: ReturnType<typeof fakeRun> }) => Promise<void>, o: { pollMs?: number; frameMs?: number } = {}) {
     const run = fakeRun();
@@ -427,41 +488,104 @@ describe("a running job's output is read only for a plugin that wants it (§6.6.
 
   test("with only a timer's listener (changes: [fired]) a job printing all along costs one look a tick, no read", async () => {
     await withRun({ changes: ["fired"] }, async ({ told, run }) => {
-      const { m, count } = countingMachine();
-      const job = await startJob(exec("for i in $(seq 1 15); do echo line-$i; sleep 0.05; done"), { by: "operator", machine: m });
-      expect(job.state).toBe("running");
-      await until(async () => run.records.get(job.jobId)?.state === "done", 20_000);
-      expect(count("look")).toBeGreaterThanOrEqual(10);
-      expect(count("readFrom")).toBe(0);
-      // Its settled record still has all of its output (read once, when it ended).
-      expect(run.records.get(job.jobId)!.result).toMatchObject({ code: 0, stdout: expect.stringContaining("line-15\n") });
-      await hooks.idle();
-      expect(told).toEqual([]);
-    }, { pollMs: 25 });
-  }, 30_000);
+      const d = drivenMachine();
+      try {
+        const job = await startJob(exec(d.writer), { by: "operator", machine: d.m });
+        expect(job.state).toBe("running");
+        const all: string[] = [];
+        // It prints between every two ticks: each tick is one look, and nothing of its output is read.
+        for (let i = 1; i <= 6; i++) {
+          const bytes = `line-${i}\n`.repeat(i * 100);
+          await d.write(bytes);
+          all.push(bytes);
+          d.advance(1000);
+          await d.tick();
+          expect(d.count("look")).toBe(i);
+          expect(d.count("readFrom")).toBe(0);
+        }
+        // A look that takes many ticks to answer: the ticks while it is under way look at nothing (no second look at
+        // once, none piled up for after it), and still nothing is read.
+        await d.hold();
+        await d.write("while-a-look-is-slow\n");
+        all.push("while-a-look-is-slow\n");
+        for (let i = 0; i < 5; i++) { d.advance(1000); await d.fire(); }
+        expect(d.count("look")).toBe(7);
+        await d.release();
+        expect(d.count("look")).toBe(7);
+        d.advance(1000);
+        await d.tick();
+        expect(d.count("look")).toBe(8);
+        // It ends: the next tick's look sees it, and its settled record has all of its output (read once, at its end).
+        await d.write("the-last-line\n");
+        all.push("the-last-line\n");
+        await d.end(job.jobId);
+        d.advance(1000);
+        await d.tick();
+        await until(async () => run.records.get(job.jobId)?.state === "done");
+        expect(d.count("look")).toBe(9);
+        expect(d.count("readFrom")).toBe(0);
+        expect(d.mostLooking()).toBe(1);
+        expect(run.records.get(job.jobId)!.result).toMatchObject({ code: 0, stdout: all.join(""), truncated: false });
+        await hooks.idle();
+        expect(told).toEqual([]);
+      } finally { d.restore(); }
+    }, { pollMs: POLL_MS });
+  }, PROCESS_MS);
 
   test("with an output listener, frames arrive at most once a second (here 0.4 s), each at most 16 KB, and together are all of it", async () => {
     const FRAME_MS = 400;
     await withRun({}, async ({ told, run }) => {
-      const { m, execs, count } = countingMachine();
-      // 40 KB at once, then a line every 0.05 s for 1.5 s.
-      const job = await startJob(exec(`head -c 40960 /dev/zero | tr '\\0' x; for i in $(seq 1 30); do echo l$i; sleep 0.05; done`), { by: "operator", machine: m });
-      await until(async () => run.records.get(job.jobId)?.state === "done", 20_000);
-      await hooks.idle();
-      const frames = told.filter((c) => c.payload.change.kind === "output").map((c) => c.payload.change as { stdout: string; stderr: string });
-      expect(frames.length).toBeGreaterThanOrEqual(3);
-      for (const f of frames) expect(Buffer.byteLength(f.stdout)).toBeLessThanOrEqual(16 * 1024);
-      // Its first 40 KB came in frames cut at 16 KB.
-      expect(Math.max(...frames.map((f) => Buffer.byteLength(f.stdout)))).toBe(16 * 1024);
-      const reads = execs.filter((e) => e.kind === "readFrom").map((e) => e.at);
-      expect(reads.length).toBe(frames.length);
-      for (let i = 1; i < reads.length; i++) expect(reads[i]! - reads[i - 1]!).toBeGreaterThanOrEqual(FRAME_MS - 50);
-      expect(count("look")).toBeGreaterThan(reads.length * 3);
-      // Nothing lost or repeated: the frames are its output from the start, in order.
-      expect(`${"x".repeat(40960)}${Array.from({ length: 30 }, (_, i) => `l${i + 1}\n`).join("")}`.startsWith(frames.map((f) => f.stdout).join(""))).toBe(true);
-      expect(told.map((c): string => c.payload.change.kind)).toEqual(["started", ...frames.map(() => "output"), "ended"]);
-    }, { pollMs: 25, frameMs: FRAME_MS });
-  }, 30_000);
+      const d = drivenMachine();
+      try {
+        const job = await startJob(exec(d.writer), { by: "operator", machine: d.m });
+        const t0 = d.now();
+        const at = async (t: number) => { d.advance(t0 + t - d.now()); await d.tick(); };
+        const reads = () => d.execs.filter((e) => e.kind === "readFrom").map((e) => e.at - t0);
+        const all: string[] = [];
+        const write = async (bytes: string) => { await d.write(bytes); all.push(bytes); };
+        // 40 KB at once: a frame of its first 16 KB at the first tick, the next 16 KB a frame later, then the rest.
+        await write("x".repeat(40960));
+        await at(0);
+        // The ticks just before a frame is due read nothing; the one at its time reads.
+        for (const t of [100, 200, 300, 399]) await at(t);
+        await at(400);
+        for (const t of [500, 799]) await at(t);
+        await at(800);
+        expect(reads()).toEqual([0, 400, 800]);
+        // A line written 0.2 s after a frame waits for the next frame's time.
+        await write("l1\n");
+        await at(1000);
+        // A look that answers only after several ticks: the ticks meanwhile look at nothing, and when it answers it
+        // reads once (no burst of the frames those ticks would have read).
+        d.advance(100);
+        await d.hold();
+        for (let i = 0; i < 3; i++) { d.advance(100); await d.fire(); }
+        expect(d.count("look")).toBe(11);
+        await d.release();
+        expect(reads()).toEqual([0, 400, 800, 1400]);
+        await write("l2\n");
+        await at(1799);
+        await at(1800);
+        // The last bytes, with one that only the last frame can carry.
+        await write("l3\nthe-end!");
+        await at(2199);
+        await at(2200);
+        expect(reads()).toEqual([0, 400, 800, 1400, 1800, 2200]);
+        await d.end(job.jobId);
+        await at(2600);
+        await until(async () => run.records.get(job.jobId)?.state === "done");
+        await hooks.idle();
+        expect(d.mostLooking()).toBe(1);
+        const frames = told.filter((c) => c.payload.change.kind === "output").map((c) => c.payload.change as { stdout: string; stderr: string });
+        expect(frames.map((f) => Buffer.byteLength(f.stdout))).toEqual([16384, 16384, 8192, 3, 3, 11]);
+        for (const f of frames) expect(f.stderr).toBe("");
+        // Nothing lost, repeated or out of order: the frames together are its output, to its last byte.
+        expect(frames.map((f) => f.stdout).join("")).toBe(all.join(""));
+        expect(told.map((c): string => c.payload.change.kind)).toEqual(["started", ...frames.map(() => "output"), "ended"]);
+        expect(run.records.get(job.jobId)!.result).toMatchObject({ code: 0, stdout: all.join("") });
+      } finally { d.restore(); }
+    }, { pollMs: POLL_MS, frameMs: FRAME_MS });
+  }, PROCESS_MS);
   test("an agent's job killed as the agent ends sends it no message, even when a look under way sees it exit", async () => {
     await withRun({ changes: ["fired"] }, async ({ run }) => {
       // The driver detaches as soon as the agent's process exits, before the agent is marked ended (getAgent still says

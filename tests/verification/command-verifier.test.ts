@@ -3,7 +3,7 @@
 // temporary git repository with a `check.sh`, the branch put on its target by WP-46's `integrate`, the check run by
 // WP-46's `runCheck`, the record written through WP-04's store and writer under one temporary directory.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { bareRepo, withoutEngine } from "../merge/gitfixture";
@@ -31,7 +31,7 @@ fail)
   echo " 2 pass"; echo " 1 fail"; echo "Ran 3 tests across 1 file. [3.00ms]"; exit 1 ;;
 zero) echo "bun test v1.4.3 (c6da4a4d3)"; echo; echo " 0 pass"; echo " 0 fail"; echo "Ran 0 tests across 1 file. [2.00ms]" ;;
 opaque) echo "everything looks fine" ;;
-slow) echo started-slow; sleep 30; echo late ;;
+slow) echo started-slow; while [ -e check.sh ]; do sleep 0.1; done; echo late ;;
 big) printf A; awk 'BEGIN { for (n = 0; n < 19998; n++) printf "x" }'; printf Z ;;
 esac
 `;
@@ -66,8 +66,9 @@ afterEach(async () => {
 	}
 });
 
-/** The check named `check` verified on a fake agent's branch put on the target: the one record it left. */
-async function verified(runId: string, check: string): Promise<{ record: Evidence; records: Evidence[]; evidenceIds: string[]; ran: CheckRun[] }> {
+/** The check named `check` verified on a fake agent's branch put on the target: the one record it left. `answer`, when
+ *  given, is how the check run ended, handed to the verifier in place of running it (no process, no clock). */
+async function verified(runId: string, check: string, answer?: (command: string) => CheckRun): Promise<{ record: Evidence; records: Evidence[]; evidenceIds: string[]; ran: CheckRun[] }> {
 	const r = await bareRepo();
 	repos.push(r);
 	await r.pushToMain("check.sh", CHECK_SH);
@@ -83,6 +84,7 @@ async function verified(runId: string, check: string): Promise<{ record: Evidenc
 		async runCheck(name) {
 			const command = CHECKS[name];
 			if (command === undefined) throw new Error(`the run has no check named ${name}`);
+			if (answer) { const run = answer(command); ran.push(run); return run; }
 			const result = await runCheck(i.worktree, { ...req, testCommand: command });
 			if (result.outputFile) outputFiles.push(result.outputFile);
 			const run = { command, result, timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS ?? 0) };
@@ -157,17 +159,35 @@ describe("command verifier: a check run as an evidence record", () => {
 		expect(record.reach).toBeNull();
 	});
 
-	test("6. a timeout: inconclusive/timeout", async () => {
-		// The host has a limit only when one is set; afterEach restores it.
-		process.env.CAPCOMD_CHECKS_TIMEOUT_MS = "1000";
-		const t0 = Date.now();
-		const { record, ran } = await verified("cmd-slow", "slow");
-		expect(Date.now() - t0).toBeLessThan(15_000);
+	test("6. a timeout: inconclusive/timeout, with its limit in the recipe and what it printed before it was stopped", async () => {
+		// The check run's answer as WP-46's host run gives it for a command stopped at a 1 s limit (src/merge/verify.ts),
+		// its whole output in a file: the decision is the verifier's, with no process and no clock in it.
+		const outputFile = join(tmp, "slow-output.txt");
+		writeFileSync(outputFile, "started-slow\n");
+		const said = "checks (host): `sh check.sh slow` didn't finish within 1.0 s (CAPCOMD_CHECKS_TIMEOUT_MS), so it was stopped.";
+		const { record, ran } = await verified("cmd-slow", "slow", (command) => ({
+			command, timeoutMs: 1000,
+			result: { passed: false, output: `started-slow\n\n${said}`, where: "host", code: 124, timedOut: true, outputFile },
+		}));
 		expect(ran[0]!.result).toMatchObject({ timedOut: true, code: 124 });
 		expect(record).toMatchObject({ outcome: "inconclusive", cause: "timeout" });
-		expect(record.recipe?.timeoutMs).toBe(1000);
+		expect(record.summary).toBe("slow: stopped at its time limit (1000 ms)");
+		expect(record.recipe).toMatchObject({ command: "sh check.sh slow", timeoutMs: 1000 });
 		expect(record.excerpt).toContain("started-slow");
+		expect(existsSync(outputFile)).toBe(false);
 	});
+
+	test("6. a timeout, wired: a real check stopped at its 1 s host limit is inconclusive/timeout (however long the stop took)", async () => {
+		// The host has a limit only when one is set; afterEach restores it. The check never ends by itself (it waits while
+		// its worktree is there; afterEach removes it): only the limit stops it, so a late timer can't lose a race to it.
+		// How long the stop took is not asserted: on a busy machine the timer and the kill run late, and the test's own
+		// limit is wide enough for that.
+		process.env.CAPCOMD_CHECKS_TIMEOUT_MS = "1000";
+		const { record, ran } = await verified("cmd-slow-wired", "slow");
+		expect(ran[0]!.result).toMatchObject({ timedOut: true, code: 124, where: "host" });
+		expect(record).toMatchObject({ outcome: "inconclusive", cause: "timeout" });
+		expect(record.recipe?.timeoutMs).toBe(1000);
+	}, 120_000);
 
 	test("7. the stored artifact holds the entire output, not its last 4,000 characters", async () => {
 		const { record, ran } = await verified("cmd-big", "big");
