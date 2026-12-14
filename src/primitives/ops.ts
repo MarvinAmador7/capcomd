@@ -49,13 +49,15 @@ import { applyPreparePatch, applyProfilePatch, applyRunPatch, applySpawnPatch, g
 import { agentOf, approvalOf, mergeOf, pinnedOf, verificationOf } from "../plugins/shapes";
 import { agentSeam } from "../plugins/agents";
 import { sameHold, type Integration, type MergeOutcome, type MergeTimings, type PluginHold } from "../merge/types";
-import { checksFailure, checksMode, type ChecksResult } from "../merge/verify";
+import { checksFailReason, checksFailure, checksMode, type ChecksResult } from "../merge/verify";
 import { hostGit } from "../merge/host-git";
 import { cloneDir } from "../merge/repo";
 import { claimIdOf, gitDiff, runPipeline, verificationOutcome, worktreeWorkspace, type PipelineResult } from "../verification/pipeline";
 import { POLICY_KV, runPolicy } from "../verification/policy";
 import { DEFAULT_POLICY } from "../verification/policy-types";
 import { excerptOf, openStore, type Evidence, type EvidenceStore } from "../verification/store";
+import type { FailureReport } from "../verification/reach";
+import { rerunPlan, rerunSaid, rerunVerdict, type FileRun, type Rerun, type RerunRun } from "../verification/rerun";
 import { COMMAND_VERIFIER, commandVerifier } from "../verification/verifiers/command";
 import { judgeClaims, legacyJudge } from "../verification/verifiers/legacy-judge";
 import { allowedCheck, redGreenVerifier } from "../verification/verifiers/red-green";
@@ -2354,7 +2356,16 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
             out = r.passed ? { status: "verified", sha: i.sha, output: r.output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t } : { ...checksFailure(r), timings: t };
             // The command is the repository's own when none was given and none is configured here (the target's file names it).
             const none = r.code === 0 && r.output === "(no test command configured)";
-            return { command: none ? "" : command.trim() || "(the repository's check command)", result: r, timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS) || 0, envKeys: ["CAPCOMD_RUN_ID", "CAPCOMD_TASK_ID", "CAPCOMD_TARGET"] };
+            return {
+              command: none ? "" : command.trim() || "(the repository's check command)", result: r, timeoutMs: Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS) || 0, envKeys: ["CAPCOMD_RUN_ID", "CAPCOMD_TASK_ID", "CAPCOMD_TARGET"],
+              // Every failing test ran out of time: each of their files again, alone, once, in this worktree as the check
+              // ran (a VM keeps nothing between runs, so there the steps before the tests run again too). Today's outcome
+              // is then the re-run's: a pass when every file passed, never shown as a clean first pass.
+              rerun: (report) => rerunTimedOut({ report, command, worktree: i.worktree, prefix: r.where !== "host", run: checkRun, done: (v, ms) => {
+                t.checksMs = (t.checksMs ?? 0) + ms;
+                out = rerunOutcome(v, r, i, t);
+              } }),
+            };
           },
         })] : []),
         // The red run is in the integrate worktree too, switched to the base with the change's tests (the same place).
@@ -2411,6 +2422,63 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
       if (hooks.listening("verify.changed")) verifyChanged(runId, op, { kind: "decided", verdict: dec.verdict, mode: dec.mode });
     },
   };
+}
+
+/** The re-run of a check whose failing tests all ran out of time (src/verification/rerun.ts): planned from the check's
+ *  command and the worktree's package.json, the files checked against what git tracks there, then each run alone
+ *  through `run` (the verifier actor's runCheck in the integrate worktree, as the check ran), one after the other.
+ *  `done` hears the verdict and how long the re-runs took. */
+async function rerunTimedOut(a: { report: FailureReport; command: string; worktree: string; prefix: boolean; run: (command: string) => Promise<ChecksResult>; done: (v: RerunRun, ms: number) => void }): Promise<Rerun> {
+  if (!a.command.trim()) return { refused: "the check is the repository's own command, which is not known here" };
+  let scripts: Record<string, string> = {};
+  try {
+    const pkg = JSON.parse(readFileSync(join(a.worktree, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+    scripts = Object.fromEntries(Object.entries(pkg.scripts ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
+  } catch { /* no package.json: only a check that runs bun test itself can be re-run */ }
+  const listed = await hostGit(a.worktree).run(["ls-files", "-z", "--", ...a.report.timedOutFiles]);
+  const tracked = new Set(listed.stdout.split("\0").filter(Boolean));
+  const plan = rerunPlan({ command: a.command, report: a.report, scripts, isTreeFile: (f) => tracked.has(f), prefix: a.prefix });
+  if ("refused" in plan) return plan;
+  return {
+    files: plan.files.map((f) => f.file),
+    async run() {
+      const r0 = Date.now();
+      const runs: FileRun[] = [];
+      for (const { file, command } of plan.files) {
+        const s0 = Date.now();
+        try {
+          const r = await a.run(command);
+          let whole = r.output;
+          if (r.outputFile) { try { whole = readFileSync(r.outputFile, "utf8"); } catch { /* gone */ } rmSync(r.outputFile, { force: true }); }
+          runs.push({ file, command, code: r.code, timedOut: r.timedOut, ...(r.stage ? { stage: r.stage } : {}), whole, ms: Date.now() - s0, ...(r.where === "reused" ? { reused: true } : {}) });
+        } catch (e) {
+          runs.push({ file, command, code: null, timedOut: false, whole: "", ms: Date.now() - s0, error: String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 300) });
+        }
+      }
+      const v = { verdict: rerunVerdict(a.report, runs), runs };
+      a.done(v, Date.now() - r0);
+      return v;
+    },
+  };
+}
+
+/** The second attempt, as the verify's result shows it (`out.rerun`): how it ended, whether the attempts agree, and
+ *  each file's answer. */
+export interface RerunSummary { attempt: 2; outcome: string; cause?: string; agree: boolean; disagreements: string[]; files: Array<{ file: string; outcome: string; cause?: string }> }
+
+/**
+ * Today's outcome after a re-run: `verified` when every re-run file passed alone (its output ends saying so: never a
+ * clean first pass); else `failed`, with the re-run's reason: a test failed, or the checks could not finish (a test
+ * timed out again, or a re-run could not be made), which is not the branch's tests failing.
+ */
+function rerunOutcome({ verdict: v, runs }: RerunRun, r: ChecksResult, i: Extract<Integration, { ok: true }>, t: MergeTimings): MergeOutcome & { rerun: RerunSummary } {
+  const rerun: RerunSummary = { attempt: 2, outcome: v.outcome, ...(v.cause ? { cause: v.cause } : {}), agree: v.agree, disagreements: v.disagreements, files: v.files.map(({ file, outcome, cause }) => ({ file, outcome, ...(cause ? { cause } : {}) })) };
+  const output = `${r.output}\n${runs.map((x) => x.whole).join("\n")}`.slice(-3000) + `\n\ncapcomd: every failing test of this check ran out of time, so it was ${rerunSaid(v)}\n`;
+  if (v.outcome === "pass") return Object.assign({ status: "verified" as const, sha: i.sha, output, taskSha: i.taskSha, targetSha: i.targetSha, how: i.how, timings: t }, { rerun });
+  const again = v.tests.filter((x) => x.second === "timed out").length;
+  const reason = v.outcome === "fail" ? `${checksFailReason({})} (re-run alone after its tests timed out)`
+    : `the checks could not finish: ${v.cause === "timeout" ? `${again} test${again === 1 ? "" : "s"} timed out again when ${again === 1 ? "its file was" : "their files were"} re-run alone` : `a file whose tests timed out could not be re-run (${v.cause ?? "unknown"})`} (not a failure of the branch's tests)`;
+  return Object.assign({ status: "failed" as const, reason, output, timings: t }, { rerun });
 }
 
 /** Today's outcome of a check that is on record (a resumed verification does not run it again): what `directVerify`
