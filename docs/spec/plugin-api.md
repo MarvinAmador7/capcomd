@@ -2832,17 +2832,17 @@ starts: it flags agents that are working. Its definition of progress:
 - a verification it asked for (`verify.changed`, its principal) or an approval it waits on (`approval.changed`) ended.
 
 `worked` (§6.6.8) comes from the agent's runner, at most once per supervisor heartbeat (30 s) and only when there is
-something to say: `files`, the checkout's working tree has a new fingerprint since the last heartbeat that had one
-(the supervisor takes it at each heartbeat for an agent whose work is checkpointed, `reportTree: "progress"`: HEAD and
-each path `git status` sees differ from it, untracked files included, with its size and modification time, so editing
-a file that already differs counts too; it writes nothing to the repository, no object and no index; it skips
-heartbeats while taking it would use more than a twentieth of the time, so a slow checkout reports less often);
-`command`, a foreground shell command of the agent's CLI is running, and since when (Claude Code's `Bash` call that
-isn't `run_in_background` until its `tool_result`, Codex's `command_execution` from `item.started` to
-`item.completed`: the provider's `AgentEvent.commands`, §7.3; a turn that ends or fails ends every command of it).
-Files changing therefore show within a heartbeat whatever the agent's checkpoint interval (`checkpointEveryMs`), so the
-configured windows hold for every agent: the longer windows 1.0.38 gave an agent checkpointed less often than every 10
-minutes (at least 1.5 × its interval) are gone.
+something to report. With `files`, the workspace fingerprint has changed since the last heartbeat that supplied one.
+For an agent whose work is checkpointed, the supervisor uses `reportTree: "progress"`. It fingerprints HEAD and each
+path that `git status` sees as changed, including untracked files, with its size and modification time. It writes no
+objects or index entries. The next full scan waits twenty times the previous scan's duration by default. In between,
+the supervisor checks the paths from the last scan for further edits at each heartbeat. New paths and new commits
+require a full scan.
+
+With `command`, a foreground shell command is running. The report includes when it started. This covers Claude Code's
+`Bash` call without `run_in_background` until its `tool_result` and Codex's `command_execution` from `item.started` to
+`item.completed` (the provider's `AgentEvent.commands`, §7.3). A turn ending or failing ends every command of that turn.
+The configured watchdog windows apply independently of the checkpoint interval (`checkpointEveryMs`).
 
 Tool calls (`step`), the activity line, a job's output and a job's end are not progress: a job, in the foreground or the
 background, is a command like any other, and what it leads to (files changing, a hand-back) is. While it waits on

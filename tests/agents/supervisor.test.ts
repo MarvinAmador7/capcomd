@@ -133,6 +133,30 @@ test("progress (plugin API §16.4): heartbeats carry the workspace's fingerprint
   expect(all.every((x) => typeof x.tree === "string")).toBe(true);
 }, 30_000);
 
+test("progress while Git scans are deferred requires a real edit to a known path", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "capcomd-slow-status-"));
+  dirs.add(bin);
+  writeFileSync(join(bin, "git"), `#!/bin/sh
+if [ "$1" = status ]; then echo scan >> "${bin}/calls"; sleep 0.2; fi
+exec "${Bun.which("git")}" "$@"
+`, { mode: 0o755 });
+  // One full scan. Hold the file steady, change its length, then hold it steady again.
+  const s = await setup(`echo first >> a.txt
+while ! grep -q '"tree":' ../outbox.jsonl; do sleep 0.05; done
+${afterBeats("heartbeat", 2)}
+echo second >> a.txt
+${afterBeats("heartbeat", 3)}`, {
+    checkpointEveryMs: 0, reportTree: "progress", treeShare: 100000,
+    env: { PATH: `${bin}:${process.env.PATH}` },
+  });
+  const { code, reports } = await s.run();
+  expect(code).toBe(0);
+  const prints = reports.filter(x => x.type === "heartbeat" && x.tree).map(x => x.tree);
+  expect(readFileSync(join(bin, "calls"), "utf8")).toBe("scan\n");
+  expect(prints).toHaveLength(2);
+  expect(prints[1]).not.toBe(prints[0]);
+}, 30_000);
+
 test("an untouched workspace makes no checkpoint", async () => {
   const s = await setup(afterBeats("heartbeat", 6));
   const { reports } = await s.run();
