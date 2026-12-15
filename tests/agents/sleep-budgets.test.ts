@@ -9,6 +9,7 @@ import { bareRepo } from "../merge/gitfixture";
 import { FakeProvider } from "../../src/providers/fake";
 import { resilientProvider, withOutageListener, type Outage } from "../../src/providers/resilient";
 import { SandboxUnreachableError } from "../../src/providers/boxd-errors";
+import { stopStaleRun } from "../../src/agents/runner";
 import { runClaudeCode } from "../../src/agents/claude-code";
 import { loadAgentConfig, AGENT_EGRESS } from "../../src/agents/config";
 import { resetSpans } from "../../src/utils/tracing-simple";
@@ -24,6 +25,7 @@ setDefaultTimeout(90_000);
 let clock: FakeClock, ledger: SleepLedger, ticker: ReturnType<typeof setInterval>;
 let dateNow: ReturnType<typeof spyOn> | null = null;
 let dirs: string[] = [];
+const attempts = new Set<string>();
 
 beforeEach(() => {
   resetSpans();
@@ -38,14 +40,24 @@ beforeEach(() => {
   let last = performance.now();
   ticker = setInterval(() => { const t = performance.now(); clock.advance(t - last); last = t; }, 20);
 });
-afterEach(() => {
+afterEach(async () => {
   clearInterval(ticker);
   dateNow?.mockRestore(); dateNow = null;
   setSleepLedgerForTests(null);
   ledger.stop();
   if (saved.o === undefined) delete process.env.CAPCOMD_SANDBOX_OUTAGE_MS; else process.env.CAPCOMD_SANDBOX_OUTAGE_MS = saved.o;
   if (saved.b === undefined) delete process.env.CAPCOMD_SANDBOX_RETRY_BASE_MS; else process.env.CAPCOMD_SANDBOX_RETRY_BASE_MS = saved.b;
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  // During an outage the runner deliberately loses access to the fake machine. Stop that
+  // fixture's still-live session before removing its PID and launch script.
+  try {
+    for (const work of attempts) {
+      const child = Bun.spawn(["sh", "-c", stopStaleRun(work)], { stderr: "pipe" });
+      expect(await child.exited).toBe(0);
+    }
+  } finally {
+    attempts.clear();
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  }
 });
 
 async function setup(goal: string, cfgOver: Record<string, string> = {}) {
@@ -58,6 +70,7 @@ async function setup(goal: string, cfgOver: Record<string, string> = {}) {
   await provider.waitReady(id, 1000);
   const cfg = loadAgentConfig({ CAPCOMD_AGENT_WORKDIR: workdir, CAPCOMD_AGENT_CLAUDE_BIN: FAKE_CLAUDE, CAPCOMD_AGENT_POLL_MS: "50", ...cfgOver });
   const task = { runId: "r1", taskId: "task-1", epoch: 1, branch: taskBranch("r1", "task-1"), target: "main", repoUrl: r.bare, goal };
+  attempts.add(join(workdir, `${task.taskId}-e${task.epoch}`));
   return { r, raw, provider, id, cfg, task };
 }
 type Spent = { usd: number; turns: number; wallSeconds: number };
