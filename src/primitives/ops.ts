@@ -1,3 +1,4 @@
+import { connectedCheck } from "../verification/check-connection";
 import { runPage } from "./run-index";
 import { activate, dispatchOp } from "./activation";
 import { isSandboxUnreachable, isTransientSandboxError } from "../providers/boxd-errors";
@@ -2412,8 +2413,7 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
     const where = await (await import("../providers/run-sandbox")).runSandboxEnv(runId).then(checksMode, () => "host" as const);
     let integrated: Extract<Integration, { ok: true }> | undefined;
     const checkRun = async (testCommand: string | null, managed?: import("../verification/bun-recovery").ManagedCheck) => {
-      const r: ChecksResult = await actor.runCheck({ managed, worktree: integrated!.worktree, ...req, ...(testCommand ? { testCommand } : {}) });
-      return r;
+      return connectedCheck(actor, { managed, worktree: integrated!.worktree, ...req, ...(testCommand ? { testCommand } : {}) });
     };
     // The policy the run pinned. Its mode is read as shadow whatever it says: enforcing a decision is not built yet.
     const policy = { ...(await runPolicy(runId)), mode: "shadow" as const };
