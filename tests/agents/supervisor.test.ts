@@ -1,6 +1,6 @@
 // ADR-019 §1, §3: the in-VM supervisor runs the agent, reports heartbeats to its outbox, and checkpoints the workspace
 // without touching the agent's working tree, index or history. Run directly with node against a scratch repo.
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { rmSync, symlinkSync, unlinkSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -8,8 +8,24 @@ import { Git } from "../../src/merge/git";
 
 const SUPERVISOR = new URL("../../src/agents/supervisor.mjs", import.meta.url).pathname;
 
+const dirs = new Set<string>();
+const children = new Set<ReturnType<typeof Bun.spawn>>();
+const timers = new Set<ReturnType<typeof setTimeout>>();
+function schedule(fn: () => void, ms: number) { timers.add(setTimeout(fn, ms)); }
+
+afterEach(async () => {
+  for (const timer of timers) clearTimeout(timer);
+  timers.clear();
+  for (const child of children) if (child.exitCode === null && !child.signalCode) child.kill("SIGKILL");
+  await Promise.allSettled([...children].map(child => child.exited));
+  children.clear();
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  dirs.clear();
+});
+
 async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boolean; jobs?: boolean; reportTree?: true | "progress"; treeShare?: number; env?: Record<string, string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "capcomd-sup-"));
+  dirs.add(dir);
   const repo = join(dir, "repo");
   const g = new Git(dir);
   await g.ok(["init", "-q", "-b", "main", repo]);
@@ -30,6 +46,7 @@ async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boo
   if (o.input) writeFileSync(join(dir, "prompt.txt"), "do the thing");
   const run = async () => {
     const p = Bun.spawn(["node", SUPERVISOR, join(dir, "sup.json")], { cwd: repo, stdout: "pipe", stderr: "pipe", ...(o.env ? { env: { ...process.env, ...o.env } } : {}) });
+    children.add(p);
     const code = await p.exited;
     const reports = readFileSync(outbox, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     return { code, reports };
@@ -45,7 +62,8 @@ const afterBeats = (what: "heartbeat" | "tree", n: number) => {
 };
 
 test("heartbeats while the agent runs, a checkpoint of its changes, and its exit code passed through", async () => {
-  const s = await setup(`echo '{"e":1}' >> $JSONL; echo two >> a.txt; echo new > b.txt; sleep 1; echo '{"e":2}' >> $JSONL; exit 3`);
+  // Keep the agent alive through multiple checkpoint intervals, even when Git delays a heartbeat.
+  const s = await setup(`echo '{"e":1}' >> $JSONL; echo two >> a.txt; echo new > b.txt; ${afterBeats("heartbeat", 6)}; echo '{"e":2}' >> $JSONL; exit 3`);
   const { code, reports } = await s.run();
   expect(code).toBe(3);
   const types = reports.map((x) => x.type);
@@ -67,7 +85,7 @@ test("heartbeats while the agent runs, a checkpoint of its changes, and its exit
 }, 30_000);
 
 test("a commit by the agent is checkpointed at once, not at the next interval", async () => {
-  const s = await setup(`echo x > c.txt; git add c.txt; git -c user.name=a -c user.email=a@a commit -qm agent; sleep 1`, { checkpointEveryMs: 0 });
+  const s = await setup(`echo x > c.txt; git add c.txt; git -c user.name=a -c user.email=a@a commit -qm agent; ${afterBeats("heartbeat", 2)}`, { checkpointEveryMs: 0 });
   const { code, reports } = await s.run();
   expect(code).toBe(0);
   const cps = reports.filter((x) => x.type === "checkpoint");
@@ -116,7 +134,7 @@ test("progress (plugin API §16.4): heartbeats carry the workspace's fingerprint
 }, 30_000);
 
 test("an untouched workspace makes no checkpoint", async () => {
-  const s = await setup(`sleep 1`);
+  const s = await setup(afterBeats("heartbeat", 6));
   const { reports } = await s.run();
   expect(reports.filter((x) => x.type === "checkpoint")).toEqual([]);
 }, 30_000);
@@ -126,7 +144,7 @@ test("input: the prompt and each inbox message go to the CLI's stdin; after a re
   // then answers each later one, and exits when its input ends.
   const s = await setup(`IFS= read -r p; echo "$p" > seen.txt; sleep 1; echo '{"type":"result"}' >> $JSONL
 while IFS= read -r m; do echo "$m" >> seen.txt; echo '{"type":"result"}' >> $JSONL; done; exit 0`, { input: true, checkpointEveryMs: 0 });
-  setTimeout(() => writeFileSync(join(s.dir, "inbox.jsonl"), JSON.stringify({ seq: 7, text: "also this" }) + "\n"), 300);
+  schedule(() => writeFileSync(join(s.dir, "inbox.jsonl"), JSON.stringify({ seq: 7, text: "also this" }) + "\n"), 300);
   const { code, reports } = await s.run();
   expect(code).toBe(0); // it ended: the supervisor closed its input after the last result
   const seen = readFileSync(join(s.repo, "seen.txt"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -145,11 +163,12 @@ while IFS= read -r m; do echo "$m" >> seen.txt; echo '{"type":"result"}' >> $JSO
   const job = join(s.dir, "jobs", "job-ktest1");
   mkdirSync(job, { recursive: true });
   const runner = Bun.spawn(["sleep", "30"]);
+  children.add(runner);
   writeFileSync(join(job, "rpid"), String(runner.pid));
   const t0 = Date.now();
   // The job ends after 2.5 s; its result message comes 1.5 s later (capcomd's poll and delivery).
-  setTimeout(() => { writeFileSync(join(job, "exit"), "0"); runner.kill(); }, 2500);
-  setTimeout(() => writeFileSync(join(s.dir, "inbox.jsonl"), JSON.stringify({ seq: 3, from: "job-ktest1", text: "your job finished" }) + "\n"), 4000);
+  schedule(() => { writeFileSync(join(job, "exit"), "0"); runner.kill(); }, 2500);
+  schedule(() => writeFileSync(join(s.dir, "inbox.jsonl"), JSON.stringify({ seq: 3, from: "job-ktest1", text: "your job finished" }) + "\n"), 4000);
   const { code, reports } = await s.run();
   expect(code).toBe(0);
   expect(Date.now() - t0).toBeGreaterThanOrEqual(4000);
