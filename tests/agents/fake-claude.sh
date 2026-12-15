@@ -313,9 +313,12 @@ case "$prompt" in *"[peek:"*)
 esac
 case "$prompt" in *"[commit]"*) git add -A >/dev/null 2>&1 && git -c user.name=fake -c user.email=fake@x commit -qm "fake commit" >/dev/null 2>&1;; esac
 [ -n "$sfile" ] && printf '{"type":"assistant","sessionId":"%s","message":{"role":"assistant","content":"%s"}}\n' "$sid" "$result" >> "$sfile"
+# A turn-end enforcement test needs a receipt from the still-running CLI, even if startup took a while.
+case "$prompt" in *"[observe-stop]"*) trap 'echo stopped > ../turn-stop; exit 143' TERM;; esac
 emit "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":3,\"total_cost_usd\":0.123,\"result\":\"$result\"}"
 case "$prompt" in *"[hold:"*) echo finished >> ../hold.log;; esac
 case "$prompt" in *"[linger]"*) sleep 6;; esac
+case "$prompt" in *"[observe-stop]"*) trap - TERM; echo completed > ../turn-stop;; esac
 # Fed on stdin: answer what comes after the result, until the input ends.
 if [ "$stream" = 1 ]; then
   while IFS= read -r line; do
