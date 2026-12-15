@@ -50,10 +50,21 @@ test("resumed after a crash: state failed as before; total from the verify's sta
   expect(first.j?.state).not.toBe("failed");
   expect(await w.waitForKillpoint()).toBe(true);
   await w.restart(1000, null);
-  // The same verification asked again: resumed, from the check's record.
+  // Observe only the log until the daemon itself finishes recovery. Reissuing verify
+  // sooner could drive the operation and mask a broken startup sweep.
+  const deadline = Date.now() + 90_000;
+  const failures = () => trajectory(w, run, e => e.type === "VERIFY_FAILED");
+  let recovered = await failures();
+  while (!recovered.length && Date.now() < deadline) {
+    await Bun.sleep(500);
+    recovered = await failures();
+  }
+  expect(recovered).toHaveLength(1);
+  // A retry now returns that same terminal result.
   const v = (await w.cj(args)).j;
   if (!v?.result) console.log(JSON.stringify(v));
   expect(v).toMatchObject({ state: "failed", result: { pass: false, commit: null, checks: { passed: false, status: "failed" } } });
+  expect(v.id).toBe(recovered[0]!.data.id);
   const t = v.result.timings;
   // No part is longer than the whole.
   for (const k of ["checksMs", "checksRunMs", "integrateMs", "callMs"]) if (t[k] !== undefined) expect([k, t.totalMs >= t[k], t]).toEqual([k, true, t]);

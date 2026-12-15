@@ -1,7 +1,7 @@
 // A run's trace, as `capcomd trace` shows it, against a real daemon: spans are named for what they wait on, and each is
 // printed once.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync } from "fs";
+import { readFileSync, rmSync } from "fs";
 import { capcomd } from "../helpers/engine";
 import { rootSpanIdForRun, tracePath } from "../../src/utils/tracing-simple";
 import { world, newRun, spawnRoot, waitAll, WORKER, type World } from "./harness";
@@ -10,7 +10,11 @@ import { world, newRun, spawnRoot, waitAll, WORKER, type World } from "./harness
 const WORK_MS = 1500;
 let w: World;
 beforeAll(async () => { w = await world("trace-spans", { CAPCOMD_FAKE_PUSH_DELAY_MS: String(WORK_MS) }); }, 120_000);
-afterAll(async () => { await w?.stop(); });
+afterAll(async () => {
+  if (!w) return;
+  await w.stop();
+  for (const dir of [w.repo.root, w.dir]) rmSync(dir, { recursive: true, force: true });
+}, 60_000);
 
 type Row = { name: string; spanId: string; parentSpanId?: string; durationMs: number; startTime: number; endTime: number; depth: number; attributes: Record<string, unknown> };
 const spansOf = async (run: string): Promise<Row[]> => (await w.cj(["trace", run])).j.trace.spans;
@@ -20,21 +24,29 @@ test("F5a: the span over an agent's run is actor.worker.runAgent; actor.worker.p
   const root = await spawnRoot(w, run, "worker", w.script("leaf-a", WORKER));
   expect((await waitAll(w, run, [root])).agents[0].status).toBe("done");
   const spans = await spansOf(run);
-  const byId = new Map(spans.map((s) => [s.spanId, s]));
   const whole = spans.filter((s) => s.name === "actor.worker.runAgent");
   const pushes = spans.filter((s) => s.name === "actor.worker.pushBranch");
   // The push is inside the run, starts after the agent's work and holds the git.push.
   expect(pushes).toHaveLength(1);
-  expect(pushes[0]!.durationMs).toBeLessThan(WORK_MS);
   expect(whole).toHaveLength(1);
   expect(whole[0]!.durationMs).toBeGreaterThanOrEqual(WORK_MS);
-  expect(pushes[0]!.parentSpanId).toBe(whole[0]!.spanId);
+  // The fake work delay precedes the push. Git itself can take longer than the delay.
+  // Check temporal containment as well as ancestry for each recorded step.
+  function inside(child: Row, parent: Row) {
+    expect(child.parentSpanId).toBe(parent.spanId);
+    expect(child.startTime).toBeGreaterThanOrEqual(parent.startTime);
+    expect(child.endTime).toBeGreaterThanOrEqual(child.startTime);
+    expect(child.endTime).toBeLessThanOrEqual(parent.endTime);
+  }
+  inside(pushes[0]!, whole[0]!);
   expect(pushes[0]!.startTime - whole[0]!.startTime).toBeGreaterThanOrEqual(WORK_MS);
   const gitPush = spans.filter((s) => s.name === "git.push");
   expect(gitPush).toHaveLength(1);
-  expect(byId.get(gitPush[0]!.parentSpanId!)!.name).toBe("actor.worker.pushBranch");
+  inside(gitPush[0]!, pushes[0]!);
   // F5b, on the daemon: the command of the sandbox step under it is on its span.
   const exec = spans.filter((s) => s.name === "sandbox.exec" && s.parentSpanId === gitPush[0]!.spanId);
+  expect(exec).toHaveLength(1);
+  inside(exec[0]!, gitPush[0]!);
   expect(exec.map((s) => s.attributes["sandbox.command"])).toEqual([expect.stringMatching(/^sh -c : push capcomd\/run-/)]);
 }, 120_000);
 

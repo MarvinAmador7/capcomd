@@ -5,7 +5,7 @@
 // "passes without the change") and the red-green half of step 7 (the runner missing: fails_without_change is
 // not_run/upstream_failed and the outcome is inconclusive). A verify without --red is what it was.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -47,7 +47,11 @@ beforeAll(async () => {
     },
   });
 }, 120_000);
-afterAll(async () => { await w?.stop(); });
+afterAll(async () => {
+  if (!w) return;
+  await w.stop();
+  for (const dir of [w.repo.root, w.dir]) rmSync(dir, { recursive: true, force: true });
+}, 60_000);
 
 /** `branch` on the remote, cut from main, with `files`. */
 async function pushed(branch: string, files: Record<string, string>) {
@@ -80,6 +84,10 @@ test("row 7, pilot steps 2 and 3: verify --red answers a fails_without_change ve
   expect(v.result.decision.policy).toMatch(/^[0-9a-f]{40}$/);
   expect(claim(v, "checks_pass", "default")).toMatchObject({ outcome: "pass", strengths: ["reproduced"] });
   expect(claim(v, "fails_without_change")).toMatchObject({ outcome: "pass", strengths: ["reproduced", "discriminating"], reasons: [] });
+
+  const proof = await w.cj(["run", "review", run, "--brief", "--vfy", v.id, "--require-verified"]);
+  expect(proof.code).toBe(0);
+  expect(proof.j.review.verification).toMatchObject({ id: v.id, verified: true, blockers: [] });
 
   // Step 3: the two records, in the store and as `capcomd evidence list` shows them.
   const records = evidenceStore().listRecords(run, { vfyId: v.id });
@@ -129,6 +137,11 @@ test("pilot step 6: the test made trivially true: red-green fails with `passes w
   // Shadow mode, and the built-in rules do not require the claim: the verification's state is its checks'.
   expect(v).toMatchObject({ state: "passed", result: { checks: { passed: true } } });
   expect(claim(v, "checks_pass", "default")).toMatchObject({ outcome: "pass" });
+  // A caller explicitly requested this claim. Even a shadow pass cannot certify it.
+  const proof = await w.cj(["run", "review", run, "--brief", "--vfy", v.id, "--require-verified"]);
+  expect(proof.code).toBe(1);
+  expect(proof.j.review.verification).toMatchObject({ id: v.id, verified: false });
+  expect(proof.j.review.verification.blockers).toContain("unproven_claim");
 }, 180_000);
 
 test("pilot step 7, the red-green half: the runner missing: fails_without_change is not_run/upstream_failed, outcome inconclusive", async () => {
