@@ -40,6 +40,7 @@ export interface World {
   restart: (downMs?: number, killpoint?: string | null) => Promise<void>;
   /** The engine host died (a killpoint fired in it). */
   killed: () => boolean;
+  waitForKillpoint: () => Promise<boolean>;
   repo: Awaited<ReturnType<typeof bareRepo>>;
 }
 
@@ -88,6 +89,7 @@ export async function world(name: string, extraEnv: Record<string, string> = {},
     env, dir, cj, script, repo,
     restart: async (downMs = 1000, killpoint: string | null = null) => { await engine.crash(); await new Promise((r) => setTimeout(r, downMs)); await engine.start(killpoint); },
     killed: () => engine.sawKill,
+    waitForKillpoint: () => engine.waitForKillpoint(),
     stop: async () => { await engine.stop(); for (const k of Object.keys(env)) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]!; },
   };
 }

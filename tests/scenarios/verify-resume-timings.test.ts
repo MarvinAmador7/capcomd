@@ -3,7 +3,7 @@
 // with this call's as if they were one: the total is from the verification's start, every part fits in it, and the
 // result says it was resumed and that the check's times are the earlier call's. The state is what the check said.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { world, newRun, trajectory, type World } from "./harness";
 
@@ -20,12 +20,18 @@ beforeAll(async () => {
   // The first verification's process dies right before its end is recorded (src/primitives/ops.ts runVerify).
   w = await world("verify-resume-timings", { NODE_ENV: "test", CAPCOMD_CHECKS_REUSE: "0" }, { killpoint: "verify.before_finish" });
   const g = w.repo.seed;
-  writeFileSync(join(g.cwd, "check.sh"), CHECK_SH);
+  // Persist one mark per actual execution outside the check workspace, across a daemon crash.
+  writeFileSync(join(g.cwd, "check.sh"), `echo ran >> ${JSON.stringify(join(w.dir, "check-runs"))}
+${CHECK_SH}`);
   await g.ok(["add", "."]);
   await g.ok(["commit", "-q", "-m", "the project's check"]);
   await g.ok(["push", "-q", "origin", "main", "main:trunk"]);
 }, 120_000);
-afterAll(async () => { await w?.stop(); }, 60_000);
+afterAll(async () => {
+  if (!w) return;
+  await w.stop();
+  for (const dir of [w.repo.root, w.dir]) rmSync(dir, { recursive: true, force: true });
+}, 60_000);
 
 test("resumed after a crash: state failed as before; total from the verify's start, the check's times labeled as the earlier call's", async () => {
   const g = w.repo.seed;
@@ -41,8 +47,8 @@ test("resumed after a crash: state failed as before; total from the verify's sta
   const args = ["verify", run, "--ref", "slow-fail", "--checks", "sh check.sh", "--key", "v-slow"];
   // The first call: its process dies after the check, before the verification's end is recorded.
   const first = await w.cj(args);
-  expect(w.killed()).toBe(true);
   expect(first.j?.state).not.toBe("failed");
+  expect(await w.waitForKillpoint()).toBe(true);
   await w.restart(1000, null);
   // The same verification asked again: resumed, from the check's record.
   const v = (await w.cj(args)).j;
@@ -71,4 +77,5 @@ test("resumed after a crash: state failed as before; total from the verify's sta
   const ended = (await trajectory(w, run)).filter((e) => e.type === "VERIFY_FAILED" && e.data?.id === v.id);
   expect(ended.length).toBe(1);
   expect(ended[0]!.data.timings).toEqual(t);
+  expect(readFileSync(join(w.dir, "check-runs"), "utf8")).toBe("ran\n");
 }, 240_000);

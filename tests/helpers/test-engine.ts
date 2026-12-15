@@ -289,6 +289,10 @@ export class Engine {
   /** This engine's own harness.v1 socket (opts.env may name one): parallel engines never share or steal one. */
   readonly harnessSocket: string;
   private child: ChildProcess | null = null;
+  private exitObserved: Promise<boolean> = Promise.resolve(false);
+
+  /** The caller losing its socket can precede delivery of the engine host's exit event. */
+  waitForKillpoint(): Promise<boolean> { return this.exitObserved; }
   private dataFiles: string[] = [];
   private stopping = false;
   /** Where it runs: opts' port and data dir, unless a failed first start moved it (opts.movable). */
@@ -502,7 +506,12 @@ export class Engine {
     });
     closeSync(logFd); // the child has its own copy; ours would hold the file open in this process for good
     this.child = child;
-    child.on("exit", (code) => this.noteKill(child, code));
+    this.exitObserved = new Promise(resolve => {
+      child.once("exit", code => {
+        this.noteKill(child, code);
+        resolve(child === this.child && this.sawKill);
+      });
+    });
     await this.waitReady();
     this.captureDataFiles();
   }
