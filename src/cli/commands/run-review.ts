@@ -5,12 +5,13 @@ import { type Cmd, usage, out } from "../groups/common";
 
 /** These reads must never fall through to goal creation. */
 export async function readRuns({ positionals, values, json }: Cmd): Promise<number> {
+  const strict = values["require-verified"] || values["require-cases"];
   if (positionals[1] === "review") {
     if (values.limit !== undefined || values.cursor !== undefined) usage("Use --since-seq to resume a review.");
     const runId = positionals[2];
     const vfy = values.vfy as string | undefined;
-    if (!runId || positionals.length !== 3 || (values["require-verified"] && !vfy))
-      usage("capcomd run review <runId> [--vfy <id> [--require-verified]] [--json]");
+    if (!runId || positionals.length !== 3 || (strict && !vfy))
+      usage("capcomd run review <runId> [--vfy <id> [--require-verified | --require-cases]] [--json]");
     const { reviewRun, briefReview, countStatuses } = await import("../../core/review");
     const scope = await existingActor("scope", [runId]);
     const since = values["since-seq"] === undefined ? null : Number(values["since-seq"]);
@@ -41,15 +42,15 @@ export async function readRuns({ positionals, values, json }: Cmd): Promise<numb
     }
     // Only a fresh verification request needs the private store. Missing keys, invalid seals and
     // inaccessible records cannot be replaced by a passing operation summary.
-    const sealed = op ? await (async () => {
+    const evidence = op ? await (async () => {
       const { openStore } = await import("../../verification/store");
       const store = openStore((await import("../../utils/home")).stateDir());
-      return store.listRecords(runId, { vfyId: op.id }).filter(e => store.verifySeal(e));
-    })() : [];
+      return { sealed: store.listRecords(runId, { vfyId: op.id }).filter(e => store.verifySeal(e)), read: store.readBlob };
+    })() : undefined;
     const snap = await scope?.reviewSnapshot({ verification: vfy });
     if (!snap) throw new RelayError("not_found", `Run ${runId} not found`, "Use capcomd run list.");
-    const review = reviewRun(runId, snap, vfy, heads, sealed);
-    const ok = !values["require-verified"] || review.verification?.verified === true;
+    const review = reviewRun(runId, snap, vfy, heads, evidence?.sealed, { required: !!values["require-cases"], read: evidence?.read ?? (() => null) });
+    const ok = !strict || review.verification?.verified === true;
     if (values.brief) {
       const brief = briefReview(runId, {
         revision: review.revision, state: review.state, agentsByStatus: countStatuses(review.agents.map(a => a.status)),
@@ -68,7 +69,7 @@ export async function readRuns({ positionals, values, json }: Cmd): Promise<numb
     return ok ? EXIT.ok : EXIT.run_failed;
   }
   if (values["since-seq"] !== undefined || values["timeout-ms"] !== undefined) usage("Use --cursor to continue a list or inbox page.");
-  if (positionals.length !== 2 || values.vfy !== undefined || values["require-verified"])
+  if (positionals.length !== 2 || values.vfy !== undefined || strict)
     usage("Use capcomd run list or capcomd run inbox [--limit N] [--cursor RUN].");
   const limit = Number(values.limit ?? 20);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) usage("--limit must be an integer from 1 to 100.");

@@ -1,9 +1,10 @@
 import { allocateCheck } from "./check-workspace";
 import { randomUUID } from "crypto";
-import { readFileSync, rmSync, writeFileSync } from "fs";
+import { readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Git } from "./git";
+import type { ManagedCheck } from "../verification/bun-recovery";
 import { asHostGit, hostGit } from "./host-git";
 import { realSandbox } from "../providers/registry";
 import { HOST_CHECK_DROP_NAMES, hostCheckDropPrefixes } from "../plugins/env-families";
@@ -26,24 +27,29 @@ export function checksMode(source: Record<string, string | undefined> = process.
  * it never started (`stage`). `timedOut`: it was stopped at CAPCOMD_CHECKS_TIMEOUT_MS. `outputFile`: a temporary file
  * with the whole output, written only when asked for (`keepOutput`); the caller deletes it.
  */
-export interface ChecksResult { passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string; code: number | null; timedOut: boolean; outputFile?: string }
+export interface ChecksResult { passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string; code: number | null; timedOut: boolean; outputFile?: string; caseFile?: string }
 
 /** Run the repo's test command in the merged worktree. No command configured = pass (reported). `outputChars`: how much
  *  of the output's end is kept (default 4000). `beforeRun`: called just before the command really runs (only with a command), with where it will run; it may wait (`capcomd check` takes a machine
  *  slot there) and returns what to call after. */
-export async function runTests(git: Git, command: string, env: Record<string, string>, o: { outputChars?: number; beforeRun?: (where: ChecksMode, source: Record<string, string | undefined>) => Promise<() => void>; keepOutput?: boolean } = {}): Promise<ChecksResult> {
+export async function runTests(git: Git, command: string, env: Record<string, string>, o: { managed?: ManagedCheck; outputChars?: number; beforeRun?: (where: ChecksMode, source: Record<string, string | undefined>) => Promise<() => void>; keepOutput?: boolean } = {}): Promise<ChecksResult> {
   // `whole`: all of the output, where there is more than `output` keeps.
   const done = (r: ChecksResult, whole = r.output): ChecksResult => (o.keepOutput ? { ...r, outputFile: outputFile(whole) } : r);
-  if (!command.trim()) return done({ passed: true, output: "(no test command configured)", code: 0, timedOut: false });
+  if (!command.trim() && !o.managed) return done({ passed: true, output: "(no test command configured)", code: 0, timedOut: false });
   const keep = o.outputChars ?? 4000;
   let r: ChecksResult, whole: string | undefined;
   // The run's own sandbox, if it was started on one (`capcomd run --sandbox`), else this process's.
   const source = await (await import("../providers/run-sandbox")).runSandboxEnv(env.CAPCOMD_RUN_ID);
   const where = checksMode(source);
+  if (o.managed && (where !== "vm" || source.CAPCOMD_SANDBOX !== "host" ||
+    command !== (await import("../verification/bun-recovery")).recipeCommand(o.managed.recipe))) {
+    return done({ passed: false, code: null, stage: "setup", timedOut: false, where,
+      output: "Managed Bun cases require the host sandbox and the exact pinned bun test --isolate file list." });
+  }
   const after = o.beforeRun ? await o.beforeRun(where, source) : () => {};
   try {
     if (where === "vm") {
-      const { whole: all, ...v } = await runInVm(git, command, env, source, keep);
+      const { whole: all, ...v } = await runInVm(git, command, env, source, keep, o.managed);
       r = { code: null, timedOut: false, ...v, where: "vm" };
       whole = all;
     }
@@ -192,7 +198,7 @@ export async function hostChecksMissing(checks: Record<string, string>, source: 
 
 type HostAware = { hostUser?: () => { home: string; path: string } | Promise<{ home: string; path: string }> };
 
-async function runInVm(git: Git, command: string, env: Record<string, string>, source: Record<string, string | undefined> = process.env, keep = 4000): Promise<{ passed: boolean; output: string; stage?: ChecksStage; fix?: string; code?: number; timedOut?: boolean; whole?: string }> {
+async function runInVm(git: Git, command: string, env: Record<string, string>, source: Record<string, string | undefined> = process.env, keep = 4000, managed?: ManagedCheck): Promise<{ caseFile?: string; passed: boolean; output: string; stage?: ChecksStage; fix?: string; code?: number | null; timedOut?: boolean; whole?: string }> {
   const { providerNamed } = await import("../dependencies");
   const { BASE_EGRESS } = await import("../agents/config");
   const { templateDir, sq } = await import("../agents/runner");
@@ -283,6 +289,18 @@ echo "deps: install $F"`);
     // The check's own program must be there for it to start: missing, nothing of the branch ran (not a failed check).
     const program = firstProgram(command);
     if (program && !(await sh(`command -v ${sq(program)} >/dev/null 2>&1 && echo yes; true`)).stdout.includes("yes")) return { passed: false, stage: "setup", output: cantStart(program, command) };
+    if (managed) {
+      const bun = user && Bun.which("bun", { PATH: user.path });
+      if (!bun || !user || !allocation || tree !== managed.tree || realpathSync(bun) !== realpathSync(process.execPath))
+        return { passed: false, stage: "setup", output: "Managed cases need the daemon's Bun runtime and the integrated host checkout." };
+      const { report, log } = await (await import("../verification/bun-recovery")).runManaged(managed, {
+        cwd: W, tmp: allocation.tmp, bun, env: { PATH: user.path, HOME: user.home, ...env },
+      }, CHECKS_TIMEOUT_MS());
+      const whole = log + "\nManaged Bun cases " + report.status;
+      return { passed: report.status === "pass", code: report.status === "pass" ? 0 : report.status === "fail" ? 1 : null,
+        timedOut: report.status === "hold" && report.files.some(f => f.reasons.includes("timeout")),
+        output: whole.slice(-keep), whole, caseFile: outputFile(JSON.stringify(report)) };
+    }
     const ids = Object.entries(env).map(([k, v]) => `${k}=${sq(v)}`).join(" ");
     // The command's own limit runs in the VM (GNU timeout, its process group), so a check that runs too long still ends
     // with its output; the exec's deadline, a minute later, is the backstop.

@@ -57,6 +57,8 @@ export interface EvidenceStore {
 	seal(record: Omit<Evidence, "seal"> & { seal?: string }): string;
 	/** The record is as it was written: its id is its content's and its seal this store's. */
 	verifySeal(record: Evidence): boolean;
+	/** Domain-separated authentication of in-progress runner checkpoints. */
+	checkpointSeal(payload: string): string;
 	/** Over `limits.storeBytes`: deletes blobs that only runs ended more than `limits.retentionDays` ago refer to (and
 	 *  blobs that old in no record), oldest run first, until under the bound. `endedAt` says when a run ended (ms), null
 	 *  while it has not or is unknown: such a run's blobs are never deleted. Records are never deleted. */
@@ -210,6 +212,7 @@ export function openStore(stateDir: string, o: { limits?: Partial<StoreLimits>; 
 			return { lines, total: all.length, matched: picked.length, truncated: picked.length > lines.length };
 		},
 		seal: (record) => sealWith(key(true)!, record),
+		checkpointSeal: payload => createHmac("sha256", key(true)!).update("bun-checkpoint-v1\0").update(payload).digest("hex"),
 		verifySeal(record) {
 			try {
 				const k = key(false);

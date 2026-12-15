@@ -8,6 +8,7 @@ import { readFileSync, rmSync } from "fs";
 import type { Claim } from "../../../packages/plugin/src/shapes";
 import type { EvidenceDraft, Verifier, VerifierContext, VerifierDescriptor } from "../../../packages/plugin/src/verifier";
 import type { ChecksResult } from "../../merge/verify";
+import type { CaseReport } from "../bun-recovery";
 import { outcomeOf } from "../outcome";
 import { failureReport, parseUnits } from "../reach";
 import { excerptOf } from "../store";
@@ -65,6 +66,34 @@ export function commandVerifier(deps: CommandVerifierDeps): Verifier {
 			return ctx.evidence.record({
 				...BASE, claimIds: [claim.claimId], recipe: null, outcome: "not_run", cause: "not_applicable", reach: null,
 				summary: cut(`${check}: no command is configured for this check`), excerpt: null, artifacts: [], durationMs, queuedMs,
+			});
+		}
+		// For a managed check the runner report takes precedence over all stdout, including
+		// self-reported summaries. A missing artifact can never support a passing receipt.
+		if (result.caseFile) {
+			let report: CaseReport | undefined;
+			try { report = JSON.parse(readFileSync(result.caseFile, "utf8")); } catch { /* unavailable */ }
+			finally { rmSync(result.caseFile, { force: true }); }
+			const artifacts: EvidenceDraft["artifacts"] = [];
+			if (report) {
+				try { artifacts.push(await ctx.evidence.artifact("cases.json", JSON.stringify(report), "application/json")); }
+				catch { /* bounded store */ }
+			}
+			const kept = artifacts[0]?.kept === "full";
+			const passed = report?.status === "pass" && result.passed && kept && !ctx.signal.aborted;
+			const outcome = report?.status === "fail" ? "fail" : passed ? "pass" : "inconclusive";
+			const cases = report?.files.flatMap(f => f.cases) ?? [];
+			const counts = `${cases.filter(c => c.status === "pass").length}/${cases.length} cases passed`;
+			const reasons = [...new Set(report?.files.flatMap(f => f.reasons) ?? [])];
+			const detail = !kept ? "cases.json unavailable" : reasons.join(", ");
+			if (whole) try { artifacts.push(await ctx.evidence.artifact("output.txt", whole, "text/plain")); } catch { /* bounded store */ }
+			return ctx.evidence.record({
+				...BASE, claimIds: [claim.claimId], outcome,
+				...(outcome === "inconclusive" ? { cause: ctx.signal.aborted ? "cancelled" : result.timedOut ? "timeout" : "unexamined" } as const : {}),
+				recipe: { command, cwd: ".", tree: ctx.subject.tree, envKeys: run.envKeys ?? [], timeoutMs: run.timeoutMs ?? 0 },
+				reach: { units: cases.length, witness: `Bun TestReporter: ${counts}` },
+				summary: cut(`${check}: ${counts}${detail ? " (" + detail + ")" : ""}`), excerpt: whole.trim() ? excerptOf(whole) : null,
+				artifacts, durationMs, queuedMs,
 			});
 		}
 		const end = { code: result.code, stage: result.stage, timedOut: result.timedOut, aborted: ctx.signal.aborted };

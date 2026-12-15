@@ -20,6 +20,7 @@ values without replaying a transcript. Use argument arrays and parse the JSON en
 | `capcomd run review R --json` | `review` gives the current state, revision, agents, operations, pending questions, approvals, running operation IDs and read-only `next` argument arrays. |
 | `capcomd run review R --since-seq N --timeout-ms 30000 --json` | Wait for a scope event. With no change the entire `review` is `{runId, revision, changed: false}`. Keep the previous snapshot. A change returns a replacement snapshot. |
 | `capcomd run review R --vfy V --require-verified --json` | Exit 0 if V has sufficient recorded proof at the observed refs. Exit 1 and inspect `review.verification.blockers` if that check fails. Other errors use the normal CLI error envelope. |
+| `capcomd run review R --vfy V --require-cases --json` | Requires a verified receipt **and** complete case evidence. Exit 1 for unknown or incomplete coverage, including a missing or damaged artifact. |
 
 List and inbox page through 20 **runs** by default. Set `--limit` from 1 to 100. Pass `nextCursor` back with
 `--cursor` until it is null, even when an inbox page is empty. A cursor is the last run ID scanned. Newer runs
@@ -36,8 +37,55 @@ The receipt checks the recorded policy decision, required and explicitly request
 home, and live branch and target heads. It also recognizes the exact verified commit already landed by its recorded merge.
 Missing proof, an unavailable store, stale refs, a pending decision or contradictory evidence on the combined tree
 prevent a positive receipt. Older records without the necessary fields require fresh verification. A command can
-succeed without establishing which individual tests ran. The receipt reports `caseCoverage: "unknown"`.
+succeed without establishing which individual tests ran. Opaque checks report `caseCoverage: "unknown"`.
 An inconclusive result remains unresolved. Inspect the evidence before deciding what to rerun.
+
+### Managed Bun checks
+
+For direct verification on the **host sandbox**, declare independent test files on the run's trusted base.
+Use the same Bun executable as the daemon. The adapter was exercised with Bun 1.4.3. Add this field to
+`.capcomd/verify.json`, keeping the existing version and rules.
+
+```json
+{
+  "bunCases": {
+    "default": {
+      "version": 1,
+      "environment": "parser-fixture-v1",
+      "independentFiles": true,
+      "files": [
+        { "path": "tests/parser.test.ts", "cases": [["parser", "reads input"]] },
+        { "path": "tests/output.test.ts", "cases": [["writes output"]] }
+      ]
+    }
+  }
+}
+```
+
+Start a fresh run after the policy lands. Select the exact ordered list, with one space between arguments.
+A named recipe uses its corresponding run check instead of `default`.
+
+```sh
+capcomd verify RUN --ref BRANCH --checks 'bun test --isolate ./tests/parser.test.ts ./tests/output.test.ts' --key parser-1 --json
+capcomd run review RUN --brief --vfy ID --require-cases --json
+capcomd evidence cat EVIDENCE_ID cases.json --run-id RUN
+```
+
+Each case name is an array of enclosing suite names and the test name. Parameterized cases need distinct
+names. Every required case and every additional case discovered in the listed files needs a start and a
+passing finish. The runner also checks the outer teardown hook and process exit. A missing case, duplicate
+name, timeout, skip, lost reporter or early exit leaves coverage incomplete. An observed failure stays failed.
+The selected receipt reports `caseCoverage` and, if readable, `caseCounts` with totals, passes, failures,
+unanswered cases, file count and resumed file count. The artifact gives the cases and reasons per file.
+
+Use this mode only for trusted host code and self-contained fixtures. Files run in separate Bun processes
+in the check checkout. They must be independent of execution order, persistent state and unversioned external
+inputs. Bump `environment` when the fixture or toolchain changes. The same operation can recover sealed
+file results on the same host. A started file with no durable result stays unresolved. A new key runs all
+files again. The manifest covers the listed files only. It cannot prove assertion quality, detect every
+change outside those files, or protect against hostile code running as the same OS user. Other runners,
+standalone checks and publication do not supply this proof. A receipt grants no merge permission.
+
 
 Use `capcomd evidence show E --run-id R --json` to inspect a record and
 `capcomd evidence cat E output.txt --run-id R --tail 60 --json` for a bounded output slice.

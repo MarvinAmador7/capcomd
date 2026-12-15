@@ -56,7 +56,6 @@ import { cloneDir } from "../merge/repo";
 import { claimIdOf, gitDiff, MERGE_UP, runPipeline, verificationOutcome, worktreeWorkspace, type PipelineResult } from "../verification/pipeline";
 import type { FailureReport } from "../verification/reach";
 import { POLICY_KV, runPolicy } from "../verification/policy";
-import { DEFAULT_POLICY } from "../verification/policy-types";
 import { excerptOf, openStore, type Evidence, type EvidenceStore } from "../verification/store";
 import { COMMAND_VERIFIER, commandVerifier } from "../verification/verifiers/command";
 import { judgeClaims, legacyJudge } from "../verification/verifiers/legacy-judge";
@@ -2327,6 +2326,10 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   // end is, so the next call for it resumes it (tests/scenarios/verify-resume-timings.test.ts).
   killpoint("verify.before_finish");
   const fin = opView(await s.finishOp({ opId: vfyId, state: pass ? "passed" : "failed", result }));
+  if (facts.checks?.artifacts.some(a => a.name === "cases.json")) {
+    try { (await import("../verification/bun-recovery")).retireProgress(runId, vfyId); }
+    catch { console.warn("Could not retire Bun progress for", vfyId); }
+  }
   if (reviewProfile) stopReviewers(runId, vfyId, alreadyMerged ? "not needed: the work is on the target already" : !checksPassed ? "not needed: the checks failed" : "not needed: the verification ended");
   // A failed check says how on the agent's result too, with the lines of its output that name the failure (the app's card).
   const failedChecks = out.status === "failed" ? { reason: String(out.reason ?? "").slice(0, 300), excerpt: checkExcerpt("output" in out ? String(out.output ?? "") : "") } : {};
@@ -2408,12 +2411,12 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
     const command = d.checks ?? cfg?.testCommand ?? "";
     const where = await (await import("../providers/run-sandbox")).runSandboxEnv(runId).then(checksMode, () => "host" as const);
     let integrated: Extract<Integration, { ok: true }> | undefined;
-    const checkRun = async (testCommand: string | null) => {
-      const r: ChecksResult = await actor.runCheck({ worktree: integrated!.worktree, ...req, ...(testCommand ? { testCommand } : {}) });
+    const checkRun = async (testCommand: string | null, managed?: import("../verification/bun-recovery").ManagedCheck) => {
+      const r: ChecksResult = await actor.runCheck({ managed, worktree: integrated!.worktree, ...req, ...(testCommand ? { testCommand } : {}) });
       return r;
     };
     // The policy the run pinned. Its mode is read as shadow whatever it says: enforcing a decision is not built yet.
-    const policy = { ...(await runPolicy(runId).catch(() => DEFAULT_POLICY)), mode: "shadow" as const };
+    const policy = { ...(await runPolicy(runId)), mode: "shadow" as const };
     const pin = (await client().scope.getOrCreate([runId]).kvGet({ k: POLICY_KV }).catch(() => null))?.value as { source?: unknown } | undefined;
     const plugins = hooks.listening("verify.judging") ? hooks.order("verify.judging") : [];
     return runPipeline({
@@ -2457,7 +2460,11 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
             const c1 = Date.now();
             let r: ChecksResult;
             // The actor not answering is not the check failing: as before, the verification stays running for a retry.
-            try { r = await checkRun(d.checks); } catch (e) { failure = e; throw e; }
+            const recipe = policy.bunCases && Object.hasOwn(policy.bunCases, check) ? policy.bunCases[check] : undefined;
+            try {
+              r = await checkRun(d.checks, recipe ? { runId, vfyId, check, recipe, commit: integrated!.taskSha,
+                target: integrated!.targetSha, tree: integrated!.tree } : undefined);
+            } catch (e) { failure = e; throw e; }
             t.checksMs = Date.now() - c1;
             t.checksWhere = r.where ?? "none";
             const i = integrated!;
@@ -2580,7 +2587,8 @@ function evidenceRef(e: Evidence) {
 function recordedOutcome(store: EvidenceStore, runId: string, vfyId: string, i: Extract<Integration, { ok: true }>, claimId: string, t: MergeTimings): MergeOutcome | undefined {
   const e = lastRecord(store, runId, vfyId, i.tree, COMMAND_VERIFIER, claimId);
   if (!e) return undefined;
-  const blob = e.artifacts[0] ? store.readBlob(e.artifacts[0].digest) : null;
+  const outputRef = e.artifacts.find(a => a.name === "output.txt");
+  const blob = outputRef ? store.readBlob(outputRef.digest) : null;
   const output = (blob ? Buffer.from(blob).toString("utf8") : e.recipe ? e.excerpt ?? e.summary : "(no test command configured)").slice(-4000);
   t.checksMs = e.durationMs;
   t.checksWhere = !e.recipe ? "none" : e.environment.place === "vm" ? "vm" : "host";

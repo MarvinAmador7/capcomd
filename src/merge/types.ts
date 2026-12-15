@@ -10,6 +10,7 @@ export interface MergeRequest {
   testOnly?: boolean;
   /** Override the repo's test command (primitive `capcomd verify --checks`). */
   testCommand?: string;
+  managed?: import("../verification/bun-recovery").ManagedCheck;
   /** Merge only if the task branch tip is still this commit (the one `capcomd verify` passed). */
   expectSha?: string;
   /** Land it this way whatever the repo's merge mode: a run's goal branch takes reviewed work by a direct push (no PR). */

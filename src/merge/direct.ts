@@ -58,7 +58,7 @@ async function integrateOn(git: Git, baseCfg: MergeConfig, req: MergeRequest, ta
 /** The checks on what `integrateOn` left in `git`'s worktree (its tree is what passes or fails). */
 async function checkOn(git: Git, cfg: MergeConfig, req: MergeRequest, t: MergeTimings, o: { keepOutput?: boolean } = {}): Promise<ChecksResult> {
   const c0 = Date.now();
-  const tests = await span("merge.checks", req, () => runTests(git, req.testCommand ?? cfg.testCommand, { CAPCOMD_RUN_ID: req.runId, CAPCOMD_TASK_ID: req.taskId, CAPCOMD_TARGET: req.target }, o));
+  const tests = await span("merge.checks", req, () => runTests(git, req.testCommand ?? cfg.testCommand, { CAPCOMD_RUN_ID: req.runId, CAPCOMD_TASK_ID: req.taskId, CAPCOMD_TARGET: req.target }, { ...o, managed: req.managed }));
   t.checksMs = (t.checksMs ?? 0) + since(c0);
   t.checksWhere = tests.where ?? "none";
   return tests;

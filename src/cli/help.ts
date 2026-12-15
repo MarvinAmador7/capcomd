@@ -9,7 +9,7 @@ Usage:
   capcomd serve [--harness-socket PATH]  Start the Rivet engine (port 6420) and the harness.v1 API socket
   capcomd run review <runId> --brief --json  progress counts and a revision, without per-agent history
   capcomd run review <runId> --since-seq N [--timeout-ms MS] --json  wait for an update
-  capcomd run review <runId> [--vfy ID [--require-verified]]  inspect progress or check a specific verification against current Git refs
+  capcomd run review <runId> [--vfy ID [--require-verified | --require-cases]]  inspect progress or check a specific verification against current Git refs
   capcomd run list | inbox [--limit N] [--cursor RUN]  page through runs or pending decisions
   capcomd run --literal-goal <goal>     use a command name such as list as your goal
   capcomd run --goal-file PATH          read the goal from a text file

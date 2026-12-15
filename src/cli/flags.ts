@@ -54,6 +54,7 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   "goal-file": { type: "string" },
   brief: { type: "boolean" },
   "require-verified": { type: "boolean" },
+  "require-cases": { type: "boolean" },
   "literal-goal": { type: "boolean" },
   "harness-socket": { type: "string" },
   scopes: { type: "string" },

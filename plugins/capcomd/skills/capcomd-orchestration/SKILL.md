@@ -19,6 +19,9 @@ asked for**. Always use `--json`, keep IDs, and read `capcomd events R --follow`
 - Before relying on a verification, use `capcomd run review R --vfy V --require-verified --json`. Check the exit
   status and `review.verification.blockers`. A passing receipt covers the recorded checks and claims at the
   observed refs. Check that they cover the task. An opaque command cannot prove individual test coverage.
+  When coverage is required, use `capcomd run review R --brief --vfy V --require-cases --json`. Inspect
+  `review.verification.caseCounts` and read `cases.json` on the selected command evidence for unanswered cases.
+  Treat unknown coverage as unresolved. A new verification key starts the whole check again.
 - `review.next` contains read-only argument arrays. Pass them as argv. Keep operator approval separate.
   A timeout leaves work unresolved. Never discard a failing assertion or mark an unfinished check as passing.
 

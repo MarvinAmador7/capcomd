@@ -44,11 +44,27 @@ export const KindRule = z.strictObject({
 });
 export type KindRule = z.infer<typeof KindRule>;
 
+/** Independent files are the smallest safe restart boundary. The environment revision is the
+ * operator's promise that fixtures are reconstructible from the same tree on this host. */
+const CasePath = z.string().max(512).regex(/^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.(?:test|spec)\.[cm]?[jt]sx?$/);
+export const BunRecipe = z.strictObject({
+	version: z.literal(1),
+	independentFiles: z.literal(true),
+	environment: z.string().min(1).max(128),
+	files: z.array(z.strictObject({
+		path: CasePath,
+		cases: z.array(z.array(z.string().min(1).max(1024)).min(1).max(64)).min(1)
+			.refine(rows => new Set(rows.map(row => JSON.stringify(row))).size === rows.length, "duplicate case"),
+	})).min(1).max(512).refine(rows => new Set(rows.map(row => row.path)).size === rows.length, "duplicate file"),
+});
+export type BunRecipe = z.infer<typeof BunRecipe>;
+
 /** `.capcomd/verify.json`. Unknown keys are refused, so a misspelled one is an error and not a silently weaker policy. */
 export const Policy = z.strictObject({
 	version: z.literal(1),
 	mode: z.enum(["shadow", "enforce"]).default("shadow").describe("shadow computes and reports; enforce gates"),
 	testGlobs: z.array(z.string()).optional(),
+	bunCases: z.record(z.string().regex(/^[a-zA-Z0-9_.-]+$/), BunRecipe).optional(),
 	protected: z.array(z.string()).optional(),
 	kinds: z.record(z.string(), KindRule).optional(),
 	rules: z.array(Rule),

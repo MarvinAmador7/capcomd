@@ -1,5 +1,6 @@
 import type { ScopeAgent, ScopeOp } from "../actors/scope";
 import type { Evidence } from "../verification/store";
+import { caseSummary } from "../verification/case-summary";
 import { goalState } from "./goal-state";
 
 const text = (v: unknown) => typeof v === "string" && v ? v : null;
@@ -65,7 +66,8 @@ const sha = (value: unknown) => typeof value === "string" && /^(?:[0-9a-f]{40}|[
 
 /** A receipt concerns exactly one verification. It never certifies an entire goal,
  * authorizes a merge, or infers test-case coverage from a command's output. */
-export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string, heads?: Record<string, string | null>, sealed: readonly Evidence[] = []) {
+export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string, heads?: Record<string, string | null>, sealed: readonly Evidence[] = [],
+  cases?: { required: boolean; read: (digest: string) => Uint8Array | null }) {
   const { agents, operations: ops, questions } = snap;
   const approvals = ops.filter(o => o.state === "awaiting_approval").map(o => o.id);
   const running = ops.filter(o => o.state === "running").map(o => o.id);
@@ -73,6 +75,7 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
   const state = snap.ended ?? (waiting ? "waiting" : running.length ? "running" : goalState(agents));
   const blockers = new Set<string>();
   const subject = selected ? ops.find(o => o.id === selected && o.kind === "verify") : undefined;
+  let coverage: ReturnType<typeof caseSummary> = null;
   if (subject) {
     const v = subject;
     if (waiting) blockers.add("pending_decision");
@@ -87,6 +90,11 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
     const check = records.get(v.evidence);
     if (check?.origin !== "runner" || check.verifier.name !== "command" || check.outcome !== "pass" ||
         check.recipe?.tree !== v.combinedTree || !check.recipe?.command?.trim()) blockers.add("invalid_check_record");
+    if (check?.origin === "runner" && check.verifier.name === "command" && check.artifacts?.some(a => a.name === "cases.json")) {
+      if (cases) coverage = caseSummary(check, cases.read);
+      if (!coverage?.complete) blockers.add("incomplete_case_coverage");
+    }
+    if (cases?.required && !coverage) blockers.add("case_coverage_unknown");
     for (const c of v.claims.filter(c => c.binding)) {
       const proof = c.evidence.map(id => records.get(id));
       if (proof.some(e => !e?.claimIds.includes(c.id) || e.outcome === "fail") ||
@@ -120,7 +128,8 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
   return { runId, revision: snap.revision, state, questions, approvals, running,
     agents, operations, next, verification: selected ? {
       id: selected, verified: !!subject && blockers.size === 0, blockers: [...blockers], heads: heads ?? null,
-      claims: subject?.claims ?? [], scope: "recorded_checks_and_claims", caseCoverage: "unknown",
+      claims: subject?.claims ?? [], scope: "recorded_checks_and_claims", caseCoverage: coverage ? coverage.complete ? "complete" : "incomplete" : "unknown",
+      ...(coverage ? { caseCounts: coverage.counts } : {}),
     } : null };
 }
 

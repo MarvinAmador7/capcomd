@@ -166,6 +166,9 @@ test("review binds a check receipt to live refs and a cursor never caches a veri
   const current = await w.cj(args);
   expect(current.j.review?.verification).toMatchObject({ id: v.id, verified: true, blockers: [], caseCoverage: "unknown" });
   expect(current.code).toBe(0);
+  const cases = await w.cj([...args, "--require-cases"]);
+  expect(cases.code).toBe(1);
+  expect(cases.j.review.verification.blockers).toContain("case_coverage_unknown");
   const snapshot = current.j.review;
   expect(snapshot.operations.find((o: any) => o.id === v.id)).toMatchObject({ commit, combinedSha: v.result.tested.sha, evidence: v.result.checks.evidence.evidenceId });
   expect(JSON.stringify(snapshot)).not.toContain("sh check.sh");

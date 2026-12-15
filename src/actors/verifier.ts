@@ -138,10 +138,10 @@ export const verifierActor = actor({
      * its time limit, and `outputFile`, a temporary file with the whole output that the caller deletes. Named `runCheck`
      * because `check` is `capcomd check`'s action, below.
      */
-    async runCheck(_c, params: { worktree: string; runId: string; taskId: string; branch: string; target?: string; testCommand?: string }): Promise<ChecksResult> {
+    async runCheck(_c, params: { managed?: import("../verification/bun-recovery").ManagedCheck; worktree: string; runId: string; taskId: string; branch: string; target?: string; testCommand?: string }): Promise<ChecksResult> {
       const { runCheck } = await import("../merge/direct");
       return withSpan("git.run_check", { "relay.run_id": params.runId, "git.operation": "check", "git.ref": params.branch, "git.target": params.target ?? "" },
-        () => runCheck(params.worktree, { runId: params.runId, taskId: params.taskId, branch: params.branch, target: params.target ?? "main", testOnly: true, ...(params.testCommand ? { testCommand: params.testCommand } : {}) }));
+        () => runCheck(params.worktree, { managed: params.managed, runId: params.runId, taskId: params.taskId, branch: params.branch, target: params.target ?? "main", testOnly: true, ...(params.testCommand ? { testCommand: params.testCommand } : {}) }));
     },
 
     /** The worktree `integrate` answered with, removed. Asked again, or for one that is gone: nothing. */
