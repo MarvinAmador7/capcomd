@@ -17,7 +17,7 @@
 // has finished (a result) with nothing sent since, which ends the CLI.
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const cfg = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -45,7 +45,7 @@ function sample() {
 // A checkpoint snapshots the working tree without touching it: a temporary index, `add -A`, `write-tree`, and a
 // commit on HEAD stored at cfg.ref. The agent's tree, index and history are unchanged.
 const git = (args, env = {}) =>
-  execFileSync("git", args, { cwd: cfg.repo, env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", cfg.materializedLinks ? ["-c", "core.symlinks=false", ...args] : args, { cwd: cfg.repo, env: { ...process.env, ...cfg.commitEnv, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 // A temporary index of HEAD whose entries match the files on disk, so `add -A` hashes and writes only what changed.
 // (Written again, every unchanged blob "freshens" the pack holding it: on a checkout from an image layer, the warm
 // template, that copies the whole pack into the container.) `--refresh` exits 1 when files differ: that's expected.
@@ -177,7 +177,14 @@ function pendingWakes() {
 // The baseline, before the agent starts: an unchanged tree isn't a checkpoint.
 checkpoint("start");
 const child = spawn("/bin/sh", [cfg.script], { stdio: [cfg.input ? "pipe" : "inherit", "inherit", "inherit"] });
-report("start", { pid: process.pid, agentPid: child.pid });
+child.once("spawn", () => {
+  if (cfg.launchReceipt) {
+    const { path, token } = cfg.launchReceipt;
+    writeFileSync(path + ".tmp", JSON.stringify({ token, supervisor: process.pid, child: child.pid }), { mode: 0o600 });
+    renameSync(path + ".tmp", path);
+  }
+  report("start", { pid: process.pid, agentPid: child.pid });
+});
 
 // Messages in: one JSON line per user message on the CLI's stdin.
 let feed = null;

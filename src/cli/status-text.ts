@@ -29,6 +29,33 @@ function runText(s: RunStatus): string[] {
   ];
 }
 
+/** `capcomd status`'s open questions (capability agents.ask), oldest first: each one's id, who asked (and its title), of
+ *  whom, since when, the question, its recommendation and other options, and how to answer it. Nothing when none is open. */
+export function openQuestionsText(runId: string, qs: RunStatus["openQuestions"] | undefined, now = Date.now()): string[] {
+  if (!qs?.length) return [];
+  const lines = [`Open questions (${qs.length}): each waits on an answer`];
+  for (const q of qs) {
+    const who = `${q.agentId}${q.title ? ` (${q.title})` : ""}`;
+    lines.push(`  ${q.questionId} from ${who}, asked of ${q.to ? `${q.to} (you can answer it too)` : "you"}, ${ago(now - q.sinceMs)} (${q.since})`);
+    lines.push(`    ${q.question}`);
+    const others = q.options.filter((o) => o !== q.recommend);
+    lines.push(`    Recommended: ${q.recommend}${others.length ? `; other options: ${others.join(" | ")}` : ""}`);
+    if (q.why) lines.push(`    Why: ${q.why}`);
+    if (q.holds) lines.push(`    Holds: ${q.holds}`);
+    lines.push(q.kind === "profile" ? "    A profile proposal: create or decline it in the capcomd app"
+      : `    Answer: capcomd answer ${runId} ${q.questionId} "<your answer>"   (or --recommended)`);
+  }
+  return lines;
+}
+
+function ago(ms: number): string {
+  const m = Math.max(0, Math.floor(ms / 60_000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  return h < 48 ? `${h}h ${m % 60}m ago` : `${Math.floor(h / 24)}d ${h % 24}h ago`;
+}
+
 /** `capcomd merge`'s and `capcomd approve`'s lines for a merge a plugin held (merge.landing): who held it and why, the
  *  files it changes (the approval's subject.files, at most `max` named), and how to approve that hold (`again`: after
  *  an approval of something else). */

@@ -1,3 +1,4 @@
+import { goalState } from "./goal-state";
 // Data-returning operations shared by the CLI (`--json` and human output) and `capcomd mcp`.
 import { preflightNeeded, runPreflight } from "./preflight";
 import { parseAgentDirective } from "../profiles";
@@ -495,6 +496,9 @@ export interface RunStatus {
   scope: { state: string; agents: number; byStatus: Record<string, number>; label?: string | null; goal?: string | null; budget?: Record<string, number>; spent?: Record<string, number>; notionalUsd?: number; events?: number } | null;
   /** Every event of the run (`capcomd events`): the run's, its tasks' and its scope's. */
   events: number;
+  /** Capability agents.ask: the questions (and profile proposals) its agents asked that wait on an answer, oldest first
+   *  (`capcomd answer <runId> <qst-…> <answer>`); an answered or withdrawn one isn't listed. */
+  openQuestions?: import("../primitives/ops").OpenQuestion[];
 }
 
 /** Tasks that actually landed (merged on the board). The judge sees only these. */
@@ -529,9 +533,10 @@ export async function getStatus(runId: string): Promise<RunStatus> {
     const at = evs.filter((e) => /approval/i.test(String(e.event?.type ?? ""))).map((e) => Number(e.at)).pop();
     pending.push({ taskId: t.taskId, kind: "merge", targetBranch: t.targetBranch, since: at ? new Date(at).toISOString() : null });
   }
-  // Agents' merges into protected targets (mrg-…), parked for `capcomd approve`.
-  const { pendingMerges } = await import("../primitives/ops");
-  pending.push(...(await pendingMerges(runId).catch(() => [])));
+  // Agents' merges into protected targets (mrg-…), parked for `capcomd approve`; their questions, waiting on an answer.
+  const { pendingMerges, openQuestions } = await import("../primitives/ops");
+  pending.push(...(await pendingMerges(runId)));
+  const questions = await openQuestions(runId);
   let scope: RunStatus["scope"] = null;
   let events = runEvents.length || run.seq;
   for (const t of tasks) events += ((await c.taskBoard.getOrCreate([runId]).getTaskEvents({ taskId: t.taskId }).catch(() => [])) as any[]).length;
@@ -540,11 +545,8 @@ export async function getStatus(runId: string): Promise<RunStatus> {
   if (agents && agents.length) {
     const byStatus: Record<string, number> = {};
     for (const a of agents) byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
-    const live = agents.some((a) => !["done", "failed", "cancelled"].includes(a.status));
-    const roots = agents.filter((a) => !a.parent);
-    // Ended: done when every root finished its work; cancelled when the run (or its roots) was cancelled; else failed.
-    const state = live ? "running" : run.state === "cancelled" ? "cancelled" : roots.every((a) => a.status === "done") ? "done"
-      : roots.some((a) => a.status === "failed") ? "failed" : "cancelled";
+    const outcome = goalState(agents, { cancelled: run.state === "cancelled", waiting: questions.length > 0 });
+    const state = outcome === "new" ? "running" : outcome;
     const meta: any = await sc.getScope({}).catch(() => null);
     const scopeEvents = ((await sc.getEvents({}).catch(() => [])) as any[]).length;
     events += scopeEvents;
@@ -563,6 +565,7 @@ export async function getStatus(runId: string): Promise<RunStatus> {
     tasks,
     awaitingApproval: tasks.filter((t) => t.state === "awaiting_approval").map((t) => t.taskId),
     events,
+    openQuestions: questions,
   };
 }
 

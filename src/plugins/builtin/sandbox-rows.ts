@@ -146,7 +146,7 @@ export function agentMemoryField(memory: AgentMemory, writable = true): Field {
   const env = memory.source === "env";
   return {
     id: "agentMemory", type: "choice", label: "Memory per agent",
-    help: "Agents here share Docker's memory: each gets this much, so a smaller amount runs more at once. An agent CLI uses about 0.3-0.6 GB; builds and tests need more.",
+    help: "Legacy setting kept for compatibility. Changing it does not limit memory or how many agents start.",
     value: String(memory.mb), display: env ? `Set by ${AGENT_MEMORY_ENV} in capcomd's environment` : memoryLabel(memory.mb),
     default: String(AGENT_MEMORY_DEFAULT_MB), choices: AGENT_MEMORY_CHOICES.map((c) => ({ ...c })),
     source: memory.source, editable: !env && writable, appliesTo: "new_agents", needsRestart: false, state: null,
@@ -187,24 +187,13 @@ export function checkpointsField(source: Env = process.env): Field {
   };
 }
 
-/**
- * The Agents at once row (src/providers/capacity.ts): agents here share Docker's memory, so at most its memory over the
- * per-agent budget (the Memory per agent setting, as it is now) run at once; more wait as pending and start as others
- * finish.
- */
-export function agentSlotsField(s: SlotsLike & { memory: AgentMemory }): Field {
-  // Loaded only once Docker's memory is known, never with the plugins: capacity reads Docker, which reads the sandbox
-  // registry the plugins make.
-  const C = s.memTotal ? (require("../../providers/capacity") as typeof import("../../providers/capacity")) : null;
-  const budget = memoryLabel(s.memory.mb);
-  const n = C && s.memTotal ? C.agentSlots(s.memTotal, s.memory.mb) : null;
-  const env = s.memory.source === "env";
+/** Keep the existing row ID so older clients can display the current dispatch policy. */
+export function agentSlotsField(_s: SlotsLike & { memory: AgentMemory }): Field {
   return {
     id: "agentSlots", type: "info", label: "Agents at once",
-    help: `Agents here share Docker's memory, ${budget} each. More wait (pending) and start as others finish. ${env ? `Set by ${AGENT_MEMORY_ENV} in capcomd's environment.` : "Change it with Memory per agent."}`,
-    value: n !== null ? String(n) : null,
-    display: n !== null ? `${n} (${C!.gb(s.memTotal!)} ÷ ${budget} per agent)` : `${budget} per agent (Docker's memory isn't known yet)`,
-    default: null, choices: [], source: env ? "env" : "daemon", editable: false, appliesTo: null, needsRestart: false, state: null,
+    help: "Ready agents start without a memory check. Profile and provider limits still apply.",
+    value: null, display: "No local cap",
+    default: null, choices: [], source: "daemon", editable: false, appliesTo: null, needsRestart: false, state: null,
   };
 }
 

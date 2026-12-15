@@ -49,9 +49,9 @@ test("a verify on This Mac runs the checks in a real checkout of the merged bran
   expect(inside).toBe("true");
   expect(Number(sides)).toBe(2);              // the branch's file and the moved target's: the merged tree
   expect(home).toBe(process.env.HOME!);       // the user's, not the agent home under the work folder
-  expect(cwd).toMatch(/\/checks-[0-9a-f]{12}$/);
+  expect(cwd).toMatch(/\/checks-[0-9a-f]{32}\/repo$/);
   // The checkout is gone, pass or fail.
-  const work = join(cwd!, "..");
+  const work = join(cwd!, "..", "..");
   const left = () => (existsSync(work) ? readdirSync(work).filter((n) => n.startsWith("checks-")) : []);
   expect(left()).toEqual([]);
   const vb = (await w.cj(["verify", run, "--ref", bad, "--key", "v-bad"])).j;

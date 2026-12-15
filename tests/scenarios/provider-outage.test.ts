@@ -27,7 +27,7 @@ beforeAll(async () => {
     CAPCOMD_MACHINES_LEDGER: ledger,
   });
 }, 120_000);
-afterAll(async () => { await w?.stop(); }, 60_000);
+afterAll(async () => { try { await w?.stop(); } finally { rmSync(dir, { recursive: true, force: true }); } }, 60_000);
 
 const client = async () => (await import("../../src/core/relay")).client();
 const workerState = async (run: string, id: string) => (await (await client()).worker.getOrCreate([run, id]).getWorker({ workerId: id }))?.state ?? null;
@@ -40,9 +40,8 @@ const events = async (run: string, id: string) => ((await w.cj(["events", run]))
 
 test("(a) an outage shorter than the window: the agent waits for its machine, says so, and finishes; nothing is left", async () => {
   const run = await newRun(w);
-  // Long enough to still be on when a slow runner's spawn makes its first provider call (1.2 s wasn't on CI), short of
-  // the 3 s window. The notice comes from the setup calls retrying.
-  outage({ ms: 2500 });
+  // Time the outage from the first actual provider call, independent of CLI and daemon startup.
+  writeFileSync(faultFile, JSON.stringify({ until: Date.now() + 90_000, fromFirstCallMs: 1200 }));
   const id = await spawnRoot(w, run, "worker", w.script("a", WORKER));
   const aw = await waitAll(w, run, [id], 60_000);
   expect(aw.agents[0].status).toBe("done");

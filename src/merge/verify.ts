@@ -1,5 +1,6 @@
-import { createHash } from "crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "fs";
+import { allocateCheck } from "./check-workspace";
+import { randomUUID } from "crypto";
+import { readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Git } from "./git";
@@ -19,61 +20,74 @@ export function checksMode(source: Record<string, string | undefined> = process.
   return realSandbox(source) ? "vm" : "host";
 }
 
+/**
+ * How a check run ended. `passed`, `output` (the output's end), `where`, `stage` and `fix` are as they always were.
+ * `code`: the command's exit code (0 with no command; 124 when it was stopped at the limit), null when
+ * it never started (`stage`). `timedOut`: it was stopped at CAPCOMD_CHECKS_TIMEOUT_MS. `outputFile`: a temporary file
+ * with the whole output, written only when asked for (`keepOutput`); the caller deletes it.
+ */
+export interface ChecksResult { passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string; code: number | null; timedOut: boolean; outputFile?: string }
+
 /** Run the repo's test command in the merged worktree. No command configured = pass (reported). `outputChars`: how much
- *  of the output's end is kept (default 4000). `beforeRun`: called just before the command really runs (not when a
- *  passing result is reused, nor with no command), with where it will run; it may wait (`capcomd check` takes a machine
+ *  of the output's end is kept (default 4000). `beforeRun`: called just before the command really runs (only with a command), with where it will run; it may wait (`capcomd check` takes a machine
  *  slot there) and returns what to call after. */
-export async function runTests(git: Git, command: string, env: Record<string, string>, o: { outputChars?: number; beforeRun?: (where: ChecksMode, source: Record<string, string | undefined>) => Promise<() => void> } = {}): Promise<{ passed: boolean; output: string; where?: ChecksMode | "reused"; stage?: ChecksStage; fix?: string }> {
-  if (!command.trim()) return { passed: true, output: "(no test command configured)" };
+export async function runTests(git: Git, command: string, env: Record<string, string>, o: { outputChars?: number; beforeRun?: (where: ChecksMode, source: Record<string, string | undefined>) => Promise<() => void>; keepOutput?: boolean } = {}): Promise<ChecksResult> {
+  // `whole`: all of the output, where there is more than `output` keeps.
+  const done = (r: ChecksResult, whole = r.output): ChecksResult => (o.keepOutput ? { ...r, outputFile: outputFile(whole) } : r);
+  if (!command.trim()) return done({ passed: true, output: "(no test command configured)", code: 0, timedOut: false });
   const keep = o.outputChars ?? 4000;
-  // The same tree already passed the same command (verify, then a merge onto a target that hasn't moved): its result
-  // is known, so no second run, and no second checks VM. Only passes are kept; CAPCOMD_CHECKS_REUSE=0 turns it off.
-  const key = process.env.CAPCOMD_CHECKS_REUSE === "0" ? null : await passKey(git, command);
-  const cache = key ? await passFile(git) : null;
-  const prior = key && cache ? passes(cache).get(key) : undefined;
-  if (prior) return { passed: true, output: `(this tree passed \`${command}\` at ${new Date(prior.at).toISOString()}; not run again)\n${prior.output}`.slice(-keep), where: "reused" };
-  let r: { passed: boolean; output: string; where: ChecksMode; stage?: ChecksStage; fix?: string };
+  let r: ChecksResult, whole: string | undefined;
   // The run's own sandbox, if it was started on one (`capcomd run --sandbox`), else this process's.
   const source = await (await import("../providers/run-sandbox")).runSandboxEnv(env.CAPCOMD_RUN_ID);
   const where = checksMode(source);
   const after = o.beforeRun ? await o.beforeRun(where, source) : () => {};
   try {
-    if (where === "vm") r = { ...(await runInVm(git, command, env, source, keep)), where: "vm" };
+    if (where === "vm") {
+      const { whole: all, ...v } = await runInVm(git, command, env, source, keep);
+      r = { code: null, timedOut: false, ...v, where: "vm" };
+      whole = all;
+    }
     else {
       const hostEnv = { ...hostCheckEnv(), ...env };
       const program = firstProgram(command);
-      if (program && !(await onPath(program, hostEnv.PATH ?? ""))) r = { passed: false, stage: "setup", output: cantStart(program, command), where: "host" };
+      if (program && !(await onPath(program, hostEnv.PATH ?? ""))) r = { passed: false, stage: "setup", output: cantStart(program, command), where: "host", code: null, timedOut: false };
       else {
-        const proc = Bun.spawn(["sh", "-c", command], { cwd: git.cwd, env: hostEnv, stdout: "pipe", stderr: "pipe" });
-        const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-        r = { passed: code === 0, output: (out + err).slice(-keep), where: "host" };
+        // The host has a limit only when one is set (CAPCOMD_CHECKS_TIMEOUT_MS): then the command runs in a process
+        // group of its own, which is stopped at the limit. With none it runs as it always did, until it ends.
+        const limitMs = process.env.CAPCOMD_CHECKS_TIMEOUT_MS ? CHECKS_TIMEOUT_MS() : 0;
+        const bounded = limitMs > 0;
+        const proc = Bun.spawn(["sh", "-c", command], { ...(bounded ? { detached: true } : {}), cwd: git.cwd, env: hostEnv, stdout: "pipe", stderr: "pipe" });
+        const read = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+        let timedOut = false;
+        const timer = bounded ? setTimeout(() => { timedOut = true; try { process.kill(-proc.pid, "SIGKILL"); } catch { proc.kill("SIGKILL"); } }, limitMs) : undefined;
+        const code = await proc.exited;
+        clearTimeout(timer);
+        // Stopped: what it wrote until then, without waiting on a pipe a process outside the group still holds.
+        const [out, err] = timedOut ? await Promise.race([read, new Promise<[string, string]>((res) => setTimeout(() => res(["", ""]), 2000))]) : await read;
+        whole = out + err;
+        if (timedOut) {
+          const said = ranTooLong("checks", command, limitMs);
+          r = { passed: false, output: `${whole.slice(-Math.max(0, keep - 400))}\n${said}`.slice(-keep), where: "host", code: 124, timedOut: true };
+          whole = `${whole}\n${said}`;
+        } else r = { passed: code === 0, output: whole.slice(-keep), where: "host", code, timedOut: false };
       }
     }
   } finally { after(); }
-  if (r.passed && key && cache) recordPass(cache, key, r.output);
-  return r;
+  return done(r, whole);
 }
 
-/** Passing checks by (tree, command), in the clone's git dir: verify and merge share the run's clone (a cache: losing
- *  it only costs a re-run). */
-async function passFile(git: Git): Promise<string | null> {
-  // The clone's own git dir, shared by its worktrees (a verify runs in one, the merge in the clone).
-  const common = await git.run(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  const dir = (common.code === 0 ? common.stdout : (await git.run(["rev-parse", "--absolute-git-dir"])).stdout).trim();
-  return dir ? join(dir, "capcomd-checks-passed.json") : null;
+/** A temporary file with a check's whole output (the caller's to delete), readable by this user only: a check may print
+ *  what it should not. */
+function outputFile(whole: string): string {
+  const file = join(tmpdir(), `capcomd-check-output-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.txt`);
+  writeFileSync(file, whole, { mode: 0o600 });
+  return file;
 }
-async function passKey(git: Git, command: string): Promise<string | null> {
-  const tree = (await git.run(["rev-parse", "HEAD^{tree}"])).stdout.trim();
-  return tree ? createHash("sha256").update(`${tree}\0${command}`).digest("hex") : null;
-}
-function passes(file: string): Map<string, { at: number; output: string }> {
-  try { return new Map(Object.entries(JSON.parse(readFileSync(file, "utf8")))); } catch { return new Map(); }
-}
-function recordPass(file: string, key: string, output: string) {
-  const m = passes(file);
-  m.set(key, { at: Date.now(), output: output.slice(-1000) });
-  const kept = [...m.entries()].slice(-500);
-  try { const tmp = `${file}.${process.pid}`; writeFileSync(tmp, JSON.stringify(Object.fromEntries(kept))); renameSync(tmp, file); } catch {}
+
+/** What a check stopped at its limit says after its output. */
+function ranTooLong(tag: string, command: string, limitMs: number): string {
+  const took = limitMs % 60_000 ? `${Math.max(1, Math.ceil(limitMs / 1000))} s` : `${limitMs / 60_000} min`;
+  return `${tag}: \`${command}\` didn't finish within ${took} (CAPCOMD_CHECKS_TIMEOUT_MS), so it was stopped. A check must end on its own: name a faster command for it (the project's \`run.checks\`), or raise the limit.`;
 }
 
 const CREDENTIAL_NAMED = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH/i;
@@ -92,7 +106,10 @@ export function hostCheckEnv(source: Record<string, string | undefined> = proces
   return out;
 }
 
-const CHECKS_TIMEOUT_MS = () => Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS ?? 20 * 60_000);
+const CHECKS_TIMEOUT_MS = () => {
+  const limit = Number(process.env.CAPCOMD_CHECKS_TIMEOUT_MS);
+  return Number.isFinite(limit) && limit > 0 ? limit : 0;
+};
 
 /** An exec that ran past the deadline it was given (the sandbox kept answering): the command's doing, never an outage.
  *  boxd's SDK rejects such an exec ("exec timed out after N ms") where the seam contract says exit 124 (seam.ts). */
@@ -175,15 +192,7 @@ export async function hostChecksMissing(checks: Record<string, string>, source: 
 
 type HostAware = { hostUser?: () => { home: string; path: string } | Promise<{ home: string; path: string }> };
 
-/** This Mac's checkout for the checks, gone: its worktree in the run's clone and its folder. */
-async function dropHostCheckout(git: Git, W: string) {
-  const g = asHostGit(git);
-  await g.run(["worktree", "remove", "--force", W]).catch(() => {});
-  rmSync(W, { recursive: true, force: true });
-  await g.run(["worktree", "prune"]).catch(() => {});
-}
-
-async function runInVm(git: Git, command: string, env: Record<string, string>, source: Record<string, string | undefined> = process.env, keep = 4000): Promise<{ passed: boolean; output: string; stage?: ChecksStage; fix?: string }> {
+async function runInVm(git: Git, command: string, env: Record<string, string>, source: Record<string, string | undefined> = process.env, keep = 4000): Promise<{ passed: boolean; output: string; stage?: ChecksStage; fix?: string; code?: number; timedOut?: boolean; whole?: string }> {
   const { providerNamed } = await import("../dependencies");
   const { BASE_EGRESS } = await import("../agents/config");
   const { templateDir, sq } = await import("../agents/runner");
@@ -194,9 +203,11 @@ async function runInVm(git: Git, command: string, env: Record<string, string>, s
   const user = typeof (provider as HostAware).hostUser === "function" ? await (provider as HostAware).hostUser!() : null;
   const tag = user ? "checks on This Mac" : "checks VM";
   const tree = (await git.ok(["rev-parse", "HEAD^{tree}"])).trim();
-  const W = `${cfg.workdir}/checks-${tree.slice(0, 12)}`;
+  const workspaceId = randomUUID().replaceAll("-", "");
+  let W = `${cfg.workdir}/checks-${workspaceId}`;
+  let allocation: ReturnType<typeof allocateCheck> | undefined;
   const snap = resolveEnvSnapshot(source);
-  const idemKey = `capcomd-checks-${env.CAPCOMD_RUN_ID ?? "run"}-${env.CAPCOMD_TASK_ID ?? "task"}-${tree.slice(0, 12)}-${Date.now().toString(36)}`;
+  const idemKey = `capcomd-checks-${env.CAPCOMD_RUN_ID ?? "run"}-${env.CAPCOMD_TASK_ID ?? "task"}-${workspaceId}`;
   // capcomd's own job: recorded so the place's Machines list shows it as the run's checks, not as left behind.
   const { recordJobMachine } = await import("../providers/machines");
   const { sandboxName } = await import("../providers/registry");
@@ -212,29 +223,33 @@ async function runInVm(git: Git, command: string, env: Record<string, string>, s
   } catch (e) { release(); throw e; }
   // An exec past its deadline is exit 124 here, whatever the provider does (boxd's rejects): a check that never ends must
   // fail the verification, not throw out of it (the verifier then re-runs it, forever: every poll starts it again).
-  const sh = (script: string, timeoutMs = 300_000) => provider.exec(id, ["sh", "-c", script], { env: user ? { PATH: user.path, HOME: user.home } : { PATH: path, HOME: home }, timeoutMs })
+  const sh = (script: string, timeoutMs = 300_000) => provider.exec(id, ["sh", "-c", script], { ...(allocation ? { cwd: allocation.repo } : {}), env: user ? { PATH: user.path, HOME: user.home, ...(allocation ? { TMPDIR: allocation.tmp } : {}) } : { PATH: path, HOME: home }, timeoutMs })
     .catch((e): { code: number; stdout: string; stderr: string } => { if (execTimedOut(e)) return { code: 124, stdout: "", stderr: `timed out after ${timeoutMs} ms` }; throw e; });
   try {
     await provider.waitReady(id, 120_000);
     // Under the host repo policy (src/merge/host-git.ts): LFS files as real files, every other file as git stores it (a
     // filter of the user's such as git-crypt would hand the checks, and so the agent, what it decrypts).
-    const tarFile = join(tmpdir(), `capcomd-checks-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tar`);
+    if (user) {
+      allocation = allocateCheck(cfg.workdir, { workspaceId, subject: tree, runId: env.CAPCOMD_RUN_ID, taskId: env.CAPCOMD_TASK_ID });
+      W = allocation.repo;
+    }
+    const tarFile = allocation?.archive ?? join(tmpdir(), `capcomd-checks-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tar`);
     try {
       const archive = await asHostGit(git).run(["archive", "--format=tar", "-o", tarFile, "HEAD"]);
       if (archive.code !== 0) return { passed: false, stage: "setup", output: `${tag}: git archive failed: ${archive.stderr.slice(-500)}` };
-      await provider.upload(id, `${W}.tar`, new Uint8Array(readFileSync(tarFile)));
-    } finally { rmSync(tarFile, { force: true }); }
+      if (!allocation) await provider.upload(id, `${W}.tar`, new Uint8Array(readFileSync(tarFile)));
+    } finally { if (!allocation) rmSync(tarFile, { force: true }); }
     // The env image may carry the context bundles of the project it was built for (`capcomd env build`: its mapped
     // brains, ADR-025 step 4), and this image is every project's: the tree under test is agent-written code, so they go
     // before it runs (an agent's runner does the same for the bundles its brief doesn't cite).
     // This Mac: the same files in a worktree of the run's clone at the tree's commit, its index set to it (`git status`
     // is clean there). The context folder stays: it is this Mac's agents', which run beside the checks.
     if (user) {
-      await dropHostCheckout(git, W);
       const add = await asHostGit(git).run(["worktree", "add", "--detach", "--no-checkout", W, "HEAD"]);
       if (add.code !== 0) return { passed: false, stage: "setup", output: `${tag}: making the checkout failed: ${(add.stderr || add.stdout).slice(-500)}` };
+      allocation!.registered();
     }
-    const unpack = await sh(user ? `tar -xf ${sq(`${W}.tar`)} -C ${sq(W)} && rm -f ${sq(`${W}.tar`)}` : `rm -rf ${sq(`${cfg.workdir}/context`)} ${sq(W)} && mkdir -p ${sq(W)} && tar -xf ${sq(`${W}.tar`)} -C ${sq(W)} && rm -f ${sq(`${W}.tar`)}`);
+    const unpack = await sh(allocation ? `tar -xf ${sq(tarFile)} -C ${sq(W)}` : `rm -rf ${sq(`${cfg.workdir}/context`)} ${sq(W)} && mkdir -p ${sq(W)} && tar -xf ${sq(`${W}.tar`)} -C ${sq(W)} && rm -f ${sq(`${W}.tar`)}`);
     if (unpack.code !== 0) return { passed: false, stage: "setup", output: `${tag}: unpacking the tree failed: ${(unpack.stderr || unpack.stdout).slice(-500)}` };
     if (user) {
       const index = await hostGit(W, git.extraEnv).run(["reset", "-q"]);
@@ -274,19 +289,24 @@ echo "deps: install $F"`);
     const limitMs = CHECKS_TIMEOUT_MS();
     const secs = Math.max(1, Math.ceil(limitMs / 1000));
     const r0 = Date.now();
-    const run = await sh(`T=; command -v timeout >/dev/null 2>&1 && T="timeout -k 10 ${secs}"; cd ${sq(W)} && env ${ids} $T sh -c ${sq(command)}`, limitMs + 60_000);
+    const run = limitMs
+      ? await sh(`T=; command -v timeout >/dev/null 2>&1 && T="timeout -k 10 ${secs}"; cd ${sq(W)} && env ${ids} $T sh -c ${sq(command)}`, limitMs + 60_000)
+      : await sh(`cd ${sq(W)} && env ${ids} sh -c ${sq(command)}`, 0);
     const out = run.stdout + run.stderr;
     // 124 is timeout's (or the backstop's) only when the limit was reached: a command may exit 124 of its own.
-    if (run.code === 124 && Date.now() - r0 >= limitMs - 1000) {
-      const took = limitMs % 60_000 ? `${secs} s` : `${limitMs / 60_000} min`;
-      return { passed: false, output: `${out.slice(-Math.max(0, keep - 400))}\n${tag}: \`${command}\` didn't finish within ${took} (CAPCOMD_CHECKS_TIMEOUT_MS), so it was stopped. A check must end on its own: name a faster command for it (the project's \`run.checks\`), or raise the limit.`.slice(-keep) };
+    if (limitMs && run.code === 124 && Date.now() - r0 >= limitMs - 1000) {
+      const said = ranTooLong(tag, command, limitMs);
+      return { passed: false, output: `${out.slice(-Math.max(0, keep - 400))}\n${said}`.slice(-keep), code: 124, timedOut: true, whole: `${out}\n${said}` };
     }
-    return { passed: run.code === 0, output: out.slice(-keep) };
+    return { passed: run.code === 0, output: out.slice(-keep), code: run.code, timedOut: false, whole: out };
   } finally {
     // This Mac's machine is its folders and processes: the processes first (destroy), then the checkout.
-    await provider.destroy(id).catch(() => {});
-    if (user) { rmSync(`${W}.tar`, { force: true }); await dropHostCheckout(git, W).catch(() => {}); }
-    release();
+    try {
+      await provider.destroy(id);
+      await allocation?.retire(git);
+    } catch (err) {
+      console.warn(`Check workspace ${workspaceId} retained after cleanup error: ${String(err)}`);
+    } finally { release(); }
   }
 }
 

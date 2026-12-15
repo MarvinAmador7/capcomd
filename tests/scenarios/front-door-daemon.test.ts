@@ -138,6 +138,10 @@ test("capcomd_await on a verify the daemon runs waits for the daemon's judges: i
   // Before, the wait found the record running, not this process's, and ran the verify again in capcomd mcp, where only
   // the built-in judges listen: it passed while the plugin was still being asked.
   try {
+    const snapshot = await w.cj(["run", "review", run, "--vfy", id, "--require-verified"]);
+    expect(snapshot.code).toBe(1);
+    expect(snapshot.j.review.running).toContain(id);
+    expect(snapshot.j.review.verification.blockers).toContain("operation_running");
     const waited: any = await mcp.callTool({ name: "capcomd_await", arguments: { runId: run, ops: [id], timeoutMs: 5_000 } });
     const body = JSON.parse(waited.content[0].text);
     expect(body.pending).toEqual([id]);

@@ -32,3 +32,25 @@ test("Linux: systemd pauses between restarts too", () => {
   expect(body).toContain("Restart=on-failure");
   expect(Number(/^RestartSec=(\d+)$/m.exec(body)?.[1])).toBeGreaterThanOrEqual(3);
 });
+
+test("a refused bootstrap reloads the previous launch agent from its original bytes", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = await import("fs");
+  const { dirname, join } = await import("path");
+  const { replaceLaunchAgent } = await import("../../src/cli/commands/service");
+  const home = mkdtempSync(join((await import("os")).tmpdir(), "service-fixture-"));
+  const current = { ...spec("darwin"), home, logFile: join(home, "logs", "engine.log") };
+  const path = serviceFile(current).path;
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "previous");
+    const calls: string[] = [];
+    const run = (_cmd: string, args: string[]) => {
+      calls.push(args[0]!);
+      const denied = args[0] === "bootstrap" && readFileSync(path, "utf8") !== "previous";
+      return { code: denied ? 1 : 0, out: denied ? "refused" : "" };
+    };
+    await expect(replaceLaunchAgent(current, run)).rejects.toThrow("refused");
+    expect(readFileSync(path, "utf8")).toBe("previous");
+    expect(calls).toEqual(["print", "bootout", "bootstrap", "bootstrap", "kickstart"]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

@@ -1,3 +1,5 @@
+import { goalState } from "../core/goal-state";
+import { countStatuses, reviewAgent, reviewOp, type ReviewSnapshot } from "../core/review";
 import { redactShapes } from "../agents/redact";
 // ADR-016 primitives, step 1: one scope actor per run. It holds the agent tree, the
 // idempotency keys and the primitive event log. Every spawn and cancel is a single
@@ -194,11 +196,29 @@ const skillsOf = (v: unknown): AttachedSkill[] => { try { return v ? (JSON.parse
 /** ADR-019 §2: why a running agent looks stuck ("idle", "spinning", "failing"; "dead" is derived, never stored). */
 export interface AgentNotice { kind: string; detail: string; at: number }
 
-function rowToAgent(r: any) {
+// Both the full view and an agent review use the same interpretation of a turn.
+// A review never needs its contract, task, budget, credentials or drive environment.
+function reviewFields(r: any) {
   return {
     agentId: r.agent_id as string,
-    runId: r.run_id as string,
     parent: (r.parent as string | null) ?? null,
+    status: r.status as AgentStatus,
+    result: r.result ? JSON.parse(r.result) : null,
+    /** Attempt number, counting from 1. */
+    epoch: Number(r.epoch ?? 1),
+    /** ADR-019 §3, latest checkpoint of the workspace. */
+    checkpoint: r.checkpoint ? (JSON.parse(r.checkpoint as string) as { ref: string; sha: string; at: number; reason: string; files: number }) : null,
+    /** An orchestrate agent whose attempt ended (done) with a wake kept armed, because agents of its own were still
+     *  working or an op it waits on was running (finish): not finished, it continues when the wake fires. Derived from
+     *  its armed wakes (listAgents, getAgent), so a row read any other way says false. */
+    held: r.status === "done" && Number(r.armed_wakes ?? 0) > 0,
+  };
+}
+
+function rowToAgent(r: any) {
+  return {
+    ...reviewFields(r),
+    runId: r.run_id as string,
     depth: Number(r.depth),
     profile: (r.profile as string | null) ?? null,
     ref: (r.ref as string | null) ?? null,
@@ -206,10 +226,8 @@ function rowToAgent(r: any) {
     limits: JSON.parse(r.limits) as Limits,
     task: r.task as string,
     contract: r.contract ? JSON.parse(r.contract) : null,
-    status: r.status as AgentStatus,
     budget: JSON.parse(r.budget) as Budget,
     spent: JSON.parse(r.spent ?? "{}") as Budget,
-    result: r.result ? JSON.parse(r.result) : null,
     key: (r.idem_key as string | null) ?? null,
     createdAt: Number(r.created_at),
     updatedAt: Number(r.updated_at),
@@ -217,12 +235,8 @@ function rowToAgent(r: any) {
     driverUntil: Number(r.driver_until ?? 0),
     heartbeatAt: Number(r.heartbeat_at ?? 0),
     heartbeatNote: (r.heartbeat_note as string | null) ?? null,
-    /** Attempt number: 1, then one more per resume (each attempt gets its own worker and VM). */
-    epoch: Number(r.epoch ?? 1),
     /** Paused until (ms epoch) when its provider gave a reset time; 0 = until `resume`. */
     pausedUntil: Number(r.paused_until ?? 0),
-    /** ADR-019 §3: the latest checkpoint of its workspace (a commit at `ref` on the remote), if any. */
-    checkpoint: r.checkpoint ? (JSON.parse(r.checkpoint as string) as { ref: string; sha: string; at: number; reason: string; files: number }) : null,
     /** ADR-019 §2: the agent looks stuck (idle, spinning, failing) while it runs; cleared when it doesn't. */
     notice: r.notice ? (JSON.parse(r.notice as string) as AgentNotice) : null,
     /** ADR-019 §4: when it was last given more budget (0: never). */
@@ -256,10 +270,6 @@ function rowToAgent(r: any) {
     nextTurn: r.next_turn ? (JSON.parse(r.next_turn as string) as NextTurn) : null,
     /** ADR-026 §4: the question it asked and stopped on, while nobody has answered it (harness.v1 Agent.asked). */
     asked: r.asked ? (JSON.parse(r.asked as string) as AskedState) : null,
-    /** An orchestrate agent whose attempt ended (done) with a wake kept armed, because agents of its own were still
-     *  working or an op it waits on was running (finish): not finished, it continues when the wake fires. Derived from
-     *  its armed wakes (listAgents, getAgent), so a row read any other way says false. */
-    held: r.status === "done" && Number(r.armed_wakes ?? 0) > 0,
   };
 }
 export type ScopeAgent = ReturnType<typeof rowToAgent>;
@@ -1527,6 +1537,14 @@ export const scopeActor = actor({
       }, { name: "scopeGateEvent" });
       return { ok: true };
     },
+    /** One of the verification layer's events on the run's stream (ADR-030; verifier-interface.md §6): an evidence
+     *  record was written, a claim was judged, the policy decided. `key` dedupes (a resumed verification tells each once). */
+    async recordVerificationEvent(c, params: { type: "EVIDENCE_RECORDED" | "VERIFICATION_CLAIM_JUDGED" | "VERIFICATION_DECIDED"; data: Record<string, unknown>; key: string }) {
+      await txn(c, async (tx: RawAccess) => {
+        await addEvent(tx, params.type, null, params.data, params.key);
+      }, { name: "scopeVerificationEvent" });
+      return { ok: true };
+    },
     /** A plugin's own event on the run's stream (plugin API §4.7.4): `type` is plugin.<name>.<event>, which only the
      *  host writes, for that plugin (the kernel never writes a three-part plugin.* type). `entity` and `text` are the
      *  plugin's; `data` is already redacted. Never an agent's event (agent_id stays null). `key` dedupes. */
@@ -1834,7 +1852,7 @@ export const scopeActor = actor({
 
     /** verify / merge / check records (ADR-016 step 2; checks: plugin API §16.1): start is idempotent by id; same id +
      *  other params = conflict. A check's events name the agent it checked, else the agent that asked for it. */
-    async startOp(c, params: { opId: string; kind: "verify" | "merge" | "check"; paramsHash: string; data: Record<string, unknown> }) {
+    async startOp(c, params: { opId: string; kind: "verify" | "merge" | "check"; paramsHash: string; data: Record<string, unknown>; approvalDiff?: Record<string, unknown> }) {
       const get = async () => { const r = await c.db.execute("SELECT * FROM ops WHERE op_id = ?", params.opId); return r.length ? opRow(r[0]) : null; };
       const have = await get();
       if (have) {
@@ -1846,25 +1864,40 @@ export const scopeActor = actor({
         const again = await tx.execute("SELECT params_hash FROM ops WHERE op_id = ?", params.opId);
         if (again.length) { if (again[0]!.params_hash !== params.paramsHash) fail("conflict", `${params.opId} already exists with different parameters`); return; }
         const now = Date.now();
-        await tx.execute("INSERT INTO ops (op_id, kind, params_hash, state, data, result, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, NULL, ?, ?)",
-          params.opId, params.kind, params.paramsHash, JSON.stringify(params.data), now, now);
+        // Recovery may run after any commit. Never expose a protected merge as runnable before approval.
+        const park = params.kind === "merge" && params.data.approval === true;
+        const data = park && params.approvalDiff ? { ...params.data, diff: params.approvalDiff } : params.data;
+        await tx.execute("INSERT INTO ops (op_id, kind, params_hash, state, data, result, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+          params.opId, params.kind, params.paramsHash, park ? "awaiting_approval" : "running", JSON.stringify(data), now, now);
         await addEvent(tx, params.kind === "verify" ? "VERIFY_STARTED" : params.kind === "check" ? "CHECK_STARTED" : "MERGE_STARTED", opAgent(params.kind, params.data), { id: params.opId, ...params.data }, `start-${params.opId}`);
+        if (park) await addEvent(tx, "MERGE_AWAITING_APPROVAL", opAgent(params.kind, data), {
+          id: params.opId, target: data.target, ref: data.ref, branch: data.branch ?? null,
+          reason: `target ${data.target} is protected`, ...(data.diff ? { diff: data.diff } : {}),
+          ...(data.askedBy ? { askedBy: data.askedBy } : {}),
+        }, `park-${params.opId}`);
         created = true;
       }, { name: "scopeStartOp" });
       if (created) opsChanged(c, params.opId);
       return { created, op: (await get())! };
     },
 
+    /** Records from before atomic parking can still say running with no approval. Only a
+     * decision committed in this scope authorizes recovery of a protected merge. */
+    async mergeApproved(c, p: { opId: string }) {
+      const rows = await c.db.execute("SELECT 1 FROM scope_events WHERE idem_key = ? AND type = 'MERGE_APPROVED'", `approve-${p.opId}`);
+      return rows.length > 0;
+    },
+
     async finishOp(c, params: { opId: string; state: "passed" | "failed" | "merged"; result: Record<string, unknown> }) {
-      const r = await c.db.execute("SELECT * FROM ops WHERE op_id = ?", params.opId);
-      if (!r.length) fail("not_found", `${params.opId} not found`);
-      const op = opRow(r[0]);
-      if (op.state !== "running") return op;
-      const type = op.kind === "verify" ? (params.state === "passed" ? "VERIFY_PASSED" : "VERIFY_FAILED")
-        : op.kind === "check" ? (params.state === "passed" ? "CHECK_PASSED" : "CHECK_FAILED") : params.state === "merged" ? "MERGED" : "MERGE_FAILED";
-      // A check's output (up to 64 KB) stays on its record; its event says how it went.
-      const evData = op.kind === "check" ? { ...params.result, checks: { ...((params.result.checks ?? {}) as Record<string, unknown>), output: undefined } } : params.result;
       await txn(c, async (tx: RawAccess) => {
+        const r = await tx.execute("SELECT * FROM ops WHERE op_id = ?", params.opId);
+        if (!r.length) fail("not_found", `${params.opId} not found`);
+        const op = opRow(r[0]);
+        if (op.state !== "running") return;
+        const type = op.kind === "verify" ? (params.state === "passed" ? "VERIFY_PASSED" : "VERIFY_FAILED")
+          : op.kind === "check" ? (params.state === "passed" ? "CHECK_PASSED" : "CHECK_FAILED") : params.state === "merged" ? "MERGED" : "MERGE_FAILED";
+        // A check's output (up to 64 KB) stays on its record; its event says how it went.
+        const evData = op.kind === "check" ? { ...params.result, checks: { ...((params.result.checks ?? {}) as Record<string, unknown>), output: undefined } } : params.result;
         await tx.execute("UPDATE ops SET state = ?, result = ?, updated_at = ? WHERE op_id = ? AND state = 'running'", params.state, JSON.stringify(params.result), Date.now(), params.opId);
         // Work landed: a driver's goal that was stopped because nothing had (goalDone) isn't stopped for that any more.
         if (params.state === "merged") {
@@ -1929,6 +1962,71 @@ export const scopeActor = actor({
       }, { name: "scopeDecideOp" });
       if (decided) opsChanged(c, params.opId);
       return { decided, op: opRow((await c.db.execute("SELECT * FROM ops WHERE op_id = ?", params.opId))[0]) };
+    },
+
+    /** One indexed run per lookup. Never transfer goals, contracts, transcripts or operation results to enumerate runs. */
+    async reviewSummary(c, p: { brief?: boolean }): Promise<{
+      progress?: { state: string; revision: number; agentsByStatus: Record<string, number>; runningOps: number;
+        pendingQuestions: number; pendingApprovals: number; latestVerification: string | null };
+      state: string; archived: boolean; merges: string[];
+      questions: { questionId: string; agentId: string; kind: string; to: string | null }[];
+    } | null> {
+      return c.db.transaction(async (tx: RawAccess) => {
+        const meta = await tx.execute("SELECT k, CASE WHEN k = 'ended' THEN v END AS v FROM scope_meta WHERE k IN ('init', 'ended', 'archived')");
+        if (!meta.some(r => r.k === "init")) return null;
+        const ended = meta.find(r => r.k === "ended");
+        const agents = await tx.execute(`SELECT status, parent, asked IS NOT NULL AS asked, ${ARMED_WAKES} FROM agents_v2 a`);
+        const questions = (await tx.execute("SELECT question_id, agent_id, kind, to_agent FROM questions WHERE state = 'open' ORDER BY asked_at, question_id"))
+          .map(r => ({ questionId: String(r.question_id), agentId: String(r.agent_id), kind: r.kind === "profile" ? "profile" : "question", to: r.to_agent ?? null }));
+        const ops = await tx.execute("SELECT op_id, state FROM ops WHERE state IN ('awaiting_approval', 'running') ORDER BY created_at, op_id");
+        const merges = ops.filter(o => o.state === "awaiting_approval").map(o => String(o.op_id));
+        const state = ended ? String(JSON.parse(String(ended.v)).state) : questions.length || merges.length ? "waiting" :
+          ops.length ? "running" : goalState(agents.map(a => ({ status: String(a.status), parent: a.parent as string | null,
+            asked: !!a.asked, held: a.status === "done" && Number(a.armed_wakes) > 0 })));
+        const archived = meta.some(r => r.k === "archived");
+        if (!p.brief) return { state, archived, questions, merges };
+        const [head] = await tx.execute(`SELECT COALESCE(MAX(seq), 0) AS revision,
+          (SELECT op_id FROM ops WHERE kind = 'verify' ORDER BY created_at DESC, op_id DESC LIMIT 1) AS latest FROM scope_events`);
+        return { state, archived, questions: [], merges: [], progress: {
+          state, revision: Number(head!.revision), latestVerification: head!.latest == null ? null : String(head!.latest),
+          agentsByStatus: countStatuses(agents.map(a => String(a.status))),
+          runningOps: ops.length - merges.length, pendingQuestions: questions.length, pendingApprovals: merges.length,
+        } };
+      }, { name: "scopeReviewSummary" });
+    },
+
+    /** Resolve the selected refs before fetching Git heads. Only the final read needs a full snapshot. */
+    async reviewRefs(c, { opId }: { opId: string }): Promise<{ id: string; branch: string; target: string } | null> {
+      const rows = await c.db.execute("SELECT data FROM ops WHERE op_id = ? AND kind = 'verify'", opId);
+      if (!rows.length) return null;
+      const { branch, target } = JSON.parse(String(rows[0]!.data));
+      return typeof branch === "string" && typeof target === "string" ? { id: opId, branch, target } : null;
+    },
+
+    async reviewRevision(c, _p: Record<string, never>) {
+      const rows = await c.db.execute("SELECT COALESCE(MAX(seq), 0) AS n FROM scope_events");
+      return Number(rows[0]!.n);
+    },
+
+    /** One consistent, read-only snapshot for a returning driver. No agent environments or logs cross this boundary. */
+    async reviewSnapshot(c, p: { verification?: string }) {
+      let snapshot: ReviewSnapshot | null = null;
+      await c.db.transaction(async (tx: RawAccess) => {
+        const init = await tx.execute("SELECT 1 FROM scope_meta WHERE k = 'init'");
+        if (!init.length) return;
+        const ended = await tx.execute("SELECT v FROM scope_meta WHERE k = 'ended'");
+        const seq = await tx.execute("SELECT COALESCE(MAX(seq), 0) AS n FROM scope_events");
+        const agents = await tx.execute(`SELECT a.agent_id, a.parent, a.status, a.result, a.epoch, a.checkpoint, ${ARMED_WAKES} FROM agents_v2 a ORDER BY a.created_at, a.agent_id`);
+        const ops = await tx.execute("SELECT * FROM ops ORDER BY created_at, op_id");
+        const questions = await tx.execute("SELECT question_id, agent_id, kind FROM questions WHERE state = 'open' ORDER BY asked_at, question_id");
+        snapshot = {
+          revision: Number(seq[0]!.n), ended: ended.length ? JSON.parse(String(ended[0]!.v)).state : null,
+          agents: agents.map(r => reviewAgent(reviewFields(r))),
+          operations: ops.map(r => reviewOp(opRow(r), r.op_id === p.verification)),
+          questions: questions.map(q => ({ id: String(q.question_id), agent: String(q.agent_id), kind: q.kind === "profile" ? "profile" : "question" })),
+        };
+      }, { name: "scopeReview" });
+      return snapshot as ReviewSnapshot | null;
     },
 
     /** Ops in a state (e.g. merges awaiting approval), oldest first. */

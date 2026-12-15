@@ -15,7 +15,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { swapBundle } from "./harness/bundle.ts";
-import { checkLoad, withLock } from "./harness/lock.ts";
+import { withLock } from "./harness/lock.ts";
 import { APP_PKG, E2E_DIR, GUI_LOCK, SESSION_DIR } from "./harness/paths.ts";
 import { runTests, shot } from "./harness/runner.ts";
 import { down, reset, status, stderrLog as log, up } from "./harness/session.ts";
@@ -39,7 +39,6 @@ async function main(argv: string[]): Promise<number> {
     }
     case "status": console.log(await status()); return 0;
     case "reset": {
-      checkLoad();
       await withLock(GUI_LOCK, "e2e reset", () => reset(SESSION_DIR, log), { waitMs: 60_000 });
       console.log("reset: fixtures, runs and the copy's preferences are back to the start");
       return 0;
@@ -80,7 +79,6 @@ name /Applications/capcomd.app, ~/Applications, or any other app of the maintain
   }
   // stdout carries the MCP protocol: everything we say goes to stderr.
   await up(log);
-  checkLoad();
   return withLock(GUI_LOCK, "e2e live (mcp)", () => new Promise<number>((done) => {
     const child = spawn("node", [join(E2E_DIR, "node_modules", "e2e", "dist", "cli", "bin.js"), "mcp", "--config", join(E2E_DIR, "e2e.config.ts"), "--target", "desktop", "--max-sessions", "1"],
       { cwd: E2E_DIR, env: { ...process.env, E2E_TELEMETRY_DISABLED: "1" }, stdio: "inherit" });

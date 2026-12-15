@@ -156,3 +156,18 @@ describe("service", () => {
     await expect(S.pushWorktree(r.id, { env, remote: h })).rejects.toThrow(/uncommitted changes/);
   });
 });
+
+test("a host machine ending leaves staged, unstaged and new files in its registered checkout", async () => {
+  const { HostProvider, hostWorkdir } = await import("../../src/providers/host");
+  const p = new HostProvider({ env: { ...env, CAPCOMD_HOST_ANY_OS: "1" } });
+  const { id } = await p.ensure({ idemKey: "retained", egressAllow: ["*"], isolated: true, ttlSeconds: 60, labels: {} });
+  const dir = join(hostWorkdir(env), "agt-recover");
+  await p.upload(id, join(dir, "prompt.txt"), new TextEncoder().encode("prompt"));
+  const r = await S.createWorktree({ name: "fix/retain", project: main, path: join(dir, "repo"), noSetup: true, createdBy: "host-sandbox", links: { machine: id, runId: "r", agentId: "agt-recover" }, env });
+  sh(r.path, "echo staged > README.md && git add README.md && echo local > README.md && echo new > new.txt");
+  await p.destroy(id);
+  await p.destroy(id);
+  expect(sh(r.path, "git show :README.md")).toBe("staged");
+  expect(sh(r.path, "cat README.md new.txt")).toBe("local\nnew");
+  expect(S.findWorktree("id:" + r.id, { env }).path).toBe(r.path);
+});

@@ -43,7 +43,7 @@ describe("each sandbox plugin contributes its rows", () => {
     expect(read).toEqual({ value: "2048", display: "2 GB", source: "config", editable: true, help: memory.help, default: "1024", appliesTo: "new_agents", needsRestart: false });
     // A help that depends on the facts is read with them.
     const slots = sandboxUi("docker").descriptors.find((x) => x.id === "agentSlots") as Row;
-    expect((await (slots.read as (f: unknown) => Promise<UiRowValue>)(facts())).help).toContain("2 GB each");
+    expect((await (slots.read as (f: unknown) => Promise<UiRowValue>)(facts())).help).toContain("without a memory check");
   });
 });
 

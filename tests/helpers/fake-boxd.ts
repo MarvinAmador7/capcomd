@@ -32,7 +32,7 @@ case "$1 $2" in
   printf '\\n  Opened your browser to sign in. If nothing appeared, use this URL:\\n\\n  https://app.boxd.sh/?session=test-session\\n\\n  Waiting for confirmation...\\n' >&2
   case "$(mode login ok)" in
     fail) echo "error: sign-in was denied" >&2; exit 1 ;;
-    hang) echo $$ > "$D/login.pid"; exec sleep 30 ;;
+    hang) echo $$ > "$D/login.pid.tmp"; mv "$D/login.pid.tmp" "$D/login.pid"; exec sleep 30 ;;
     *) sleep 0.3; touch "$D/logged-in" ;;
   esac ;;
 "auth keys")

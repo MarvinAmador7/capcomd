@@ -49,7 +49,7 @@ beforeAll(async () => {
   const home = mkdtempSync(join(tmpdir(), "capcomd-mcp-home-"));
   project = mkdtempSync(join(tmpdir(), "capcomd-mcp-project-"));
   mkdirSync(join(project, ".capcomd"));
-  writeFileSync(join(project, ".capcomd", "config.json"), JSON.stringify({ run: { checks: { unit: CHECK, slow: `sleep 6; ${CHECK}` }, target: "trunk" }, driver: { maxRunBudget: "usd=20" } }));
+  writeFileSync(join(project, ".capcomd", "config.json"), JSON.stringify({ run: { checks: { unit: CHECK, agent: 'set -- tasks/*.md && test "$#" = 1 && test -f "$1"', combined: 'set -- tasks/*.md && test "$#" = 3 && test -f "$1"', slow: `while test -e "${project}/hold"; do sleep 0.05; done; ${CHECK}` }, target: "trunk" }, driver: { maxRunBudget: "usd=20" } }));
   env = { ...repo.env, CAPCOMD_HOME: home, CAPCOMD_AGENTS_FILE: primitivesAgentsFile(), CAPCOMD_SPAWN_EXEC: "fake", CAPCOMD_AWAIT_POLL_MS: "100", CAPCOMD_DRIVER_LEASE_MS: "3000", CAPCOMD_SKIP_PREFLIGHT: "1", CAPCOMD_NO_ENGINE_AUTOSTART: "1" };
   Object.assign(process.env, env);
   const port = await testPort();
@@ -189,15 +189,18 @@ describe("capcomd mcp: the driver's tools", () => {
     expect((await ok("capcomd_tree", { runId: run })).runId).toBe(run);
 
     // capcomd_check: the run's checks on its target as it is now (the three merges), merging nothing.
-    const c = await settle("capcomd_check", { runId: run, check: "unit" });
+    // A check keyed by the agent task cannot certify the target. Its tree matches the last agent's
+    // integration, but the check environment changed. Reusing a tree-only pass would hide this failure.
+    expect((await settle("capcomd_check", { runId: run, check: "unit" })).state).toBe("failed");
+    const c = await settle("capcomd_check", { runId: run, check: "combined" });
     expect(c).toMatchObject({ kind: "check", state: "passed", branch: "capcomd/fanout", result: { pass: true, mergesOn: 3, checks: { passed: true } } });
     expect(c.next).toContain("Nothing was merged");
     // Waited for like a verify; the same check again is the same record.
     const w = await ok("capcomd_await", { runId: run, ops: [c.id], timeoutMs: 1000 });
     expect(w.ops[0]).toMatchObject({ id: c.id, state: "passed" });
-    expect((await ok("capcomd_check", { runId: run, ref: "capcomd/fanout", check: "unit" })).id).toBe(c.id);
+    expect((await ok("capcomd_check", { runId: run, ref: "capcomd/fanout", check: "combined" })).id).toBe(c.id);
     // An agent's branch, by its id.
-    expect((await settle("capcomd_check", { runId: run, ref: ids[0], check: "unit" })).result.pass).toBe(true);
+    expect((await settle("capcomd_check", { runId: run, ref: ids[0], check: "agent" })).result.pass).toBe(true);
   }, 180_000);
 
   test("verify several, await any; poll by key or id without resending parameters; merge a verified commit fast", async () => {
@@ -210,15 +213,17 @@ describe("capcomd mcp: the driver's tools", () => {
 
     // Start both verifies without waiting (timeoutMs 0): each answers at once with its id.
     const acceptance = "a long acceptance text the driver shouldn't have to send again ".repeat(20);
+    writeFileSync(join(project, "hold"), "");
     const vSlow = await ok("capcomd_verify", { runId: run, ref: slow, key: "v-slow", acceptance, timeoutMs: 0 });
     const vFast = await ok("capcomd_verify", { runId: run, ref: fast, key: "v-fast", acceptance, timeoutMs: 0 });
     // (Plain checks: toMatchObject with an asymmetric matcher replaces the matched value in the object it reads.)
     for (const v of [vSlow, vFast]) { expect(v.state).toBe("running"); expect(v.id).toMatch(/^vfy-/); }
 
     // One wait for both: it returns when the first finishes (the fast check), with the slow one still pending.
-    const t0 = Date.now();
-    const first = await ok("capcomd_await", { runId: run, ops: [vSlow.id, vFast.id], mode: "any", timeoutMs: 30_000 });
-    expect(Date.now() - t0).toBeLessThan(5_500);
+    // Hold the slow check until the first wait returns. Its relative order is the contract even
+    // if Git takes longer to prepare the fast checkout than a fixed sleep would have lasted.
+    const first = await ok("capcomd_await", { runId: run, ops: [vSlow.id, vFast.id], mode: "any", timeoutMs: 30_000 })
+      .finally(() => rmSync(join(project, "hold"), { force: true }));
     expect(first.ops.map((o: any) => o.id)).toEqual([vFast.id]);
     expect(first.ops[0]).toMatchObject({ kind: "verify", state: "passed", result: { pass: true } });
     expect(typeof first.ops[0].result.timings.checksMs).toBe("number");

@@ -318,28 +318,21 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const key = args.key ? `${c.sub}:${args.key}` : undefined;
       // A poll of a verification that already finished gets its record at once (one lookup, not the
       // whole verify path, which can outlast a short hold and would answer "running" forever).
-      const done = await O.finishedVerify(run, O.verifyIdFor(run, ref, key));
+      const id = O.verifyIdFor(run, ref, key);
+      const done = await O.finishedVerify(run, id);
       if (done) return done;
       // ADR-026 §3: `verify --wake` holds nothing: it starts the verification and arms a wake on its end.
       const wake = isWake(args);
       if (wake) await assertWakeable(c);
       // A review takes minutes, longer than one RPC: answer "running" after VERIFY_HOLD_MS; the CLI polls
       // with the same key, and the in-flight verify is shared (never re-run) until it finishes.
-      const p = O.verifyRef({ runId: run, ref, ...(pinned ? { check: pinned } : { checks: await operatorChecks(c) }), acceptance: args.acceptance, key, reviewParent: c.sub });
-      p.catch(() => {}); // a later poll gets the error
+      const p = O.verifyRef({ runId: run, id, ref, ...(pinned ? { check: pinned } : { checks: await operatorChecks(c) }), acceptance: args.acceptance, key, reviewParent: c.sub });
+      await O.whenRecorded(run, id, p, { ref, acceptance: args.acceptance });
       if (wake) {
-        const id = O.verifyIdFor(run, ref, key);
-        // Its op record is written as it starts: wait for that (a moment), so the wake's arming sees it. A verify that
-        // fails before it has one (its child has no branch) answers with that failure.
-        for (let i = 0; i < 100 && !(await s.getOp({ opId: id })); i++) {
-          const early = await Promise.race([p.then((v) => ({ v }), (e) => ({ e })), new Promise<null>((r) => setTimeout(() => r(null), 100))]);
-          if (early && "e" in early) throw early.e;
-          if (early && "v" in early) return early.v;
-        }
         return armWake(c, reqId, { kind: "op", op: id }, { ...args, key: undefined }, { id, kind: "verify", state: "running", ref });
       }
       const held = await Promise.race([p.catch((e) => { if (transportTimeout(e)) return null; throw e; }), new Promise((r) => setTimeout(() => r(null), ctx.holdMs ?? VERIFY_HOLD_MS))]);
-      return held ?? { id: O.verifyIdFor(run, ref, key), kind: "verify", state: "running", ref };
+      return held ?? { id, kind: "verify", state: "running", ref };
     }
     case "fetch": return fetchInto(ctx, args);
     case "job.start": case "job.output": case "job.list": case "job.kill": return jobOp(c, op, args, ctx);

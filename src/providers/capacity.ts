@@ -1,14 +1,4 @@
-// How many agents a local place runs at once. On Docker every agent's container shares one machine's memory (Docker
-// Desktop's or OrbStack's VM), and memory, not disk, runs out first: one Claude Code process is 0.3-0.6 GB. So the cap
-// is Docker's memory (`docker info` MemTotal) divided by a per-agent budget (1 GB by default). Above it, a new agent
-// waits (it stays `pending`: its workflow isn't started) and starts when another finishes. The cloud (boxd) has no cap.
-//
-// The budget is a setting in the ADR-021 sense (Memory per agent, `agentMemory`: 512 MB, 1 GB, 2 GB or 4 GB in the
-// apps): CAPCOMD_DOCKER_AGENT_MEMORY_MB in capcomd's environment wins, then the user config (`sandboxes.docker.agentMemory`,
-// MB), then the default (src/providers/settings.ts `currentAgentMemory`). It is read each time an agent asks, never
-// cached, so a change applies to the next agent that starts. Slots are counted in the engine's process: agents
-// admitted here, plus capcomd agent containers Docker runs now (so agents that were running before a restart count).
-import { dockerBin, DOCKER_LABEL } from "./docker";
+// Production dispatch follows explicit provider and profile policy. Only test fakes simulate scarce slots.
 import { AGENT_MEMORY_DEFAULT_MB, AGENT_MEMORY_ENV, AGENT_MEMORY_MIN_MB, currentAgentMemory, fileSettingsStore, settingsPath, type AgentMemory } from "./settings";
 
 export { AGENT_MEMORY_DEFAULT_MB, AGENT_MEMORY_ENV, AGENT_MEMORY_MIN_MB, type AgentMemory };
@@ -92,65 +82,8 @@ export class AgentSlots {
   holds(name: string): boolean { return this.admitted.has(name); }
 }
 
-/** Runs the docker CLI for a short answer (3 s), or null when it doesn't give one. */
-async function dockerOut(args: string[], env: Env): Promise<string | null> {
-  let p: ReturnType<typeof Bun.spawn>;
-  try { p = Bun.spawn([dockerBin(env), ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: env as Record<string, string> }); } catch { return null; }
-  const timer = setTimeout(() => p.kill(), 3_000);
-  const [out, code] = await Promise.all([new Response(p.stdout as ReadableStream).text(), p.exited]).finally(() => clearTimeout(timer));
-  return code === 0 ? out : null;
-}
-
-const cached = <T>(ttlMs: number, ask: () => Promise<T>) => {
-  let last: { at: number; value: Promise<T> } | null = null;
-  return () => {
-    if (!last || Date.now() - last.at > ttlMs) last = { at: Date.now(), value: ask() };
-    return last.value;
-  };
-};
-
-/** Docker's memory (`docker info` MemTotal, bytes), asked at most every 5 minutes; null when Docker doesn't answer. */
-export const dockerMemTotal = cached(5 * 60_000, async () => {
-  const out = await dockerOut(["info", "--format", "{{.MemTotal}}"], process.env);
-  const n = Number(out?.trim());
-  return Number.isFinite(n) && n > 0 ? n : null;
-});
-
-/** capcomd's agent containers running now (an agent's carry its worker's id as a label), asked at most every 2 s. */
-const dockerAgentsRunning = cached(2_000, async () => {
-  const out = await dockerOut(["ps", "--filter", `label=${DOCKER_LABEL}=1`, "--filter", "label=workerId", "--filter", "status=running", "--format", "{{.Names}}"], process.env);
-  if (out === null) throw new Error("docker ps failed");
-  return out.split("\n").map((l) => l.trim()).filter(Boolean);
-});
-
-/** The places with a memory cap, by name: only Docker (its agents share this machine's memory). */
-const PLACES: Record<string, () => AgentSlots> = {};
-let docker: AgentSlots | null = null;
-PLACES.docker = () => (docker ??= new AgentSlots({ memTotal: dockerMemTotal, running: dockerAgentsRunning, perAgentMb: () => agentMemory().mb }));
-
-// This Mac (ADR-028 §6): the Mac's memory less what the user keeps for their own apps (HOST_RESERVE_MB), over the
-// per-agent budget (4 GB by default: src/providers/settings.ts). A 16 GB Mac runs 3 agents at once. The user can lower
-// the budget, or turn the cap off: CAPCOMD_HOST_AGENT_CAP=off, or `sandboxes.host.agentCap: false` in the user config.
-export const HOST_RESERVE_MB = 4096;
-export async function hostMemTotal(): Promise<number> {
-  const { totalmem } = await import("os");
-  return Math.max(HOST_RESERVE_MB * MB, totalmem() - HOST_RESERVE_MB * MB);
-}
-/** Whether This Mac's cap is on (the default). */
-export function hostCapOn(env: Env = process.env): boolean {
-  const v = env.CAPCOMD_HOST_AGENT_CAP?.trim().toLowerCase();
-  if (v) return !["off", "0", "false", "no"].includes(v);
-  try {
-    const { readConfig, userConfigPath } = require("../config/store") as typeof import("../config/store");
-    return (readConfig(userConfigPath(env)).sandboxes?.host as { agentCap?: unknown } | undefined)?.agentCap !== false;
-  } catch { return true; }
-}
-let host: AgentSlots | null = null;
-PLACES.host = () => (host ??= new AgentSlots({
-  memTotal: hostMemTotal,
-  running: async () => new (require("./host") as typeof import("./host")).HostProvider().running(),
-  perAgentMb: () => currentAgentMemory("host").mb,
-}));
+/** Old setting retained for readers of pre-migration configuration. */
+export function hostCapOn(_env: Env = process.env): boolean { return false; }
 
 // Test knob: CAPCOMD_FAKE_MEMORY_MB gives the test fakes a cap of that much memory (none of their machines runs in
 // Docker, so only the agents admitted here hold slots).
@@ -169,7 +102,6 @@ function fakeSlots(): AgentSlots | null {
  * back sooner than the grace period.
  */
 export function releaseSlot(name: string): void {
-  docker?.release(name);
   fakes?.slots.release(name);
 }
 
@@ -199,16 +131,11 @@ export async function holdSlot(place: string | null | undefined, name: string, o
 /** The slots of a place, or null when it has no cap (the cloud, the test fakes). */
 export function slotsFor(place: string | null | undefined): AgentSlots | null {
   if (place === "fake" || place === "fake-host") return fakeSlots();
-  if (place === "host" && !hostCapOn()) return null;
-  return place && Object.hasOwn(PLACES, place) ? PLACES[place]!() : null;
+  return null;
 }
 
-/** What the place's info row needs from Docker: its memory (the budget is the setting's, read with the row), or null
- *  when the place has no cap. */
-export async function slotsInfo(place: string): Promise<{ memTotal: number | null } | null> {
-  if (!Object.hasOwn(PLACES, place)) return null;
-  if (place === "host") return hostCapOn() ? { memTotal: await hostMemTotal() } : null;
-  return { memTotal: await dockerMemTotal().catch(() => null) };
+export async function slotsInfo(_place: string): Promise<{ memTotal: number | null } | null> {
+  return null;
 }
 
 /** How many agents a place runs at once, for a driver planning its team (capcomd_setup, capcomd_run_new). */
@@ -220,25 +147,14 @@ export interface PlaceCapacity {
   detail: string;
 }
 
-/** The capacity of `place` now. Docker is asked for its memory (3 s at most, cached); the others need no probe. */
-export async function placeCapacity(place: string, env: Env = process.env, memTotal: () => Promise<number | null> = dockerMemTotal): Promise<PlaceCapacity> {
-  const per = agentMemory(env).mb;
-  if (place === "docker") {
-    const mem = await memTotal().catch(() => null);
-    if (mem === null) return { sandbox: place, agentsAtOnce: null, detail: `Docker's memory isn't known (is Docker running?); each agent gets ${per} MB of it, and agents above the cap wait as pending` };
-    const n = agentSlots(mem, per);
-    return { sandbox: place, agentsAtOnce: n, detail: `${n} agents at once (Docker's ${gb(mem)} ÷ ${per} MB per agent); more wait as pending and start as others finish` };
-  }
+/** Display dispatch policy without inspecting the operator's machine. */
+export async function placeCapacity(place: string, env: Env = process.env, _memTotal?: () => Promise<number | null>): Promise<PlaceCapacity> {
+  if (place === "docker" || place === "host") return { sandbox: place, agentsAtOnce: null, detail: "no local cap on concurrent agents" };
   if (place === "fake" || place === "fake-host") {
+    const per = agentMemory(env).mb;
     const mb = Number(env.CAPCOMD_FAKE_MEMORY_MB);
     if (Number.isFinite(mb) && mb > 0) { const n = agentSlots(mb * MB, per); return { sandbox: place, agentsAtOnce: n, detail: `${n} agents at once (${mb} MB ÷ ${per} MB per agent); more wait as pending and start as others finish` }; }
     return { sandbox: place, agentsAtOnce: null, detail: "no local cap (test fakes)" };
-  }
-  if (place === "host") {
-    if (!hostCapOn(env)) return { sandbox: place, agentsAtOnce: null, detail: "no cap on This Mac (turned off: CAPCOMD_HOST_AGENT_CAP or sandboxes.host.agentCap); mind your Mac's memory" };
-    const hmb = currentAgentMemory("host", { env }).mb, mem = await hostMemTotal();
-    const n = agentSlots(mem, hmb);
-    return { sandbox: place, agentsAtOnce: n, detail: `${n} agents at once (this Mac's memory less ${HOST_RESERVE_MB / 1024} GB kept for you, ${gb(mem)} ÷ ${hmb} MB per agent); more wait as pending and start as others finish` };
   }
   if (place === "boxd") return { sandbox: place, agentsAtOnce: null, detail: "no local cap: each agent runs in its own boxd cloud VM (only the fan-out limits of the profiles you spawn apply)" };
   return { sandbox: place, agentsAtOnce: null, detail: "no cap known for this sandbox" };

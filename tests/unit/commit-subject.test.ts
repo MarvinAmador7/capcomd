@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commitSubject } from "../../src/agents/runner";
+import { commitSubject, subjectFor } from "../../src/agents/runner";
 
 describe("commitSubject", () => {
   test("a short task is its own subject", () => {
@@ -62,4 +62,10 @@ describe("subjectFor: the agent's own words for its change, never the raw brief"
     expect(commitSubject(subjectFor({ goal: "You are landing the shared CONTRACT for tinycalc (TypeScript on Bun, strict mode, no dependencies). Then …" })))
       .toBe("Land the shared CONTRACT for tinycalc");
   });
+});
+
+test("an intermediate subject gives way to the task hand-back", () => {
+  for (const own of ["test: reproduce failure", "docs: edit help", "WIP first change"]) {
+    expect(subjectFor({ own, summary: "Fixed the parser.", goal: "Repair parsing" })).toBe("Fix the parser");
+  }
 });

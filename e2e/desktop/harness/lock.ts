@@ -1,23 +1,6 @@
-// Lock files (a pid in a file, created exclusively) and the load check. A lock whose pid is gone is stale and is taken over.
+// Lock files (a pid in a file, created exclusively). A lock whose pid is gone is stale and is taken over.
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { loadavg } from "node:os";
 import { alive, sleep } from "./sh.ts";
-
-export const MAX_LOAD = 10;
-
-/**
- * Refuse on a busy Mac: timings and the daemon's start are meaningless at a load average above ~10. E2E_ALLOW_LOAD=1
- * overrides it with a warning (a measurement on a busy Mac): every timing the run prints is then tagged `load-inflated`.
- */
-export function checkLoad(one: number = loadavg()[0] ?? 0, max = MAX_LOAD, allow = process.env.E2E_ALLOW_LOAD === "1"): void {
-  if (one <= max) return;
-  if (allow) { warnedLoad ||= (console.error(`[e2e:desktop] WARNING: load average ${one.toFixed(1)} is above ${max}; E2E_ALLOW_LOAD=1 runs anyway. Timings are load-inflated.`), true); return; }
-  throw new Error(`refusing to run: load average ${one.toFixed(1)} is above ${max} (a Swift build or test is probably running). Wait, or pause it, and retry (E2E_ALLOW_LOAD=1 overrides, for a measurement; timings are then tagged load-inflated).`);
-}
-let warnedLoad = false;
-
-/** Are the timings of this run inflated by load (the override is on AND the Mac is over the limit)? */
-export const loadInflated = (one: number = loadavg()[0] ?? 0, allow = process.env.E2E_ALLOW_LOAD === "1"): boolean => allow && one > MAX_LOAD;
 
 export interface Holder { pid: number; label: string; since: string }
 

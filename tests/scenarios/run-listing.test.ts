@@ -40,6 +40,16 @@ test("a run in the index with no scope on this engine is listed as unknown, and 
 	appendFileSync(runsIndexPath(), JSON.stringify({ runId: ghost, label: "another engine's run", repo: null, cwd: home, createdAt: Date.now() }) + "\n");
 	expect(await scopeExists(ghost)).toBe(false);
 
+	const listed = await w.cj(["run", "list"]);
+	expect(listed.j.runs.find((r: any) => r.id === ghost).state).toBe("unknown");
+	const first = (await w.cj(["run", "inbox", "--limit", "1"])).j;
+	expect(first).toMatchObject({ inbox: [], nextCursor: ghost, unknown: [ghost] });
+	await w.cj(["run", "new", "--label", "newer run"]);
+	const next = (await w.cj(["run", "list", "--limit", "1", "--cursor", first.nextCursor])).j;
+	expect(next.runs[0]).toMatchObject({ id: real, state: "new", pending: 0 });
+	expect(next.runs[0]).not.toHaveProperty("goal");
+	expect((await w.cj(["run", "list", "--cursor", "missing"])).code).not.toBe(0);
+	expect(await scopeExists(ghost)).toBe(false);
 	const src = rivetSource();
 	const t0 = Date.now();
 	const runs = await src.runs();
@@ -108,6 +118,8 @@ test("a run cancelled mid-work is cancelled, not failed or idle; its agent is ca
 
   const st = (await w.cj(["status", runId])).j.run;
   expect(st.state).toBe("cancelled");
+  const brief = await w.cj(["run", "review", runId, "--brief"]);
+  expect(brief.j.review).toMatchObject({ state: "cancelled", agentsByStatus: { cancelled: 1 }, pendingQuestions: 0 });
   expect(st.scope).toMatchObject({ state: "cancelled", byStatus: { cancelled: 1 } });
 
   const { rivetSource } = await import("../../src/api/rivet-source");
@@ -122,3 +134,18 @@ test("a run cancelled mid-work is cancelled, not failed or idle; its agent is ca
   const tree: any = await D.tree({ runId });
   expect(JSON.stringify(tree)).toContain('"status":"cancelled"');
 }, 120_000);
+
+test("a review waits for scope changes without creating runs or returning log history", async () => {
+  const r = await w.cj(["run", "new", "--label", "review-wait"]);
+  const run = r.j.runId;
+  const snapshot = (await w.cj(["run", "review", run])).j.review;
+  const waiting = w.cj(["run", "review", run, "--since-seq", String(snapshot.revision), "--timeout-ms", "10000"]);
+  expect((await w.cj(["cancel", run])).code).toBe(0);
+  const changed = (await waiting).j.review;
+  expect(changed.revision).toBeGreaterThan(snapshot.revision);
+  expect(changed.changed).toBe(true);
+  expect(changed.state).toBe("cancelled");
+  const ghost = "run-missing-review";
+  expect((await w.cj(["run", "review", ghost])).code).toBe(3);
+  expect(await scopeExists(ghost)).toBe(false);
+}, 90_000);

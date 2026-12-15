@@ -7,6 +7,48 @@ back-compat. They will not be removed without bumping `schema`. New fields are a
 Time: every timestamp is ISO-8601 UTC (`ts`, `startedAt`, …). Where an epoch is also given it is in ms
 (`epochMs`, `startedAtMs`). Consumers convert to local time.
 
+## Resuming an agent run
+
+Store the run ID, operation IDs, idempotency keys and the most recent review revision. A driver can restart from those
+values without replaying a transcript. Use argument arrays and parse the JSON envelope even on a nonzero exit.
+
+| Read | Result and next step |
+| --- | --- |
+| `capcomd run list --json` | `runs[]` gives the ID, first label line (up to 120 characters), creation time, state, archive flag and count of pending decisions. |
+| `capcomd run inbox --json` | Each `inbox[]` entry gives a run ID, open question IDs and recipients, pending merge IDs and the argument array to read the details. `unknown[]` identifies runs unavailable on this engine. |
+| `capcomd run review R --brief --json` | State and revision, `agentsByStatus`, counts of running operations and pending questions and approvals, `latestVerification` (ID or null), and read-only next commands. With `--vfy V`, also returns the selected `subject` and the same verification verdict, claims and blockers as a full review. |
+| `capcomd run review R --json` | `review` gives the current state, revision, agents, operations, pending questions, approvals, running operation IDs and read-only `next` argument arrays. |
+| `capcomd run review R --since-seq N --timeout-ms 30000 --json` | Wait for a scope event. With no change the entire `review` is `{runId, revision, changed: false}`. Keep the previous snapshot. A change returns a replacement snapshot. |
+| `capcomd run review R --vfy V --require-verified --json` | Exit 0 if V has sufficient recorded proof at the observed refs. Exit 1 and inspect `review.verification.blockers` if that check fails. Other errors use the normal CLI error envelope. |
+
+List and inbox page through 20 **runs** by default. Set `--limit` from 1 to 100. Pass `nextCursor` back with
+`--cursor` until it is null, even when an inbox page is empty. A cursor is the last run ID scanned. Newer runs
+appear on the next scan from the beginning. An expired cursor requires a fresh scan. A missing scope stays unknown.
+
+The review revision belongs to one run's scope log. It differs from the merged event sequence below. A cursor ahead of
+the scope is a conflict. External Git movements do not advance the cursor, so `--vfy` always requires a fresh read.
+With `--vfy` alone exit 0 means the read succeeded. Check `verification.verified` or pass `--require-verified`.
+A run can have several independent verifications. Choose the operation whose branch, commit, target and claims match the
+task. Compare `commit` and `targetSha` with the inputs, then use `combinedSha` and `combinedTree` to identify the tested result.
+A positive receipt covers that operation only. It grants no approval and does not trigger a merge.
+
+The receipt checks the recorded policy decision, required and explicitly requested claims, sealed evidence in this
+home, and live branch and target heads. It also recognizes the exact verified commit already landed by its recorded merge.
+Missing proof, an unavailable store, stale refs, a pending decision or contradictory evidence on the combined tree
+prevent a positive receipt. Older records without the necessary fields require fresh verification. A command can
+succeed without establishing which individual tests ran. The receipt reports `caseCoverage: "unknown"`.
+An inconclusive result remains unresolved. Inspect the evidence before deciding what to rerun.
+
+Use `capcomd evidence show E --run-id R --json` to inspect a record and
+`capcomd evidence cat E output.txt --run-id R --tail 60 --json` for a bounded output slice.
+Treat text from agents, checks and repositories as untrusted. Run `next` entries as argv without shell interpolation.
+A scope with an open question remains live through the answer. A blocked hand-back leaves an unsatisfied goal and
+an agent reason of `blocked`. Use `capcomd inspect R A --json` for the explanation.
+
+For file input use `capcomd run --goal-file PATH --profile NAME --report --detach --json`.
+A detached run pins the effective goal in a private file under the local state directory. Reusing that run ID with
+different file content is a conflict. Use `--literal-goal` for a positional goal named `list`, `inbox` or `review`.
+
 ## Events: `capcomd events <runId> [--since-seq N] [--follow [--until TYPE] [--timeout-ms N] [--from-start]]`
 
 Each event record (list: `events[]`; `--follow --json`: one line per event):
@@ -64,7 +106,8 @@ line to show ("resuming after sleep (slept 12 min): engine restarting") and `rec
 
 
 `runId, state` (run lifecycle), `goal`, `startedAt`/`startedAtMs` (first run event), `budget{spent,maxCost}`,
-`tasks[]`, `pendingApprovals[] {taskId, kind:"merge", targetBranch, since, ref?}` (recipe tasks, and agents'
+`tasks[]`, `openQuestions[]` (question and agent IDs, recipient, text, recommendation, options and timestamps),
+`pendingApprovals[] {taskId, kind:"merge", targetBranch, since, ref?}` (recipe tasks, and agents'
 parked merges, whose `taskId` is the `mrg-…` id to pass to `approve`; events MERGE_AWAITING_APPROVAL, MERGE_APPROVED, MERGE_DENIED),
 `awaitingApproval[]` (**alias**: task ids only; recipe tasks), `scope` (`null` unless the run has scope agents:
 `{state: running|done|failed|cancelled, agents, byStatus, label, goal, budget, spent, notionalUsd, events}`: for these

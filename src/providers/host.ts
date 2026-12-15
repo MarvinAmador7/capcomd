@@ -28,6 +28,8 @@ export const MACHINE_TAG = "CAPCOMD_HOST_MACHINE";
 export const hostRoot = (env: Source = process.env) => join(capcomdHome(env), "host");
 /** The agents' work folder on This Mac (src/agents/config.ts agentWorkdir): `<CAPCOMD_HOME>/host/work`. */
 export const hostWorkdir = (env: Source = process.env) => join(hostRoot(env), "work");
+/** The in-VM CLI spools of the agents on this host (src/primitives/ops.ts): `<CAPCOMD_HOME>/host/rpc/<run>/<agent>`. */
+export const hostRpcRoot = (env: Source = process.env) => join(hostRoot(env), "rpc");
 
 /** The user's PATH for agents: the daemon's, then the usual places for Homebrew, ~/.local/bin, /usr/local/bin. A
  *  launchd service starts with a short PATH; the agent CLIs (claude, codex) and the developer's tools live there. */
@@ -53,7 +55,7 @@ function userBase(env: Source): Record<string, string> {
   return base;
 }
 
-interface Machine { name: string; idemKey: string; createdAt: number; deleteAt: number; labels: Record<string, string>; dirs: string[] }
+interface Machine { name: string; idemKey: string; createdAt: number; deleteAt: number; labels: Record<string, string>; dirs: string[]; processDirs?: string[] }
 
 export interface HostProviderOptions {
   /** Default <CAPCOMD_HOME>/host. */
@@ -75,8 +77,9 @@ export class HostProvider implements SandboxProvider {
     this.ledgerPath = join(this.root, "machines.json");
     const { tmpdir } = require("os") as typeof import("os");
     const mergeWork = o.mergeWork ?? (this.env.CAPCOMD_WORKDIR || join(capcomdHome(this.env), "work"));
-    // In this order: the agents' work, the job machines, the RPC spools (src/primitives/ops.ts), verify's checks.
-    this.tracked = [join(this.root, "work"), join(this.root, "jobs"), join(tmpdir(), "capcomd-rpc"), mergeWork].map((p) => resolve(p));
+    // In this order: the agents' work, the job machines, the RPC spools (src/primitives/ops.ts), verify's checks, and
+    // the spools' folder in TMPDIR before they moved to capcomd's home (a machine made by an older daemon).
+    this.tracked = [join(this.root, "work"), join(this.root, "jobs"), join(this.root, "rpc"), mergeWork, join(tmpdir(), "capcomd-rpc")].map((p) => resolve(p));
   }
 
   /** Runner's host path (src/agents/runner.ts): the agents run as the user. */
@@ -105,10 +108,19 @@ export class HostProvider implements SandboxProvider {
   private track(id: VmId, path: string | undefined): void {
     if (!path) return;
     const p = resolve(path);
+    const check = /^(.*\/checks-([a-f0-9]{32}))\/repo$/.exec(p);
+    if (check) {
+      const m = this.ledger()[id];
+      // Check worktrees belong exclusively to the allocator. Only process discovery belongs here.
+      if (m?.labels.purpose === "checks" && m.idemKey.endsWith("-" + check[2]) && !m.processDirs?.includes(check[1]!)) {
+        this.update(l => { if (l[id]) l[id]!.processDirs = [check[1]!]; });
+      }
+      return;
+    }
     for (const [i, r] of this.tracked.entries()) {
       if (!p.startsWith(r + "/")) continue;
       const rel = p.slice(r.length + 1).split("/");
-      const depth = i === 1 || i === 2 ? 2 : 1;
+      const depth = i === 1 || i === 2 || i === 4 ? 2 : 1;
       if (rel.length < depth) return;
       if (i === 3 && !/^checks-[0-9a-f]+(\.tar)?$/.test(rel[0]!)) return;
       const dir = join(r, ...rel.slice(0, depth));
@@ -179,19 +191,32 @@ export class HostProvider implements SandboxProvider {
   private dirsOf(id: VmId): string[] {
     const m = this.must(id);
     const { listRecords } = require("../worktrees/service") as typeof import("../worktrees/service");
-    return [...m.dirs, ...listRecords(this.env).filter((r) => r.links.machine === id).map((r) => r.path)];
+    return [...m.dirs, ...(m.processDirs ?? []), ...listRecords(this.env).filter((r) => r.links.machine === id).map((r) => r.path)];
   }
 
   /** Idempotent: its processes killed, its worktrees (and their simulators) and folders removed, its record dropped. */
   async destroy(id: VmId): Promise<void> {
     const m = this.ledger()[id];
-    const dirs = m ? this.dirsOf(id) : [];
-    if (signalMachine(dirs, "SIGTERM")) { await Bun.sleep(500); signalMachine(dirs, "SIGKILL"); }
+    if (!m) return;
     const S = await import("../worktrees/service");
+    // A resumed attempt can already own this path when an old destroy is redelivered.
+    const released = (dir: string) => !Object.values(this.ledger()).some(other => other.name !== id && other.dirs.includes(dir)) &&
+      !S.listRecords(this.env).some(r => r.links.machine !== id && (r.path === dir || r.path.startsWith(dir + "/")));
+    const dirs = this.dirsOf(id).filter(released);
+    if (signalMachine(dirs, "SIGTERM")) { await Bun.sleep(500); signalMachine(dirs.filter(released), "SIGKILL"); }
     for (const r of S.listRecords(this.env).filter((r) => r.createdBy === "host-sandbox" && r.links.machine === id)) {
-      await S.removeWorktree(`id:${r.id}`, { force: true, env: this.env }).catch(() => {});
+      if (released(r.path)) await S.removeWorktree(`id:${r.id}`, { env: this.env }).catch(() => {});
     }
-    for (const d of m?.dirs ?? []) if (this.tracked.some((r) => d.startsWith(r + "/"))) rmSync(d, { recursive: true, force: true });
+    for (const d of m.dirs) {
+      if (!this.tracked.some(r => d.startsWith(r + "/")) || !released(d)) continue;
+      if (S.listRecords(this.env).some(r => r.path === d || r.path.startsWith(d + "/"))) continue;
+      const repo = join(d, "repo");
+      if (existsSync(repo)) {
+        const state = await (await import("../merge/host-git")).hostGit(repo).run(["status", "--porcelain"]);
+        if (state.code || state.stdout.trim()) continue;
+      }
+      if (released(d)) rmSync(d, { recursive: true, force: true });
+    }
     if (m) this.update((l) => { delete l[id]; });
   }
 
@@ -230,13 +255,17 @@ function killGroup(pid: number, sig: NodeJS.Signals): void {
  */
 export function machinePids(dirs: string[]): { groups: number[]; pids: number[] } {
   const groups = new Set<number>(), pids = new Set<number>();
+  if (!dirs.length) return { groups: [], pids: [] };
   const run = (cmd: string[]) => { try { return Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore" }).stdout.toString(); } catch { return ""; } };
+  // Checkout contents are untrusted. Only consider the runner's own receipt, and only if
+  // that PID still leads a group whose command names this exact launch path.
   for (const d of dirs) {
-    if (!existsSync(d)) continue;
-    for (const file of run(["find", d, "-maxdepth", "3", "-name", "*.pid", "-type", "f"]).split("\n").filter(Boolean)) {
-      const pid = Number((() => { try { return readFileSync(file, "utf8").trim(); } catch { return ""; } })());
-      if (Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid) groups.add(pid);
-    }
+    const file = join(d, "agent.pid");
+    let pid: number;
+    try { pid = Number(readFileSync(file, "utf8").trim()); } catch { continue; }
+    if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) continue;
+    const ps = run(["ps", "-ww", "-p", String(pid), "-o", "pgid=", "-o", "command="]).trim();
+    if (Number(ps.split(/\s+/, 1)[0]) === pid && (ps.includes(join(d, "run.sh")) || ps.includes(file))) groups.add(pid);
   }
   const lsof = run(["lsof", "-a", "-u", String(process.getuid?.() ?? ""), "-d", "cwd", "-F", "pn"]);
   let pid = 0;

@@ -58,12 +58,14 @@ test("quota wake: the paused epoch's workflow sleeps to the reset and runs the n
   rmSync(quotaLedger, { force: true });
   const run = (await w.cj(["run", "new"])).j?.runId;
   const id = (await w.cj(["spawn", run, "--profile", "open", "--task", "[quota:4] short limit", "--key", "q"])).j?.agentId;
-  const paused = await w.untilStatus(run, id, "paused", 90_000);
-  expect(paused.result).toMatchObject({ limit: "quota" });
-  expect(paused.epoch).toBe(1);
+  // The reset can happen before the spawn response arrives. Inspect the durable transition sequence instead of sampling a transient state.
   const a = await w.untilStatus(run, id, "done", 120_000);
   expect(a.epoch).toBe(2);
-  const events = (await w.cj(["events", run])).stdout;
-  expect(events).toContain('"by":"reset"');
+  const response = await w.cj(["events", run]);
+  const transitions = response.j.events.filter((e: any) => e.agentId === id && ["AGENT_PAUSED", "AGENT_RESUMED"].includes(e.type));
+  expect(transitions.map((e: any) => e.type)).toEqual(["AGENT_PAUSED", "AGENT_RESUMED"]);
+  expect(transitions[0].event.result).toMatchObject({ limit: "quota" });
+  expect(transitions[1].event).toMatchObject({ epoch: 2, by: "reset" });
+  const events = response.stdout;
   expect(events).not.toContain("DRIVE_FAILED");
 }, 300_000);

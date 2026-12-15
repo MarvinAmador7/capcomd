@@ -1,7 +1,7 @@
 // Checks on This Mac (the host sandbox, ADR-028) run as its agents do: in a real git checkout of the branch merged with
 // the target, with the user's own HOME and PATH. A VM's checks keep the plain copy and the agent home's environment.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { initDependencies, resetDependencies } from "../../src/dependencies";
@@ -73,6 +73,43 @@ describe("checks on This Mac (the host sandbox)", () => {
     initDependencies({ provider });
   });
   afterEach(() => { resetDependencies(); restoreEnv(); rmSync(root, { recursive: true, force: true }); });
+
+  test("stale cleanup and a duplicate allocation cannot affect a replacement directory", async () => {
+    const { allocateCheck } = await import("../../src/merge/check-workspace");
+    const git = await merged();
+    const input = { workspaceId: "1".repeat(32), subject: "tree" };
+    const old = allocateCheck(work, input);
+    expect(() => allocateCheck(work, input)).toThrow();
+    renameSync(join(old.repo, ".."), join(work, "lost-allocation"));
+    const replacement = allocateCheck(work, input);
+    writeFileSync(replacement.archive, "new");
+    writeFileSync(join(replacement.tmp, "left-by-runner"), "scratch");
+    await old.retire(git);
+    await old.retire(git);
+    expect(await Bun.file(replacement.archive).text()).toBe("new");
+    await replacement.retire(git);
+    await replacement.retire(git);
+    expect(checksFolders()).toEqual([]);
+  });
+
+  test("simultaneous checks of the same tree own different writable files until each exits", async () => {
+    const git = await merged();
+    const ready = join(userHome, "ready"), go = join(userHome, "go");
+    const a = runTests(git, 'pwd; touch own && touch "$HOME/ready"; while [ ! -f "$HOME/go" ]; do sleep 0.02; done; test -f own && test -f README.md', ids);
+    let b;
+    try {
+      // Wait for the sentinel, not an estimate of the check's startup time.
+      const deadline = Date.now() + 10000;
+      while (!existsSync(ready) && Date.now() < deadline) await Bun.sleep(20);
+      if (existsSync(ready)) b = await runTests(git, "pwd; test -f README.md", { ...ids, CAPCOMD_TASK_ID: "other" });
+    } finally { writeFileSync(go, ""); }
+    const first = await a;
+    expect(b?.passed).toBe(true);
+    expect(first.passed).toBe(true);
+    expect(first.output.trim()).not.toBe(b!.output.trim());
+    expect(checksFolders()).toEqual([]);
+    expect(await provider.list("")).toEqual([]);
+  }, 30000);
 
   test("(a) a host check runs in a real git checkout of the branch merged onto the target, removed afterwards", async () => {
     const git = await merged();

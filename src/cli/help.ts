@@ -7,6 +7,13 @@ capcomd - agent orchestration CLI
 
 Usage:
   capcomd serve [--harness-socket PATH]  Start the Rivet engine (port 6420) and the harness.v1 API socket
+  capcomd run review <runId> --brief --json  progress counts and a revision, without per-agent history
+  capcomd run review <runId> --since-seq N [--timeout-ms MS] --json  wait for an update
+  capcomd run review <runId> [--vfy ID [--require-verified]]  inspect progress or check a specific verification against current Git refs
+  capcomd run list | inbox [--limit N] [--cursor RUN]  page through runs or pending decisions
+  capcomd run --literal-goal <goal>     use a command name such as list as your goal
+  capcomd run --goal-file PATH          read the goal from a text file
+  capcomd run <goal> --profile P --report  return a report without creating a goal branch
   capcomd run <goal> [--run-id ID] [--base B] [--goal-branch G | --no-goal-branch] [--detach]
              [--profile NAME] [--set key=value]... [--overrides JSON] [--operator]
                                        Pick an agent profile; overrides only narrow it
@@ -14,13 +21,20 @@ Usage:
                                        unless --operator
                                        Start or resume a run (EXPERIMENTAL: the recipe's planner
                                        and judge still use a fake model; see STATUS.md)
-  capcomd status <runId>                 Show run status
+  capcomd status <runId>                 Show run status (and its agents' open questions)
   capcomd cancel <runId>                 Cancel a run
   capcomd events <runId> [--cursor N] [--limit N]
                                        List lifecycle events (alias: replay)
   capcomd trace <runId>                  Show the span waterfall
+  capcomd evidence list <runId> [--vfy ID] [--claim ID] [--failed] [--limit 20] [--cursor ID] | show <evidenceId> --run-id <runId> | cat <evidenceId> [<artifact>] --run-id <runId> [--lines 120:180 | --grep TEXT | --tail 60] | add <file|-> --run-id <runId> --summary TEXT [--claim ID] [--name N] [--local]
+                                       What a run's verifications recorded: its evidence records, one record with its excerpt, an artifact's lines; add attaches a file as an exhibit.
+                                       Asks the running daemon (--grep: a fixed string, any case). --local reads and writes this computer's store directly instead
+                                       (show and cat then find the run without --run-id; --grep is a regular expression). stderr names the store used
   capcomd approve <runId> <taskId|mrgId> [--deny] [--reason R]
                                        Approve (or deny) a merge parked in awaiting_approval
+  capcomd answer <runId> <qst-…|agt-…> "<answer>" [--note N] | --recommended
+                                       Answer an agent's open question (\`capcomd status\` lists them); the
+                                       agent continues with your answer as its next turn
   capcomd env build [--force]            Bake agent CLIs + repo deps into a snapshot (no secrets)
   capcomd env build --project [--repo URL] [--force]
                                        boxd: the project's template (its whole history, setup step run), which
@@ -98,8 +112,10 @@ Usage:
   capcomd pause <runId> [agt]                   pause agents (and their descendants): each stops with its work kept on its branch
   capcomd resume <runId> [agt]                  run paused agents (and their paused descendants) again now (paused with \`capcomd pause\` or by a provider usage limit)
   capcomd grant <runId> [agt] --budget usd=…,turns=…,wallSeconds=… [--key K]   give a live agent more budget (from its parent's), or raise the run's
-  capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--acceptance JSON|file] [--review-profile P] [--target T] [--key K]  → vfy-…
+  capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--red CMD] [--acceptance JSON|file] [--review-profile P] [--target T] [--key K]  → vfy-…
                                        (checks, then the reviewer agent: the run's --reviewer or --review-profile; both must pass)
+                                       --red '<command>': for a fix, also run that command (a check, or a narrowing of one the policy allows) on the
+                                       base with only the change's test files: they must fail there and pass on the change
   capcomd merge <runId> --ref <agt|branch> --require <vfyId> [--target T] [--operator] [--key K]   (only the verified commit lands)
                                        a protected target needs --request-approval (parked for \`capcomd approve\`, every
                                        plugin's gate still asked) or --operator (lands it, recorded as bypassing their vetoes)

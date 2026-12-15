@@ -87,3 +87,21 @@ test("protected target: the agent's merge is parked; approve lands it, deny fail
   expect(byMerge[ma]).toMatchObject({ target: "trunk", state: "merged", sha: expect.any(String) });
   expect(byMerge[mb]).toMatchObject({ target: "trunk", state: "denied" });
 }, 120_000);
+
+test("a protected merge is parked at its first durable write and cannot run on redelivery", async () => {
+  const run = (await w.cj(["run", "new"])).j.runId;
+  const { client } = await import("../../src/core/relay");
+  const scope = client().scope.getOrCreate([run]);
+  const opId = "mrg-pending";
+  const request = { opId, kind: "merge" as const, paramsHash: "park",
+    data: { approval: true, target: "trunk", branch: "topic", ref: "topic", agentId: null, require: null, operator: false, expectSha: null } };
+  expect((await scope.startOp(request)).op.state).toBe("awaiting_approval");
+  expect((await scope.startOp(request)).created).toBe(false);
+  expect(await scope.mergeApproved({ opId })).toBe(false);
+  const review = await w.cj(["run", "review", run]);
+  expect(review.j.review).toMatchObject({ approvals: [opId], state: "waiting", running: [] });
+  expect((await types(w, run)).filter(t => t === "MERGE_AWAITING_APPROVAL")).toHaveLength(1);
+  await scope.decideOp({ opId, approve: false, by: "operator" });
+  expect(await scope.mergeApproved({ opId })).toBe(false);
+  expect((await scope.startOp(request)).op.state).toBe("failed");
+}, 90_000);

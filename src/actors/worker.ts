@@ -1,3 +1,4 @@
+import { identityOf } from "../merge/identity";
 import { readFileSync } from "fs";
 import { TITLE_SHIM_SOURCE, VM_CLI_SOURCE } from "../utils/assets";
 import { namingSkill } from "../subagents/skill";
@@ -615,7 +616,7 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
     }, setup.config!, {
       apiKey,
       // The host fetches and pushes the agent's checkout through its mirror of the run's repository (§11.7).
-      hostGit: { workdir: cfg.workdir },
+      hostGit: { workdir: cfg.workdir, identity: identityOf(cfg.sourceEnv) },
       // A container per agent (Docker): the env image's warm template can be its workspace, used in place; a VM per
       // agent (boxd) the same from its project's template, when it booted from one (the runner reads its marker).
       warmTemplate: sandboxCaps(runSource).isolation === "container" ? true : sandboxCaps(runSource).isolation === "vm" ? "vm" : false,

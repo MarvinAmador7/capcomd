@@ -51,6 +51,10 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   reason: { type: "string" },
   label: { type: "string" },
   goal: { type: "string" },
+  "goal-file": { type: "string" },
+  brief: { type: "boolean" },
+  "require-verified": { type: "boolean" },
+  "literal-goal": { type: "boolean" },
   "harness-socket": { type: "string" },
   scopes: { type: "string" },
   app: { type: "string" },
@@ -84,6 +88,7 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   org: { type: "string" },
   relogin: { type: "boolean" },
   deny: { type: "boolean" },
+  recommended: { type: "boolean" },
   "target-from": { type: "string" },
   base: { type: "string" },
   "goal-branch": { type: "string" },
@@ -153,4 +158,6 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   "ttl-hours": { type: "string" },
   "delete-branch": { type: "boolean" },
   "no-setup": { type: "boolean" },
+  red: { type: "string" }, params: { type: "string" }, // capcomd verify --red, --claim … --params
+  vfy: { type: "string" }, claim: { type: "string" }, failed: { type: "boolean" }, lines: { type: "string" }, grep: { type: "string" }, name: { type: "string" }, local: { type: "boolean" }, // capcomd evidence
 };

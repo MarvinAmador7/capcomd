@@ -1,7 +1,7 @@
 // ADR-019 §1, §3: the in-VM supervisor runs the agent, reports heartbeats to its outbox, and checkpoints the workspace
 // without touching the agent's working tree, index or history. Run directly with node against a scratch repo.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "fs";
+import { rmSync, symlinkSync, unlinkSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Git } from "../../src/merge/git";
@@ -178,4 +178,32 @@ while IFS= read -r m; do echo "$m" >> seen.txt; echo '{"type":"result"}' >> $JSO
   expect(code).toBe(0);
   expect(Date.now() - t0).toBeLessThan(10_000);
   expect(reports.filter((x) => x.type === "heartbeat").map((x) => x.jobs).every((n) => n === 0)).toBe(true);
+}, 30_000);
+
+test("a supervisor receipts the child and preserves materialized symlinks in a project-authored checkpoint", async () => {
+  const s = await setup(`echo two > a.txt; echo notice > ../checkpoint.request; ${afterBeats("heartbeat", 2)}`, { checkpointEveryMs: 0 });
+  try {
+    const file = join(s.dir, "sup.json");
+    const config = JSON.parse(readFileSync(file, "utf8"));
+    const receipt = join(s.dir, "child.json");
+    const { writerEnv } = await import("../../src/merge/identity");
+    writeFileSync(file, JSON.stringify({ ...config, launchReceipt: { path: receipt, token: "launch-1" }, materializedLinks: true,
+      commitEnv: writerEnv({ name: "Project Owner", email: "owner@example.test" }) }));
+    const link = join(s.repo, "skill");
+    symlinkSync("a.txt", link);
+    await s.r.ok(["add", "skill"]);
+    await s.r.ok(["commit", "-qm", "link"]);
+    unlinkSync(link);
+    writeFileSync(link, "a.txt");
+    const { reports, code } = await s.run();
+    expect(code).toBe(0);
+    const start = reports.find(r => r.type === "start");
+    expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ token: "launch-1", supervisor: start.pid, child: start.agentPid });
+    const snapshots = reports.filter(r => r.type === "checkpoint");
+    expect(snapshots).toHaveLength(1);
+    const sha = snapshots[0].sha;
+    expect(await s.r.ok(["ls-tree", sha, "skill"])).toStartWith("120000 ");
+    expect(await s.r.ok(["diff", "--name-only", "HEAD", sha])).toBe("a.txt");
+    expect(await s.r.ok(["log", "-1", "--format=%an %ae %cn %ce", sha])).toBe("Project Owner owner@example.test Project Owner owner@example.test");
+  } finally { rmSync(s.dir, { recursive: true, force: true }); }
 }, 30_000);

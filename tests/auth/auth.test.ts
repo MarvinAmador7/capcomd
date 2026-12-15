@@ -378,13 +378,16 @@ describe("subscription mode in workers, preflight, doctor", () => {
     expect(seen.env).toMatchObject({ FX_PROVIDER: "grok", FX_HOME: join(home, ".fx") });
   }, 30_000);
 
-  test("fx worker on a Vercel login: the AI Gateway bills the team per token, so its cost counts and its budget holds, as on a key", async () => {
+  test("fx worker on a Vercel login: the AI Gateway bills the team per token, so its cost counts", async () => {
     const { res, seen } = await fxWorker("vercel");
     expect(res).toMatchObject({ credentialMode: "subscription", billing: "api" });
     expect(res.costUsd).toBeGreaterThan(0);
     expect(res.costUsd).toBe(res.notionalCostUsd!);
     expect(seen).toMatchObject({ key: null, oidc: null });
     expect(seen.env).toMatchObject({ FX_PROVIDER: "gateway" });
+  }, 30_000);
+
+  test("fx worker on a Vercel login stops when it reaches the configured budget", async () => {
     const capped = await fxWorker("vercel", { CAPCOMD_AGENT_MAX_BUDGET_USD: "0.01" });
     expect(capped.res.stopReason).toBe("max_budget_usd");
   }, 30_000);

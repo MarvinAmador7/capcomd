@@ -45,7 +45,7 @@ describe("capcomd CLI against a live engine", () => {
     expect(body.schema).toBe("relay.v1");
     expect(body.ok).toBe(true);
     // docs/output-contract.md, Status
-    expect(Object.keys(body.run).sort()).toEqual(["awaitingApproval", "budget", "events", "goal", "pendingApprovals", "runId", "scope", "startedAt", "startedAtMs", "state", "tasks"]);
+    expect(Object.keys(body.run).sort()).toEqual(["awaitingApproval", "budget", "events", "goal", "openQuestions", "pendingApprovals", "runId", "scope", "startedAt", "startedAtMs", "state", "tasks"]);
     expect(body.run.state).toBe("completed");
     expect(body.run.tasks.length).toBeGreaterThan(0);
     expect(body.run.tasks.every((t: any) => t.state === "merged")).toBe(true);

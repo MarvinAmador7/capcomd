@@ -47,8 +47,8 @@ capcomd result --summary routed >/dev/null`);
   expect(done.status).toBe("done");
   const head = (await w.repo.seed.ok(["ls-remote", w.repo.bare, "refs/heads/trunk"])).split(/\s+/)[0]!;
   expect(logs).toContain("check-pass: true");
-  // b's merge ran the checks on exactly this tree (trunk with both changes), so it isn't run again.
-  expect(logs).toContain(`check-text: trunk at ${head.slice(0, 12)} (with 2 merges from this run) is a tree that already passed these checks in this run: pass`);
+  // A new check runs even if a merge tested the same tree.
+  expect(logs).toContain(`check-text: checks ran on trunk at ${head.slice(0, 12)} (with 2 merges from this run): pass`);
   const id = /check-id: (chk-\S+)/.exec(logs)![1]!;
   expect(logs).toContain(`check-again: ${id}`); // the same commit and command: the same check
   expect(logs).toContain("check-child: true");
@@ -59,7 +59,7 @@ capcomd result --summary routed >/dev/null`);
   // The operator's check of trunk now: the same record.
   const op = await w.cj(["check", run, "trunk"]);
   expect(op.code).toBe(0);
-  expect(op.j).toMatchObject({ id, kind: "check", state: "passed", branch: "trunk", sha: head, askedBy: root, result: { pass: true, commit: head, mergesOn: 2, checks: { passed: true, status: "passed", where: "reused" } } });
+  expect(op.j).toMatchObject({ id, kind: "check", state: "passed", branch: "trunk", sha: head, askedBy: root, result: { pass: true, commit: head, mergesOn: 2, checks: { passed: true, status: "passed", where: "host" } } });
   // The run's events: started (on the router's column: it asked) and passed, without the output.
   const evs = await trajectory(w, run, (e) => e.type.startsWith("CHECK_") && e.data.id === id);
   expect(evs.map((e) => e.type)).toEqual(["CHECK_STARTED", "CHECK_PASSED"]);

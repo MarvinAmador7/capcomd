@@ -130,8 +130,11 @@ export async function runScripted(runId: string, a: ScopeAgent): Promise<{ exitC
   const ownScript = (a.contract as any)?.review ? env("SCRIPT_REVIEWER") : a.profile ? env(`SCRIPT_${a.profile.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`) : undefined;
   const script = typeof a.contract?.script === "string" ? (a.contract.script as string) : ownScript ?? `capcomd result --summary "did: ${a.task.replace(/["`$\\]/g, "")}"`;
   const root = join(env("SCRIPT_VM_DIR") ?? join(tmpdir(), "capcomd-vms"), runId, a.agentId);
-  const dir = join(root, "rpc"), bin = join(root, "bin"), home = join(root, "home");
-  const pidFile = join(root, "pid"), exitFile = join(root, "exit"), out = join(root, "stdout"), err = join(root, "stderr");
+  // A driver takeover reads the existing receipt for this attempt. A continuation has a new
+  // epoch and cannot inherit its predecessor's exit, output or RPC messages. Keep its home.
+  const attempt = a.epoch === 1 ? root : join(root, `epoch-${a.epoch}`);
+  const dir = join(attempt, "rpc"), bin = join(attempt, "bin"), home = join(root, "home");
+  const pidFile = join(attempt, "pid"), exitFile = join(attempt, "exit"), out = join(attempt, "stdout"), err = join(attempt, "stderr");
   mkdirSync(bin, { recursive: true }); mkdirSync(home, { recursive: true });
   writeFileSync(join(bin, "vm-cli.mjs"), VM_CLI_SOURCE);
   writeFileSync(join(bin, "capcomd"), `#!/bin/sh\nexec node ${JSON.stringify(join(bin, "vm-cli.mjs"))} "$@"\n`);

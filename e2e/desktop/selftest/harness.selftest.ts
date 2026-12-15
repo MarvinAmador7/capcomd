@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { compareAccents, judgeAccents } from "../harness/accent.ts";
 import { agentProfiles, daemonEnv, driverEnv, writeAgentProfiles } from "../harness/daemon.ts";
-import { checkLoad, holder, loadInflated, tryLock, unlock, withLock } from "../harness/lock.ts";
+import { holder, tryLock, unlock, withLock } from "../harness/lock.ts";
 import { distance, medianColor, readPng } from "../harness/pixels.ts";
 import { formatRows, rowOf, totalLine, exitCodeOf } from "../harness/report.ts";
 import { parseRunArgs, tagsForChanged } from "../harness/select.ts";
@@ -58,14 +58,6 @@ describe("lock", () => {
     const f = join(tmp, "b.lock");
     expect(await withLock(f, "x", async () => 7)).toBe(7);
     expect(holder(f)).toBeNull();
-  });
-  test("load: over the limit refuses, the override allows and tags the timings", () => {
-    expect(() => checkLoad(30, 10, false)).toThrow(/load average 30/);
-    expect(() => checkLoad(5, 10, false)).not.toThrow();
-    expect(() => checkLoad(30, 10, true)).not.toThrow();
-    expect(loadInflated(30, true)).toBe(true);
-    expect(loadInflated(3, true)).toBe(false);
-    expect(loadInflated(30, false)).toBe(false);
   });
 });
 
