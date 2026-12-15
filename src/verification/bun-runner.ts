@@ -20,7 +20,7 @@ export async function observeFile(file: BunFile, runner: Runner, timeoutMs: numb
 	const nonce = randomUUID();
 	const events: ReporterEvent[] = [];
 	let socket: WebSocket | undefined;
-	let broken = false, timedOut = false, wrongFile = false;
+	let broken = false, timedOut = false, wrongFile = false, flushing = false, flushed = false;
 	let closed!: () => void;
 	const disconnected = new Promise<void>(resolve => { closed = resolve; });
 	const ready = new Set<number>();
@@ -37,9 +37,23 @@ export async function observeFile(file: BunFile, runner: Runner, timeoutMs: numb
 		// Bun runs the preload's outer afterAll after the file hooks. An early exit(0)
 		// cannot satisfy the obligation merely by finishing the last test.
 		writeFileSync(hook, `import { afterAll } from "bun:test"; import { writeFileSync } from "node:fs";
-afterAll(() => { writeFileSync(${JSON.stringify(receipt)}, "done", {flag:"wx"}); });`, { mode: 0o600 });
+afterAll(async () => {
+	await new Promise(resolve => {
+		process.once("message", ack => { if (ack === ${JSON.stringify(nonce)}) resolve(); });
+		process.send(${JSON.stringify(nonce)});
+	});
+	writeFileSync(${JSON.stringify(receipt)}, "done", {flag:"wx"});
+});`, { mode: 0o600 });
 		const proc = Bun.spawn([bun, "test", "--isolate", "--inspect-wait=127.0.0.1:0/" + nonce, "--preload", hook, "./" + file.path],
-			{ cwd, env: { ...env, TMPDIR: dir }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+			{ cwd, env: { ...env, TMPDIR: dir }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true,
+				ipc(message) {
+					if (message !== nonce || flushing || socket?.readyState !== WebSocket.OPEN) { broken = true; stop(); return; }
+					// A short process can exit with its last events still in the inspector's queue.
+					// A round trip on that same ordered channel drains them before we release afterAll.
+					flushing = true;
+					socket.send(JSON.stringify({ id: 5, method: "Inspector.enable", params: {} }));
+				},
+			});
 		child = proc;
 		if (timeoutMs > 0) deadline = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
 		// This bounds connection establishment only. It never decides a test result.
@@ -57,6 +71,9 @@ afterAll(() => { writeFileSync(${JSON.stringify(receipt)}, "done", {flag:"wx"});
 					if (msg.id >= 1 && msg.id <= 4 && msg.result) {
 						ready.add(msg.id);
 						if (ready.size === 4) clearTimeout(handshake);
+					} else if (msg.id === 5 && msg.result && flushing && !flushed) {
+						flushed = true;
+						proc.send(nonce);
 					} else if (msg.method?.startsWith("TestReporter.") || msg.method === "LifecycleReporter.error") {
 						if (!msg.params || events.length >= 300_000) throw new Error();
 						if (msg.method === "TestReporter.found" && msg.params.type === "test" && msg.params.url &&
@@ -102,7 +119,7 @@ afterAll(() => { writeFileSync(${JSON.stringify(receipt)}, "done", {flag:"wx"});
 		let teardown = false;
 		try { teardown = readFileSync(receipt, "utf8") === "done"; } catch { /* no completion receipt */ }
 		const observed = reconcileFile(file, events, proc.signalCode ? null : exit);
-		if (ready.size !== 4 || broken) observed.reasons.push("reporter_lost");
+		if (ready.size !== 4 || broken || !flushed) observed.reasons.push("reporter_lost");
 		if (timedOut) observed.reasons.push("timeout");
 		if (wrongFile) observed.reasons.push("unexpected_file");
 		if (!teardown) observed.reasons.push("teardown_missing");

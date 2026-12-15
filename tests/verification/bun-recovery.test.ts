@@ -54,3 +54,13 @@ test("a real Bun timeout leaves a named unanswered case", async () => {
 		expect(readdirSync(runner.cwd).some(name => name.startsWith("bun-observe-"))).toBe(false);
 	});
 });
+
+test("fast processes drain final inspector events for both passing and failing assertions", async () => {
+	await fixture('test("a", () => expect(process.env.BUN_CASE_ACTUAL).toBe("ok"));', async (_, runner) => {
+		for (const actual of ["ok", "wrong", "ok", "wrong", "ok", "wrong", "ok", "wrong"]) {
+			const { result } = await observeFile(recipe.files[0]!, { ...runner, env: { ...runner.env, BUN_CASE_ACTUAL: actual } }, 0);
+			const status = actual === "ok" ? "pass" : "fail";
+			expect(result).toMatchObject({ status, teardown: true, cases: [{ name: ["outer", "a"], status }] });
+		}
+	});
+}, 20_000);
