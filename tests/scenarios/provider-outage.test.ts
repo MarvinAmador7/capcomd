@@ -8,7 +8,7 @@
 //  (d) a permanent error still fails at once.
 // The same with the agent workflow (the default) and with CAPCOMD_AGENT_WORKFLOW=0.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { world, newRun, spawnRoot, waitAll, WORKER, type World } from "./harness";
@@ -58,12 +58,30 @@ test("(a) an outage shorter than the window: the agent waits for its machine, sa
 test("(b) longer than the window: the agent fails with sandbox_unreachable, and its machine goes once the provider answers", async () => {
   noOutage();
   const run = await newRun(w);
-  const id = await spawnRoot(w, run, "worker", w.script("b", `sleep 2\n${WORKER}`));
-  // Its machine is up and the agent works: now the provider stops answering, for longer than the window.
-  await until("worker busy", () => workerState(run, id), (s) => s === "busy", 30_000);
-  const t0 = Date.now();
-  outage({ ms: 9000 });
-  const aw = await waitAll(w, run, [id], 60_000);
+  // Synchronize with the running script. A fixed sleep can end before the test observes
+  // "busy", and a fixed outage can expire before the worker makes its next provider call.
+  const ready = join(dir, "busy"), resume = join(dir, "resume");
+  const id = await spawnRoot(w, run, "worker", w.script("b", `
+touch ${JSON.stringify(ready)}
+i=0
+while [ ! -f ${JSON.stringify(resume)} ]; do
+  i=$((i+1))
+  [ "$i" -lt 600 ] || exit 1
+  sleep 0.1
+done
+${WORKER}`));
+  let t0: number, aw: Awaited<ReturnType<typeof waitAll>>;
+  try {
+    await until("worker script", async () => existsSync(ready), Boolean, 30_000);
+    expect(await workerState(run, id)).toBe("busy");
+    t0 = Date.now();
+    outage({ ms: 90_000 }); // Safety bound only. Restore service when this attempt ends.
+    writeFileSync(resume, "");
+    aw = await waitAll(w, run, [id], 60_000);
+  } finally {
+    noOutage();
+    if (!existsSync(resume)) writeFileSync(resume, "");
+  }
   expect(aw.agents[0].status).toBe("failed");
   expect(aw.agents[0].result.errorKind).toBe("sandbox_unreachable");
   expect(aw.agents[0].result.retryable).toBe(true);
@@ -73,7 +91,7 @@ test("(b) longer than the window: the agent fails with sandbox_unreachable, and 
   const df = (await events(run, id)).filter((e) => e.type === "DRIVE_FAILED");
   expect(df.length).toBe(1);
   expect(df[0].event.error_kind).toBe("sandbox_unreachable");
-  // The provider answers again (the injected outage ends): the worker's alarm destroys the machine.
+  // Once service returns, the worker's alarm destroys the machine.
   await until("worker destroyed", () => workerState(run, id), (s) => s === "destroyed", 45_000);
   expect(machinesLeft()).toEqual([]);
 }, 120_000);
