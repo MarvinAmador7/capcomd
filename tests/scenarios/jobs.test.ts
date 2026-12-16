@@ -363,7 +363,17 @@ test("an agent's job is stopped afterTurnMs after its agent's last step, not aft
 r=$(capcomd job start --label lingering --foreground-ms 300 -- 'sleep 600')
 j=$(printf "%s" "$r" | $S/jget jobId)
 echo "job: $j"
-i=0; while [ $i -lt 7 ]; do capcomd task list >/dev/null; sleep 1; i=$((i+1)); done
+# Pace seven steps from one start time. RPC latency counts toward each second.
+node <<'JS' || exit 1
+const { execFileSync } = require("node:child_process");
+const start = performance.now();
+function step(n) {
+  if (n === 7) return;
+  execFileSync("capcomd", ["task", "list"], { stdio: ["ignore", "ignore", "inherit"] });
+  setTimeout(() => step(n + 1), Math.max(0, start + (n + 1) * 1000 - performance.now()));
+}
+step(0);
+JS
 echo "while-working: $(capcomd job output $j | $S/jget state)"
 i=0; while [ "$(capcomd job output $j | $S/jget state)" != killed ] && [ $i -lt 150 ]; do sleep 0.2; i=$((i+1)); done
 echo "idle: $(capcomd job output $j | $S/jget state)"

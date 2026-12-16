@@ -14,7 +14,8 @@ import { PluginError } from "../../packages/plugin/src/errors";
 import { launch, look, signal, tails, type JobMachine } from "../../src/jobs/machine";
 import { fitJobRecord } from "../../src/jobs/record";
 import { valueBytes } from "../../src/primitives/board";
-import { attachMachine, jobLimits, jobMessage, resetJobs, resumeTimers, startJob, useDaemonEvents, type JobRecord } from "../../src/jobs/service";
+import { createSleepLedger, fakeClock, setSleepLedgerForTests } from "../../src/utils/clock";
+import { attachMachine, noteStep, jobLimits, jobMessage, resetJobs, resumeTimers, startJob, useDaemonEvents, type JobRecord } from "../../src/jobs/service";
 import * as relay from "../../src/core/relay";
 import { kernelHost } from "../../src/plugins/host";
 import { hooks, useHooks } from "../../src/plugins/hooks";
@@ -485,6 +486,42 @@ describe("a running job's output is read only for a plugin that wants it (§6.6.
     }
   }
   const exec = (cmd: string) => ({ kind: "exec" as const, runId: "run-t", owner: { agentId: "agt-t" }, cmd: [cmd], label: "build", foregroundMs: 0 });
+
+  test("the last agent step resets the job deadline, including its exact boundary", async () => {
+    await withRun({ changes: ["fired"] }, async ({ run }) => {
+      const d = drivenMachine();
+      run.client.scope.getOrCreate().getAgent = async () => ({ status: "running", spec: { jobs: { afterTurnMs: 3000 } } });
+      const clock = fakeClock(d.now());
+      const ledger = createSleepLedger({ clock });
+      setSleepLedgerForTests(ledger);
+      const advance = (ms: number) => { d.advance(ms); clock.advance(ms); };
+      let attached: Awaited<ReturnType<typeof attachMachine>> | undefined;
+      try {
+        attached = await attachMachine(d.m);
+        const job = await startJob(exec(d.writer), { by: "operator", machine: d.m });
+        const record = () => run.records.get(job.jobId);
+        expect(record()).toMatchObject({ state: "running", afterTurnMs: 3000, timeoutMs: null });
+        for (let i = 0; i < 7; i++) {
+          noteStep(d.m.runId, d.m.agentId);
+          advance(1000);
+          await d.tick();
+          expect(record()?.state).toBe("running");
+        }
+        advance(2000);
+        await d.tick();
+        expect(record()?.state).toBe("running");
+        advance(1);
+        await d.tick();
+        expect(record()).toMatchObject({ state: "stopping", reason: "its agent took no step for 3.0 s (jobs.afterTurnMs)" });
+      } finally {
+        d.restore();
+        ledger.stop();
+        setSleepLedgerForTests(null);
+        try { await attached?.detach({ ended: true }); }
+        finally { rmSync(d.m.cwd, { recursive: true, force: true }); }
+      }
+    }, { pollMs: POLL_MS });
+  }, PROCESS_MS);
 
   test("with only a timer's listener (changes: [fired]) a job printing all along costs one look a tick, no read", async () => {
     await withRun({ changes: ["fired"] }, async ({ told, run }) => {

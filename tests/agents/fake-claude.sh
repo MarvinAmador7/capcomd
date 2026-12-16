@@ -111,16 +111,20 @@ esac
 # Then the turn ends; the wake-up message (on stdin) is written to messages.txt, as any message is
 case "$prompt" in *"[wake-in:"*|*"[wake-check]"*|*"[wake-await]"*)
   emit '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"Bash","input":{"command":"capcomd wake"}}]}}'
-  t0=$(node -e 'process.stdout.write(String(Date.now()))')
+  # Only the requested wake operation is timed. Spawning the child is separate setup.
+  time_wake() {
+    t0=$(node -e 'process.stdout.write(String(Date.now()))')
+    capcomd "$@" > wake-start.txt 2>&1
+    t1=$(node -e 'process.stdout.write(String(Date.now()))')
+    echo "took-ms $((t1 - t0))" >> wake-start.txt
+  }
   case "$prompt" in *"[wake-in:"*)
     n=$(printf '%s' "$prompt" | sed -n 's/.*\[wake-in:\([0-9]*\)\].*/\1/p')
-    capcomd wake --in-ms "$((n * 1000))" --note "look at the build again" > wake-start.txt 2>&1;;
+    time_wake wake --in-ms "$((n * 1000))" --note "look at the build again";;
   *"[wake-await]"*)
     kid=$(capcomd spawn --profile lead --task "[steady] child work" --key kid | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>process.stdout.write(JSON.parse(s).agentId||""))')
-    capcomd await "$kid" --wake --note "verify and merge it" > wake-start.txt 2>&1;;
-  *) capcomd check --wake --note "merge it if green" > wake-start.txt 2>&1;; esac
-  t1=$(node -e 'process.stdout.write(String(Date.now()))')
-  echo "took-ms $((t1 - t0))" >> wake-start.txt
+    time_wake await "$kid" --wake --note "verify and merge it";;
+  *) time_wake check --wake --note "merge it if green";; esac
   emit '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w1","content":"armed"}]}}';;
 esac
 # [ask]: ask and stop (ADR-026 §4): its turn ends right after the ask, with nothing changed
