@@ -295,20 +295,22 @@ export async function cancelWake(tx: RawAccess, w: WakeRow, reason: "agent" | "e
  * Called by addEvent for every event it appends, in its transaction: index an op's end by its id, fire each armed wake
  * the event satisfies, and cancel the wakes of an agent that ended (nothing would read their message).
  */
-export async function matchWakes(tx: RawAccess, ev: { seq: number; type: string; agentId: string | null; data: Record<string, any> }, addEvent: AddEvent): Promise<number> {
+export async function matchWakes(tx: RawAccess, ev: { continuing?: boolean; seq: number; type: string; agentId: string | null; data: Record<string, any> }, addEvent: AddEvent): Promise<number> {
   if (OWN.has(ev.type)) return 0;
   if (OP_END.has(ev.type) && typeof ev.data?.id === "string") await tx.execute("INSERT OR REPLACE INTO op_ends (op_id, seq, type) VALUES (?, ?, ?)", ev.data.id, ev.seq, ev.type);
   const armed = ((await tx.execute("SELECT * FROM wakes WHERE state = 'armed' ORDER BY created_at, wake_id")) as any[]).map(wakeRow);
   if (!armed.length) return 0;
   let n = 0;
   for (const w of armed) {
+    // Explicit event subscriptions see every attempt. An agent wait follows the work across attempts.
+    if (ev.continuing && w.filter.kind === "agents") continue;
     const why = await satisfies(tx, w.filter, ev);
     if (why && (await fireWake(tx, w, why, ev.seq, addEvent)) !== null) n++;
   }
   // An agent's end cancels what it waited on (nothing would read it), but not its check-ins (schedules): a turn that ended
   // idle keeps them, and one that fires continues it. Cancelled or reaped, it keeps nothing.
   const gone = ev.type === "AGENT_CANCELLED" || ev.type === "AGENT_REAPED";
-  if (AGENT_END.has(ev.type) && ev.agentId) for (const w of armed) if (w.agentId === ev.agentId && (gone || w.filter.kind !== "timer") && (gone || !isHeld(tx, ev.agentId))) await cancelWake(tx, w, "ended", addEvent);
+  if (!ev.continuing && AGENT_END.has(ev.type) && ev.agentId) for (const w of armed) if (w.agentId === ev.agentId && (gone || w.filter.kind !== "timer") && (gone || !isHeld(tx, ev.agentId))) await cancelWake(tx, w, "ended", addEvent);
   return n;
 }
 

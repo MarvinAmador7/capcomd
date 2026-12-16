@@ -302,13 +302,18 @@ export const ARCHIVED_HINT = "restore to continue";
  * now, unless the run is archived. True when it continued.
  */
 async function continueIfUnread(tx: RawAccess, agentId: string): Promise<boolean> {
-  const a = ((await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", agentId)) as any[]).map(rowToAgent)[0];
-  if (!a || !TERMINAL_AGENT.has(a.status) || (await archivedOf(tx))) return false;
-  const after = Number(((await tx.execute("SELECT delivered_seq FROM agents_v2 WHERE agent_id = ?", agentId)) as any[])[0]?.delivered_seq ?? 0);
-  const first = ((await tx.execute("SELECT seq, from_agent FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq LIMIT 1", agentId, after)) as any[])[0];
-  if (!first) return false;
-  await continueTx(tx, a, { by: String(first.from_agent), seq: Number(first.seq) });
+  const next = await pendingContinuation(tx, agentId);
+  if (!next) return false;
+  await continueTx(tx, next.agent, next.message);
   return true;
+}
+
+/** Decide against the same delivery cursor that will supply the next attempt's first message. */
+async function pendingContinuation(tx: RawAccess, agentId: string) {
+  const [row] = await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", agentId) as any[];
+  if (!row || !TERMINAL_AGENT.has(row.status) || (await archivedOf(tx))) return null;
+  const [first] = await tx.execute("SELECT seq, from_agent FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq LIMIT 1", agentId, Number(row.delivered_seq ?? 0)) as any[];
+  return first ? { agent: rowToAgent(row), message: { by: String(first.from_agent), seq: Number(first.seq) } } : null;
 }
 
 /** What an orchestrate agent that ended its turn has still going: its agents that work, the ops it waits on, the wakes it left armed. */
@@ -585,7 +590,7 @@ async function nthKey(tx: any, base: string): Promise<string> {
   return n ? `${base}-${n + 1}` : base;
 }
 
-async function addEvent(tx: any, type: ScopeEventType, agentId: string | null, data: Record<string, unknown>, idemKey: string) {
+async function addEvent(tx: any, type: ScopeEventType, agentId: string | null, data: Record<string, unknown>, idemKey: string, opts?: { continuing: boolean }) {
   // harness.v1 §6.2: the published payload schemas are open, but the daemon emits only declared fields.
   const chk = strictEventData(dottedType(type), data);
   if (!chk.ok) {
@@ -602,7 +607,7 @@ async function addEvent(tx: any, type: ScopeEventType, agentId: string | null, d
   );
   noteAppended(tx, seq);
   // ADR-026 §3: every armed wake this event satisfies fires in this same transaction (src/actors/wakes.ts).
-  await matchWakes(tx, { seq, type, agentId, data: data as Record<string, any> }, addEvent as AddEvent);
+  await matchWakes(tx, { seq, type, agentId, data: data as Record<string, any>, continuing: opts?.continuing }, addEvent as AddEvent);
   // ADR-026 §4: a cancelled agent's question is withdrawn (nobody would read its answer as one).
   if ((type === "AGENT_CANCELLED" || type === "AGENT_REAPED") && agentId) await putQuestionItemTx(tx, await withdrawQuestions(tx, agentId, "cancelled", addEvent as QuestionEvent));
 }
@@ -1210,12 +1215,21 @@ export const scopeActor = actor({
           params.status, JSON.stringify(params.result), JSON.stringify(spent), Date.now(), params.agentId);
         // Its wake first: the lifecycle feed reads an agent that ended with a wake armed as still going.
         if (held && !held.armed) implicit.push(...(await armImplicit(tx, a, held)));
-        await addEvent(tx, params.status === "done" ? "AGENT_DONE" : "AGENT_FAILED", params.agentId, { result: params.result, spent, budget: a.budget }, perEpoch(`finish-${params.agentId}`, a.epoch));
+        // An answer can arrive after the CLI's last read. Decide before matching wakes so the parent
+        // never sees a terminal child between the attempt's end and its continuation in this transaction.
+        const next = params.readsMessages !== false ? await pendingContinuation(tx, params.agentId) : null;
+        await addEvent(tx, params.status === "done" ? "AGENT_DONE" : "AGENT_FAILED", params.agentId, { result: params.result, spent, budget: a.budget }, perEpoch(`finish-${params.agentId}`, a.epoch), { continuing: !!next });
         if (held) await putItemTx(tx, params.agentId, noteDraft(`itm-${params.agentId}-held-${a.epoch}`, heldNote(held)));
         // ADR-026 §1: a message its CLI never took (sent while this attempt was ending, or held back for a model change)
         // starts its next attempt now: nothing sent to an agent of a run that isn't archived goes unread. An agent that
         // goes on has not finished either.
-        if (params.readsMessages !== false) continued = await continueIfUnread(tx, params.agentId);
+        if (next) {
+          await continueTx(tx, next.agent, next.message);
+          continued = true;
+        } else if (params.readsMessages !== false && wokenIn(tx).includes(params.agentId)) {
+          // An explicit event subscription can itself put a message in this mailbox during addEvent.
+          continued = await continueIfUnread(tx, params.agentId);
+        }
         const ended = !held && !continued;
         // A goal-branch run is ready when its planner finished its work and no other planner is still at it: the user
         // then sees the goal branch against its base and opens a pull request (or keeps the branch). Once per run. A
