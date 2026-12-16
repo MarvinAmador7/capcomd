@@ -106,6 +106,14 @@ For file input use `capcomd run --goal-file PATH --profile NAME --report --detac
 A detached run pins the effective goal in a private file under the local state directory. Reusing that run ID with
 different file content is a conflict. Use `--literal-goal` for a positional goal named `list`, `inbox` or `review`.
 
+## Outcome contracts
+
+[Task contracts](task-contracts.md) define the v2 plan, role permissions, submission and acceptance rules.
+Use `task schema [verb] --json` to discover fields. `task work <runId> --json` returns
+`{tasks, cursor, more}` and `task history <runId> <wrk-id> --json` returns `{events, cursor, more}`.
+Each task has a version for assignment changes, an epoch for the holder, a cursor for reading changes and
+independent outcome revisions. A `task.changed` event is a hint to read the current state.
+
 ## Events: `capcomd events <runId> [--since-seq N] [--follow [--until TYPE] [--timeout-ms N] [--from-start]]`
 
 Each event record (list: `events[]`; `--follow --json`: one line per event):

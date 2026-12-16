@@ -293,6 +293,27 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const action = String(args.action ?? "list");
       const holder = c.sub; // a VM agent can only hold leases as itself
       const key = args.key ? `${c.sub}:${args.key}` : undefined;
+      if (action === "schema") return S.boardSchema(args.task);
+      if (S.isWorkAction(action,args.task)) {
+        const cmd = S.boardCommand({...args,action});
+        if (cmd.action === "plan" || cmd.action === "assign" || cmd.action === "revise") {
+          const agents = await scopeAgents(run);
+          const own = subtree(agents, c.sub);
+          const parent = agents.find(a => a.agentId === c.sub)?.parent;
+          const plans = cmd.action === "plan" ? cmd.tasks : cmd.action === "assign" ? [cmd] : [];
+          const outcomes = cmd.action === "plan" ? cmd.tasks.flatMap(t => t.outcomes) : cmd.action === "revise" ? [cmd.replacement] : [];
+          for (const id of [...plans.flatMap(t => t.workers), ...outcomes.flatMap(o => o.verify ? [o.verify.ref] : [])])
+            if (!own.has(id)) deny("Workers and verification subjects must stay inside your subtree");
+          for (const id of plans.flatMap(t => t.peers))
+            if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests");
+        }
+        const arm = cmd.action === "wait" && args.wake === true;
+        const result = await S.boardWork(run,holder,cmd,args.key,arm);
+        if (cmd.action === "wait" && arm) return armWake(c,reqId,
+          {kind:"events",types:["TASK_CHANGED"],workId:cmd.task,after:cmd.since},
+          {key:args.key,inMs:cmd.timeoutMs},{taskId:cmd.task,cursor:result.cursor});
+        return result;
+      }
       if (action === "add") return S.taskAdd(run, { title: String(args.title ?? ""), data: args.data, after: args.after, key });
       if (action === "list") return { tasks: (await S.taskList(run, args.status)).tasks };
       if (action === "show") return S.taskGet(run, String(args.task));

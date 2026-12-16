@@ -1699,6 +1699,7 @@ Also exported by packages/agent-thread (`threadItemJsonSchema()`); golden sessio
 - [`job.ended`](events.md#jobended)
 - [`plugin.gate_denied`](events.md#plugingate_denied)
 - [`plugin.gate_bypassed`](events.md#plugingate_bypassed)
+- [`task.changed`](events.md#taskchanged)
 - [`task.added`](events.md#taskadded)
 - [`task.claimed`](events.md#taskclaimed)
 - [`task.lease_expired`](events.md#tasklease_expired)

@@ -489,6 +489,8 @@ async function approveElicited(a: { runId: string; merge: string; deny?: boolean
 
 export async function task(a: { runId: string; action: string; title?: string; task?: string; epoch?: number; leaseMs?: number; after?: string[]; data?: unknown; result?: unknown; status?: string; key?: string }) {
   const key = a.key ? `${DRIVER}:${a.key}` : undefined;
+  if (a.action === "schema") return S.boardSchema(a.task);
+  if (S.isWorkAction(a.action,a.task)) return S.boardWork(a.runId,DRIVER,S.boardCommand(a),a.key);
   switch (a.action) {
     case "add": return S.taskAdd(a.runId, { title: String(a.title ?? ""), data: a.data, after: a.after, key });
     case "list": return { tasks: (await S.taskList(a.runId, a.status)).tasks };

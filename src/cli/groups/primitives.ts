@@ -97,7 +97,7 @@ async function verifyCommand({ positionals, values, json }: Cmd): Promise<number
   const r: any = a.done ? a.value : null;
   // The operation is durable. A handoff is a fresh observation and must never be cached in it.
   const strict = ref.startsWith("agt-") || values["require-verified"] || values["require-cases"];
-  const proof = strict ? await (await import("../commands/run-review")).handoffReceipt(
+  const proof = strict ? await (await import("../../core/read-review")).handoffReceipt(
     runId, r.id, ref, values.target ?? r.target, !!values["require-cases"],
   ) : null;
   const ok = r.state === "passed" && (!strict || proof?.verified === true);
@@ -243,13 +243,21 @@ async function skillsCommand({ json }: Cmd): Promise<number> {
 async function taskCommand({ positionals, values, json }: Cmd): Promise<number> {
   const S = await import("../../primitives/state");
   const sub = positionals[1];
+  if (sub === "schema") { out(S.boardSchema(positionals[2])); return EXIT.ok; }
   const runId = positionals[2] ?? usage("usage: capcomd task add|claim|renew|release|done|list|show <runId> …");
   const holder = () => (values.holder as string | undefined) ?? usage("--holder required (who holds the lease, e.g. your agent id)");
   const epoch = () => { const e = Number(values.epoch); if (!Number.isInteger(e) || e < 1) usage("--epoch required: the epoch your claim returned"); return e; };
   const lease = values["lease-ms"] !== undefined ? Number(values["lease-ms"]) : undefined;
   const key = values.key as string | undefined;
   let r: Record<string, unknown>;
-  if (sub === "add") r = await S.taskAdd(runId, { title: (values.title as string | undefined) ?? positionals[3] ?? usage("--title required"), data: jsonish(values.data), key, after: ((values.after as string[] | undefined) ?? []).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean) });
+  if (sub && S.isWorkAction(sub,positionals[3]) && sub !== "add") {
+    if (positionals.length>4) usage("Expected one task ID");
+    const num = (k:string) => values[k] === undefined ? undefined : Number(values[k]);
+    const cmd = S.boardCommand({action:sub,task:positionals[3],data:jsonish(values.data),key,epoch:num("epoch"),leaseMs:lease,
+      since:num("since-seq"),limit:num("limit"),timeoutMs:num("timeout-ms")});
+    r = await S.boardWork(runId,String(values.holder ?? "driver"),cmd,key);
+  }
+  else if (sub === "add") r = await S.taskAdd(runId, { title: (values.title as string | undefined) ?? positionals[3] ?? usage("--title required"), data: jsonish(values.data), key, after: ((values.after as string[] | undefined) ?? []).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean) });
   else if (sub === "claim") r = await S.taskClaim(runId, { holder: holder(), taskId: positionals[3], leaseMs: lease, key });
   else if (sub === "renew") r = await S.taskRenew(runId, { taskId: positionals[3] ?? usage("task id required"), holder: holder(), epoch: epoch(), leaseMs: lease });
   else if (sub === "release" || sub === "done") r = await S.taskFinish(runId, { taskId: positionals[3] ?? usage("task id required"), holder: holder(), epoch: epoch(), outcome: sub === "done" ? "done" : "released", result: jsonish(values.result), key });

@@ -1,3 +1,4 @@
+import { BOARD_SQL, boardTx, type BoardCall } from "./board-work";
 import { goalState } from "../core/goal-state";
 import { countStatuses, reviewAgent, reviewOp, type ReviewSnapshot } from "../core/review";
 import { redactShapes } from "../agents/redact";
@@ -742,6 +743,7 @@ export const scopeActor = actor({
           params_hash TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
         )`);
       await database.execute(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, version INTEGER NOT NULL, writer TEXT, updated_at INTEGER NOT NULL)`);
+      for (const sql of BOARD_SQL) await database.execute(sql);
       await addColumn(database, "board_tasks", "after_ids", "TEXT");
       await addColumn(database, "kv", "deleted", "INTEGER NOT NULL DEFAULT 0");
       // ADR-017: agent heartbeats, await edges (deadlock detection), token revocation, mailbox, logs.
@@ -1210,6 +1212,11 @@ export const scopeActor = actor({
         // An open question isn't "nothing going" (ADR-026 §4): an agent that asked and also has agents or ops running is held
         // like any other (its question stays open); one that asked with nothing running ends as before, waiting for its answer.
         if (params.status === "done" && params.readsMessages !== false && isOrchestrate(a) && !(await archivedOf(tx))) held = await heldWork(tx, a);
+        // A task subscription has its own deadline and can outlive a leaf attempt.
+        if (!held && params.status === "done" && params.readsMessages !== false && !(await archivedOf(tx))) {
+          const waits = await tx.execute("SELECT filter FROM wakes WHERE agent_id=? AND state='armed'",params.agentId);
+          if (waits.some(r => JSON.parse(String(r.filter)).workId)) held = { kids:[], ops:[], armed:1 };
+        }
         if (held) holdIn(tx, params.agentId);
         await tx.execute("UPDATE agents_v2 SET status = ?, result = ?, spent = ?, notice = NULL, driver = NULL, driver_until = 0, updated_at = ? WHERE agent_id = ?",
           params.status, JSON.stringify(params.result), JSON.stringify(spent), Date.now(), params.agentId);
@@ -2049,8 +2056,29 @@ export const scopeActor = actor({
       return rows.map(opRow).filter((o: ScopeOp) => (!params.state || o.state === params.state) && (!params.kind || o.kind === params.kind));
     },
 
+    async board(c, params: BoardCall) {
+      let result: Record<string, unknown> = {};
+      const notified: string[] = [];
+      await txn(c, async tx => {
+        result = await boardTx(tx, params, (code, msg) => fail("board_" + code, msg), addEvent, !!await archivedOf(tx),
+          async (to, taskId, action, id) => {
+            // The board remains the inbox for idle agents. A live recipient gets
+            // one pointer, never a peer's text or an implicit answer to an ask.
+            if (wokenIn(tx).includes(to)) return;
+            const live = await tx.execute("SELECT 1 AS n FROM agents_v2 WHERE agent_id=? AND status='running' AND asked IS NULL", to);
+            if (!live.length) return;
+            await putMessageTx(tx, { to, from:"board", key:"board-"+id,
+              body:"Board " + action + ". Read capcomd task show " + taskId + " before acting." });
+            notified.push(to);
+          });
+      }, { name: "scopeBoard" });
+      if (notified.length) messagesChanged(c, notified);
+      return result;
+    },
+
     // ---- ADR-016 step 3: task board with leases ----
     async taskAdd(c, params: { taskId: string; title: string; data?: unknown; after?: string[]; key?: string; paramsHash: string }) {
+      if (params.taskId.startsWith("wrk-")) fail("usage","Use task plan for a contract");
       const get = async (db: any) => { const r = await db.execute("SELECT * FROM board_tasks WHERE task_id = ?", params.taskId); return r.length ? rowToTask(r[0]) : null; };
       let created = false;
       await txn(c, async (tx: RawAccess) => {
@@ -2260,7 +2288,19 @@ export const scopeActor = actor({
       const idem = params.key ? `${params.agentId}:${params.key}` : null;
       if (idem) {
         const r = (await c.db.execute("SELECT * FROM wakes WHERE idem_key = ?", idem)) as any[];
-        if (r.length) return { wake: wakeRow(r[0]), replayed: true };
+        if (r.length) {
+          if (filter.kind === "events" && filter.workId && r[0].filter !== JSON.stringify(filter))
+            fail("conflict","Different wait already registered under this key");
+          return { wake: wakeRow(r[0]), replayed: true };
+        }
+      }
+      // A task cursor denotes one observation. A retry with a new transport
+      // request ID must not deliver its first matching event a second time.
+      // A deadline has no cause seq and can be armed again.
+      if (filter.kind === "events" && filter.workId) {
+        const hit = (await c.db.execute("SELECT * FROM wakes WHERE agent_id=? AND filter=? AND state='fired' AND fired_seq IS NOT NULL LIMIT 1",
+          params.agentId, JSON.stringify(filter)))[0];
+        if (hit) return { wake: wakeRow(hit), replayed: true };
       }
       // The same wait armed again while it still waits (`await --wake` in a turn another message started): that one.
       // Once it fired (or was cancelled), the same wait is a new wake. A check-in is its own each time.
@@ -2271,6 +2311,9 @@ export const scopeActor = actor({
       const wakeId = stableId("job", `${params.agentId}:wake`, idem ?? undefined).replace(/^job-/, "wk-");
       let fired: number | null = null;
       await txn(c, async (tx: RawAccess) => {
+        if (filter.kind === "events" && filter.workId &&
+          !(await tx.execute("SELECT cursor FROM board_access WHERE principal=? AND task_id=?",params.agentId,filter.workId)).length)
+          fail("board_forbidden","Task subscription is no longer available");
         const me = (await tx.execute("SELECT status FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[];
         if (me.length && TERMINAL_AGENT.has(String(me[0].status))) fail("conflict", `${params.agentId}'s turn has ended: a message continues it (capcomd send), a wake can't`);
         await tx.execute("INSERT INTO wakes (wake_id, agent_id, idem_key, filter, note, state, at, created_at) VALUES (?, ?, ?, ?, ?, 'armed', ?, ?)",

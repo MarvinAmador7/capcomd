@@ -92,7 +92,7 @@ export const SCOPE_EVENT_TYPES = [
 	"CHECK_STARTED", "CHECK_PASSED", "CHECK_FAILED",
 	"JOB_STARTED", "JOB_ENDED",
 	"PLUGIN_GATE_DENIED", "PLUGIN_GATE_BYPASSED",
-	"TASK_ADDED", "TASK_CLAIMED", "TASK_LEASE_EXPIRED", "TASK_DONE", "TASK_RELEASED",
+	"TASK_CHANGED", "TASK_ADDED", "TASK_CLAIMED", "TASK_LEASE_EXPIRED", "TASK_DONE", "TASK_RELEASED",
 	"KV_PUT", "KV_DELETE", "KV_CAS",
 	// The verification layer's (ADR-030): listed, nothing emits them yet. Their payloads are in contract.ts (EventData).
 	"EVIDENCE_RECORDED", "VERIFICATION_CLAIM_JUDGED", "VERIFICATION_DECIDED",
@@ -289,6 +289,7 @@ export const LegacyEventShapes = {
 		hook: z.literal("merge.landing"), entity: S.describe("The merge (mrg-…)"), by: S.describe("Who bypassed them: operator (`capcomd merge --operator`)"),
 		plugins: z.array(z.object({ plugin: S, reason: T.describe("Agent-written text (here the plugin's own words): render as plain text") })).describe("Every plugin that denied or held the merge, in the order they were asked"),
 	},
+	"task.changed": { taskId: S, action: S, version: N },
 	"task.added": { taskId: S, title: T, after: z.array(S).optional() },
 	"task.claimed": { ...task, leaseUntil: N, takeoverFrom: S.optional() },
 	"task.lease_expired": task,

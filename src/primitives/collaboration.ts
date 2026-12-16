@@ -1,0 +1,523 @@
+// Task contracts are opt-in. A lease fences edits, an outcome revision identifies the
+// agreement, and a scope cursor orders observations. None can stand in for another.
+import { z } from "zod";
+import { claimable, fence, findCycle, MAX_LEASE_MS, DEFAULT_LEASE_MS, type BoardTask } from "./board";
+
+const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+const task = z.string().regex(/^wrk-[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}$/);
+const address = z.string().regex(/^wrk-[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}\.[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+const line = z.string().trim().min(1).max(2048);
+const principal = z.string().regex(/^(driver|agt-[a-zA-Z0-9_-]{1,80})$/);
+const members = z.array(principal).max(64);
+const revision = z.number().int().positive();
+const epoch = revision;
+const leaseMs = z.number().int().min(100).max(MAX_LEASE_MS).default(DEFAULT_LEASE_MS);
+const verify = z.strictObject({ ref: line, check: id, target: line, cases: z.boolean().default(false) });
+const requirement = z.strictObject({
+  id,
+  expect: line,
+  requires: z.array(address).max(64).default([]),
+  verify: verify.optional(),
+});
+const plan = z.strictObject({
+  task,
+  title: line,
+  workers: members.min(1),
+  peers: members.default([]),
+  after: z.array(task).max(64).default([]),
+  outcomes: z.array(requirement).min(1).max(32),
+});
+const current = { task, outcome: id, revision };
+const held = { ...current, epoch };
+const reply = { ...current, need: id };
+const page = { since: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(50).default(20) };
+export const WorkCommand = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("plan"), version: z.literal(2), tasks: z.array(plan).min(1).max(100) }),
+  z.strictObject({ action: z.literal("work"), ...page, task: task.optional() }),
+  z.strictObject({ action: z.literal("history"), task, ...page }),
+  z.strictObject({ action: z.literal("show"), task }),
+  z.strictObject({
+    action: z.literal("wait"),
+    task,
+    since: page.since,
+    timeoutMs: z.number().int().min(1).max(90000).default(30000),
+  }),
+  z.strictObject({ action: z.literal("claim"), task, leaseMs }),
+  z.strictObject({ action: z.literal("renew"), task, epoch, leaseMs }),
+  z.strictObject({ action: z.literal("release"), task, epoch }),
+  z.strictObject({ action: z.literal("assign"), task, version: revision, workers: members.min(1), peers: members.default([]) }),
+  z.strictObject({ action: z.literal("checkpoint"), task, epoch, note: line, artifact: line.optional() }),
+  z.strictObject({
+    action: z.literal("need"),
+    ...held,
+    ask: line,
+    to: principal.optional(),
+    source: address.optional(),
+    alternatives: z.array(line).max(8).optional(),
+  }),
+  z.strictObject({ action: z.literal("route"), ...reply, to: principal }),
+  z.strictObject({
+    action: z.literal("respond"),
+    ...reply,
+    text: line,
+    artifact: line.optional(),
+    declined: z.boolean().default(false),
+  }),
+  z.strictObject({ action: z.literal("resolve"), ...reply, epoch: epoch.optional(), offer: id }),
+  z.strictObject({ action: z.literal("withdraw"), ...reply, reason: line }),
+  z.strictObject({
+    action: z.literal("submit"),
+    ...held,
+    artifact: line,
+    inputs: z.array(id).max(2048).default([]),
+    commit: z
+      .string()
+      .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+      .optional(),
+  }),
+  z.strictObject({ action: z.literal("accept"), ...current, submission: id, vfy: id.optional(), reason: line.optional() }),
+  z.strictObject({ action: z.literal("reject"), ...current, submission: id, reason: line }),
+  z.strictObject({ action: z.literal("revise"), ...current, reason: line, replacement: requirement }),
+]);
+export type Command = z.infer<typeof WorkCommand>;
+export type Plan = Extract<Command, { action: "plan" }>["tasks"][number];
+export const workActions = WorkCommand.options.map((o) => o.shape.action.value);
+export function boardSchema(verb?: string) {
+  const entries = WorkCommand.options.filter((o) => !verb || o.shape.action.value === verb);
+  return { version: 2, commands: entries.map((o) => z.toJSONSchema(o, { io: "input" })) };
+}
+export const isWorkAction = (action: string, taskId?: string) =>
+  (typeof taskId === "string" && taskId.startsWith("wrk-")) ||
+  (workActions.includes(action as Command["action"]) && !["claim", "show", "renew", "release"].includes(action));
+export type Receipt = {
+  id: string;
+  ref: string;
+  target: string;
+  check: string;
+  commit: string;
+  tree: string;
+  targetSha: string;
+  evidence: string;
+  coverage: string;
+  observed: number;
+  started: number;
+};
+type Offer = { id: string; by: string; text: string; artifact?: string; declined: boolean };
+type Need = {
+  id: string;
+  by: string;
+  ask: string;
+  to: string;
+  alternatives?: string[];
+  source?: string;
+  offers: Offer[];
+  resolution?: { by: string; offer?: string; reason?: string };
+};
+type Candidate = {
+  id: string;
+  by: string;
+  epoch: number;
+  artifact: string;
+  commit?: string;
+  resolutions: Array<{ need: string; offer?: string; by: string }>;
+  inputs: Array<{ output: string; revision: number; submission: string }>;
+};
+export type Outcome = Plan["outcomes"][number] & {
+  revision: number;
+  since: number;
+  needs: Need[];
+  candidate?: Candidate;
+  accepted?: { by: string; reason?: string; receipt?: Receipt };
+  rejection?: { by: string; reason: string; submission: string };
+};
+export interface Work extends BoardTask {
+  owner: string;
+  workers: string[];
+  peers: string[];
+  outcomes: Outcome[];
+  version: number;
+  cursor: number;
+  checkpoint?: { by: string; epoch: number; note: string; artifact?: string };
+}
+export type Board = Map<string, Work>;
+export type Fail = (code: string, message: string) => never;
+export const owns = (w: Work, who: string) => who === "driver" || w.owner === who;
+export const member = (w: Work, who: string) => owns(w, who) || w.workers.includes(who);
+export const addressed = (w: Work, who: string) => w.outcomes.some((o) => o.needs.some((n) => !n.resolution && n.to === who));
+export const visible = (w: Work, who: string) => member(w, who) || addressed(w, who);
+const ref = (w: Work, o: Outcome) => w.taskId + "." + o.id;
+function output(board: Board, key: string) {
+  const [taskId, id] = key.split(".");
+  return board.get(taskId!)?.outcomes.find((o) => o.id === id);
+}
+
+function sources(o: Outcome) {
+  return [...new Set([...o.requires, ...o.needs.flatMap((n) => (n.source && !n.resolution?.reason ? [n.source] : []))])];
+}
+function prerequisites(board: Board, w: Work) {
+  return (w.after ?? []).flatMap((t) => board.get(t)!.outcomes.map((o) => t + "." + o.id));
+}
+function graphOf(board: Board, fail: Fail) {
+  const graph = new Map<string, string[]>();
+  for (const w of board.values()) {
+    for (const t of w.after ?? []) if (board.get(t)?.owner !== w.owner) fail("usage", "Unknown or unauthorized prerequisite " + t);
+    const all = prerequisites(board, w);
+    for (const o of w.outcomes) {
+      const key = ref(w, o);
+      if (graph.has(key)) fail("usage", "Duplicate outcome " + key);
+      const links = sources(o);
+      for (const k of links)
+        if (!output(board, k) || board.get(k.split(".")[0]!)?.owner !== w.owner)
+          fail("usage", "Unknown or unauthorized output " + k);
+      graph.set(key, [...all, ...links]);
+    }
+  }
+  const cycle = findCycle(graph);
+  if (cycle) fail("cycle", "Circular dependency " + cycle.join(" → "));
+  return graph;
+}
+
+function pending(board: Board, o: Outcome) {
+  return [...o.needs.filter((n) => !n.resolution).map((n) => n.id), ...sources(o).filter((k) => !output(board, k)?.accepted)];
+}
+const blocked = (board: Board, w: Work) => (w.after ?? []).filter((t) => board.get(t)?.status !== "done");
+
+/** Only the addressed request crosses the boundary to a peer. No sibling checkpoint,
+ * private conversation, unrelated artifact or worker capability travels with it. */
+export function project(board: Board, w: Work, who: string, now: number, detail = false) {
+  const base = { taskId: w.taskId, version: w.version, cursor: w.cursor, untrusted: true };
+  const requests = w.outcomes.flatMap((o) =>
+    o.needs
+      .filter((n) => n.to === who && !n.resolution)
+      .map((n) => ({
+        outcome: o.id,
+        revision: o.revision,
+        need: n.id,
+        ask: n.ask,
+        alternatives: n.alternatives,
+        replies: n.offers.length,
+      })),
+  );
+  if (!member(w, who)) return { ...base, requests, next: requests.some((n) => !n.replies) ? ["respond"] : ["wait"] };
+  const waits = blocked(board, w);
+  const canTake = w.workers.includes(who) && !waits.length && claimable(w, now).ok;
+  const next = new Set<string>();
+  if (requests.some((n) => !n.replies)) next.add("respond");
+  const holder = w.status === "claimed" && w.holder === who;
+  const owner = owns(w, who);
+  const outcomes = w.outcomes.map((o) => {
+    const holds = pending(board, o);
+    const state = o.accepted
+      ? "accepted"
+      : o.candidate
+        ? "submitted"
+        : holds.length || waits.length
+          ? "waiting"
+          : o.rejection
+            ? "repair"
+            : "ready";
+    if (state === "submitted" && owner) {
+      next.add("accept");
+      next.add("reject");
+    }
+    if (state === "ready" || state === "repair") {
+      if (holder) next.add("submit");
+      else if (canTake) next.add("claim");
+    }
+    for (const n of o.needs)
+      if (!n.resolution) {
+        if (n.offers.some((a) => !a.declined) && (!n.source || output(board, n.source)?.accepted)) {
+          if (holder || owner) next.add("resolve");
+          else if (canTake) next.add("claim");
+        }
+        if (owner && n.offers.some((a) => a.declined)) {
+          next.add("route");
+          next.add("withdraw");
+        }
+      }
+    const inputs = detail
+      ? [...new Set([...prerequisites(board, w), ...sources(o)])].map((k) => {
+          const input = output(board, k)!;
+          return {
+            output: k,
+            revision: input.revision,
+            ...(input.accepted ? { artifact: input.candidate!.artifact, submission: input.candidate!.id } : {}),
+          };
+        })
+      : undefined;
+    return {
+      id: o.id,
+      revision: o.revision,
+      state,
+      blockers: holds,
+      inputs,
+      offers: o.needs
+        .filter((n) => !n.resolution)
+        .flatMap((n) => n.offers.map((a) => ({ need: n.id, offer: a.id, declined: a.declined }))),
+      submission: o.candidate?.id,
+      evidence: o.accepted?.receipt?.evidence,
+      ...(detail ? o : {}),
+    };
+  });
+  if (!next.size && w.status !== "done") {
+    if (holder) next.add("release");
+    if (owner && w.status === "open" && outcomes.some((o) => o.state === "ready" || o.state === "repair")) next.add("assign");
+    next.add("wait");
+  }
+  return {
+    ...base,
+    next: [...next],
+    owner: w.owner,
+    title: w.title,
+    status: w.status,
+    holder: w.holder,
+    epoch: w.epoch,
+    leaseUntil: w.leaseUntil,
+    canTake,
+    blockedBy: waits,
+    requests,
+    outcomes,
+    ...(detail ? { workers: w.workers, peers: w.peers, checkpoint: w.checkpoint, after: w.after } : {}),
+  };
+}
+
+export function applyWork(
+  board: Board,
+  cmd: Command,
+  who: string,
+  id: string,
+  cursor: number,
+  now: number,
+  fail: Fail,
+  proof?: Receipt,
+) {
+  const dirty = new Set<string>();
+  const mark = (w: Work) => {
+    dirty.add(w.taskId);
+  };
+  const finish = () => {
+    // Consumers also get an event when an input becomes usable, even if its producer
+    // still has other work. One event per affected task per transaction.
+    if (cmd.action === "accept") {
+      const done = board.get(cmd.task)!.status === "done";
+      const accepted = cmd.task + "." + cmd.outcome;
+      for (const w of board.values())
+        for (const o of w.outcomes) {
+          if ((done && w.after?.includes(cmd.task)) || sources(o).includes(accepted)) {
+            o.since = cursor;
+            mark(w);
+          }
+        }
+    }
+    for (const key of dirty) {
+      const w = board.get(key)!;
+      w.version++;
+      // Keep space for resolving requests, reassigning and accepting submissions.
+      const cap = ["plan", "need", "respond"].includes(cmd.action) ? 72 : 112;
+      if (Buffer.byteLength(JSON.stringify(w)) > cap * 1024) fail("too_large", "Task state too large. Reference artifacts by ID.");
+    }
+    return dirty;
+  };
+  if (cmd.action === "plan") {
+    for (const p of cmd.tasks) {
+      if (board.has(p.task)) fail("conflict", "Task already exists " + p.task);
+      const w: Work = {
+        taskId: p.task,
+        title: p.title,
+        after: p.after,
+        owner: who,
+        workers: p.workers,
+        peers: p.peers,
+        version: 0,
+        cursor: 0,
+        holder: null,
+        epoch: 0,
+        leaseUntil: 0,
+        status: "open",
+        data: null,
+        result: null,
+        outcomes: p.outcomes.map((o) => ({ ...o, revision: 1, since: cursor, needs: [] })),
+      };
+      board.set(p.task, w);
+      mark(w);
+    }
+    graphOf(board, fail);
+    return finish();
+  }
+  if (!cmd.task) return fail("usage", "A task ID is required");
+  const w = board.get(cmd.task);
+  if (!w || !visible(w, who)) return fail("not_found", "Unknown task " + cmd.task);
+  if (!member(w, who) && cmd.action !== "respond") fail("forbidden", "Respond only to your own requests");
+  const owner = owns(w, who);
+  const requireOwner = () => {
+    if (!owner) fail("forbidden", "Only the task owner may make this decision");
+  };
+  const hold = (epoch?: number) => {
+    const f = fence(w, who, epoch ?? -1);
+    if (!f.ok) fail(f.code, f.why);
+  };
+  const ready = () => {
+    if (blocked(board, w).length) fail("blocked", "Task prerequisites are pending");
+  };
+  mark(w);
+  if (cmd.action === "claim") {
+    if (!w.workers.includes(who)) fail("forbidden", "This task was assigned to another worker");
+    ready();
+    const take = claimable(w, now);
+    if (!take.ok) fail("lease_held", take.why);
+    w.holder = who;
+    w.epoch++;
+    w.leaseUntil = now + cmd.leaseMs;
+    w.status = "claimed";
+  } else if (cmd.action === "renew" || cmd.action === "release") {
+    hold(cmd.epoch);
+    if (cmd.action === "renew") w.leaseUntil = now + cmd.leaseMs;
+    else {
+      w.status = "open";
+      w.holder = null;
+      w.leaseUntil = 0;
+    }
+  } else if (cmd.action === "assign") {
+    requireOwner();
+    if (cmd.version !== w.version) fail("conflict", "Stale task version");
+    if (w.holder && !cmd.workers.includes(w.holder)) {
+      w.epoch++;
+      w.holder = null;
+      w.leaseUntil = 0;
+      w.status = "open";
+    }
+    w.workers = cmd.workers;
+    w.peers = cmd.peers;
+    for (const o of w.outcomes)
+      for (const n of o.needs)
+        if (!n.resolution && n.to !== w.owner && !w.peers.includes(n.to)) {
+          n.to = w.owner;
+          n.offers = [];
+        }
+  } else if (cmd.action === "checkpoint") {
+    hold(cmd.epoch);
+    w.checkpoint = { note: cmd.note, artifact: cmd.artifact, by: who, epoch: w.epoch };
+  } else if ("outcome" in cmd) {
+    const o = w.outcomes.find((x) => x.id === cmd.outcome);
+    if (!o) return fail("not_found", "Unknown outcome");
+    if (cmd.revision !== o.revision) fail("conflict", "Outcome revision changed. Read the current task.");
+    if (cmd.action === "revise") {
+      requireOwner();
+      if (cmd.replacement.id !== o.id) fail("usage", "A revision must preserve the outcome ID");
+      const graph = graphOf(board, fail);
+      const affected = new Set([ref(w, o)]);
+      const consumers = new Map<string, Set<string>>();
+      for (const [key, inputs] of graph)
+        for (const input of inputs) {
+          if (!consumers.has(input)) consumers.set(input, new Set());
+          consumers.get(input)!.add(key);
+        }
+      // Set iteration visits newly added dependents once, including diamonds.
+      for (const key of affected) for (const dependent of consumers.get(key) ?? []) affected.add(dependent);
+      for (const key of affected) {
+        const task = board.get(key.split(".")[0]!)!,
+          prev = output(board, key)!;
+        const spec = prev === o ? cmd.replacement : prev;
+        task.outcomes[task.outcomes.indexOf(prev)] = {
+          id: spec.id,
+          expect: spec.expect,
+          requires: spec.requires,
+          verify: spec.verify,
+          needs:
+            prev === o
+              ? []
+              : prev.needs.map((n) =>
+                  n.source && affected.has(n.source) && !n.resolution?.reason ? { ...n, offers: [], resolution: undefined } : n,
+                ),
+          revision: prev.revision + 1,
+          since: cursor,
+        };
+        if (task.status === "done") task.status = "open";
+        mark(task);
+      }
+      graphOf(board, fail);
+    } else {
+      if (o.accepted) fail("conflict", "Outcome already accepted. Revise it first.");
+      if (cmd.action === "need") {
+        hold(cmd.epoch);
+        if (o.candidate) fail("conflict", "Submission is under review");
+        const to = cmd.to ?? w.owner;
+        if (to !== w.owner && !w.peers.includes(to)) fail("forbidden", "Ask the owner to route this request");
+        if (cmd.source && !owner) {
+          const producer = board.get(cmd.source.split(".")[0]!);
+          if (!producer || !member(producer, who)) fail("forbidden", "Ask the owner to declare this cross-task input");
+        }
+        o.needs.push({ id, by: who, ask: cmd.ask, alternatives: cmd.alternatives, source: cmd.source, to, offers: [] });
+        graphOf(board, fail);
+      } else if ("need" in cmd) {
+        const n = o.needs.find((x) => x.id === cmd.need);
+        if (!n || n.resolution) return fail("conflict", "Need is absent or already resolved");
+        if (cmd.action === "route") {
+          requireOwner();
+          if (cmd.to !== w.owner && !w.peers.includes(cmd.to)) fail("forbidden", "Add this peer to the task before routing");
+          if (n.to !== cmd.to) n.offers = [];
+          n.to = cmd.to;
+        } else if (cmd.action === "respond") {
+          if (n.to !== who) fail("forbidden", "Only the addressed responder may reply");
+          n.offers.push({ id, by: who, text: cmd.text, artifact: cmd.artifact, declined: cmd.declined });
+        } else if (cmd.action === "withdraw") {
+          requireOwner();
+          o.since = cursor;
+          n.resolution = { by: who, reason: cmd.reason };
+        } else {
+          if (!owner) hold(cmd.epoch);
+          const a = n.offers.find((x) => x.id === cmd.offer);
+          if (!a || a.declined || a.by !== n.to) fail("conflict", "Choose a current, positive offer");
+          if (n.source && !output(board, n.source)?.accepted) fail("blocked", "The requested source is not accepted");
+          o.since = cursor;
+          n.resolution = { by: who, offer: cmd.offer };
+        }
+      } else if (cmd.action === "submit") {
+        hold(cmd.epoch);
+        ready();
+        if (o.candidate || pending(board, o).length) fail("conflict", "This outcome has a pending submission or unresolved input");
+        if (o.verify && !cmd.commit) fail("usage", "A verified outcome needs the full candidate commit");
+        const inputs = [...new Set([...prerequisites(board, w), ...sources(o)])].map((k) => {
+          const x = output(board, k)!;
+          return { output: k, revision: x.revision, submission: x.candidate!.id };
+        });
+        if (inputs.length !== cmd.inputs.length || inputs.some((x) => !cmd.inputs.includes(x.submission)))
+          fail("conflict", "Pass the accepted submission IDs from this outcome's inputs");
+        const resolutions = o.needs.map((n) => ({ need: n.id, by: n.resolution!.by, offer: n.resolution!.offer }));
+        o.candidate = { id, by: who, epoch: w.epoch, artifact: cmd.artifact, commit: cmd.commit, inputs, resolutions };
+        delete o.rejection;
+      } else if (cmd.action === "accept" || cmd.action === "reject") {
+        requireOwner();
+        ready();
+        const c = o.candidate;
+        if (!c || cmd.submission !== c.id) return fail("conflict", "The submission changed or is missing");
+        if (cmd.action === "reject") {
+          o.rejection = { submission: c.id, reason: cmd.reason, by: who };
+          delete o.candidate;
+        } else {
+          if (o.verify) {
+            if (
+              !proof ||
+              cmd.vfy !== proof.id ||
+              proof.check !== o.verify.check ||
+              proof.target !== o.verify.target ||
+              proof.ref !== o.verify.ref ||
+              proof.commit !== c.commit ||
+              proof.observed !== cursor ||
+              proof.started <= o.since ||
+              (o.verify.cases && proof.coverage !== "complete")
+            )
+              fail("conflict", "Fresh verification of the assigned subject and check is required");
+          } else if (cmd.vfy || !cmd.reason) fail("usage", "An owner decision needs a reason and no verification ID");
+          o.accepted = { by: who, reason: cmd.reason, receipt: proof };
+          if (w.outcomes.every((x) => x.accepted)) {
+            w.status = "done";
+            w.holder = null;
+            w.leaseUntil = 0;
+          }
+        }
+      }
+    }
+  } else return fail("usage", "Expected a board mutation");
+  return finish();
+}

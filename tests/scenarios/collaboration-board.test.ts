@@ -1,0 +1,221 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { world, newRun, spawnRoot, waitAll, type World } from "./harness";
+
+let w: World;
+beforeAll(async () => {
+  w = await world("contracts", { CAPCOMD_STRICT_EVENTS: "1" });
+}, 120000);
+afterAll(async () => {
+  if (!w) return;
+  try {
+    await w.stop();
+  } finally {
+    for (const dir of [w.repo.root, w.dir]) rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+async function cli(args: string[], fail = false) {
+  const r = await w.cj(args);
+  if (!r.j || (r.code !== 0) !== fail) throw new Error(JSON.stringify({ args, ...r }));
+  return r.j;
+}
+const data = (x: unknown) => ["--data", JSON.stringify(x)];
+const item = (task: string) => ({
+  task,
+  title: "Login",
+  workers: ["driver"],
+  outcomes: [
+    { id: "sample", expect: "One valid example" },
+    { id: "live", expect: "Real response" },
+  ],
+});
+const current = { outcome: "sample", revision: 1 };
+
+test("atomic plans, bounded resume, independent handoff, restart and revocation", async () => {
+  const run = await newRun(w);
+  const plan = (...tasks: unknown[]) => ["task", "plan", run, ...data({ version: 2, tasks }), "--key", "batch"];
+  const a = { ...item("wrk-api"), workers: ["driver", "agt-lead"], peers: ["agt-peer"] },
+    b = { ...item("wrk-ui"), outcomes: [{ id: "ui", expect: "Show error", requires: ["wrk-api.sample"] }] };
+  await cli(plan({ ...a, after: ["wrk-ui"] }, b), true);
+  expect((await cli(["task", "work", run])).tasks).toEqual([]);
+  const first = await cli(plan(a, b));
+  expect(first.tasks).toHaveLength(2);
+  await cli(plan(a), true);
+  const page = await cli(["task", "work", run, "--limit", "1"]);
+  expect(page.more).toBe(true);
+  expect((await cli(["task", "work", run, "--since-seq", String(page.cursor)])).tasks[0].taskId).toBe(b.task);
+  const task = (verb: string, fields: unknown, fail = false) => cli(["task", verb, run, a.task, ...data(fields)], fail);
+  await task("claim", {});
+  await task("need", { ...current, epoch: 1, ask: "Circular?", source: "wrk-ui.ui" }, true);
+  const second = await task("need", { outcome: "live", revision: 1, epoch: 1, ask: "Example date?", to: "agt-peer" });
+  const peer = await cli(["task", "work", run, "--holder", "agt-peer"]);
+  expect(peer.tasks[0].requests[0].need).toBe(second.need);
+  expect(peer.tasks[0].outcomes).toBeUndefined();
+  await cli(["task", "history", run, a.task, "--holder", "agt-peer"], true);
+  const n = await task("need", { outcome: "live", revision: 1, epoch: 1, ask: "Which host?" });
+  const r = await task("respond", { outcome: "live", revision: 1, need: n.id, text: "staging" });
+  await task("submit", { outcome: "live", revision: 1, epoch: 1, artifact: "blocked" }, true);
+  const sub = await task("submit", { ...current, epoch: 1, artifact: "fixture.json" });
+  await task("accept", { ...current, submission: sub.id, reason: "compared fields" });
+  await cli(["task", "done", run, a.task, "--holder", "driver", "--epoch", "1"], true);
+  const scope = async () => (await import("../../src/core/relay")).client().scope.getOrCreate([run]);
+  const pre = (await task("show", {})).task;
+  const filter = { kind: "events", types: ["TASK_CHANGED"], workId: a.task, after: pre.cursor };
+  const arm = { agentId: "agt-lead", filter, at: Date.now() + 180000, key: "reply" };
+  expect((await (await scope()).wakeArm(arm)).wake.state).toBe("armed");
+  await w.restart();
+  expect(await cli(plan(a, b))).toEqual(first);
+  const mcp = new Client({ name: "board-test", version: "1" }, { capabilities: {} });
+  try {
+    await mcp.connect(
+      new StdioClientTransport({
+        command: "bun",
+        args: [join(import.meta.dir, "../../src/cli/index.ts"), "mcp"],
+        cwd: w.dir,
+        stderr: "ignore",
+        env: { ...process.env, ...w.env } as Record<string, string>,
+      }),
+    );
+    const call: any = await mcp.callTool({ name: "capcomd_task", arguments: { runId: run, action: "show", task: b.task } });
+    expect(JSON.parse(call.content[0].text).task.outcomes[0].inputs[0].submission).toBe(sub.id);
+  } finally {
+    await mcp.close();
+  }
+  const ui = (verb: string, fields: unknown) => cli(["task", verb, run, b.task, ...data(fields)]);
+  await ui("claim", {});
+  await cli(
+    ["task", "submit", run, b.task, ...data({ outcome: "ui", revision: 1, epoch: 1, artifact: "view", inputs: ["wrong"] })],
+    true,
+  );
+  const rendered = await ui("submit", { outcome: "ui", revision: 1, epoch: 1, artifact: "view", inputs: [sub.id] });
+  await ui("accept", { outcome: "ui", revision: 1, submission: rendered.id, reason: "reviewed" });
+  const resumed = await scope();
+  expect(await resumed.inbox({ agentId: "agt-lead" })).toHaveLength(0);
+  const reply = [
+    "task",
+    "respond",
+    run,
+    a.task,
+    "--holder",
+    "agt-peer",
+    "--key",
+    "date",
+    ...data({ outcome: "live", revision: 1, need: second.need, text: "ISO" }),
+  ];
+  const date = await cli(reply);
+  expect(await cli(reply)).toEqual(date);
+  expect((await resumed.wakeArm(arm)).wake.state).toBe("fired");
+  expect((await resumed.wakeArm({...arm, key:"new-transport-id"})).replayed).toBe(true);
+  expect(await resumed.inbox({ agentId: "agt-lead" })).toHaveLength(1);
+  await task("resolve", { outcome: "live", revision: 1, need: second.need, offer: date.offer });
+  await task("resolve", { outcome: "live", revision: 1, need: n.id, offer: r.id });
+  await task("revise", { ...current, replacement: { id: "sample", expect: "Include timeout" }, reason: "new case" });
+  expect((await ui("show", {})).task.outcomes[0]).toMatchObject({ revision: 2, state: "waiting" });
+  expect((await task("show", {})).task.outcomes[1]).toMatchObject({ revision: 1, state: "ready" });
+  expect((await task("history", { limit: 2 })).more).toBe(true);
+}, 120000);
+
+test("acceptance checks a live named receipt, the full commit and requirement revision", async () => {
+  const run = (
+    await cli(["run", "new", "--key", "evidence", "--checks-set", "unit=test -f schema.txt", "--checks-set", "other=true"])
+  ).runId;
+  const g = w.repo.seed;
+  await g.ok(["checkout", "-q", "-B", "schema", "main"]);
+  writeFileSync(join(g.cwd, "schema.txt"), "ok");
+  await g.ok(["add", "schema.txt"]);
+  await g.ok(["commit", "-qm", "candidate"]);
+  await g.ok(["push", "-q", "origin", "schema"]);
+  const commit = (await g.ok(["rev-parse", "HEAD"])).trim();
+  const task = (action: string, fields: unknown, fail = false) => cli(["task", action, run, "wrk-schema", ...data(fields)], fail);
+  const spec = { id: "sample", expect: "Schema", verify: { ref: "schema", target: "trunk", check: "unit" } };
+  await cli(["task", "plan", run, ...data({ version: 2, tasks: [{ ...item("wrk-schema"), outcomes: [spec] }] })]);
+  await task("claim", {});
+  const sub = await task("submit", { ...current, epoch: 1, artifact: "schema.txt", commit });
+  const accept = { ...current, submission: sub.id };
+  await task("accept", { ...accept, reason: "trust me" }, true);
+  const verify = (check: string) => cli(["verify", run, "--ref", "schema", "--check", check, "--key", check]);
+  await task("accept", { ...accept, vfy: (await verify("other")).id }, true);
+  const vfy = (await verify("unit")).id;
+  expect((await task("accept", { ...accept, vfy })).status).toBe("done");
+  expect((await task("show", {})).task.outcomes[0].accepted.receipt).toMatchObject({ commit, id: vfy, check: "unit" });
+  await task("revise", { ...current, replacement: spec, reason: "recheck" });
+  await task("claim", {});
+  const again = await task("submit", { ...current, revision: 2, epoch: 2, artifact: "schema.txt", commit });
+  await task("accept", { ...current, revision: 2, submission: again.id, vfy }, true);
+}, 120000);
+
+test("sandbox worker can wait across a response, retain a checkpoint and cannot grant itself owner powers", async () => {
+  const run = await newRun(w);
+  const agent = await spawnRoot(
+    w,
+    run,
+    "worker",
+    w.script(
+      "client",
+      `
+set -e
+for i in $(seq 1 300); do test -f "$S/start" && break; sleep .1; done
+capcomd task claim wrk-worker --key mine > "$S/claim"
+capcomd task checkpoint wrk-worker --epoch 1 --data '{"note":"keep this"}'
+capcomd task need wrk-worker --epoch 1 --key request --data '{"outcome":"sample","revision":1,"ask":"Example?"}' > "$S/tmp"
+mv "$S/tmp" "$S/request"
+if capcomd task assign wrk-worker --data '{"version":4,"workers":["driver"]}'; then exit 2; fi
+cursor=$($S/jget cursor < "$S/request")
+capcomd task wait wrk-worker --since-seq "$cursor" --timeout-ms 20000 > "$S/update"
+capcomd task wait wrk-worker --since-seq "$cursor" --wake --key late > "$S/late"
+capcomd inbox >/dev/null
+capcomd result --summary "heard"
+`,
+    ),
+  );
+  const peer = await spawnRoot(
+    w,
+    run,
+    "worker",
+    w.script(
+      "peer",
+      `
+set -e
+for i in $(seq 1 450); do test -f "$S/routed" && break; sleep .1; done
+capcomd inbox > "$S/inbox"
+capcomd task work > "$S/peer-read"
+need=$($S/jget tasks.0.requests.0.need < "$S/peer-read")
+capcomd task respond wrk-worker --key answer --data "$($S/json need="$need" revision=1 outcome=sample text=example)" > "$S/response"
+capcomd result --summary "offered"
+`,
+    ),
+  );
+  const file = (n: string) => join(w.dir, "s", n);
+  const read = (n: string) => JSON.parse(readFileSync(file(n), "utf8"));
+  const t = "wrk-worker";
+  await cli(["task", "plan", run, ...data({ version: 2, tasks: [{ ...item(t), workers: [agent], peers: [peer] }] })]);
+  writeFileSync(file("start"), "ok");
+  for (let n = 0; n < 300 && !existsSync(file("request")); n++) await Bun.sleep(100);
+  const need = read("request").need;
+  await cli(["send", run, agent, "progress only"]);
+  const held = (await cli(["task", "show", run, t])).task.outcomes[0];
+  expect(held.state).toBe("waiting");
+  expect(held.needs[0].resolution).toBeUndefined();
+  const route = ["task", "route", run, t, "--key", "to-peer", ...data({ ...current, need, to: peer })];
+  await cli(route);
+  await cli(route);
+  writeFileSync(file("routed"), "ok");
+  await waitAll(w, run, [agent, peer], 60000);
+  expect(read("inbox").messages.filter((m: any) => m.from === "board")).toHaveLength(1);
+  expect(read("peer-read").tasks[0].checkpoint).toBeUndefined();
+  const offer = read("response").offer;
+  expect(offer).toBeTruthy();
+  await cli(["task", "resolve", run, t, ...data({ ...current, need, offer })]);
+  expect(read("update").changed).toBe(true);
+  expect(read("late").wakeState).toBe("fired");
+  const show = async () => (await cli(["task", "show", run, t])).task;
+  const version = (await show()).version;
+  await cli(["task", "assign", run, t, ...data({ version, workers: ["driver"] })]);
+  await cli(["task", "claim", run, t]);
+  expect((await show()).checkpoint.note).toBe("keep this");
+  await cli(["task", "checkpoint", run, t, "--holder", agent, "--epoch", "1", ...data({ note: "stale" })], true);
+}, 120000);

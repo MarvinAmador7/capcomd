@@ -21331,6 +21331,27 @@
         "description": "Capability plugins. Durable, on the run's stream: `capcomd merge --operator` went on although these plugins denied or held the merge at merge.landing (spec §6.5); the merge's merge.succeeded result carries the same list as bypassedVetoes. Written by capcomd, never by the plugin",
         "x-event-type": "plugin.gate_bypassed"
       },
+      "TaskChangedData": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "taskId",
+          "action",
+          "version"
+        ],
+        "additionalProperties": {},
+        "x-event-type": "task.changed"
+      },
       "TaskAddedData": {
         "type": "object",
         "properties": {

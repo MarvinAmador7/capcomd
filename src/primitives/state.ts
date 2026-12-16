@@ -6,6 +6,7 @@ import { client, assertEngine, listEvents, type EventRecord } from "../core/rela
 import { RelayError } from "../core/errors";
 import { checkKey, DEFAULT_KV_MAX_BYTES, goalProblem, leaseMs, TASK_GOAL_MAX_BYTES, valueBytes } from "./board";
 import { paramsHash, stableId } from "./policy";
+import { WorkCommand, type Command } from "./collaboration";
 import { asRelay } from "./ops";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -89,4 +90,62 @@ export async function followEvents(runId: string, o: { emit: (e: EventRecord) =>
     if (Date.now() >= deadline) return { stopped: "timeout" };
     await sleep(o.pollMs ?? 500);
   }
+}
+
+// All front doors use the same strict wire schema. Identity and evidence never come
+// from a command's data object.
+export { isWorkAction, boardSchema } from "./collaboration";
+
+type WorkArgs = { action: string; task?: string; data?: unknown; epoch?: number; leaseMs?: number;
+  since?: number; timeoutMs?: number; limit?: number; key?: string };
+export function boardCommand(a: WorkArgs): Command {
+  const raw: Record<string,unknown> = {};
+  const bad = (msg:string):never => { throw new RelayError("usage",msg,"Read task schema for contract commands. Put outcome fields in --data JSON."); };
+  if (a.key !== undefined && (typeof a.key !== "string" || !a.key.length || a.key.length>256)) bad("Invalid board key");
+  if (a.data !== undefined) {
+    if (!a.data || typeof a.data !== "object" || Array.isArray(a.data)) bad("Expected a data object");
+    for (const [k,v] of Object.entries(a.data as object)) {
+      if (["__proto__","action","task","constructor"].includes(k)) bad("Unexpected data field "+k);
+      raw[k] = v;
+    }
+  }
+  for (const k of ["action","task","epoch","leaseMs","since","timeoutMs","limit"] as const) {
+    if (a[k] === undefined) continue;
+    if (Object.hasOwn(raw,k)) bad("Duplicate field "+k);
+    raw[k] = a[k];
+  }
+  if (valueBytes(raw)>128*1024) bad("Request exceeds 128 KiB");
+  const parsed = WorkCommand.safeParse(raw);
+  if (!parsed.success) return bad(parsed.error.issues.slice(0,3).map(i => i.path.join(".")+" "+i.message).join(", "));
+  return parsed.data;
+}
+
+export async function boardWork(runId: string, who: string, cmd: Command, key?: string, arm = false) {
+  if (!/^(driver|agt-[a-zA-Z0-9_-]{1,80})$/.test(who)) throw new RelayError("usage","Invalid board identity","Use driver or an agent ID.");
+  const s = await scope(runId);
+  const request = {who,cmd,key};
+  const read = () => s.board(request).catch(asRelay);
+  let result = await read();
+  if (cmd.action === "wait" && !arm) {
+    const {waitReview} = await import("./ops");
+    const end = performance.now()+cmd.timeoutMs;
+    while (!result.changed && performance.now()<end) {
+      const since = Number(result.observed);
+      if (await waitReview(runId,s,since,Math.max(0,end-performance.now())) === since) break;
+      result = await read();
+    }
+  }
+  if (cmd.action === "accept" && cmd.vfy && result.pendingProof) {
+    // A replay returns above, even when refs subsequently moved. Fresh acceptance
+    // requires a sealed receipt and a compare-and-swap on the run snapshot.
+    const {readReview} = await import("../core/read-review");
+    const {review,snap} = await readReview(runId,s,cmd.vfy,false,{});
+    const op = snap.operations.find(o => o.id === cmd.vfy);
+    const receipt = review.verification;
+    if (!receipt?.verified || !op?.namedCheck || !op.evidence || !op.combinedTree || !op.commit || !op.targetSha || !op.target || !op.branch)
+      throw new RelayError("conflict","Verification ineligible for acceptance","Run the named check against the current subject and inspect run review.", {code:"board_verification"});
+    return s.board({...request,proof:{id:cmd.vfy,ref:op.agent ?? op.branch,target:op.target,check:op.namedCheck,commit:op.commit,
+      tree:op.combinedTree,targetSha:op.targetSha,evidence:op.evidence,coverage:receipt.caseCoverage,observed:review.revision}}).catch(asRelay);
+  }
+  return result;
 }

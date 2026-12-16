@@ -134,6 +134,11 @@ Usage:
   capcomd title <runId> <agt> <2-4 words>   name an agent's tab (as the driving harness: the agent's own later renames
                                        replace it; a title the user gave in the apps stays until they clear it)
   capcomd skills                         skills send --skill attaches (bundled and ~/.claude/skills): the agent reads each with the message
+  capcomd task schema [verb] --json    discover the v2 contract fields
+  capcomd task plan <runId> --data '{"version":2,"tasks":[…]}' [--key K]   ·   task work <runId> [--since-seq N] [--limit N]
+  capcomd task show|history|wait <runId> <wrk-id>   (history/wait resume with --since-seq N)
+  capcomd task claim|renew|release|checkpoint|need|respond|resolve|submit <runId> <wrk-id> [--epoch E] [--data JSON] [--key K]
+  capcomd task assign|route|withdraw|accept|reject|revise <runId> <wrk-id> --data JSON [--key K]    v2 defaults to driver
   capcomd task add <runId> --title T [--data JSON] [--after tsk,…] [--key K]  ·  task list <runId> [--status open|claimed|done]  ·  task show <runId> <tsk>
   capcomd task claim <runId> [tsk] --holder H [--lease-ms N] [--key K]   → {taskId, epoch, leaseUntil}; no id = next free (expired leases are taken over)
   capcomd task renew|release|done <runId> <tsk> --holder H --epoch E [--lease-ms N] [--result JSON] [--key K]   (fenced: a stale epoch is rejected)

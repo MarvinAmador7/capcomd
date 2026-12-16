@@ -78,6 +78,10 @@ export function asRelay(e: unknown): never {
   const err = e as { code?: string; message?: string; group?: string };
   const code = err?.code;
   const msg = err?.message ?? String(e);
+  if (code?.startsWith("board_")) {
+    const kind = ["board_usage","board_cycle","board_too_large"].includes(code) ? "usage" : code === "board_not_found" ? "not_found" : "conflict";
+    throw new RelayError(kind,msg,"Read task work and task show for current access, revision, lease and inputs.", {code});
+  }
   if (code === "conflict") throw new RelayError("conflict", msg, "Use a new --key, or repeat the call with the same parameters.");
   if (code === "not_found") throw new RelayError("not_found", msg, "Check ids with `capcomd agents-of <runId> --json` / `capcomd run new`.");
   if (code === "children_limit" || code === "widening") throw new RelayError("config", msg, "Spawn a profile the parent allows, narrow the overrides, or (operator) pass --operator for spec widening.");

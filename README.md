@@ -23,7 +23,7 @@ You don't run orchestration commands by hand. You tell your agent what you want:
 
 > Use capcomd to fix the failing tests in `src/`: one worker per file, each verified and reviewed, then merged.
 
-Your agent does the rest with capcomd's primitives (`spawn`, `await`, `verify`, `merge`, a task board and a shared
+Your agent does the rest with capcomd's primitives (`spawn`, `await`, `verify`, `merge`, a [task board](docs/task-contracts.md) and a shared
 blackboard), and you watch, approve merges into protected branches, or step in:
 
 ```

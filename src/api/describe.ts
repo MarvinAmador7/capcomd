@@ -85,6 +85,7 @@ export function describeEvent(type: string, data: Record<string, unknown>, agent
 		case "job.ended": return d.state === "done" ? `Background job ${d.jobId} finished.` : d.state === "failed" ? `Background job ${d.jobId} failed (exit ${d.code ?? "?"}).` : d.state === "killed" ? `Background job ${d.jobId} was stopped.` : `Background job ${d.jobId} was lost.`;
 		case "approval.requested": return d.kind === "question" ? `${a} asked a question.` : d.kind === "profile" ? `${a} proposed a profile.` : `Waiting for your approval (${d.kind ?? "request"}).`;
 		case "approval.decided": return d.status === "answered" ? "Question answered." : `Approval ${d.status ?? "decided"}.`;
+		case "task.changed": return "A task contract or its work changed.";
 		case "task.added": return "A task was added.";
 		case "task.claimed": return "A task was picked up.";
 		case "task.lease_expired": return "A task timed out and is free again.";

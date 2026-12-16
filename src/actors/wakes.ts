@@ -38,7 +38,7 @@ export type WakeFilter =
   | { kind: "agents"; agents: string[]; mode: "any" | "all" }
   /** Any of these event types (optionally about one agent) appended after the cursor `after` (a scope event seq), about
    *  an agent in the subtree of `within` (what the arming agent may see: its parent's subtree, else its own). */
-  | { kind: "events"; types: string[]; agent?: string; after: number; within?: string }
+  | { kind: "events"; types: string[]; agent?: string; after: number; within?: string; workId?: string }
   /** Only the time: a check-in the agent scheduled for itself. With `every` (ms), a recurring schedule whose slot 0 is due
    *  at `from` (epoch ms), at most `times` slots (null: until it ends). */
   | { kind: "timer"; every?: number; times?: number | null; from?: number };
@@ -129,6 +129,7 @@ async function satisfies(tx: RawAccess, f: WakeFilter, ev: { seq: number; type: 
   }
   if (f.kind === "events") {
     if (ev.seq <= f.after || !f.types.includes(ev.type) || (f.agent && ev.agentId !== f.agent)) return null;
+    if (f.workId && ev.data.taskId !== f.workId) return null;
     // Only what the agent that armed it may see (src/subagents/rpc.ts `events`: its subtree, or its parent's).
     if (f.within && (!ev.agentId || !(await inSubtree(tx, f.within, ev.agentId)))) return null;
     return { text: `${dottedType(ev.type)}${ev.agentId ? ` from ${ev.agentId}` : ""}`, by: "event" };
@@ -165,6 +166,7 @@ function agentsWhy(f: Extract<WakeFilter, { kind: "agents" }>, rows: any[], ende
 
 /** What the woken agent can do next: where the full record is (an op's agent, read from the op in the transaction). */
 async function nextHint(tx: RawAccess, f: WakeFilter, why: Why): Promise<string> {
+  if (f.kind === "events" && f.workId) return "Read capcomd task show " + f.workId + " before acting.";
   if (why.hint) return why.hint;
   if (f.kind === "agents") return "`capcomd status <agt>` shows each one's result.";
   if (f.kind !== "op") return "";
@@ -335,6 +337,10 @@ export async function alreadySatisfied(tx: RawAccess, f: WakeFilter): Promise<{ 
     return why ? { why, seq: null } : null;
   }
   if (f.kind === "events") {
+    if (f.workId) {
+      const row = (await tx.execute("SELECT seq FROM board_history WHERE task_id=? AND seq>? ORDER BY seq LIMIT 1",f.workId,f.after))[0];
+      return row ? {why:{text:"task.changed",by:"event"},seq:Number(row.seq)} : null;
+    }
     const evs = (await tx.execute(`SELECT seq, type, agent_id, data FROM scope_events WHERE seq > ? AND type IN (${f.types.map(() => "?").join(",")}) ORDER BY seq`, f.after, ...f.types)) as any[];
     for (const e of evs) {
       const why = await satisfies(tx, f, { seq: Number(e.seq), type: String(e.type), agentId: e.agent_id ?? null, data: JSON.parse(e.data) });
@@ -353,6 +359,11 @@ export function parseFilter(v: any): WakeFilter {
   if (v.kind === "events" && Array.isArray(v.types) && v.types.length && v.types.length <= 20) {
     const types = v.types.map((t: unknown) => WAKEABLE.get(String(t)));
     if (types.some((t: string | undefined) => !t)) throw new Error(`not an event type a wake can wait for: ${v.types.filter((t: unknown) => !WAKEABLE.has(String(t))).map(String).join(", ").slice(0, 200)} (use the event's name, e.g. agent.done)`);
+    if (v.workId !== undefined) {
+      if (types.length !== 1 || types[0] !== "TASK_CHANGED" || !/^wrk-[a-zA-Z0-9_-]{1,60}$/.test(v.workId) || !Number.isSafeInteger(v.after) || v.after < 0)
+        throw new Error("Invalid task subscription");
+      return {kind:"events", types:["TASK_CHANGED"], workId:v.workId, after:v.after};
+    }
     return { kind: "events", types: [...new Set<string>(types)], ...(typeof v.agent === "string" && /^agt-/.test(v.agent) ? { agent: v.agent } : {}), after: Math.max(0, Number(v.after ?? 0) || 0), ...(typeof v.within === "string" ? { within: v.within } : {}) };
   }
   if (v.kind === "timer") {
