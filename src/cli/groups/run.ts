@@ -20,7 +20,7 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
   if (!literal && ["list", "inbox", "review"].includes(positionals[1] ?? "")) {
     return (await import("../commands/run-review")).readRuns({ command: "run", positionals, values, json });
   }
-  if (values["require-verified"] || values["require-cases"] || values.vfy !== undefined) usage("Use --vfy, --require-verified and --require-cases with capcomd run review <runId>.");
+  if (values["inspect-only"] || values["require-verified"] || values["require-cases"] || values.vfy !== undefined) usage("Use --vfy, --inspect-only, --require-verified and --require-cases with capcomd run review <runId>.");
   if (values.report && (!(values.profile || values.agent) || (!literal && positionals[1] === "new"))) usage("Use --report with --profile NAME and a goal.");
   // Capability runs.archive: `capcomd run archive|restore <runId>`: an archived run is read-only (its agents take no
   // messages) until it is restored.

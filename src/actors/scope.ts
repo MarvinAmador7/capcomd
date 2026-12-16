@@ -2030,12 +2030,12 @@ export const scopeActor = actor({
         if (!init.length) return;
         const ended = await tx.execute("SELECT v FROM scope_meta WHERE k = 'ended'");
         const seq = await tx.execute("SELECT COALESCE(MAX(seq), 0) AS n FROM scope_events");
-        const agents = await tx.execute(`SELECT a.agent_id, a.parent, a.status, a.result, a.epoch, a.checkpoint, ${ARMED_WAKES} FROM agents_v2 a ORDER BY a.created_at, a.agent_id`);
+        const agents = await tx.execute(`SELECT a.agent_id, a.parent, a.status, a.result, a.contract, a.epoch, a.checkpoint, ${ARMED_WAKES} FROM agents_v2 a ORDER BY a.created_at, a.agent_id`);
         const ops = await tx.execute("SELECT * FROM ops ORDER BY created_at, op_id");
         const questions = await tx.execute("SELECT question_id, agent_id, kind FROM questions WHERE state = 'open' ORDER BY asked_at, question_id");
         snapshot = {
           revision: Number(seq[0]!.n), ended: ended.length ? JSON.parse(String(ended[0]!.v)).state : null,
-          agents: agents.map(r => reviewAgent(reviewFields(r))),
+          agents: agents.map(r => reviewAgent(reviewFields(r), r.contract ? JSON.parse(String(r.contract))?.check : null)),
           operations: ops.map(r => reviewOp(opRow(r), r.op_id === p.verification)),
           questions: questions.map(q => ({ id: String(q.question_id), agent: String(q.agent_id), kind: q.kind === "profile" ? "profile" : "question" })),
         };

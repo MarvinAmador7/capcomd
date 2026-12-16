@@ -9,7 +9,8 @@ Usage:
   capcomd serve [--harness-socket PATH]  Start the Rivet engine (port 6420) and the harness.v1 API socket
   capcomd run review <runId> --brief --json  progress counts and a revision, without per-agent history
   capcomd run review <runId> --since-seq N [--timeout-ms MS] --json  wait for an update
-  capcomd run review <runId> [--vfy ID [--require-verified | --require-cases]]  inspect progress or check a specific verification against current Git refs
+  capcomd run review <runId> [--vfy ID [--ref AGENT|BRANCH] [--target T] [--require-verified | --require-cases | --inspect-only]]
+                                       --vfy requires current proof by default. --inspect-only returns success for a readable verdict.
   capcomd run list | inbox [--limit N] [--cursor RUN]  page through runs or pending decisions
   capcomd run --literal-goal <goal>     use a command name such as list as your goal
   capcomd run --goal-file PATH          read the goal from a text file
@@ -112,7 +113,8 @@ Usage:
   capcomd pause <runId> [agt]                   pause agents (and their descendants): each stops with its work kept on its branch
   capcomd resume <runId> [agt]                  run paused agents (and their paused descendants) again now (paused with \`capcomd pause\` or by a provider usage limit)
   capcomd grant <runId> [agt] --budget usd=…,turns=…,wallSeconds=… [--key K]   give a live agent more budget (from its parent's), or raise the run's
-  capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--red CMD] [--acceptance JSON|file] [--review-profile P] [--target T] [--key K]  → vfy-…
+  capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--red CMD] [--acceptance JSON|file] [--review-profile P] [--target T] [--key K] [--require-verified | --require-cases]  → vfy-…
+                                       Agent refs require a fresh receipt. For a branch use --require-verified. --require-cases also requires complete case evidence.
                                        (checks, then the reviewer agent: the run's --reviewer or --review-profile; both must pass)
                                        --red '<command>': for a fix, also run that command (a check, or a narrowing of one the policy allows) on the
                                        base with only the change's test files: they must fail there and pass on the change

@@ -19,7 +19,7 @@ values without replaying a transcript. Use argument arrays and parse the JSON en
 | `capcomd run review R --brief --json` | State and revision, `agentsByStatus`, counts of running operations and pending questions and approvals, `latestVerification` (ID or null), and read-only next commands. With `--vfy V`, also returns the selected `subject` and the same verification verdict, claims and blockers as a full review. |
 | `capcomd run review R --json` | `review` gives the current state, revision, agents, operations, pending questions, approvals, running operation IDs and read-only `next` argument arrays. |
 | `capcomd run review R --since-seq N --timeout-ms 30000 --json` | Wait for a scope event. With no change the entire `review` is `{runId, revision, changed: false}`. Keep the previous snapshot. A change returns a replacement snapshot. |
-| `capcomd run review R --vfy V --require-verified --json` | Exit 0 if V has sufficient recorded proof at the observed refs. Exit 1 and inspect `review.verification.blockers` if that check fails. Other errors use the normal CLI error envelope. |
+| `capcomd run review R --vfy V --ref AGENT --target T --json` | Exit 0 if V has sufficient recorded proof at the observed refs. Exit 1 and inspect `review.verification.blockers` if that check fails. Other errors use the normal CLI error envelope. |
 | `capcomd run review R --vfy V --require-cases --json` | Requires a verified receipt **and** complete case evidence. Exit 1 for unknown or incomplete coverage, including a missing or damaged artifact. |
 
 List and inbox page through 20 **runs** by default. Set `--limit` from 1 to 100. Pass `nextCursor` back with
@@ -28,7 +28,16 @@ appear on the next scan from the beginning. An expired cursor requires a fresh s
 
 The review revision belongs to one run's scope log. It differs from the merged event sequence below. A cursor ahead of
 the scope is a conflict. External Git movements do not advance the cursor, so `--vfy` always requires a fresh read.
-With `--vfy` alone exit 0 means the read succeeded. Check `verification.verified` or pass `--require-verified`.
+Selecting `--vfy` requires verified evidence by default. `--require-verified` remains valid. For diagnostic reads,
+`--inspect-only` makes a readable verdict exit 0 while preserving the verdict and blockers. It conflicts with either
+explicit requirement. Progress reads without `--vfy` still report read success.
+
+Pass the expected `--ref` and `--target` from the task when resuming. A different agent or branch gives
+`ref_mismatch` and a different target gives `target_mismatch`. Use the original ref type. A branch-only
+verification cannot stand in for a worker. Agent receipts require the finished worker's current branch and commit
+(`agent_subject_mismatch`), the named check pinned at spawn if any (`pinned_check_mismatch`), and a finished
+turn with no retained wake or incomplete typed handback (`agent_incomplete`). A prose handback is supported.
+The worker's own account of a passing check supplies no proof.
 A run can have several independent verifications. Choose the operation whose branch, commit, target and claims match the
 task. Compare `commit` and `targetSha` with the inputs, then use `combinedSha` and `combinedTree` to identify the tested result.
 A positive receipt covers that operation only. It grants no approval and does not trigger a merge.
@@ -136,6 +145,14 @@ reported a cost also has `notionalUsd` (the API-price estimate) and `billing`; `
 `totals.notionalUsd` sum it over the subtree / run. It is never added to `usd` and never counts against a budget.
 
 ## Verify: `capcomd verify <runId> --ref <agt|branch> --json` → `{id, kind:"verify", state, …data, result}`
+
+The host CLI checks a fresh receipt for an agent ID, including when replaying a key. For a branch, request
+`--require-verified` for the same evidence checks. Either form takes `--require-cases` to require complete
+case coverage as well. In these modes `verification` has the same shape as `review.verification`. Exit 0 and
+`ok: true` require verified proof. An operation can have `state: "passed"` and exit 1 with `ok: false`, for example
+when it found the commit already merged and ran no check. Read `verification.blockers`. The operation record
+stays unchanged. A branch verification without either flag, MCP and the in-VM command retain their operation
+semantics. Use the host CLI's selected review before relying on those results for handoff.
 
 `state` is `passed` | `failed`, or `running` while an in-VM verify waits on its reviewer (poll with the
 same `--key`; the CLI does). The data echoes `ref, agentId, branch, target, check?, checks, acceptance,

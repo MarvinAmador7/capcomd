@@ -1,5 +1,6 @@
 import type { ScopeAgent, ScopeOp } from "../actors/scope";
 import type { Evidence } from "../verification/store";
+import { HANDBACK } from "../schemas/builtin";
 import { caseSummary } from "../verification/case-summary";
 import { goalState } from "./goal-state";
 
@@ -7,8 +8,10 @@ const text = (v: unknown) => typeof v === "string" && v ? v : null;
 type Obligation = { claimId: string; kind: string; key: string; required: boolean };
 
 /** Deliberately leave command text, environment, raw logs and agent messages in their own stores. */
-export function reviewAgent(a: Pick<ScopeAgent, "agentId" | "parent" | "status" | "held" | "epoch" | "result" | "checkpoint">) {
+export function reviewAgent(a: Pick<ScopeAgent, "agentId" | "parent" | "status" | "held" | "epoch" | "result" | "checkpoint">, pinnedCheck: unknown) {
+  const typed = a.result?.typed as { schema?: unknown; value?: { status?: unknown } } | undefined;
   return { id: a.agentId, parent: a.parent, status: a.status, held: a.held, epoch: a.epoch,
+    pinnedCheck: text(pinnedCheck), handback: typed?.schema === HANDBACK ? text(typed.value?.status) ?? "invalid" : null,
     reason: text(a.result?.errorKind), checkpoint: a.checkpoint?.sha ?? null, branch: text(a.result?.branch), commit: text(a.result?.commit) };
 }
 
@@ -40,7 +43,7 @@ export function reviewOp(op: ScopeOp, selected = true) {
       d.claims.every(a => asked.some(b => a?.kind === b.kind && a?.key === b.key)));
   return {
     id: op.id, kind: op.kind, state: op.state, agent: d.agentId ?? null,
-    branch: d.branch ?? null, target: d.target ?? null, require: d.require ?? null,
+    namedCheck: text(d.check), branch: d.branch ?? null, target: d.target ?? null, require: d.require ?? null,
     commit: s?.commit ?? r?.commit ?? d.sha ?? null, targetSha: s?.targetSha ?? null,
     combinedTree: s?.combinedTree ?? null, combinedSha: s?.combinedSha ?? null,
     landed: op.state === "merged" ? r?.sha ?? null : null,
@@ -67,7 +70,8 @@ const sha = (value: unknown) => typeof value === "string" && /^(?:[0-9a-f]{40}|[
 /** A receipt concerns exactly one verification. It never certifies an entire goal,
  * authorizes a merge, or infers test-case coverage from a command's output. */
 export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string, heads?: Record<string, string | null>, sealed: readonly Evidence[] = [],
-  cases?: { required: boolean; read: (digest: string) => Uint8Array | null }) {
+  cases?: { required: boolean; read: (digest: string) => Uint8Array | null },
+  expected: { ref?: string; target?: string } = {}) {
   const { agents, operations: ops, questions } = snap;
   const approvals = ops.filter(o => o.state === "awaiting_approval").map(o => o.id);
   const running = ops.filter(o => o.state === "running").map(o => o.id);
@@ -78,6 +82,17 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
   let coverage: ReturnType<typeof caseSummary> = null;
   if (subject) {
     const v = subject;
+    if (expected.ref !== undefined && expected.ref !== (v.agent ?? v.branch)) blockers.add("ref_mismatch");
+    if (expected.target !== undefined && expected.target !== v.target) blockers.add("target_mismatch");
+    // Re-read the actual hand-back on every receipt, including keyed replays. A worker can
+    // resume or return a different commit while the previously tested refs are still live.
+    if (v.agent != null) {
+      const worker = agents.find(a => a.id === v.agent);
+      if (!worker || worker.status !== "done" || worker.held ||
+          (worker.handback !== null && worker.handback !== "done")) blockers.add("agent_incomplete");
+      if (!worker || worker.branch !== v.branch || worker.commit !== v.commit) blockers.add("agent_subject_mismatch");
+      if (worker && worker.pinnedCheck !== null && worker.pinnedCheck !== v.namedCheck) blockers.add("pinned_check_mismatch");
+    }
     if (waiting) blockers.add("pending_decision");
     if (running.length) blockers.add("operation_running");
     if (state === "failed" || state === "cancelled") blockers.add("run_" + state);
@@ -122,8 +137,8 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
   if (state === "running" || state === "new" && !latest) next.push(["capcomd", "run", "review", runId, "--since-seq", String(snap.revision), "--timeout-ms", "30000", "--json"]);
   if (!next.length) next.push(["capcomd", "evidence", "list", runId, "--json"]);
   const operations = ops.map(o => {
-    const { id, kind, state, branch, target, agent, commit, outcome, evidence, cause, landed, require, decision, combinedSha, combinedTree, targetSha } = o;
-    return Object.fromEntries(Object.entries({ id, kind, state, branch, target, agent, commit, outcome, evidence, cause, landed, require, decision, combinedSha, combinedTree, targetSha }).filter(([, v]) => v != null));
+    const { id, kind, state, branch, target, agent, namedCheck, commit, outcome, evidence, cause, landed, require, decision, combinedSha, combinedTree, targetSha } = o;
+    return Object.fromEntries(Object.entries({ id, kind, state, branch, target, agent, namedCheck, commit, outcome, evidence, cause, landed, require, decision, combinedSha, combinedTree, targetSha }).filter(([, v]) => v != null));
   });
   return { runId, revision: snap.revision, state, questions, approvals, running,
     agents, operations, next, verification: selected ? {

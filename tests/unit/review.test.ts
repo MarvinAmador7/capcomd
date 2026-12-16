@@ -74,3 +74,26 @@ test("a fresh key cannot bury a counterexample, and only the exact verified land
   expect(review({ operations: [...snap().operations, merge] }, landed).verification?.verified).toBe(true);
   expect(review({ operations: [...snap().operations, { ...merge, require: "other" }] }, landed).verification?.verified).toBe(false);
 });
+
+test("an agent receipt belongs to the finished worker, its current commit and its pinned check", () => {
+  const { op, records, snap } = fixture();
+  op.data.agentId = "agt-worker";
+  op.data.check = "unit";
+  const agent = { id: "agt-worker", parent: null, status: "done" as const, held: false, epoch: 1, reason: null, checkpoint: null,
+    branch: "feature", commit: subject.commit, handback: "done", pinnedCheck: "unit" };
+  const receipt = (patch: Partial<ReviewSnapshot["agents"][number]> = {}, ref = agent.id, target = "main") =>
+    reviewRun("r", { ...snap(), agents: [{ ...agent, ...patch }] }, "v", heads, records, undefined, { ref, target }).verification!;
+  expect(receipt().verified).toBe(true);
+  expect(receipt({ handback: null, pinnedCheck: null }).verified).toBe(true);
+  for (const patch of [{ held: true }, { handback: "blocked" }, { handback: "partly" }, { handback: undefined }])
+    expect(receipt(patch).blockers).toContain("agent_incomplete");
+  expect(receipt({ id: "agt-other" }).blockers).toContain("agent_incomplete");
+  expect(receipt({ branch: "other" }).blockers).toContain("agent_subject_mismatch");
+  expect(receipt({ commit: null }).blockers).toContain("agent_subject_mismatch");
+  expect(receipt({ commit: "e".repeat(40) }).blockers).toContain("agent_subject_mismatch");
+  expect(receipt({ pinnedCheck: "integration" }).blockers).toContain("pinned_check_mismatch");
+  expect(receipt({}, "agt-other").blockers).toContain("ref_mismatch");
+  expect(receipt({}, agent.id, "release").blockers).toContain("target_mismatch");
+  delete op.data.agentId;
+  expect(receipt().blockers).toContain("ref_mismatch");
+});

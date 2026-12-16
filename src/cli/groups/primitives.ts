@@ -71,6 +71,8 @@ function claimLines(r: any): string {
 async function verifyCommand({ positionals, values, json }: Cmd): Promise<number> {
   const runId = positionals[1] ?? usage("runId required: capcomd verify <runId> --ref <agt|branch> [--check NAME | --checks CMD] [--red CMD] [--acceptance JSON|file] [--judge-profile P]");
   const ref = (values.ref as string | undefined) ?? positionals[2] ?? usage("--ref required (an agent id or a branch)");
+  if (!ref || values.target === "") usage("Provide a nonempty ref and target.");
+  if (values["inspect-only"] || values.vfy !== undefined) usage("Use --inspect-only and --vfy with capcomd run review.");
   let acceptance: unknown;
   if (values.acceptance) {
     const raw = String(values.acceptance);
@@ -93,9 +95,18 @@ async function verifyCommand({ positionals, values, json }: Cmd): Promise<number
     target: values.target as string | undefined, key: values.key as string | undefined, ...(claims.length ? { claims } : {}),
   }, { what: "capcomd verify", skipping: (s, why) => saySkipped("capcomd verify", s, why) });
   const r: any = a.done ? a.value : null;
-  if (json) out(r);
-  else console.log(`${r.id}: ${r.state}${r.result?.commit ? ` (${String(r.result.commit).slice(0, 12)})` : ""}${r.result?.checks?.reason ? ` ${r.result.checks.reason}` : ""}${r.result?.combined?.text ? `\n  ${r.result.combined.text}` : ""}${claims.length ? claimLines(r) : ""}`);
-  return r.state === "passed" ? EXIT.ok : EXIT.run_failed;
+  // The operation is durable. A handoff is a fresh observation and must never be cached in it.
+  const strict = ref.startsWith("agt-") || values["require-verified"] || values["require-cases"];
+  const proof = strict ? await (await import("../commands/run-review")).handoffReceipt(
+    runId, r.id, ref, values.target ?? r.target, !!values["require-cases"],
+  ) : null;
+  const ok = r.state === "passed" && (!strict || proof?.verified === true);
+  if (json) out(strict ? { ...r, ok, verification: proof } : r);
+  else {
+    console.log(`${r.id}: ${r.state}${r.result?.commit ? ` (${String(r.result.commit).slice(0, 12)})` : ""}${r.result?.checks?.reason ? ` ${r.result.checks.reason}` : ""}${r.result?.combined?.text ? `\n  ${r.result.combined.text}` : ""}${claims.length ? claimLines(r) : ""}`);
+    if (strict) console.log(proof?.verified ? "Recorded checks and claims verified" : "Unverified", ...(proof?.blockers ?? []));
+  }
+  return ok ? EXIT.ok : EXIT.run_failed;
 }
 
 /** `capcomd check` */

@@ -60,12 +60,15 @@ test("the base controls required cases, raw text cannot prove them, and an absen
 			["early", 'test("last", () => {}); afterAll(() => process.exit(0));', "inconclusive"],
 		] as const) {
 			await push(w, branch, body);
-			const v = (await w.cj(verify(run, branch))).j;
+			const immediate = await w.cj([...verify(run, branch), "--require-cases"]);
+			const v = immediate.j;
 			if (v?.result?.outcome !== outcome) console.log(branch, v?.error ?? v?.result?.checks);
 			expect(v.result.outcome).toBe(outcome);
 			const proof = await w.cj(review(run, v.id));
 			const good = outcome === "passed";
 			expect(proof.code).toBe(good ? 0 : 1);
+			expect(immediate.code).toBe(proof.code);
+			expect(v.verification).toEqual(proof.j.review.verification);
 			expect(proof.j.review.verification).toMatchObject({ verified: good, caseCoverage: good ? "complete" : "incomplete" });
 			if (!good) continue;
 			expect(proof.j.review.verification.caseCounts).toMatchObject({ files: 2, total: 3, passed: 3 });

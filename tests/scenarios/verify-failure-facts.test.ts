@@ -162,7 +162,9 @@ test("simultaneous requests share only the same verification, including before i
 
 test("review binds a check receipt to live refs and a cursor never caches a verification", async () => {
   const { v, run, commit } = await verified("reviewed-proof", "sh check.sh pass");
-  const args = ["run", "review", run, "--vfy", v.id, "--require-verified"];
+  const args = ["run", "review", run, "--vfy", v.id];
+  for (const invalid of [["--ref", "reviewed-proof"], ["--inspect-only"], ["--vfy", ""], ["--vfy", v.id, "--inspect-only", "--require-verified"]])
+    expect((await w.cj(["run", "review", run, ...invalid])).code).toBe(2);
   const current = await w.cj(args);
   expect(current.j.review?.verification).toMatchObject({ id: v.id, verified: true, blockers: [], caseCoverage: "unknown" });
   expect(current.code).toBe(0);
@@ -201,6 +203,10 @@ test("review binds a check receipt to live refs and a cursor never caches a veri
   await w.repo.seed.ok(["push", "origin", "reviewed-proof:trunk"]);
   const stale = await w.cj(args);
   expect(stale.code).toBe(1);
+  expect(stale.j.ok).toBe(false);
+  const inspect = await w.cj([...args, "--inspect-only"]);
+  expect(inspect.code).toBe(0);
+  expect(inspect.j.review.verification).toEqual(stale.j.review.verification);
   expect(stale.j.review.verification.blockers).toContain("target_moved");
   const briefStale = await w.cj([...args, "--brief"]);
   expect(briefStale.code).toBe(1);

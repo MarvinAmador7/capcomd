@@ -3,17 +3,53 @@ import { RelayError, EXIT } from "../../core/errors";
 import { existingActor } from "../../core/relay";
 import { type Cmd, usage, out } from "../groups/common";
 
+const reviewScope = (runId: string) => existingActor("scope", [runId]);
+
+/** The same fresh read backs an immediate CLI handoff and a driver returning later. */
+async function readReview(runId: string, scope: Awaited<ReturnType<typeof reviewScope>>, vfy: string | undefined,
+  requireCases: boolean, expected: { ref?: string; target?: string }) {
+  const { reviewRun } = await import("../../core/review");
+  const op = vfy ? await scope?.reviewRefs({ opId: vfy }) : null;
+  let heads: Record<string, string | null> | undefined;
+  if (scope && op?.branch && op.target) {
+    const { RUN_REPO_KV } = await import("../../merge/run-config");
+    const config = (await scope.kvGet({ k: RUN_REPO_KV }))?.value;
+    if (config && typeof config === "object") {
+      const cfg = (await import("../../merge/config")).loadMergeConfig(config as Record<string, string>);
+      if (cfg) heads = await (await import("../../merge/repo")).remoteHeads(cfg, [op.branch, op.target]).catch(() => undefined);
+    }
+  }
+  // Only a fresh verification request needs the private store. Missing keys, invalid seals and
+  // inaccessible records cannot be replaced by a passing operation summary.
+  const evidence = op ? await (async () => {
+    const { openStore } = await import("../../verification/store");
+    const store = openStore((await import("../../utils/home")).stateDir());
+    return { sealed: store.listRecords(runId, { vfyId: op.id }).filter(e => store.verifySeal(e)), read: store.readBlob };
+  })() : undefined;
+  const snap = await scope?.reviewSnapshot({ verification: vfy });
+  if (!snap) throw new RelayError("not_found", `Run ${runId} not found`, "Use capcomd run list.");
+  const review = reviewRun(runId, snap, vfy, heads, evidence?.sealed, { required: requireCases, read: evidence?.read ?? (() => null) }, expected);
+  return { review, snap };
+}
+
+export async function handoffReceipt(runId: string, id: string, ref: string, target: string, requireCases: boolean) {
+  const { review } = await readReview(runId, await reviewScope(runId), id, requireCases, { ref, target });
+  return review.verification;
+}
+
 /** These reads must never fall through to goal creation. */
 export async function readRuns({ positionals, values, json }: Cmd): Promise<number> {
-  const strict = values["require-verified"] || values["require-cases"];
+  const requested = values["require-verified"] || values["require-cases"];
+  const options = requested || values["inspect-only"] || values.ref !== undefined || values.target !== undefined;
   if (positionals[1] === "review") {
     if (values.limit !== undefined || values.cursor !== undefined) usage("Use --since-seq to resume a review.");
     const runId = positionals[2];
     const vfy = values.vfy as string | undefined;
-    if (!runId || positionals.length !== 3 || (strict && !vfy))
-      usage("capcomd run review <runId> [--vfy <id> [--require-verified | --require-cases]] [--json]");
-    const { reviewRun, briefReview, countStatuses } = await import("../../core/review");
-    const scope = await existingActor("scope", [runId]);
+    if (!runId || positionals.length !== 3 || (options && !vfy) || vfy === "" || values.ref === "" || values.target === "" ||
+        (requested && values["inspect-only"]))
+      usage("capcomd run review <runId> [--vfy <id> [--ref AGENT|BRANCH] [--target T] [--require-verified | --require-cases | --inspect-only]] [--json]");
+    const { briefReview, countStatuses } = await import("../../core/review");
+    const scope = await reviewScope(runId);
     const since = values["since-seq"] === undefined ? null : Number(values["since-seq"]);
     const wait = Number(values["timeout-ms"] ?? 0);
     if (since !== null && (!Number.isSafeInteger(since) || since < 0 || vfy) ||
@@ -30,27 +66,8 @@ export async function readRuns({ positionals, values, json }: Cmd): Promise<numb
       out({ review: { ...briefReview(runId, progress), changed: true } });
       return EXIT.ok;
     }
-    const op = vfy ? await scope?.reviewRefs({ opId: vfy }) : null;
-    let heads: Record<string, string | null> | undefined;
-    if (scope && op?.branch && op.target) {
-      const { RUN_REPO_KV } = await import("../../merge/run-config");
-      const config = (await scope.kvGet({ k: RUN_REPO_KV }))?.value;
-      if (config && typeof config === "object") {
-        const cfg = (await import("../../merge/config")).loadMergeConfig(config as Record<string, string>);
-        if (cfg) heads = await (await import("../../merge/repo")).remoteHeads(cfg, [op.branch, op.target]).catch(() => undefined);
-      }
-    }
-    // Only a fresh verification request needs the private store. Missing keys, invalid seals and
-    // inaccessible records cannot be replaced by a passing operation summary.
-    const evidence = op ? await (async () => {
-      const { openStore } = await import("../../verification/store");
-      const store = openStore((await import("../../utils/home")).stateDir());
-      return { sealed: store.listRecords(runId, { vfyId: op.id }).filter(e => store.verifySeal(e)), read: store.readBlob };
-    })() : undefined;
-    const snap = await scope?.reviewSnapshot({ verification: vfy });
-    if (!snap) throw new RelayError("not_found", `Run ${runId} not found`, "Use capcomd run list.");
-    const review = reviewRun(runId, snap, vfy, heads, evidence?.sealed, { required: !!values["require-cases"], read: evidence?.read ?? (() => null) });
-    const ok = !strict || review.verification?.verified === true;
+    const { review, snap } = await readReview(runId, scope, vfy, !!values["require-cases"], { ref: values.ref, target: values.target });
+    const ok = !vfy || !!values["inspect-only"] || review.verification?.verified === true;
     if (values.brief) {
       const brief = briefReview(runId, {
         revision: review.revision, state: review.state, agentsByStatus: countStatuses(review.agents.map(a => a.status)),
@@ -69,7 +86,7 @@ export async function readRuns({ positionals, values, json }: Cmd): Promise<numb
     return ok ? EXIT.ok : EXIT.run_failed;
   }
   if (values["since-seq"] !== undefined || values["timeout-ms"] !== undefined) usage("Use --cursor to continue a list or inbox page.");
-  if (positionals.length !== 2 || values.vfy !== undefined || strict)
+  if (positionals.length !== 2 || values.vfy !== undefined || options)
     usage("Use capcomd run list or capcomd run inbox [--limit N] [--cursor RUN].");
   const limit = Number(values.limit ?? 20);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) usage("--limit must be an integer from 1 to 100.");
