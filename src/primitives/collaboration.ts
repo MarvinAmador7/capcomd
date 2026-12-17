@@ -102,7 +102,25 @@ export type Plan = Extract<Command, { action: "plan" }>["tasks"][number];
 export const workActions = WorkCommand.options.map((o) => o.shape.action.value);
 export function boardSchema(verb?: string) {
   const entries = WorkCommand.options.filter((o) => !verb || o.shape.action.value === verb);
-  return { version: 2, commands: entries.map((o) => z.toJSONSchema(o, { io: "input" })) };
+  const commands = entries.map((o) => z.toJSONSchema(o, { io: "input" }));
+  // Preserve the normalized schemas for existing clients. A caller asking for a
+  // single verb also gets the exact JSON object to build for --data / MCP data.
+  const command = commands[0];
+  if (!verb || !command) return { version: 2, commands };
+  const properties = { ...command.properties };
+  const outsideData = [];
+  for (const [field, cli] of Object.entries({ action: "verb", task: "task ID", epoch: "--epoch", leaseMs: "--lease-ms" })) {
+    if (!Object.hasOwn(properties, field)) continue;
+    outsideData.push({ field, cli, required: command.required?.includes(field) ?? false });
+    delete properties[field];
+  }
+  const required = command.required?.filter((k) => Object.hasOwn(properties, k));
+  const dataSchema = {
+    ...command,
+    description: "Use this object for --data or MCP data. " + (command.description ?? ""),
+    properties, required,
+  };
+  return { version: 2, outsideData, dataSchema, commands };
 }
 export const isWorkAction = (action: string, taskId?: string) =>
   (typeof taskId === "string" && taskId.startsWith("wrk-")) ||

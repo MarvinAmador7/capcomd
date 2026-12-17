@@ -141,7 +141,14 @@ test("receipt substitution, stale snapshots and claims without case coverage fai
 });
 
 test("submit schema explains conditional fields without suggesting an empty dependency list", () => {
-  const schema = boardSchema("submit").commands[0]!;
+  const discovery = boardSchema("submit");
+  const schema = discovery.commands[0]!;
+  expect(schema.required).toContain("action");
+  expect(discovery.dataSchema?.required).toEqual(["outcome", "revision", "artifact"]);
+  expect(discovery.outsideData?.map((x) => x.field)).toEqual(["action", "task", "epoch"]);
+  for (const key of ["action", "task", "epoch"]) expect(discovery.dataSchema?.properties).not.toHaveProperty(key);
+  expect(discovery.dataSchema?.properties.inputs).toEqual(schema.properties?.inputs);
+  expect(boardSchema("plan").dataSchema?.properties.tasks).toEqual(boardSchema("plan").commands[0]?.properties?.tasks);
   expect(schema.properties?.inputs).toMatchObject({ description: expect.stringContaining("submit.data.inputs") });
   expect(schema.properties?.inputs).not.toHaveProperty("default");
   expect(schema.properties?.commit).toMatchObject({ description: expect.stringContaining("verified") });

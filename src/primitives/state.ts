@@ -100,12 +100,18 @@ type WorkArgs = { action: string; task?: string; data?: unknown; epoch?: number;
   since?: number; timeoutMs?: number; limit?: number; key?: string };
 export function boardCommand(a: WorkArgs): Command {
   const raw: Record<string,unknown> = {};
-  const bad = (msg:string):never => { throw new RelayError("usage",msg,"Read task schema for contract commands. Put outcome fields in --data JSON."); };
+  const bad = (msg:string):never => { throw new RelayError("usage",msg,"Read dataSchema in task schema VERB. Pass the task ID and lease epoch separately."); };
   if (a.key !== undefined && (typeof a.key !== "string" || !a.key.length || a.key.length>256)) bad("Invalid board key");
   if (a.data !== undefined) {
     if (!a.data || typeof a.data !== "object" || Array.isArray(a.data)) bad("Expected a data object");
     for (const [k,v] of Object.entries(a.data as object)) {
-      if (["__proto__","action","task","constructor"].includes(k)) bad("Unexpected data field "+k);
+      // A complete normalized command can be replayed as data. Routing still
+      // comes from the transport, and a repeated lease must match exactly.
+      if (k === "action" || k === "task" || (k === "epoch" && a.epoch !== undefined)) {
+        if (a[k] === undefined || v !== a[k]) bad("Conflicting data field " + k);
+        continue;
+      }
+      if (k === "__proto__" || k === "constructor") bad("Unexpected data field " + k);
       raw[k] = v;
     }
   }

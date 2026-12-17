@@ -96,7 +96,14 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
     ["task", "submit", run, b.task, ...data({ outcome: "ui", revision: 1, epoch: 1, artifact: "view", inputs: ["wrong"] })],
     true,
   );
-  const rendered = await ui("submit", { ...draft.data, epoch: lease.epoch, artifact: "view" });
+  const normalized = { action: "submit", task: b.task, epoch: lease.epoch, ...draft.data, artifact: "view" };
+  const send = ["task", "submit", run, b.task, "--epoch", String(lease.epoch), "--key", "from-schema"];
+  for (const mismatch of [{ action: "accept" }, { task: a.task }, { epoch: lease.epoch + 1 }, { epoch: String(lease.epoch) }]) {
+    const error = await cli([...send, ...data({ ...normalized, ...mismatch })], true);
+    expect(error.error.message).toContain("Conflicting data field");
+  }
+  const rendered = await cli([...send, ...data({ ...draft.data, artifact: "view" })]);
+  expect(await cli([...send, ...data(normalized)])).toEqual(rendered);
   const decision = (await ui("show", {})).task.outcomes[0].accept;
   expect(decision.data.submission).toBe(rendered.id);
   expect(decision.required).toContain("reason");
@@ -117,7 +124,7 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
   const date = await cli(reply);
   expect(await cli(reply)).toEqual(date);
   expect((await resumed.wakeArm(arm)).wake.state).toBe("fired");
-  expect((await resumed.wakeArm({...arm, key:"new-transport-id"})).replayed).toBe(true);
+  expect((await resumed.wakeArm({ ...arm, key: "new-transport-id" })).replayed).toBe(true);
   expect(await resumed.inbox({ agentId: "agt-lead" })).toHaveLength(1);
   await task("resolve", { outcome: "live", revision: 1, need: second.need, offer: date.offer });
   await task("resolve", { outcome: "live", revision: 1, need: n.id, offer: r.id });

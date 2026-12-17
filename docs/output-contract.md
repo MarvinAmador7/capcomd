@@ -109,7 +109,7 @@ different file content is a conflict. Use `--literal-goal` for a positional goal
 ## Outcome contracts
 
 [Task contracts](task-contracts.md) define the v2 plan, role permissions, submission and acceptance rules.
-Use `task schema [verb] --json` to discover fields. `task work <runId> --json` returns
+Use `task schema VERB --json` for the payload (`dataSchema`), routing and lease fields (`outsideData`) and full command (`commands`). `task work <runId> --json` returns
 `{tasks, cursor, more}` and `task history <runId> <wrk-id> --json` returns `{events, cursor, more}`.
 Each task has a version for assignment changes, an epoch for the holder, a cursor for reading changes and
 independent outcome revisions. A `task.changed` event is a hint to read the current state.

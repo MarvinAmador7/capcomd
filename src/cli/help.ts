@@ -134,7 +134,7 @@ Usage:
   capcomd title <runId> <agt> <2-4 words>   name an agent's tab (as the driving harness: the agent's own later renames
                                        replace it; a title the user gave in the apps stays until they clear it)
   capcomd skills                         skills send --skill attaches (bundled and ~/.claude/skills): the agent reads each with the message
-  capcomd task schema [verb] --json    discover the v2 command fields
+  capcomd task schema [verb] --json    use dataSchema for --data and outsideData for routing and leases
   For each outcome, task work and task show give submit.required and submit.data. Add the missing fields and pass --epoch E.
   capcomd task plan <runId> --data '{"version":2,"tasks":[…]}' [--key K]   ·   task work <runId> [--since-seq N] [--limit N]
   capcomd task show|history|wait <runId> <wrk-id>   (history/wait resume with --since-seq N)
