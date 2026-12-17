@@ -18,6 +18,7 @@ import {
   type Fail,
   type Work,
 } from "../primitives/collaboration";
+import { ACTION_SQL, actionBoundary, actionPage, indexActions, readers } from "./board-actions";
 import { paramsHash } from "../primitives/policy";
 
 export const BOARD_SQL = [
@@ -30,6 +31,7 @@ export const BOARD_SQL = [
   "CREATE TABLE IF NOT EXISTS board_history (seq INTEGER PRIMARY KEY, task_id TEXT, body TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS board_thread ON board_history(task_id,seq)",
   "CREATE TABLE IF NOT EXISTS board_writes (idem TEXT PRIMARY KEY, hash TEXT, result TEXT)",
+  ...ACTION_SQL,
 ];
 export type BoardCall = { who: string; cmd: Command; key?: string; proof?: Omit<Receipt, "started"> };
 type Append = (tx: RawAccess, type: "TASK_CHANGED", agent: null, data: Record<string, unknown>, key: string) => Promise<void>;
@@ -55,14 +57,9 @@ async function save(tx: RawAccess, w: Work, cmd: Command) {
     return;
   }
   if (!fresh) await tx.execute("DELETE FROM board_access WHERE task_id=?", w.taskId);
-  const readers = [...new Set([
-    "driver",
-    w.owner,
-    ...w.workers,
-    ...w.outcomes.flatMap((o) => o.needs.filter((n) => !n.resolution).map((n) => n.to)),
-  ])];
-  for (let i = 0; i < readers.length; i += 32) {
-    const batch = readers.slice(i, i + 32);
+  const principals = readers(w);
+  for (let i = 0; i < principals.length; i += 32) {
+    const batch = principals.slice(i, i + 32);
     await tx.execute("INSERT INTO board_access VALUES " + batch.map(() => "(?,?,?)").join(","),
       ...batch.flatMap((principal) => [principal, w.taskId, w.cursor]));
   }
@@ -103,23 +100,35 @@ async function workPage(
   const limit = cmd.limit ?? (cmd.brief ? WORK_SCAN : 20);
   const tasks = [];
   let cursor = cmd.since;
-  let refreshAt: number | undefined;
+  const indexed = !task && cmd.next;
   let bytes = 128; // envelope including cursors, refresh deadline and untrusted marker
   let more = false;
+  let warming = false;
   for (let scanned = 0; scanned < WORK_SCAN; ) {
-    const size = Math.min(50, WORK_SCAN - scanned, cmd.next ? WORK_SCAN : limit - tasks.length);
+    // If a small page encountered legacy rows, backfill in batches even
+    // for --limit 1. The response still stops at the first requested match.
+    const size = Math.min(50, WORK_SCAN - scanned, warming ? 50 : limit - tasks.length);
     const rows = task
       ? []
-      : await tx.execute(
-          "SELECT w.body FROM board_access a JOIN board_work w ON a.task_id=w.task_id WHERE a.principal=? AND a.cursor>? ORDER BY a.cursor LIMIT ?",
-          who,
-          cursor,
-          size + 1,
-        );
+      : indexed
+        ? await actionPage(tx, who, indexed, cursor, now, size + 1)
+        : await tx.execute(
+            "SELECT w.body FROM board_access a JOIN board_work w ON a.task_id=w.task_id WHERE a.principal=? AND a.cursor>? ORDER BY a.cursor LIMIT ?",
+            who,
+            cursor,
+            size + 1,
+          );
     const page = task ? (task.cursor > cursor ? [task] : []) : rows.slice(0, size).map(decode);
     more = rows.length > size;
-    const board = await hydrate(tx, page.filter((w) => member(w, who)));
+    const pending = indexed ? page.filter((_, i) => rows[i]!.action === "@pending") : [];
+    warming = pending.length > 0;
+    const board = await hydrate(tx, warming ? page : page.filter((w) => member(w, who)));
+    if (pending.length) await indexActions(tx, board, pending);
     for (const w of page) {
+      if (indexed && !visible(w, who)) {
+        cursor = w.cursor;
+        continue;
+      }
       const inspection = inspectWork(board, w, who, now);
       if (!cmd.next || inspection.next.includes(cmd.next)) {
         const item = cmd.brief ? briefWork(w, inspection) : project(board, w, who, now, false, inspection);
@@ -130,9 +139,6 @@ async function workPage(
         }
         tasks.push(item);
       }
-      // A skipped lease may become claimable without another scope event.
-      if (cmd.next && inspection.info && w.leaseUntil > now && w.workers.includes(who) && w.holder !== who)
-        refreshAt = Math.min(refreshAt ?? Infinity, w.leaseUntil);
       cursor = w.cursor;
       if (tasks.length === limit) {
         more ||= w !== page.at(-1);
@@ -142,7 +148,15 @@ async function workPage(
     scanned += page.length;
     if (!more || tasks.length === limit || bytes > 16 * 1024) break;
   }
-  return { tasks, cursor, more, ...(cmd.brief ? { untrusted: true } : {}), ...(refreshAt ? { refreshAt } : {}) };
+  // A filtered page can skip many nonmatches, including a leased task
+  // that becomes claimable without another event. Keep single-ID reads local.
+  const boundary = indexed
+    ? await actionBoundary(tx, who, cmd.since, now, more ? cursor : undefined)
+    : { cursor };
+  const page = { tasks, ...boundary, more, ...(cmd.brief ? { untrusted: true } : {}) };
+  if (cmd.next && task && cursor > cmd.since && task.leaseUntil > now && task.workers.includes(who) && task.holder !== who)
+    return { ...page, refreshAt: task.leaseUntil };
+  return page;
 }
 
 // Don't split a record. Always advance by at least one item even if a single
@@ -245,6 +259,7 @@ export async function boardTx(
     }
   }
   const id = "act-" + randomUUID();
+  const previousCursor = task?.cursor;
   const dirty = applyWork(board, cmd, who, id, cursor, now, fail, proof);
   const changed = [];
   for (const taskId of dirty) {
@@ -263,6 +278,26 @@ export async function boardTx(
     const revisions = cmd.action === "revise" ? w.outcomes.map(o => ({id:o.id,revision:o.revision})) : undefined;
     const event = { ...result, id, at: now, by: who, action, data, candidate, revisions, ...(direct && proof ? { proof } : {}) };
     await tx.execute("INSERT INTO board_history VALUES (?,?,?)", w.cursor, taskId, JSON.stringify(event));
+  }
+  if (cmd.action === "checkpoint" || cmd.action === "renew") {
+    // Neither changes the action sets on either side of expiry. Move the
+    // existing rows (including any upgrade markers) without reloading inputs.
+    const w = board.get(cmd.task)!;
+    await tx.execute(
+      `UPDATE board_actions SET cursor=?,
+         starts=CASE WHEN starts>0 THEN ? ELSE 0 END,
+         ends=CASE WHEN ends>0 THEN ? ELSE 0 END
+       WHERE task_id=? AND cursor=?`,
+      w.cursor, w.leaseUntil, w.leaseUntil, w.taskId, previousCursor,
+    );
+  } else {
+    // An acceptance can unblock consumers whose other inputs are outside
+    // the producer's neighborhood. Fill only missing direct dependencies.
+    const touched = [...dirty].map((key) => board.get(key)!);
+    const missing = new Set<string>();
+    for (const w of touched) for (const dep of dependencies(w)) if (!board.has(dep)) missing.add(dep);
+    await loadTasks(tx, board, missing);
+    await indexActions(tx, board, touched, cmd.action === "plan");
   }
   // Only new requests and decisions interrupt another agent. A waiting worker
   // subscribes explicitly. Replays return before either delivery path.

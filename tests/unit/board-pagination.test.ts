@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { BOARD_SQL, boardTx } from "../../src/actors/board-work";
 import { WorkCommand } from "../../src/primitives/collaboration";
@@ -80,11 +80,29 @@ test("linked batches load only their external inputs, compact scans preserve ord
     const task = item(0).task;
     await run("claim", { task });
     const filter = { brief: true, next: "submit", limit: 1 };
+    stats.bodies = 0;
+    const direct = await work(filter);
+    expect(direct.tasks.map((t) => t.taskId)).toEqual([task]);
+    expect(direct.more).toBe(false);
+    expect(stats.bodies).toBe(1);
+    stats.bodies = 0;
+    expect(await work({ next: "accept" })).toMatchObject({ tasks: [], cursor: 301, more: false });
+    expect(stats.bodies).toBe(0);
+
+    // Upgrade with an existing board. Cold pages stay bounded and index
+    // every reader, even when the first reader sees no matching tasks.
+    db.run("DROP TABLE board_actions");
+    for (const sql of BOARD_SQL) db.run(sql);
     const empty = await work(filter);
     expect(empty).toMatchObject({ tasks: [], more: true, cursor: 151 });
     const hit = await work({ ...filter, since: empty.cursor });
     expect(hit.tasks.map((t) => t.taskId)).toEqual([task]);
     expect(hit.more).toBe(false);
+    for (const sql of BOARD_SQL) db.run(sql);
+    stats.bodies = 0;
+    expect(await work(filter)).toEqual(direct);
+    expect(await run("work", filter, "agt-assistant")).toMatchObject({ tasks: [], cursor: 301, more: false });
+    expect(stats.bodies).toBe(1);
     expect(await work({ ...filter, since: hit.cursor })).toMatchObject({ tasks: [], more: false, cursor: hit.cursor });
     const one = await work({ next: "claim", limit: 1 });
     expect(one.tasks[0]?.taskId).toBe(item(1).task);
@@ -139,11 +157,123 @@ test("cursor-only writes keep every reader current and reassignment revokes peer
     const assigned = await run("assign", { task, version: answer.version, workers: ["agt-new"] });
     for (const removed of [holder, peer, workers[0]!]) {
       expect(await run("work", { brief: true }, removed)).toMatchObject({ tasks: [] });
+      expect(await run("work", { brief: true, next: "wait" }, removed)).toEqual({
+        tasks: [], cursor: 0, more: false, untrusted: true,
+      });
       await expect(run("show", { task }, removed)).rejects.toThrow("not_found");
     }
     expect(await run("work", { brief: true, next: "claim" }, "agt-new")).toMatchObject({
       cursor: assigned.cursor, tasks: [{ taskId: task }],
     });
+  } finally {
+    db.close();
+  }
+});
+
+test("claim and wait switch at the exact renewed deadline without an event or a stale takeover", async () => {
+  const { db, run, plan, stats } = fixture();
+  const clock = spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    const task = item(0).task;
+    await plan(item(0));
+    const worker = (next: string, extra = {}) => run("work", { next, brief: true, ...extra }, "agt-assistant");
+    await run("claim", { task, leaseMs: 100 });
+    await run("renew", { task, epoch: 1, leaseMs: 300 });
+    clock.mockReturnValue(1100);
+    stats.bodies = 0;
+    expect(await worker("claim")).toEqual({ tasks: [], cursor: 3, more: false, untrusted: true, refreshAt: 1300 });
+    expect(stats.bodies).toBe(0);
+    expect(await worker("claim", { task })).toMatchObject({ tasks: [], cursor: 3, refreshAt: 1300 });
+    expect(await worker("wait")).toMatchObject({ tasks: [{ taskId: task }], cursor: 3, refreshAt: 1300 });
+    clock.mockReturnValue(1300);
+    expect(await worker("claim")).toMatchObject({ tasks: [{ taskId: task }], cursor: 3 });
+    expect(await worker("wait")).toEqual({ tasks: [], cursor: 3, untrusted: true, more: false });
+    expect(await run("claim", { task, leaseMs: 150 }, "agt-assistant")).toMatchObject({ epoch: 2 });
+    await expect(run("renew", { task, epoch: 1 })).rejects.toThrow("lease_lost");
+    expect(await run("work", { next: "submit" })).toMatchObject({ tasks: [], cursor: 4, refreshAt: 1450 });
+    await run("release", { task, epoch: 2 }, "agt-assistant");
+    expect(await run("work", { next: "claim" })).not.toHaveProperty("refreshAt");
+  } finally {
+    clock.mockRestore();
+    db.close();
+  }
+});
+
+test("acceptance indexes all consumer inputs, revision removes the match, failed writes roll back", async () => {
+  const { db, run, plan, work } = fixture();
+  try {
+    const [a, b, c] = ["wrk-a", "wrk-b", "wrk-c"] as const;
+    const source = (task: string) => ({ ...item(0), task, workers: ["driver"], outcomes: [{ id: "x", expect: "Source" }] });
+    await plan(source(a), source(b), {
+      ...source(c), workers: ["agt-assistant"], after: [b], outcomes: [{ id: "view", expect: "Use both", requires: [a + ".x"] }],
+    });
+    const matching = () => run("work", { next: "claim", brief: true }, "agt-assistant");
+    const accept = async (task: string) => {
+      await run("claim", { task });
+      const current = { task, revision: 1, outcome: "x" };
+      const sub = await run("submit", { ...current, artifact: "source", epoch: 1 });
+      await run("accept", { ...current, submission: sub.id, reason: "reviewed" });
+    };
+    await accept(b);
+    expect(await matching()).toMatchObject({ tasks: [] });
+    await accept(a);
+    expect(await matching()).toMatchObject({ tasks: [{ taskId: c }] });
+    const before = await work({ next: "wait" });
+    db.run("CREATE TRIGGER reject_index BEFORE INSERT ON board_actions BEGIN SELECT RAISE(ABORT,'index fault'); END");
+    const revise = () => run("revise", { task: a, outcome: "x", revision: 1, replacement: source(a).outcomes[0], reason: "repair" });
+    await expect(revise()).rejects.toThrow("index fault");
+    expect(await matching()).toMatchObject({ tasks: [{ taskId: c }] });
+    expect(await work({ next: "wait" })).toEqual(before);
+    db.run("DROP TRIGGER reject_index");
+    await revise();
+    expect(await matching()).toMatchObject({ tasks: [] });
+    expect(await run("work", { next: "wait" }, "agt-assistant")).toMatchObject({ tasks: [{ taskId: c }] });
+  } finally {
+    db.close();
+  }
+});
+
+test("filtered queues agree with the live policy across routing, offers, rejection and a fresh submission", async () => {
+  const { db, run, plan } = fixture();
+  try {
+    const task = "wrk-check";
+    const worker = "agt-worker", peer = "agt-peer";
+    const current = { task, outcome: "sample", revision: 1 };
+    const actions = ["claim", "respond", "submit", "resolve", "route", "withdraw", "assign", "accept", "reject", "wait", "release"];
+    async function compare() {
+      for (const who of ["driver", worker, peer]) {
+        const full = await run("work", {}, who);
+        const tasks = full.tasks as { next: string[] }[];
+        for (const next of actions) {
+          const page = await run("work", { next }, who);
+          expect(page.tasks).toEqual(tasks.filter((w) => w.next.includes(next)));
+          expect(page.cursor).toBe(full.cursor);
+        }
+      }
+    }
+    await plan({ task, title: "Check", workers: [worker], peers: [peer], outcomes: [{ id: "sample", expect: "Example" }] });
+    await compare();
+    await run("claim", { task }, worker);
+    await run("checkpoint", { task, epoch: 1, note: "private" }, worker);
+    await compare();
+    const { need } = await run("need", { ...current, epoch: 1, ask: "Which?" }, worker);
+    await compare();
+    await run("route", { ...current, need, to: peer });
+    await compare();
+    await run("respond", { ...current, need, text: "Unknown", declined: true }, peer);
+    await compare();
+    const { offer } = await run("respond", { ...current, need, text: "Use A" }, peer);
+    await compare();
+    await run("resolve", { ...current, need, offer });
+    await compare();
+    const submit = () => run("submit", { ...current, epoch: 1, artifact: "sample" }, worker);
+    const first = await submit();
+    await compare();
+    await run("reject", { ...current, submission: first.id, reason: "Correct the example" });
+    await compare();
+    const second = await submit();
+    await run("accept", { ...current, submission: second.id, reason: "Checked" });
+    await compare();
   } finally {
     db.close();
   }

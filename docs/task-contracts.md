@@ -49,7 +49,7 @@ capcomd task show "$R" wrk-ui --json
 
 - `--brief` returns IDs, task cursors and suggested actions. Members also see titles, status and any lease deadline. The entire page is untrusted. A responder sees only the ID, cursor and actions until it uses `show` for the addressed request.
 - `--next ACTION` selects tasks whose `next` list contains that action for the caller. Try `respond` for questions or `accept` for reviews. Omit `--brief` to get the full drafts for matching tasks in one call. In MCP, use `action:"work"` and `data:{"brief":true,"next":"claim","limit":5}`.
-- Resume with the **page** cursor in `--since-seq` (MCP `data.since`). Each page scans at most 150 visible tasks. Keep reading while `more` is true, even on an empty page. Skipped tasks advance the cursor. Keep separate cursors per run, identity, task scope and action filter. A filtered stream finds matches and does not report when a task stops matching.
+- Resume with the **page** cursor in `--since-seq` (MCP `data.since`). Filtered reads use a per-agent action index. A page can skip directly over nonmatches and advance to the last visible cursor, even if it returns no tasks. On existing boards, the first filtered reads also index older tasks in batches of up to 150 per page. Keep reading while `more` is true, even on an empty page. Keep separate cursors per run, identity, task scope and action filter. A filtered stream finds matches and does not report when a task stops matching.
 - A lease can expire without a write. Keep the earliest `refreshAt` across filtered pages and start again without a cursor at that Unix millisecond timestamp. A claim can still race another worker.
 
 ## Build a submission from the current outcome
