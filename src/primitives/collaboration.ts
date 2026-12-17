@@ -65,17 +65,35 @@ export const WorkCommand = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("resolve"), ...reply, epoch: epoch.optional(), offer: id }),
   z.strictObject({ action: z.literal("withdraw"), ...reply, reason: line }),
-  z.strictObject({
-    action: z.literal("submit"),
-    ...held,
-    artifact: line,
-    inputs: z.array(id).max(2048).default([]),
-    commit: z
-      .string()
-      .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
-      .optional(),
-  }),
-  z.strictObject({ action: z.literal("accept"), ...current, submission: id, vfy: id.optional(), reason: line.optional() }),
+  z
+    .strictObject({
+      action: z.literal("submit"),
+      ...held,
+      artifact: line,
+      inputs: z
+        .array(id)
+        .max(2048)
+        .optional()
+        .transform((ids) => ids ?? [])
+        .describe(
+          "Required for dependencies. Copy submit.data.inputs from this outcome in task work or task show. Use accepted submission IDs, never output names or verification IDs.",
+        ),
+      commit: z
+        .string()
+        .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)
+        .optional()
+        .describe("Required for verified outcomes. Supply the full candidate Git commit."),
+    })
+    .describe("Read submit.required for the current data fields. Complete submit.data and pass the holder's epoch separately."),
+  z
+    .strictObject({
+      action: z.literal("accept"),
+      ...current,
+      submission: id,
+      vfy: id.optional().describe("Required for verified outcomes. Use the matching verification ID only at acceptance."),
+      reason: line.optional().describe("Required for decision-only outcomes. Omit vfy for those outcomes."),
+    })
+    .describe("The owner completes accept.data using accept.required from task work or task show."),
   z.strictObject({ action: z.literal("reject"), ...current, submission: id, reason: line }),
   z.strictObject({ action: z.literal("revise"), ...current, reason: line, replacement: requirement }),
 ]);
@@ -182,6 +200,39 @@ function pending(board: Board, o: Outcome) {
 }
 const blocked = (board: Board, w: Work) => (w.after ?? []).filter((t) => board.get(t)?.status !== "done");
 
+// Read and write paths must agree on the exact set, including whole-task
+// prerequisites and dynamic sources. Never infer what the worker consumed.
+function submissionContract(board: Board, w: Work, o: Outcome) {
+  const refs = new Set([...prerequisites(board, w), ...sources(o)]);
+  const inputs = [...refs].map((key) => {
+    const input = output(board, key)!;
+    return { output: key, revision: input.revision, accepted: input.accepted ? input.candidate : undefined };
+  });
+  const bindings = inputs.flatMap(({ output, revision, accepted }) =>
+    accepted ? [{ output, revision, submission: accepted.id }] : [],
+  );
+  const verified = !!o.verify;
+  const required = ["outcome", "revision", "artifact"];
+  if (inputs.length) required.push("inputs");
+  if (verified) required.push("commit");
+  return { inputs, required, verified, bindings: bindings.length === inputs.length ? bindings : null };
+}
+
+// A blocked outcome can describe its contract but must never advertise a
+// partial set of IDs as a usable submission. Epoch is a separate CLI/MCP field.
+function submissionDraft(contract: ReturnType<typeof submissionContract>, o: Outcome, waiting: boolean) {
+  const { bindings, required } = contract;
+  const data =
+    waiting || !bindings
+      ? null
+      : {
+          outcome: o.id,
+          revision: o.revision,
+          ...(bindings.length ? { inputs: bindings.map((x) => x.submission) } : {}),
+        };
+  return { required, data };
+}
+
 /** Only the addressed request crosses the boundary to a peer. No sibling checkpoint,
  * private conversation, unrelated artifact or worker capability travels with it. */
 export function project(board: Board, w: Work, who: string, now: number, detail = false) {
@@ -235,22 +286,30 @@ export function project(board: Board, w: Work, who: string, now: number, detail 
           next.add("withdraw");
         }
       }
+    const contract = detail || !o.candidate ? submissionContract(board, w, o) : undefined;
     const inputs = detail
-      ? [...new Set([...prerequisites(board, w), ...sources(o)])].map((k) => {
-          const input = output(board, k)!;
-          return {
-            output: k,
-            revision: input.revision,
-            ...(input.accepted ? { artifact: input.candidate!.artifact, submission: input.candidate!.id } : {}),
-          };
-        })
+      ? contract?.inputs.map(({ output, revision, accepted }) => ({
+          output,
+          revision,
+          ...(accepted ? { artifact: accepted.artifact, submission: accepted.id } : {}),
+        }))
       : undefined;
+    const submit = contract && !o.candidate ? submissionDraft(contract, o, state === "waiting") : undefined;
+    const accept =
+      owner && o.candidate && !o.accepted
+        ? {
+            required: ["outcome", "revision", "submission", o.verify ? "vfy" : "reason"],
+            data: { outcome: o.id, revision: o.revision, submission: o.candidate.id },
+          }
+        : undefined;
     return {
       id: o.id,
       revision: o.revision,
       state,
       blockers: holds,
       inputs,
+      submit,
+      accept,
       offers: o.needs
         .filter((n) => !n.resolution)
         .flatMap((n) => n.offers.map((a) => ({ need: n.id, offer: a.id, declined: a.declined }))),
@@ -476,13 +535,14 @@ export function applyWork(
         hold(cmd.epoch);
         ready();
         if (o.candidate || pending(board, o).length) fail("conflict", "This outcome has a pending submission or unresolved input");
-        if (o.verify && !cmd.commit) fail("usage", "A verified outcome needs the full candidate commit");
-        const inputs = [...new Set([...prerequisites(board, w), ...sources(o)])].map((k) => {
-          const x = output(board, k)!;
-          return { output: k, revision: x.revision, submission: x.candidate!.id };
-        });
-        if (inputs.length !== cmd.inputs.length || inputs.some((x) => !cmd.inputs.includes(x.submission)))
-          fail("conflict", "Pass the accepted submission IDs from this outcome's inputs");
+        const { bindings: inputs, verified } = submissionContract(board, w, o);
+        if (verified && !cmd.commit) fail("usage", "A verified outcome needs the full candidate commit");
+        const supplied = new Set(cmd.inputs);
+        if (!inputs || inputs.length !== cmd.inputs.length || inputs.some((x) => !supplied.has(x.submission)))
+          return fail(
+            "conflict",
+            "Inputs changed or missing. Read task show and copy this outcome's submit.data.inputs after checking the artifacts.",
+          );
         const resolutions = o.needs.map((n) => ({ need: n.id, by: n.resolution!.by, offer: n.resolution!.offer }));
         o.candidate = { id, by: who, epoch: w.epoch, artifact: cmd.artifact, commit: cmd.commit, inputs, resolutions };
         delete o.rejection;

@@ -114,6 +114,11 @@ Use `task schema [verb] --json` to discover fields. `task work <runId> --json` r
 Each task has a version for assignment changes, an epoch for the holder, a cursor for reading changes and
 independent outcome revisions. A `task.changed` event is a hint to read the current state.
 
+In `work` and `show`, an unsubmitted outcome includes `submit.required` (the required data keys)
+and `submit.data` (the current partial payload, null while blocked). Required `inputs` are prefilled
+with accepted submission IDs. Pass the epoch separately. The owner sees `accept.required` and
+`accept.data` for a pending submission. These drafts are snapshots. The write checks current state again.
+
 ## Events: `capcomd events <runId> [--since-seq N] [--follow [--until TYPE] [--timeout-ms N] [--from-start]]`
 
 Each event record (list: `events[]`; `--follow --json`: one line per event):

@@ -81,18 +81,26 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
       }),
     );
     const call: any = await mcp.callTool({ name: "capcomd_task", arguments: { runId: run, action: "show", task: b.task } });
-    expect(JSON.parse(call.content[0].text).task.outcomes[0].inputs[0].submission).toBe(sub.id);
+    const outcome = JSON.parse(call.content[0].text).task.outcomes[0];
+    expect(outcome.inputs[0].submission).toBe(sub.id);
+    expect(outcome.submit.data.inputs).toEqual([sub.id]);
+    expect(outcome.submit.required).toContain("inputs");
   } finally {
     await mcp.close();
   }
   const ui = (verb: string, fields: unknown) => cli(["task", verb, run, b.task, ...data(fields)]);
-  await ui("claim", {});
+  const lease = await ui("claim", {});
+  const draft = (await ui("work", {})).tasks[0].outcomes[0].submit;
+  expect(draft.data).toEqual({ outcome: "ui", revision: 1, inputs: [sub.id] });
   await cli(
     ["task", "submit", run, b.task, ...data({ outcome: "ui", revision: 1, epoch: 1, artifact: "view", inputs: ["wrong"] })],
     true,
   );
-  const rendered = await ui("submit", { outcome: "ui", revision: 1, epoch: 1, artifact: "view", inputs: [sub.id] });
-  await ui("accept", { outcome: "ui", revision: 1, submission: rendered.id, reason: "reviewed" });
+  const rendered = await ui("submit", { ...draft.data, epoch: lease.epoch, artifact: "view" });
+  const decision = (await ui("show", {})).task.outcomes[0].accept;
+  expect(decision.data.submission).toBe(rendered.id);
+  expect(decision.required).toContain("reason");
+  await ui("accept", { ...decision.data, reason: "reviewed" });
   const resumed = await scope();
   expect(await resumed.inbox({ agentId: "agt-lead" })).toHaveLength(0);
   const reply = [
@@ -134,8 +142,13 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   const spec = { id: "sample", expect: "Schema", verify: { ref: "schema", target: "trunk", check: "unit" } };
   await cli(["task", "plan", run, ...data({ version: 2, tasks: [{ ...item("wrk-schema"), outcomes: [spec] }] })]);
   await task("claim", {});
-  const sub = await task("submit", { ...current, epoch: 1, artifact: "schema.txt", commit });
-  const accept = { ...current, submission: sub.id };
+  const draft = (await task("work", {})).tasks[0].outcomes[0].submit;
+  expect(draft.required).toEqual(["outcome", "revision", "artifact", "commit"]);
+  const sub = await task("submit", { ...draft.data, epoch: 1, artifact: "schema.txt", commit });
+  const decision = (await task("show", {})).task.outcomes[0].accept;
+  expect(decision.required).toContain("vfy");
+  const accept = decision.data;
+  expect(accept.submission).toBe(sub.id);
   await task("accept", { ...accept, reason: "trust me" }, true);
   const verify = (check: string) => cli(["verify", run, "--ref", "schema", "--check", check, "--key", check]);
   await task("accept", { ...accept, vfy: (await verify("other")).id }, true);
@@ -160,6 +173,7 @@ test("sandbox worker can wait across a response, retain a checkpoint and cannot 
 set -e
 for i in $(seq 1 300); do test -f "$S/start" && break; sleep .1; done
 capcomd task claim wrk-worker --key mine > "$S/claim"
+capcomd task work wrk-worker > "$S/worker-view"
 capcomd task checkpoint wrk-worker --epoch 1 --data '{"note":"keep this"}'
 capcomd task need wrk-worker --epoch 1 --key request --data '{"outcome":"sample","revision":1,"ask":"Example?"}' > "$S/tmp"
 mv "$S/tmp" "$S/request"
@@ -196,6 +210,7 @@ capcomd result --summary "offered"
   writeFileSync(file("start"), "ok");
   for (let n = 0; n < 300 && !existsSync(file("request")); n++) await Bun.sleep(100);
   const need = read("request").need;
+  expect(read("worker-view").tasks[0].outcomes[0].submit.data).toEqual(current);
   await cli(["send", run, agent, "progress only"]);
   const held = (await cli(["task", "show", run, t])).task.outcomes[0];
   expect(held.state).toBe("waiting");
@@ -207,6 +222,7 @@ capcomd result --summary "offered"
   await waitAll(w, run, [agent, peer], 60000);
   expect(read("inbox").messages.filter((m: any) => m.from === "board")).toHaveLength(1);
   expect(read("peer-read").tasks[0].checkpoint).toBeUndefined();
+  expect(read("peer-read").tasks[0].outcomes).toBeUndefined();
   const offer = read("response").offer;
   expect(offer).toBeTruthy();
   await cli(["task", "resolve", run, t, ...data({ ...current, need, offer })]);

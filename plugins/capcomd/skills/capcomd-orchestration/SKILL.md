@@ -48,8 +48,10 @@ Keep existing `tsk-` queues on their original protocol. Always use `--json`, kee
 4. Claim the specific task. Keep the epoch for renew, checkpoint, release and submit. Use a stable key per
    write. On lease loss stop writing. Record a `need` against the affected outcome, then work on other ready
    outcomes. A routed `respond` creates an offer. Only explicit resolution or withdrawal closes a need.
-5. Submit the artifact, current outcome revision, accepted input submission IDs and, for code, the full commit.
-   The owner accepts the exact submission with the matching fresh `vfy` ID or rejects it with a reason.
+5. Read the outcome's `submit.required` and complete `submit.data` from `task work` or `task show`. A null draft
+   means the outcome is blocked. Check that the input IDs match the artifacts you consumed. Add `artifact` and,
+   when required, the full `commit`. Pass the epoch separately. The owner uses `accept.required` to complete
+   `accept.data` with the matching fresh `vfy` ID, or rejects the exact submission with a reason.
    For a decision-only outcome, record the owner's reason. Recheck the merge gate separately.
 6. When blocked, checkpoint and release capacity. Use `task wait R wrk-ID --since-seq N` with the last task
    cursor. Message-capable sandbox workers can omit the run ID, add `--wake` and end the turn. Re-read on wake.

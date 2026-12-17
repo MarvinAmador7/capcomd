@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { applyWork, project, visible, WorkCommand, type Board, type Receipt } from "../../src/primitives/collaboration";
+import {
+  applyWork,
+  boardSchema,
+  project,
+  visible,
+  WorkCommand,
+  type Board,
+  type Receipt,
+} from "../../src/primitives/collaboration";
 
 const one = "wrk-study",
   two = "wrk-print";
@@ -42,7 +50,7 @@ function setup(tasks: unknown[] = [survey, poster]) {
     return id;
   }
   act("plan", { version: 2, tasks });
-  const view = (who: string) => project(board, get(), who, tick * 200, true);
+  const view = (who: string, task = one, detail = true) => project(board, get(task), who, tick * 200, detail);
   const worker = (verb: string, fields: object = {}) => act(verb, { ...request, epoch: 1, ...fields }, "agt-research");
   act("claim", { task: one, leaseMs: 100 }, "agt-research");
   return { act, get, worker, view };
@@ -55,6 +63,7 @@ test("scoped requests, declines and takeover keep the worker independent", () =>
   act("checkpoint", { task: one, note: "private path", epoch: 1 }, "agt-research");
   const peer = view("agt-library");
   expect(peer.requests).toHaveLength(1);
+  expect(peer).not.toHaveProperty("outcomes");
   expect(JSON.stringify(peer)).not.toContain("private");
   expect(() => act("claim", { task: one }, "agt-library")).toThrow("forbidden");
   expect(() => act("respond", { ...request, need: other, text: "oops" }, "agt-library")).toThrow("forbidden");
@@ -129,4 +138,84 @@ test("receipt substitution, stale snapshots and claims without case coverage fai
     expect(() => act("accept", decision, "driver", { ...proof, ...alter })).toThrow("conflict");
   expect(() => WorkCommand.parse({ action: "accept", ...decision, proof })).toThrow();
   act("accept", decision, "driver", proof);
+});
+
+test("submit schema explains conditional fields without suggesting an empty dependency list", () => {
+  const schema = boardSchema("submit").commands[0]!;
+  expect(schema.properties?.inputs).toMatchObject({ description: expect.stringContaining("submit.data.inputs") });
+  expect(schema.properties?.inputs).not.toHaveProperty("default");
+  expect(schema.properties?.commit).toMatchObject({ description: expect.stringContaining("verified") });
+  const args = { action: "submit", ...request, epoch: 1, artifact: "article" };
+  expect(WorkCommand.parse(args)).toEqual(WorkCommand.parse({ ...args, inputs: [] }));
+});
+
+test("drafts include exact whole-task and named dependencies once, without exposing partial sets", () => {
+  const { act, worker, view } = setup([survey, { ...poster, after: [one] }]);
+  const outcome = (detail: boolean) => {
+    const task = view("agt-next", two, detail);
+    if (!("outcomes" in task)) throw new Error("missing member view");
+    return task.outcomes[0]!;
+  };
+  const source = worker("submit", { artifact: "publication" });
+  act("accept", { ...request, submission: source, reason: "reviewed" });
+  expect(outcome(false).submit).toMatchObject({ required: ["outcome", "revision", "artifact", "inputs"], data: null });
+  const copy = worker("submit", { outcome: "copy", artifact: "text" });
+  act("accept", { ...request, outcome: "copy", submission: copy, reason: "read" });
+  const draft = outcome(false).submit!;
+  expect(draft.data).toEqual({ outcome: "caption", revision: 1, inputs: [source, copy] });
+  expect(outcome(true).submit).toEqual(draft);
+  act("claim", { task: two }, "agt-next");
+  const args = { task: two, epoch: 1, ...draft.data, artifact: "poster" };
+  for (const inputs of [undefined, [source], [source, source], [source, copy, "extra"]])
+    expect(() => act("submit", { ...args, inputs }, "agt-next")).toThrow("submit.data.inputs");
+  const submission = act("submit", args, "agt-next");
+  expect(outcome(true).submit).toBeUndefined();
+  expect(outcome(false).accept).toBeUndefined();
+  expect(view("driver", two)).toMatchObject({
+    outcomes: [
+      {
+        accept: {
+          required: ["outcome", "revision", "submission", "reason"],
+          data: { outcome: "caption", revision: 1, submission },
+        },
+      },
+    ],
+  });
+  act("reject", { task: two, outcome: "caption", revision: 1, submission, reason: "repair" });
+  expect(outcome(true).submit).toEqual(draft);
+  act("revise", { ...request, replacement: spec, reason: "source changed" });
+  expect(outcome(false).submit?.data).toBeNull();
+  expect(() => act("submit", args, "agt-next")).toThrow("revision");
+});
+
+test("dynamic sources follow resolution and withdrawal and an offer ID never substitutes for an input", () => {
+  const { act, worker, view } = setup();
+  const sample = worker("submit", { outcome: "copy", artifact: "draft" });
+  act("accept", { ...request, outcome: "copy", submission: sample, reason: "OK" });
+  const need = worker("need", { source: one + ".copy", ask: "Use this version?" });
+  const offer = act("respond", { ...request, need, text: "yes" });
+  const current = () => {
+    const task = view("agt-research");
+    if (!("outcomes" in task)) throw new Error("missing member view");
+    return task.outcomes[0]!.submit;
+  };
+  expect(current()?.data).toBeNull();
+  worker("resolve", { need, offer });
+  expect(current()?.data).toEqual({ outcome: "source", revision: 1, inputs: [sample] });
+  expect(() => worker("submit", { inputs: [offer], artifact: "draft" })).toThrow("conflict");
+  const other = worker("need", { ask: "Archive?", source: one + ".copy" });
+  act("withdraw", { ...request, need: other, reason: "optional" });
+  expect(current()?.data).toEqual({ outcome: "source", revision: 1, inputs: [sample] });
+});
+
+test("withdrawing the only dynamic link removes its conditional requirement", () => {
+  const { act, worker, view } = setup();
+  const need = worker("need", { source: one + ".copy", ask: "Can we wait?" });
+  act("withdraw", { ...request, need, reason: "optional" });
+  const task = view("agt-research");
+  if (!("outcomes" in task)) throw new Error("missing member view");
+  expect(task.outcomes[0]!.submit).toEqual({
+    required: ["outcome", "revision", "artifact"],
+    data: { outcome: "source", revision: 1 },
+  });
 });
