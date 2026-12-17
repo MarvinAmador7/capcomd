@@ -1,3 +1,5 @@
+import { dispatchBoard } from "./board-wakes";
+import { countBoard } from "./board-actions";
 import { BOARD_SQL, boardTx, type BoardCall } from "./board-work";
 import { goalState } from "../core/goal-state";
 import { countStatuses, reviewAgent, reviewOp, type ReviewSnapshot } from "../core/review";
@@ -791,6 +793,8 @@ export const scopeActor = actor({
       await addColumn(database, "scope_events", "text", "TEXT");
       // ADR-026 §3: durable wake subscriptions, and the ops' ends by op id (src/actors/wakes.ts).
       for (const q of WAKES_SQL) await database.execute(q);
+      await addColumn(database, "wakes", "board_action", "TEXT");
+      await database.execute("CREATE INDEX IF NOT EXISTS wake_board ON wakes(state,board_action,created_at,wake_id)");
       // ADR-026 §3: the last message seq the agent's CLI took (its supervisor said it), across attempts: a new attempt
       // never hands it a message again.
       await addColumn(database, "agents_v2", "delivered_seq", "INTEGER");
@@ -1215,7 +1219,7 @@ export const scopeActor = actor({
         // A task subscription has its own deadline and can outlive a leaf attempt.
         if (!held && params.status === "done" && params.readsMessages !== false && !(await archivedOf(tx))) {
           const waits = await tx.execute("SELECT filter FROM wakes WHERE agent_id=? AND state='armed'",params.agentId);
-          if (waits.some(r => JSON.parse(String(r.filter)).workId)) held = { kids:[], ops:[], armed:1 };
+          if (waits.some(r => { const f = JSON.parse(String(r.filter)); return f.workId || f.boardAction; })) held = { kids:[], ops:[], armed:1 };
         }
         if (held) holdIn(tx, params.agentId);
         await tx.execute("UPDATE agents_v2 SET status = ?, result = ?, spent = ?, notice = NULL, driver = NULL, driver_until = 0, updated_at = ? WHERE agent_id = ?",
@@ -2059,6 +2063,7 @@ export const scopeActor = actor({
     async board(c, params: BoardCall) {
       let result: Record<string, unknown> = {};
       const notified: string[] = [];
+      let alarm: number | undefined;
       await txn(c, async tx => {
         result = await boardTx(tx, params, (code, msg) => fail("board_" + code, msg), addEvent, !!await archivedOf(tx),
           async (to, taskId, action, id) => {
@@ -2070,10 +2075,19 @@ export const scopeActor = actor({
             await putMessageTx(tx, { to, from:"board", key:"board-"+id,
               body:"Board " + action + ". Read capcomd task show " + taskId + " before acting." });
             notified.push(to);
-          });
+          }, async () => { alarm = (await dispatchBoard(tx, addEvent)).schedule; });
       }, { name: "scopeBoard" });
+      if (alarm !== undefined) await c.schedule.at(alarm, "boardAlarm", { at: alarm });
       if (notified.length) messagesChanged(c, notified);
       return result;
+    },
+
+    async boardAlarm(c, params: { at: number }) {
+      let next: number | undefined;
+      await txn(c, async tx => {
+        next = (await dispatchBoard(tx, addEvent, { alarm: params.at })).schedule;
+      }, { name: "scopeBoardAlarm" });
+      if (next !== undefined) await c.schedule.at(next, "boardAlarm", { at: next });
     },
 
     // ---- ADR-016 step 3: task board with leases ----
@@ -2289,7 +2303,7 @@ export const scopeActor = actor({
       if (idem) {
         const r = (await c.db.execute("SELECT * FROM wakes WHERE idem_key = ?", idem)) as any[];
         if (r.length) {
-          if (filter.kind === "events" && filter.workId && r[0].filter !== JSON.stringify(filter))
+          if (((filter.kind === "events" && (filter.workId || filter.boardAction)) || r[0].board_action) && r[0].filter !== JSON.stringify(filter))
             fail("conflict","Different wait already registered under this key");
           return { wake: wakeRow(r[0]), replayed: true };
         }
@@ -2310,20 +2324,31 @@ export const scopeActor = actor({
       }
       const wakeId = stableId("job", `${params.agentId}:wake`, idem ?? undefined).replace(/^job-/, "wk-");
       let fired: number | null = null;
+      let alarm: number | undefined;
+      const action = filter.kind === "events" ? filter.boardAction : undefined;
       await txn(c, async (tx: RawAccess) => {
+        if (action && (await archivedOf(tx) || (await tx.execute("SELECT 1 FROM scope_meta WHERE k='ended'")).length))
+          fail("conflict", "Cannot subscribe to a closed board");
         if (filter.kind === "events" && filter.workId &&
           !(await tx.execute("SELECT cursor FROM board_access WHERE principal=? AND task_id=?",params.agentId,filter.workId)).length)
           fail("board_forbidden","Task subscription is no longer available");
         const me = (await tx.execute("SELECT status FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[];
         if (me.length && TERMINAL_AGENT.has(String(me[0].status))) fail("conflict", `${params.agentId}'s turn has ended: a message continues it (capcomd send), a wake can't`);
-        await tx.execute("INSERT INTO wakes (wake_id, agent_id, idem_key, filter, note, state, at, created_at) VALUES (?, ?, ?, ?, ?, 'armed', ?, ?)",
-          wakeId, params.agentId, idem, JSON.stringify(filter), params.note ? String(params.note).slice(0, 2000) : null, at, Date.now());
+        await tx.execute("INSERT INTO wakes (wake_id, agent_id, idem_key, filter, note, state, at, created_at, board_action) VALUES (?, ?, ?, ?, ?, 'armed', ?, ?, ?)",
+          wakeId, params.agentId, idem, JSON.stringify(filter), params.note ? String(params.note).slice(0, 2000) : null, at, Date.now(), action ?? null);
         const w = wakeRow((await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", wakeId))[0]);
         await addEvent(tx, "AGENT_WAKE_ARMED", params.agentId, armedData(w), `wake-armed-${wakeId}`);
         if (filter.kind === "timer") return;
+        if (action) {
+          const match = await dispatchBoard(tx, addEvent, { arm: w });
+          alarm = match.schedule;
+          fired = match.fired ?? null;
+          return;
+        }
         const done = await alreadySatisfied(tx, filter);
         if (done) fired = await fireWake(tx, w, done.why, done.seq, addEvent as AddEvent);
       }, { name: "scopeWakeArm" });
+      if (alarm !== undefined) await c.schedule.at(alarm, "boardAlarm", { at: alarm });
       // The time (a check-in, or a filter's deadline): a durable alarm; wakeTimer finds a wake that fired already.
       if (fired === null && at !== null) await c.schedule.at(at, "wakeTimer", { wakeId });
       return { wake: wakeRow((await c.db.execute("SELECT * FROM wakes WHERE wake_id = ?", wakeId))[0]), ...(fired !== null ? { firedNow: true } : {}) };
@@ -2338,6 +2363,8 @@ export const scopeActor = actor({
         // ADR-026 §3 schedules: a recurring one fires its due slot and books the next.
         if (recurring(w.filter)) { const before = w.slot; next = await fireSlot(tx, w, addEvent as AddEvent); seq = wakeRow(((await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", w.wakeId)) as any[])[0]).slot > before ? 1 : null; return; }
         seq = await fireWake(tx, w, w.filter.kind === "timer" ? { text: "its check-in time came", by: "time" } : { text: "its deadline passed before what it waited for happened", by: "deadline" }, null, addEvent as AddEvent);
+        if (seq !== null && w.filter.kind === "events" && w.filter.boardAction)
+          await countBoard(tx, w.agentId, "deadlines");
       }, { name: "scopeWakeTimer" });
       if (next !== null) await c.schedule.at(next, "wakeTimer", { wakeId: params.wakeId });
       return { fired: seq !== null };

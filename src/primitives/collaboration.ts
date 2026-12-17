@@ -32,8 +32,8 @@ const held = { ...current, epoch };
 const reply = { ...current, need: id };
 const page = { since: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(50).default(20) };
 export const WORK_SCAN = 150;
-const nextAction = z.enum(["respond", "accept", "reject", "submit", "claim", "resolve", "route", "withdraw", "release", "assign", "wait"]);
-type NextAction = z.infer<typeof nextAction>;
+export const nextAction = z.enum(["respond", "accept", "reject", "submit", "claim", "resolve", "route", "withdraw", "release", "assign", "wait"]);
+export type NextAction = z.infer<typeof nextAction>;
 export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("plan"), version: z.literal(2), tasks: z.array(plan).min(1).max(100) }),
   z.strictObject({
@@ -44,14 +44,20 @@ export const WorkCommand = z.discriminatedUnion("action", [
     brief: z.boolean().optional().describe("Return task IDs, titles and next actions. Use show for the selected task."),
     next: nextAction.optional().describe("Only tasks offering this action. Resume with the same filter. At the earliest refreshAt (Unix ms), restart with since=0."),
   }),
+  z.strictObject({ action: z.literal("take"), next: z.literal("claim").default("claim"), leaseMs })
+    .describe("Atomically take the oldest claimable contract and return its current detail. Use a fresh key for each attempt."),
+  z.strictObject({ action: z.literal("stats") }).describe("Read your own board acquisition and action wake counts."),
   z.strictObject({ action: z.literal("history"), task, ...page }),
   z.strictObject({ action: z.literal("show"), task }),
   z.strictObject({
     action: z.literal("wait"),
-    task,
+    task: task.optional(),
+    next: nextAction.optional().describe("Wait for current availability. Omit the task ID and since."),
     since: page.since,
-    timeoutMs: z.number().int().min(1).max(90000).default(30000),
-  }),
+    timeoutMs: z.number().int().min(1).max(90000).default(30000)
+      .describe("Blocking default 30 seconds. An action wait with wake=true and no explicit timeout uses the configured wake horizon."),
+  }).refine((v) => v.next ? !v.task && !v.since : !!v.task, "Use a task ID with since, or next alone.")
+    .describe("Supply a task ID and cursor for a change, or next alone for current action availability."),
   z.strictObject({ action: z.literal("claim"), task, leaseMs }),
   z.strictObject({ action: z.literal("renew"), task, epoch, leaseMs }),
   z.strictObject({ action: z.literal("release"), task, epoch }),
@@ -463,7 +469,7 @@ export function applyWork(
     graphOf(board, fail, dirty);
     return finish();
   }
-  if (!cmd.task) return fail("usage", "A task ID is required");
+  if (!("task" in cmd) || !cmd.task) return fail("usage", "A task ID is required");
   const w = board.get(cmd.task);
   if (!w || !visible(w, who)) return fail("not_found", "Unknown task " + cmd.task);
   if (!member(w, who) && cmd.action !== "respond") fail("forbidden", "Respond only to your own requests");

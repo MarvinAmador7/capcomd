@@ -65,7 +65,16 @@ export async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<RpcRe
     const holdMs = Number.isFinite(asked) && asked >= 0 ? Math.min(VERIFY_HOLD_MS, asked) : VERIFY_HOLD_MS;
     let result = await dispatch(claims, req.op as Op, redactShapes(req.args ?? {}), id, { ...ctx, holdMs });
     const js = JSON.stringify(result ?? null);
-    if (Buffer.byteLength(js) > RESPONSE_MAX_BYTES) result = { truncated: [{ field: "response", bytes: Buffer.byteLength(js), kept: 0 }], hint: "Response too large; narrow the query (e.g. --tail, --limit, a subtree root)." };
+    const bytes = Buffer.byteLength(js);
+    if (bytes > RESPONSE_MAX_BYTES) {
+      // A successful take already fenced the assignment. Never discard the
+      // lease receipt when many expanded upstream artifacts exceed RPC limits.
+      if (req.op === "task" && req.args?.action === "take" && (result as any)?.taken === true) {
+        const { task, ...receipt } = result as Record<string, unknown>;
+        result = { ...receipt, truncated: [{ field: "task", bytes: Buffer.byteLength(JSON.stringify(task)), kept: 0 }],
+          hint: "Lease granted. Inspect task work " + receipt.taskId + " or release it with the returned epoch." };
+      } else result = { truncated: [{ field: "response", bytes, kept: 0 }], hint: "Response too large; narrow the query (e.g. --tail, --limit, a subtree root)." };
+    }
     ctx.onCall?.(req.op, true);
     return { id, ok: true, result };
   } catch (e) {
@@ -308,6 +317,9 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
             if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests");
         }
         const arm = cmd.action === "wait" && args.wake === true;
+        if (cmd.action === "wait" && arm && cmd.next) return armWake(c,reqId,
+          {kind:"events",types:["TASK_CHANGED"],boardAction:cmd.next,after:0},
+          {key:args.key,inMs:args.timeoutMs ?? args.data?.timeoutMs},{next:cmd.next});
         const result = await S.boardWork(run,holder,cmd,args.key,arm);
         if (cmd.action === "wait" && arm) return armWake(c,reqId,
           {kind:"events",types:["TASK_CHANGED"],workId:cmd.task,after:cmd.since},

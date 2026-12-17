@@ -99,6 +99,14 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
     expect(changed).toHaveLength(1);
     expect(changed[0].taskId).toBe(b.task);
     expect(changed[0].outcomes).toBeUndefined();
+    const found: any = await mcp.callTool({
+      name: "capcomd_task", arguments: { runId: run, action: "wait", data: { next: "claim", timeoutMs: 1000 } },
+    });
+    expect(JSON.parse(found.content[0].text)).toMatchObject({ changed: true, taskId: b.task });
+    const acquired: any = await mcp.callTool({
+      name: "capcomd_task", arguments: { runId: run, action: "take", key: "take-ui" },
+    });
+    expect(JSON.parse(acquired.content[0].text)).toMatchObject({ taken: true, task: { taskId: b.task, epoch: 1 } });
     const call: any = await mcp.callTool({ name: "capcomd_task", arguments: { runId: run, action: "show", task: b.task } });
     const outcome = JSON.parse(call.content[0].text).task.outcomes[0];
     expect(outcome.inputs[0].submission).toBe(sub.id);
@@ -108,7 +116,7 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
     await mcp.close();
   }
   const ui = (verb: string, fields: unknown) => cli(["task", verb, run, b.task, ...data(fields)]);
-  const lease = await ui("claim", {});
+  const lease = await cli(["task", "take", run, "--key", "take-ui"]);
   const draft = (await ui("work", {})).tasks[0].outcomes[0].submit;
   expect(draft.data).toEqual({ outcome: "ui", revision: 1, inputs: [sub.id] });
   await cli(
@@ -199,7 +207,10 @@ test("sandbox worker can wait across a response, retain a checkpoint and cannot 
 set -e
 for i in $(seq 1 300); do test -f "$S/start" && break; sleep .1; done
 capcomd task work --brief --next claim > "$S/discovery"
-capcomd task claim wrk-worker --key mine > "$S/claim"
+capcomd task take --next claim --key mine --lease-ms 120000 > "$S/claim"
+capcomd task wait --next submit --wake --key mine-ready > "$S/available"
+capcomd inbox > "$S/immediate"
+capcomd task stats > "$S/counters"
 capcomd task work wrk-worker > "$S/worker-view"
 capcomd task checkpoint wrk-worker --epoch 1 --data '{"note":"keep this"}'
 capcomd task need wrk-worker --epoch 1 --key request --data '{"outcome":"sample","revision":1,"ask":"Example?"}' > "$S/tmp"
@@ -237,6 +248,9 @@ capcomd result --summary "offered"
   writeFileSync(file("start"), "ok");
   for (let n = 0; n < 300 && !existsSync(file("request")); n++) await Bun.sleep(100);
   const need = read("request").need;
+  expect(read("claim").task.outcomes[0].submit.data).toEqual(current);
+  expect(read("available").wakeState).toBe("fired");
+  expect(read("counters").counts).toMatchObject({ taken: 1, subscriptions: 1, matches: 1 });
   expect(read("discovery").tasks[0].taskId).toBe(t);
   expect(read("discovery").tasks[0].outcomes).toBeUndefined();
   expect(read("worker-view").tasks[0].outcomes[0].submit.data).toEqual(current);
@@ -263,4 +277,96 @@ capcomd result --summary "offered"
   await cli(["task", "claim", run, t]);
   expect((await show()).checkpoint.note).toBe("keep this");
   await cli(["task", "checkpoint", run, t, "--holder", agent, "--epoch", "1", ...data({ note: "stale" })], true);
+}, 120000);
+
+test("action sleepers survive restart, wake once per claim and recheck a renewed lease on expiry", async () => {
+  const run = await newRun(w);
+  const scope = async () => (await import("../../src/core/relay")).client().scope.getOrCreate([run]);
+  const filter = { kind: "events", types: ["TASK_CHANGED"], boardAction: "claim", after: 0 };
+  const [a, b] = ["agt-first", "agt-second"] as const;
+  const arm = (agentId: string) => ({ agentId, filter, at: Date.now() + 120000, key: "idle" });
+  const initial = await scope();
+  for (const agentId of [a, b]) expect((await initial.wakeArm(arm(agentId))).wake.state).toBe("armed");
+  await cli(["task", "plan", run, ...data({ version: 2, tasks: [item("wrk-unrelated")] })]);
+  expect(await initial.wakeList({ state: "fired" })).toHaveLength(0);
+  await w.restart();
+  const s = await scope();
+  const task = "wrk-shared";
+  await cli(["task", "plan", run, ...data({ version: 2, tasks: [{ ...item(task), workers: [a, b] }] })]);
+  const fired = await s.wakeList({ state: "fired" });
+  expect(fired).toHaveLength(1);
+  const first = fired[0]!.agentId;
+  const other = first === a ? b : a;
+  expect((await s.wakeArm(arm(first))).replayed).toBe(true);
+  expect(await s.inbox({ agentId: first })).toHaveLength(1);
+  const lease = await cli(["task", "take", run, "--holder", first, "--lease-ms", "3000", "--key", "take"]);
+  expect(lease.taskId).toBe(task);
+  const renewed = await cli(["task", "renew", run, task, "--holder", first, "--epoch", "1", "--lease-ms", "6000"]);
+  expect(renewed.leaseUntil).toBeGreaterThan(lease.leaseUntil);
+  const match = await cli(["task", "wait", run, "--holder", other, "--next", "claim", "--timeout-ms", "20000"]);
+  expect(match).toMatchObject({ taskId: task, changed: true, cursor: renewed.cursor });
+  for (let i = 0; i < 100 && (await s.wakeList({ state: "armed" })).length; i++) await Bun.sleep(100);
+  const wake = (await s.wakeList({ agentId: other }))[0]!;
+  expect(wake.state).toBe("fired");
+  expect(wake.firedAt!).toBeGreaterThanOrEqual(renewed.leaseUntil);
+  expect(wake.firedSeq).toBe(renewed.cursor);
+  expect(await s.inbox({ agentId: other })).toHaveLength(1);
+  const taken = await cli(["task", "take", run, "--holder", other, "--key", "take"]);
+  expect(taken.epoch).toBe(2);
+  await cli(["task", "take", run, "--holder", first, "--lease-ms", "3000", "--key", "take"], true);
+  expect((await cli(["task", "stats", run, "--holder", other])).counts).toMatchObject({ taken: 1, subscriptions: 1, matches: 1 });
+}, 120000);
+
+test("competing takes fence a single assignment and action deadlines cannot deliver twice", async () => {
+  const run = await newRun(w);
+  const task = "wrk-race";
+  const workers = ["agt-left", "agt-right"];
+  await cli(["task", "plan", run, ...data({ version: 2, tasks: [{ ...item(task), workers }] })]);
+  const take = (id: string) => cli(["task", "take", run, "--holder", id, "--key", "race"]);
+  const results = await Promise.all(workers.map(take));
+  expect(results.filter((r) => r.taken)).toHaveLength(1);
+  for (const [i, id] of workers.entries()) expect(await take(id)).toEqual(results[i]);
+  const s = (await import("../../src/core/relay")).client().scope.getOrCreate([run]);
+  const agentId = "agt-unrelated";
+  const filter = { kind: "events", types: ["TASK_CHANGED"], boardAction: "accept", after: 0 };
+  const { wake } = await s.wakeArm({ agentId, filter, key: "deadline", at: Date.now() + 1000 });
+  for (let i = 0; i < 100 && (await s.wakeList({ state: "armed" })).length; i++) await Bun.sleep(100);
+  expect((await s.wakeTimer({ wakeId: wake.wakeId })).fired).toBe(false);
+  expect(await s.inbox({ agentId })).toHaveLength(1);
+  expect((await cli(["task", "stats", run, "--holder", agentId])).counts).toMatchObject({ taken: 0, deadlines: 1, matches: 0 });
+  expect(await cli(["task", "wait", run, "--next", "accept", "--timeout-ms", "50"])).toMatchObject({ changed: false });
+}, 60000);
+
+test("an oversized sandbox take still returns the receipt needed to release the lease", async () => {
+  const run = await newRun(w);
+  const scope = (await import("../../src/core/relay")).client().scope.getOrCreate([run]);
+  const { WorkCommand } = await import("../../src/primitives/collaboration");
+  const board = (args: object) => scope.board({ who: "driver", cmd: WorkCommand.parse(args) });
+  const task = "wrk-source";
+  const outputs = (n: number) => Array.from({ length: n }, (_, i) => ({ id: "part" + i, expect: "Example" }));
+  const outcomes = outputs(5);
+  await board({ action: "plan", version: 2, tasks: [{ ...item(task), outcomes }] });
+  await board({ action: "claim", task });
+  for (const { id: outcome } of outcomes) {
+    const spec = { task, outcome, revision: 1 };
+    const { submission } = await board({ action: "submit", ...spec, epoch: 1, artifact: "x".repeat(2048) });
+    await board({ action: "accept", ...spec, submission, reason: "Reviewed" });
+  }
+  // Each outcome expands all five accepted inputs, exceeding the 256 KiB RPC limit.
+  const worker = await spawnRoot(w, run, "worker", w.script("large-read", `
+set -e
+for i in $(seq 1 300); do test -f "$S/large-ready" && break; sleep .1; done
+capcomd task take --key bulk > "$S/bulk"
+capcomd task release wrk-bulk --epoch "$($S/jget epoch < "$S/bulk")"
+capcomd result --summary "released"
+`));
+  await board({ action: "plan", version: 2, tasks: [
+    { ...item("wrk-bulk"), workers: [worker], after: [task], outcomes: outputs(32) },
+  ] });
+  writeFileSync(join(w.dir, "s", "large-ready"), "ok");
+  await waitAll(w, run, [worker], 60000);
+  const receipt = JSON.parse(readFileSync(join(w.dir, "s", "bulk"), "utf8"));
+  expect(receipt).toMatchObject({ taken: true, taskId: "wrk-bulk", epoch: 1, truncated: [{ field: "task", kept: 0 }] });
+  expect(receipt.task).toBeUndefined();
+  expect((await cli(["task", "work", run, "--brief", "--next", "claim", "--holder", worker])).tasks[0].taskId).toBe("wrk-bulk");
 }, 120000);

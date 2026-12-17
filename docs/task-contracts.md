@@ -38,6 +38,30 @@ capcomd task show "$R" wrk-ui --json
 
 The UI can now render the sample. Its integration still waits for a verified endpoint. A claim on the UI is allowed before the sample arrives. Use `after:["wrk-api"]` on the task if the entire API must be accepted before anyone starts. References must belong to the same owner. The plan commits as a unit and rejects missing links, duplicate IDs and cycles, including links added later through needs.
 
+## Take work or wait for it
+
+See [An event-driven workforce](event-driven-workforce.md) for the principles, workflow, recovery roadmap and measures.
+For an authorized worker willing to take the oldest claimable contract, run `capcomd task take "$R" --key attempt-17 --json`.
+Use the returned `task` just like `task show`. Keep the epoch. If expanded inputs exceed the sandbox's 256 KiB
+response limit, the response retains the lease receipt and marks `task` as truncated. Inspect `task work ID` or release it. The board records a normal claim. Retrying the same key returns
+the same acquisition with refreshed detail while that epoch is held. A replaced or released lease fails closed.
+An empty result (`taken:false`) is replayable too. Start each new attempt with a new key.
+
+Use `capcomd task wait "$R" --next claim --json` for a bounded wait for current availability. On a match, `changed:true`
+includes the task ID and cursor. This gives no lease. Use `--next respond` or `--next accept` for a question or review.
+Omit the task ID and cursor on action waits. In MCP use `action:"wait", data:{"next":"claim"}`.
+
+In a message-capable sandbox, `capcomd task wait --next claim --wake` registers a one-shot wait and returns immediately.
+End your turn. In sandbox MCP set `wake:true`. A match or deadline delivers one message. By default these action wakes
+use the configured wake horizon (normally six hours). Blocking waits default to 30 seconds. An explicit `--timeout-ms`
+can shorten the wait to 1–90,000 ms. Claim notifications give one eligible sleeper 30 seconds to act before another
+sleeper gets a chance if work remains. Active workers can still take immediately.
+
+Read `capcomd task stats "$R" --json` for the caller's cumulative counts in this run. `taken` and `empty` count new take
+results. `takeReplays` counts successful key replays. `subscriptions`, `matches` and `deadlines` count durable action waits
+and their deliveries. Cancellation produces no delivery. Explicit claims, ordinary reads, blocking waits and waits on
+one named task are outside these counts. Use `action:"stats"` or `action:"take"` in MCP.
+
 ## Find work without reading every outcome
 
 Use a compact page to choose a task. Read the full contract for the selected ID before acting.
@@ -97,6 +121,6 @@ Run `capcomd task schema <verb> --json` and use `dataSchema` for the JSON payloa
 | Correct | The owner uses `revise` with the previous outcome revision, a reason and the entire `replacement` requirement using the same ID. That outcome and its transitive consumers get new revisions and lose stale submissions and acceptances. Other outcomes keep their decisions. |
 | Sleep | After a checkpoint, release the lease if another worker can help. Use `wait wrk-id --since-seq N --timeout-ms 30000` with the last observed task cursor. The bounded wait returns `changed` and `cursor`. A message-capable sandbox can add `--wake` (MCP `wake:true`) and end its turn. The subscription checks for earlier changes atomically, wakes once on a matching change or deadline, and survives a daemon restart. Re-read before acting. |
 
-Use a unique `--key` for each logical write. Retrying the same request as the same principal returns the original result even after restart. Reusing a key for different write parameters conflicts. Replaying an acceptance reports the historical decision. Inspect the current revision with `show` before relying on it. A public `task.changed` event contains only the task ID, action and version.
+Use a unique `--key` for each logical write. Retrying the same request as the same principal returns the original receipt even after restart. A successful `take` also rechecks the lease and refreshes the task detail. Reusing a key for different write parameters conflicts. Replaying an acceptance reports the historical decision. Inspect the current revision with `show` before relying on it. A public `task.changed` event contains only the task ID, action and version.
 
 Acceptance describes an assignment at the recorded point in time. Run-level approvals, outstanding questions and operations with unknown impact still gate verification. Publication is separate. Recheck live evidence with `run review --vfy … --require-verified` and use the existing merge gate. No board command merges code.

@@ -13,6 +13,10 @@ Keep existing `tsk-` queues on their original protocol. Always use `--json`, kee
 - Discover existing work with `capcomd run list --json`. Use `capcomd run inbox --json` to find pending decisions.
   Follow `nextCursor` with `--cursor` until null even on empty pages. An ID in `unknown` needs a fresh lookup.
   Use `capcomd run --goal-file PATH --profile NAME --report --detach --json` for a report-only brief.
+- For any eligible assignment, use `capcomd task take R --key K --json`. Read the leased `task` and keep the epoch.
+  Retry with the same key only for a lost response. On `taken:false`, use `capcomd task wait R --next claim --json`
+  or, in a message-capable sandbox, `capcomd task wait --next claim --wake` and end the turn. A wake grants no lease.
+  Take with a new key on resume. Use `--next respond` or `--next accept` to wait for questions or submissions.
 - Read `capcomd task work R --brief --json` before creating tasks. Add `--next claim`, `--next respond` or
   `--next accept` for targeted discovery. Follow `more` even on empty pages using `--since-seq N` with the
   page cursor. Keep separate cursors per run, identity, task and filter. Restart at the earliest `refreshAt`. Inspect a task with
@@ -336,7 +340,7 @@ current target and run the final integration check. Keep fan-out within the budg
 
 ### 3. Supervisor / worker
 For a dynamic backlog, a supervisor with `children.allowSpawn` can assign tasks and route needs to peers.
-Workers read `task work`, claim ready IDs, renew their leases while active and checkpoint before yielding.
+Workers use `task take` or read `task work` and claim specific IDs, renew their leases while active and checkpoint before yielding.
 On takeover, read the latest task state and use the new epoch. The supervisor reviews submissions and
 handles decisions that workers cannot make. Keep independent work moving while a request waits.
 

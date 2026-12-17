@@ -39,7 +39,8 @@ blackboard), and you watch, approve merges into protected branches, or step in:
 ```
 
 Workers can be orchestrators too: an agent allowed to delegate gets the same primitives inside its VM and runs
-its own sub-team, within limits you set.
+its own sub-team, within limits you set. [An event-driven workforce](docs/event-driven-workforce.md) explains
+how agents take assignments, ask for missing inputs and wake when they can contribute again.
 
 ## Why
 

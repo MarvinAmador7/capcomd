@@ -137,7 +137,10 @@ export async function boardWork(runId: string, who: string, cmd: Command, key?: 
     const end = performance.now()+cmd.timeoutMs;
     while (!result.changed && performance.now()<end) {
       const since = Number(result.observed);
-      if (await waitReview(runId,s,since,Math.max(0,end-performance.now())) === since) break;
+      const left = Math.max(0, end - performance.now());
+      const lease = result.refreshAt == null ? Infinity : Math.max(0, Number(result.refreshAt) - Date.now());
+      const observed = await waitReview(runId, s, since, Math.min(left, lease));
+      if (observed === since && lease > left) break;
       result = await read();
     }
   }

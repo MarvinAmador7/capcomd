@@ -18,7 +18,7 @@ import {
   type Fail,
   type Work,
 } from "../primitives/collaboration";
-import { ACTION_SQL, actionBoundary, actionPage, indexActions, readers } from "./board-actions";
+import { ACTION_SQL, actionBoundary, actionPage, availableAction, boardStats, countBoard, indexActions, readers } from "./board-actions";
 import { paramsHash } from "../primitives/policy";
 
 export const BOARD_SQL = [
@@ -86,6 +86,35 @@ async function loadTasks(tx: RawAccess, board: Board, ids: Set<string>) {
       board.set(w.taskId, w);
     }
   }
+}
+
+// A one-call take or subscription cannot treat a cold migration page
+// as an empty queue. Materialize only this reader's remaining old rows.
+export async function prepareActions(tx: RawAccess, who: string) {
+  for (;;) {
+    const rows = await tx.execute(
+      `SELECT w.body FROM board_actions q CROSS JOIN board_work w ON w.cursor=q.cursor
+       WHERE q.principal=? AND q.action='@pending' LIMIT 50`, who,
+    );
+    if (!rows.length) break;
+    const tasks = rows.map(decode);
+    await indexActions(tx, await hydrate(tx, tasks), tasks);
+    if (rows.length < 50) break;
+  }
+}
+
+// Keep only a receipt in the replay log. Returning a cached projection after
+// reassignment could disclose current work or authorize a superseded lease.
+async function acquisition(tx: RawAccess, who: string, result: Record<string, unknown>, fail: Fail) {
+  if (!result.taken) return result;
+  const row = (await tx.execute("SELECT body FROM board_work WHERE task_id=?", String(result.taskId)))[0];
+  const w = row && decode(row);
+  if (!w || !member(w, who) || w.holder !== who || w.epoch !== result.epoch || w.status !== "claimed")
+    return fail("lease_lost", "That acquisition is no longer held. Start a new attempt with a new key.");
+  return {
+    ...result, cursor: w.cursor, version: w.version, leaseUntil: w.leaseUntil,
+    task: project(await hydrate(tx, [w]), w, who, Date.now(), true),
+  };
 }
 
 // Keep scans bounded even for sparse filters. Advance past misses, never past
@@ -178,19 +207,41 @@ export async function boardTx(
   append: Append,
   archived: boolean,
   notify: Notify,
+  afterIndex?: () => Promise<void>,
 ): Promise<Record<string, unknown>> {
   const { cmd, who, key } = p;
   const now = Date.now();
   const cursor = await head(tx);
   if ("since" in cmd && cmd.since > cursor) return fail("conflict", "Cursor ahead of this run");
+  if (cmd.action === "stats") return boardStats(tx, who);
   const read = ["work", "wait", "show", "history"].includes(cmd.action);
   const idem = !read && key ? JSON.stringify([who, key]) : null;
   if (idem) {
     const prior = (await tx.execute("SELECT hash,result FROM board_writes WHERE idem=?", idem))[0];
     if (prior) {
       if (prior.hash !== paramsHash(cmd)) return fail("conflict", "Key already used for a different request");
-      return JSON.parse(String(prior.result));
+      const result = JSON.parse(String(prior.result));
+      if (cmd.action !== "take") return result;
+      await countBoard(tx, who, "takeReplays");
+      return acquisition(tx, who, result, fail);
     }
+  }
+  if (cmd.action === "take" || (cmd.action === "wait" && cmd.next)) {
+    await prepareActions(tx, who);
+    const match = await availableAction(tx, who, cmd.next!, Date.now());
+    if (cmd.action === "wait")
+      return { changed: !!match.taskId, next: cmd.next, observed: cursor, ...match };
+    if (archived) return fail("archived", "This run is archived");
+    if ((await tx.execute("SELECT k FROM scope_meta WHERE k='ended'")).length) return fail("conflict", "Run has ended");
+    // Reuse the explicit claim inside this same scope transaction. Its history
+    // stays a claim and its fencing and eligibility checks cannot diverge.
+    const claim = match.taskId ? await boardTx(tx, {
+      who, cmd: { action: "claim", task: match.taskId, leaseMs: cmd.leaseMs },
+    }, fail, append, archived, notify, afterIndex) : null;
+    const receipt = claim ? { ...claim, action: "take", taken: true } : { action: "take", taken: false, ...match };
+    await countBoard(tx, who, claim ? "taken" : "empty");
+    if (idem) await tx.execute("INSERT INTO board_writes VALUES (?,?,?)", idem, paramsHash(cmd), JSON.stringify(receipt));
+    return acquisition(tx, who, receipt, fail);
   }
   let task: Work | undefined;
   if ("task" in cmd && cmd.task) {
@@ -299,6 +350,7 @@ export async function boardTx(
     await loadTasks(tx, board, missing);
     await indexActions(tx, board, touched, cmd.action === "plan");
   }
+  await afterIndex?.();
   // Only new requests and decisions interrupt another agent. A waiting worker
   // subscribes explicitly. Replays return before either delivery path.
   if (task) {

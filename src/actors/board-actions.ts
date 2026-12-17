@@ -4,6 +4,8 @@ import type { RawAccess } from "rivetkit/db";
 import { inspectWork, type Board, type Work } from "../primitives/collaboration";
 
 export const ACTION_SQL = [
+  "CREATE TABLE IF NOT EXISTS board_signals (task_id TEXT PRIMARY KEY, cursor INTEGER NOT NULL, until_ms INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS board_metrics (principal TEXT, metric TEXT, n INTEGER NOT NULL, PRIMARY KEY(principal,metric))",
   `CREATE TABLE IF NOT EXISTS board_actions (
      principal TEXT NOT NULL, action TEXT NOT NULL, cursor INTEGER NOT NULL,
      task_id TEXT NOT NULL, starts INTEGER NOT NULL, ends INTEGER NOT NULL,
@@ -88,4 +90,41 @@ export async function actionBoundary(tx: RawAccess, who: string, since: number, 
     who, now, since, cursor,
   );
   return { cursor, ...(deadline.length ? { refreshAt: Number(deadline[0]!.starts) } : {}) };
+}
+
+const metrics = ["taken", "empty", "takeReplays", "subscriptions", "matches", "deadlines"] as const;
+
+export async function countBoard(tx: RawAccess, who: string, metric: typeof metrics[number]) {
+  await tx.execute(
+    "INSERT INTO board_metrics VALUES (?,?,1) ON CONFLICT(principal,metric) DO UPDATE SET n=n+1",
+    who, metric,
+  );
+}
+
+export async function boardStats(tx: RawAccess, who: string) {
+  const counts = Object.fromEntries(metrics.map((metric) => [metric, 0]));
+  for (const row of await tx.execute("SELECT metric,n FROM board_metrics WHERE principal=?", who))
+    counts[String(row.metric)] = Number(row.n);
+  return { counts };
+}
+
+// An armed claim wait gives another recipient time to act on its signal.
+// Explicit reads and takes ignore this delay. Never reserve work on a wake.
+export async function availableAction(tx: RawAccess, who: string, action: string, now: number, signal = false) {
+  const stagger = signal && action === "claim";
+  const start = stagger ? "MAX(q.starts,COALESCE(s.until_ms,0))" : "q.starts";
+  const from = `FROM board_actions q CROSS JOIN board_work w ON w.cursor=q.cursor
+    ${stagger ? "LEFT JOIN board_signals s ON s.task_id=q.task_id AND s.cursor=q.cursor" : ""}
+    WHERE q.principal=? AND q.action=? AND (q.ends=0 OR q.ends>?)`;
+  const hit = (await tx.execute(
+    `SELECT q.task_id,q.cursor ${from} AND ${start}<=? ORDER BY q.cursor LIMIT 1`, who, action, now, now,
+  ))[0];
+  if (hit) return { taskId: String(hit.task_id), cursor: Number(hit.cursor) };
+  // Only claims can appear just because time passed. A renewed lease
+  // changes its cursor and invalidates any previously booked signal.
+  if (action === "claim") {
+    const row = (await tx.execute(`SELECT MIN(${start}) AS due ${from} AND ${start}>?`, who, action, now, now))[0];
+    if (row?.due != null) return { refreshAt: Number(row.due) };
+  }
+  return {};
 }
