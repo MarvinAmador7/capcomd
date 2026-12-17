@@ -12,7 +12,7 @@ Install all three, or `bun run typecheck` fails (it checks apps/canvas and apps/
 bun run setup   # first command in a fresh checkout or worktree: frozen-lockfile installs of all three, quiet when done
 ```
 
-Run the CLI from the checkout with `bun capcomd …` (or `bun src/cli/index.ts …`).
+Run the CLI from the checkout with `bun src/cli/index.ts …`.
 
 ### Where state lives
 

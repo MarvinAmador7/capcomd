@@ -3,6 +3,15 @@
 Read [DEVELOPMENT.md](DEVELOPMENT.md) for the layout, tests and state directories. This file is the short list of
 rules an agent must follow in this repository; `CLAUDE.md` imports it.
 
+## Coordinating development
+
+Use the [outcome board](docs/task-contracts.md) by default for new shared work in capcomd. In the project's
+isolated development run, start with `bun src/cli/index.ts task work RUN --json` and inspect the relevant `wrk-` task
+before creating work. Use `bun src/cli/index.ts task schema plan --json` to plan missing outcomes. Claim the task by ID,
+checkpoint before handoff and submit each ready outcome with its revision, lease epoch and exact inputs.
+Record blockers as scoped needs so other outcomes can proceed. Accept code only against fresh evidence from
+the assigned named check. Keep the test and PR requirements below. Existing `tsk-` queues keep their own workflow.
+
 ## Changes
 
 - Run `bun run setup` first, in every new worktree, before anything else (`bun run typecheck` fails without it).
