@@ -97,7 +97,7 @@ export async function followEvents(runId: string, o: { emit: (e: EventRecord) =>
 export { isWorkAction, boardSchema } from "./collaboration";
 
 type WorkArgs = { action: string; task?: string; data?: unknown; epoch?: number; leaseMs?: number;
-  since?: number; timeoutMs?: number; limit?: number; key?: string };
+  since?: number; timeoutMs?: number; limit?: number; brief?: boolean; next?: string; key?: string };
 export function boardCommand(a: WorkArgs): Command {
   const raw: Record<string,unknown> = {};
   const bad = (msg:string):never => { throw new RelayError("usage",msg,"Read dataSchema in task schema VERB. Pass the task ID and lease epoch separately."); };
@@ -115,7 +115,7 @@ export function boardCommand(a: WorkArgs): Command {
       raw[k] = v;
     }
   }
-  for (const k of ["action","task","epoch","leaseMs","since","timeoutMs","limit"] as const) {
+  for (const k of ["action","task","epoch","leaseMs","since","timeoutMs","limit","brief","next"] as const) {
     if (a[k] === undefined) continue;
     if (Object.hasOwn(raw,k)) bad("Duplicate field "+k);
     raw[k] = a[k];

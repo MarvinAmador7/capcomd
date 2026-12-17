@@ -4,6 +4,10 @@ import type { RawAccess } from "rivetkit/db";
 import { randomUUID } from "node:crypto";
 import {
   applyWork,
+  briefWork,
+  dependencies,
+  inspectWork,
+  WORK_SCAN,
   member,
   project,
   visible,
@@ -32,25 +36,36 @@ type Append = (tx: RawAccess, type: "TASK_CHANGED", agent: null, data: Record<st
 const head = async (tx: RawAccess) => Number((await tx.execute("SELECT COALESCE(MAX(seq),0) AS n FROM scope_events"))[0]!.n);
 const decode = (row: { body?: unknown }): Work => JSON.parse(String(row.body));
 
-async function save(tx: RawAccess, w: Work) {
+async function save(tx: RawAccess, w: Work, cmd: Command) {
   await tx.execute("INSERT OR REPLACE INTO board_work VALUES (?,?,?,?)", w.taskId, w.owner, w.cursor, JSON.stringify(w));
-  await tx.execute("DELETE FROM board_links WHERE consumer=?", w.taskId);
-  for (const source of dependencies(w)) await tx.execute("INSERT INTO board_links VALUES (?,?)", source, w.taskId);
-  await tx.execute("DELETE FROM board_access WHERE task_id=?", w.taskId);
-  const readers = new Set([
+  const fresh = cmd.action === "plan";
+  if (fresh || cmd.action === "revise" || cmd.action === "withdraw" || (cmd.action === "need" && cmd.source)) {
+    if (!fresh) await tx.execute("DELETE FROM board_links WHERE consumer=?", w.taskId);
+    const sources = [...dependencies(w)];
+    for (let i = 0; i < sources.length; i += 50) {
+      const batch = sources.slice(i, i + 50);
+      await tx.execute("INSERT INTO board_links VALUES " + batch.map(() => "(?,?)").join(","),
+        ...batch.flatMap((source) => [source, w.taskId]));
+    }
+  }
+  // A lease, offer, checkpoint or decision only moves existing readers'
+  // cursors. Rebuild membership when workers or addressed requests can change.
+  if (["claim", "renew", "release", "respond", "checkpoint", "submit", "accept", "reject"].includes(cmd.action)) {
+    await tx.execute("UPDATE board_access SET cursor=? WHERE task_id=?", w.cursor, w.taskId);
+    return;
+  }
+  if (!fresh) await tx.execute("DELETE FROM board_access WHERE task_id=?", w.taskId);
+  const readers = [...new Set([
     "driver",
     w.owner,
     ...w.workers,
     ...w.outcomes.flatMap((o) => o.needs.filter((n) => !n.resolution).map((n) => n.to)),
-  ]);
-  for (const principal of readers) await tx.execute("INSERT INTO board_access VALUES (?,?,?)", principal, w.taskId, w.cursor);
-}
-
-function dependencies(w: Work) {
-  return new Set([
-    ...(w.after ?? []),
-    ...w.outcomes.flatMap((o) => [...o.requires, ...o.needs.map((n) => n.source)].flatMap((k) => (k ? [k.split(".")[0]!] : []))),
-  ]);
+  ])];
+  for (let i = 0; i < readers.length; i += 32) {
+    const batch = readers.slice(i, i + 32);
+    await tx.execute("INSERT INTO board_access VALUES " + batch.map(() => "(?,?,?)").join(","),
+      ...batch.flatMap((principal) => [principal, w.taskId, w.cursor]));
+  }
 }
 
 // A page loads its direct dependencies only. Cross-owner dependencies are disallowed.
@@ -58,9 +73,14 @@ async function hydrate(tx: RawAccess, tasks: Work[]): Promise<Board> {
   const board: Board = new Map(tasks.map((w) => [w.taskId, w]));
   const ids = new Set(tasks.flatMap((w) => [...dependencies(w)]));
   for (const k of board.keys()) ids.delete(k);
+  await loadTasks(tx, board, ids);
+  return board;
+}
+
+async function loadTasks(tx: RawAccess, board: Board, ids: Set<string>) {
   const rest = [...ids];
-  while (rest.length) {
-    const keys = rest.splice(0, 100);
+  for (let i = 0; i < rest.length; i += 100) {
+    const keys = rest.slice(i, i + 100);
     for (const row of await tx.execute(
       "SELECT body FROM board_work WHERE task_id IN (" + keys.map(() => "?").join(",") + ")",
       ...keys,
@@ -69,7 +89,60 @@ async function hydrate(tx: RawAccess, tasks: Work[]): Promise<Board> {
       board.set(w.taskId, w);
     }
   }
-  return board;
+}
+
+// Keep scans bounded even for sparse filters. Advance past misses, never past
+// a match deferred by the byte or row limit. A final empty page is legal.
+async function workPage(
+  tx: RawAccess,
+  cmd: Extract<Command, { action: "work" }>,
+  who: string,
+  now: number,
+  task?: Work,
+) {
+  const limit = cmd.limit ?? (cmd.brief ? WORK_SCAN : 20);
+  const tasks = [];
+  let cursor = cmd.since;
+  let refreshAt: number | undefined;
+  let bytes = 128; // envelope including cursors, refresh deadline and untrusted marker
+  let more = false;
+  for (let scanned = 0; scanned < WORK_SCAN; ) {
+    const size = Math.min(50, WORK_SCAN - scanned, cmd.next ? WORK_SCAN : limit - tasks.length);
+    const rows = task
+      ? []
+      : await tx.execute(
+          "SELECT w.body FROM board_access a JOIN board_work w ON a.task_id=w.task_id WHERE a.principal=? AND a.cursor>? ORDER BY a.cursor LIMIT ?",
+          who,
+          cursor,
+          size + 1,
+        );
+    const page = task ? (task.cursor > cursor ? [task] : []) : rows.slice(0, size).map(decode);
+    more = rows.length > size;
+    const board = await hydrate(tx, page.filter((w) => member(w, who)));
+    for (const w of page) {
+      const inspection = inspectWork(board, w, who, now);
+      if (!cmd.next || inspection.next.includes(cmd.next)) {
+        const item = cmd.brief ? briefWork(w, inspection) : project(board, w, who, now, false, inspection);
+        bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+        if (tasks.length && bytes > 16 * 1024) {
+          more = true;
+          break;
+        }
+        tasks.push(item);
+      }
+      // A skipped lease may become claimable without another scope event.
+      if (cmd.next && inspection.info && w.leaseUntil > now && w.workers.includes(who) && w.holder !== who)
+        refreshAt = Math.min(refreshAt ?? Infinity, w.leaseUntil);
+      cursor = w.cursor;
+      if (tasks.length === limit) {
+        more ||= w !== page.at(-1);
+        break;
+      }
+    }
+    scanned += page.length;
+    if (!more || tasks.length === limit || bytes > 16 * 1024) break;
+  }
+  return { tasks, cursor, more, ...(cmd.brief ? { untrusted: true } : {}), ...(refreshAt ? { refreshAt } : {}) };
 }
 
 // Don't split a record. Always advance by at least one item even if a single
@@ -121,26 +194,12 @@ export async function boardTx(
     const events = bounded(rows.slice(0, cmd.limit).map((r) => JSON.parse(String(r.body))));
     return { events, cursor: events.at(-1)?.cursor ?? cmd.since, more: rows.length > events.length, untrusted: true };
   }
-  if (cmd.action === "show") return { task: project(await hydrate(tx, [task!]), task!, who, now, true) };
-  if (cmd.action === "wait") return { changed: task!.cursor > cmd.since, cursor: task!.cursor, observed: cursor };
-  if (cmd.action === "work") {
-    const rows = task
-      ? task.cursor > cmd.since
-        ? [task]
-        : []
-      : (
-          await tx.execute(
-            "SELECT w.body FROM board_access a JOIN board_work w ON a.task_id=w.task_id WHERE a.principal=? AND a.cursor>? ORDER BY a.cursor LIMIT ?",
-            who,
-            cmd.since,
-            cmd.limit + 1,
-          )
-        ).map(decode);
-    const page = rows.slice(0, cmd.limit);
-    const board = await hydrate(tx, page);
-    const tasks = bounded(page.map((w) => project(board, w, who, now)));
-    return { tasks, cursor: tasks.at(-1)?.cursor ?? cmd.since, more: rows.length > tasks.length };
+  if (cmd.action === "show") {
+    const board = member(task!, who) ? await hydrate(tx, [task!]) : new Map();
+    return { task: project(board, task!, who, now, true) };
   }
+  if (cmd.action === "wait") return { changed: task!.cursor > cmd.since, cursor: task!.cursor, observed: cursor };
+  if (cmd.action === "work") return workPage(tx, cmd, who, now, task);
   if (archived) return fail("archived", "This run is archived");
   if ((await tx.execute("SELECT k FROM scope_meta WHERE k='ended'")).length) return fail("conflict", "Run has ended");
   let proof: Receipt | undefined;
@@ -156,20 +215,25 @@ export async function boardTx(
     proof = { ...p.proof, started: Number(event?.seq ?? 0) };
   }
   const board: Board = new Map();
-  // Only graph edits need cycle detection. Ordinary writes and acceptance load
-  // their direct inputs and (for acceptance) consumers, independent of board size.
-  if (["plan", "need", "revise"].includes(cmd.action)) {
-    if (cmd.action === "plan")
-      for (const t of cmd.tasks) {
-        if ((await tx.execute("SELECT 1 AS n FROM board_work WHERE task_id=?", t.task)).length)
-          return fail("conflict", "Task ID already in use");
-      }
+  if (cmd.action === "plan") {
+    // Load colliding IDs and external endpoints in batches. Existing edges
+    // can never point back into this batch of previously unknown tasks.
+    const ids = new Set<string>();
+    for (const t of cmd.tasks) {
+      ids.add(t.task);
+      for (const dep of t.after) ids.add(dep);
+      for (const o of t.outcomes) for (const ref of o.requires) ids.add(ref.split(".")[0]!);
+    }
+    await loadTasks(tx, board, ids);
+  } else if (cmd.action === "revise" || (cmd.action === "need" && cmd.source)) {
     for (const row of await tx.execute("SELECT body FROM board_work WHERE owner=?", task?.owner ?? who)) {
       const w = decode(row);
       board.set(w.taskId, w);
     }
   } else if (task) {
-    for (const [k, w] of await hydrate(tx, [task])) board.set(k, w);
+    if (["claim", "submit", "accept", "reject", "resolve"].includes(cmd.action)) {
+      for (const [k, w] of await hydrate(tx, [task])) board.set(k, w);
+    } else board.set(task.taskId, task);
     if (cmd.action === "accept") {
       for (const row of await tx.execute(
         "SELECT w.body FROM board_links l JOIN board_work w ON w.task_id=l.consumer WHERE l.source=?",
@@ -191,7 +255,7 @@ export async function boardTx(
     // Matching a wake can append more events in this transaction. The task's
     // cursor names the actual change, including in a late subscription's cause.
     w.cursor = Number((await tx.execute("SELECT seq FROM scope_events WHERE idem_key=?", id + "-" + taskId))[0]!.seq);
-    await save(tx, w);
+    await save(tx, w, cmd);
     const result = { taskId, version: w.version, epoch: w.epoch, status: w.status, leaseUntil: w.leaseUntil, cursor: w.cursor };
     if (direct) changed.push(result);
     const data = cmd.action === "plan" ? cmd.tasks.find((t) => t.task === taskId) : direct ? cmd : { source: cmd.task };

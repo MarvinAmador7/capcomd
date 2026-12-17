@@ -31,9 +31,19 @@ const current = { task, outcome: id, revision };
 const held = { ...current, epoch };
 const reply = { ...current, need: id };
 const page = { since: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(50).default(20) };
+export const WORK_SCAN = 150;
+const nextAction = z.enum(["respond", "accept", "reject", "submit", "claim", "resolve", "route", "withdraw", "release", "assign", "wait"]);
+type NextAction = z.infer<typeof nextAction>;
 export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("plan"), version: z.literal(2), tasks: z.array(plan).min(1).max(100) }),
-  z.strictObject({ action: z.literal("work"), ...page, task: task.optional() }),
+  z.strictObject({
+    action: z.literal("work"),
+    task: task.optional(),
+    since: page.since,
+    limit: z.number().int().min(1).max(WORK_SCAN).optional().describe("Default 20, or 150 in brief mode. Follow more even on empty pages."),
+    brief: z.boolean().optional().describe("Return task IDs, titles and next actions. Use show for the selected task."),
+    next: nextAction.optional().describe("Only tasks offering this action. Resume with the same filter. At the earliest refreshAt (Unix ms), restart with since=0."),
+  }),
   z.strictObject({ action: z.literal("history"), task, ...page }),
   z.strictObject({ action: z.literal("show"), task }),
   z.strictObject({
@@ -190,12 +200,16 @@ function output(board: Board, key: string) {
 function sources(o: Outcome) {
   return [...new Set([...o.requires, ...o.needs.flatMap((n) => (n.source && !n.resolution?.reason ? [n.source] : []))])];
 }
+export function dependencies(w: Work) {
+  return new Set([...(w.after ?? []), ...w.outcomes.flatMap(sources).map((key) => key.split(".")[0]!)]);
+}
 function prerequisites(board: Board, w: Work) {
   return (w.after ?? []).flatMap((t) => board.get(t)!.outcomes.map((o) => t + "." + o.id));
 }
-function graphOf(board: Board, fail: Fail) {
+function graphOf(board: Board, fail: Fail, keys: Iterable<string> = board.keys()) {
   const graph = new Map<string, string[]>();
-  for (const w of board.values()) {
+  for (const taskId of keys) {
+    const w = board.get(taskId)!;
     for (const t of w.after ?? []) if (board.get(t)?.owner !== w.owner) fail("usage", "Unknown or unauthorized prerequisite " + t);
     const all = prerequisites(board, w);
     for (const o of w.outcomes) {
@@ -251,27 +265,18 @@ function submissionDraft(contract: ReturnType<typeof submissionContract>, o: Out
   return { required, data };
 }
 
-/** Only the addressed request crosses the boundary to a peer. No sibling checkpoint,
- * private conversation, unrelated artifact or worker capability travels with it. */
-export function project(board: Board, w: Work, who: string, now: number, detail = false) {
-  const base = { taskId: w.taskId, version: w.version, cursor: w.cursor, untrusted: true };
-  const requests = w.outcomes.flatMap((o) =>
-    o.needs
-      .filter((n) => n.to === who && !n.resolution)
-      .map((n) => ({
-        outcome: o.id,
-        revision: o.revision,
-        need: n.id,
-        ask: n.ask,
-        alternatives: n.alternatives,
-        replies: n.offers.length,
-      })),
-  );
-  if (!member(w, who)) return { ...base, requests, next: requests.some((n) => !n.replies) ? ["respond"] : ["wait"] };
+// Derive routing once. Discovery and filtering stop here, before building
+// submission drafts, receipts, offers or request text for unselected tasks.
+export function inspectWork(board: Board, w: Work, who: string, now: number) {
+  const next = new Set<NextAction>();
+  if (w.outcomes.some((o) => o.needs.some((n) => n.to === who && !n.resolution && !n.offers.length))) next.add("respond");
+  if (!member(w, who)) {
+    if (!next.size) next.add("wait");
+    return { next: [...next] };
+  }
   const waits = blocked(board, w);
   const canTake = w.workers.includes(who) && !waits.length && claimable(w, now).ok;
-  const next = new Set<string>();
-  if (requests.some((n) => !n.replies)) next.add("respond");
+
   const holder = w.status === "claimed" && w.holder === who;
   const owner = owns(w, who);
   const outcomes = w.outcomes.map((o) => {
@@ -304,6 +309,46 @@ export function project(board: Board, w: Work, who: string, now: number, detail 
           next.add("withdraw");
         }
       }
+    return { state, holds };
+  });
+  if (!next.size && w.status !== "done") {
+    if (holder) next.add("release");
+    if (owner && w.status === "open" && outcomes.some((o) => o.state === "ready" || o.state === "repair")) next.add("assign");
+    next.add("wait");
+  }
+  return { next: [...next], info: { waits, canTake, owner, outcomes } };
+}
+
+export function briefWork(w: Work, inspection: ReturnType<typeof inspectWork>) {
+  return {
+    taskId: w.taskId,
+    cursor: w.cursor,
+    next: inspection.next,
+    ...(inspection.info ? { title: w.title, status: w.status, ...(w.holder ? { leaseUntil: w.leaseUntil } : {}) } : {}),
+  };
+}
+
+/** Only the addressed request crosses the boundary to a peer. No sibling checkpoint,
+ * private conversation, unrelated artifact or worker capability travels with it. */
+export function project(board: Board, w: Work, who: string, now: number, detail = false, inspection = inspectWork(board, w, who, now)) {
+  const base = { taskId: w.taskId, version: w.version, cursor: w.cursor, untrusted: true };
+  const requests = w.outcomes.flatMap((o) =>
+    o.needs
+      .filter((n) => n.to === who && !n.resolution)
+      .map((n) => ({
+        outcome: o.id,
+        revision: o.revision,
+        need: n.id,
+        ask: n.ask,
+        alternatives: n.alternatives,
+        replies: n.offers.length,
+      })),
+  );
+  const { next, info } = inspection;
+  if (!info) return { ...base, requests, next };
+  const { waits, canTake, owner } = info;
+  const outcomes = w.outcomes.map((o, i) => {
+    const { state, holds } = info.outcomes[i]!;
     const contract = detail || !o.candidate ? submissionContract(board, w, o) : undefined;
     const inputs = detail
       ? contract?.inputs.map(({ output, revision, accepted }) => ({
@@ -336,14 +381,9 @@ export function project(board: Board, w: Work, who: string, now: number, detail 
       ...(detail ? o : {}),
     };
   });
-  if (!next.size && w.status !== "done") {
-    if (holder) next.add("release");
-    if (owner && w.status === "open" && outcomes.some((o) => o.state === "ready" || o.state === "repair")) next.add("assign");
-    next.add("wait");
-  }
   return {
     ...base,
-    next: [...next],
+    next,
     owner: w.owner,
     title: w.title,
     status: w.status,
@@ -418,7 +458,9 @@ export function applyWork(
       board.set(p.task, w);
       mark(w);
     }
-    graphOf(board, fail);
+    // Existing tasks cannot reference a previously absent ID. Only the new
+    // subgraph can form a cycle. Its external edges still require validation.
+    graphOf(board, fail, dirty);
     return finish();
   }
   if (!cmd.task) return fail("usage", "A task ID is required");
@@ -525,7 +567,7 @@ export function applyWork(
           if (!producer || !member(producer, who)) fail("forbidden", "Ask the owner to declare this cross-task input");
         }
         o.needs.push({ id, by: who, ask: cmd.ask, alternatives: cmd.alternatives, source: cmd.source, to, offers: [] });
-        graphOf(board, fail);
+        if (cmd.source) graphOf(board, fail);
       } else if ("need" in cmd) {
         const n = o.needs.find((x) => x.id === cmd.need);
         if (!n || n.resolution) return fail("conflict", "Need is absent or already resolved");

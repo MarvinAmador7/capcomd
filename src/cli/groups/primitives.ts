@@ -254,6 +254,7 @@ async function taskCommand({ positionals, values, json }: Cmd): Promise<number> 
     if (positionals.length>4) usage("Expected one task ID");
     const num = (k:string) => values[k] === undefined ? undefined : Number(values[k]);
     const cmd = S.boardCommand({action:sub,task:positionals[3],data:jsonish(values.data),key,epoch:num("epoch"),leaseMs:lease,
+      brief:values.brief as boolean | undefined,next:values.next as string | undefined,
       since:num("since-seq"),limit:num("limit"),timeoutMs:num("timeout-ms")});
     r = await S.boardWork(runId,String(values.holder ?? "driver"),cmd,key);
   }

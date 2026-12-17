@@ -136,7 +136,8 @@ Usage:
   capcomd skills                         skills send --skill attaches (bundled and ~/.claude/skills): the agent reads each with the message
   capcomd task schema [verb] --json    use dataSchema for --data and outsideData for routing and leases
   For each outcome, task work and task show give submit.required and submit.data. Add the missing fields and pass --epoch E.
-  capcomd task plan <runId> --data '{"version":2,"tasks":[…]}' [--key K]   ·   task work <runId> [--since-seq N] [--limit N]
+  capcomd task plan <runId> --data '{"version":2,"tasks":[…]}' [--key K]   ·   task work <runId> [--brief] [--next ACTION] [--since-seq N] [--limit N]
+  Discover with work --brief --next claim, then show the chosen task. Follow more even on empty pages. Refresh at refreshAt.
   capcomd task show|history|wait <runId> <wrk-id>   (history/wait resume with --since-seq N)
   capcomd task claim|renew|release|checkpoint|need|respond|resolve|submit <runId> <wrk-id> [--epoch E] [--data JSON] [--key K]
   capcomd task assign|route|withdraw|accept|reject|revise <runId> <wrk-id> --data JSON [--key K]    v2 defaults to driver

@@ -45,14 +45,25 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
   const first = await cli(plan(a, b));
   expect(first.tasks).toHaveLength(2);
   await cli(plan(a), true);
+  const brief = await cli(["task", "work", run, "--brief", "--next", "claim"]);
+  expect(brief.tasks).toEqual([{ taskId: a.task, title: a.title, cursor: first.tasks[0].cursor, status: "open", next: ["claim"] }]);
+  expect(brief.untrusted).toBe(true);
+  expect(brief.cursor).toBe(first.tasks[1].cursor);
+  expect(brief.more).toBe(false);
+  await cli(["task", "work", run, "--next", "typo"], true);
   const page = await cli(["task", "work", run, "--limit", "1"]);
   expect(page.more).toBe(true);
   expect((await cli(["task", "work", run, "--since-seq", String(page.cursor)])).tasks[0].taskId).toBe(b.task);
   const task = (verb: string, fields: unknown, fail = false) => cli(["task", verb, run, a.task, ...data(fields)], fail);
   await task("claim", {});
   await task("need", { ...current, epoch: 1, ask: "Circular?", source: "wrk-ui.ui" }, true);
+  const leased = await cli(["task", "work", run, "--brief", "--next", "claim", "--holder", "agt-lead"]);
+  expect(leased.tasks).toEqual([]);
+  expect(leased.refreshAt).toBeGreaterThan(Date.now());
   const second = await task("need", { outcome: "live", revision: 1, epoch: 1, ask: "Example date?", to: "agt-peer" });
   const peer = await cli(["task", "work", run, "--holder", "agt-peer"]);
+  const addressed = await cli(["task", "work", run, "--holder", "agt-peer", "--brief", "--next", "respond"]);
+  expect(addressed.tasks).toEqual([{ taskId: a.task, cursor: second.cursor, next: ["respond"] }]);
   expect(peer.tasks[0].requests[0].need).toBe(second.need);
   expect(peer.tasks[0].outcomes).toBeUndefined();
   await cli(["task", "history", run, a.task, "--holder", "agt-peer"], true);
@@ -80,6 +91,14 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
         env: { ...process.env, ...w.env } as Record<string, string>,
       }),
     );
+    const delta: any = await mcp.callTool({
+      name: "capcomd_task",
+      arguments: { runId: run, action: "work", data: { brief: true, next: "claim", since: brief.cursor } },
+    });
+    const changed = JSON.parse(delta.content[0].text).tasks;
+    expect(changed).toHaveLength(1);
+    expect(changed[0].taskId).toBe(b.task);
+    expect(changed[0].outcomes).toBeUndefined();
     const call: any = await mcp.callTool({ name: "capcomd_task", arguments: { runId: run, action: "show", task: b.task } });
     const outcome = JSON.parse(call.content[0].text).task.outcomes[0];
     expect(outcome.inputs[0].submission).toBe(sub.id);
@@ -179,6 +198,7 @@ test("sandbox worker can wait across a response, retain a checkpoint and cannot 
       `
 set -e
 for i in $(seq 1 300); do test -f "$S/start" && break; sleep .1; done
+capcomd task work --brief --next claim > "$S/discovery"
 capcomd task claim wrk-worker --key mine > "$S/claim"
 capcomd task work wrk-worker > "$S/worker-view"
 capcomd task checkpoint wrk-worker --epoch 1 --data '{"note":"keep this"}'
@@ -217,6 +237,8 @@ capcomd result --summary "offered"
   writeFileSync(file("start"), "ok");
   for (let n = 0; n < 300 && !existsSync(file("request")); n++) await Bun.sleep(100);
   const need = read("request").need;
+  expect(read("discovery").tasks[0].taskId).toBe(t);
+  expect(read("discovery").tasks[0].outcomes).toBeUndefined();
   expect(read("worker-view").tasks[0].outcomes[0].submit.data).toEqual(current);
   await cli(["send", run, agent, "progress only"]);
   const held = (await cli(["task", "show", run, t])).task.outcomes[0];

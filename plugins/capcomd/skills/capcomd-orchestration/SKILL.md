@@ -13,8 +13,9 @@ Keep existing `tsk-` queues on their original protocol. Always use `--json`, kee
 - Discover existing work with `capcomd run list --json`. Use `capcomd run inbox --json` to find pending decisions.
   Follow `nextCursor` with `--cursor` until null even on empty pages. An ID in `unknown` needs a fresh lookup.
   Use `capcomd run --goal-file PATH --profile NAME --report --detach --json` for a report-only brief.
-- Read `capcomd task work R --json` before creating tasks. Follow `more` using `--since-seq N` with the returned
-  cursor. Keep this cursor per run and identity, separate from the run review revision. Inspect a task with
+- Read `capcomd task work R --brief --json` before creating tasks. Add `--next claim`, `--next respond` or
+  `--next accept` for targeted discovery. Follow `more` even on empty pages using `--since-seq N` with the
+  page cursor. Keep separate cursors per run, identity, task and filter. Restart at the earliest `refreshAt`. Inspect a task with
   `capcomd task show R wrk-ID --json` and use `task history` for earlier decisions. Check the current holder,
   epoch, checkpoint and outstanding requests before acting. Refresh without a cursor when a lease expires.
 - Use `capcomd run review R --brief --json` for counts. Drop `--brief` to inspect agent and operation IDs.

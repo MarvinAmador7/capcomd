@@ -38,6 +38,20 @@ capcomd task show "$R" wrk-ui --json
 
 The UI can now render the sample. Its integration still waits for a verified endpoint. A claim on the UI is allowed before the sample arrives. Use `after:["wrk-api"]` on the task if the entire API must be accepted before anyone starts. References must belong to the same owner. The plan commits as a unit and rejects missing links, duplicate IDs and cycles, including links added later through needs.
 
+## Find work without reading every outcome
+
+Use a compact page to choose a task. Read the full contract for the selected ID before acting.
+
+```sh
+capcomd task work "$R" --brief --next claim --limit 5 --json
+capcomd task show "$R" wrk-ui --json
+```
+
+- `--brief` returns IDs, task cursors and suggested actions. Members also see titles, status and any lease deadline. The entire page is untrusted. A responder sees only the ID, cursor and actions until it uses `show` for the addressed request.
+- `--next ACTION` selects tasks whose `next` list contains that action for the caller. Try `respond` for questions or `accept` for reviews. Omit `--brief` to get the full drafts for matching tasks in one call. In MCP, use `action:"work"` and `data:{"brief":true,"next":"claim","limit":5}`.
+- Resume with the **page** cursor in `--since-seq` (MCP `data.since`). Each page scans at most 150 visible tasks. Keep reading while `more` is true, even on an empty page. Skipped tasks advance the cursor. Keep separate cursors per run, identity, task scope and action filter. A filtered stream finds matches and does not report when a task stops matching.
+- A lease can expire without a write. Keep the earliest `refreshAt` across filtered pages and start again without a cursor at that Unix millisecond timestamp. A claim can still race another worker.
+
 ## Build a submission from the current outcome
 
 `task schema submit` describes the command across all tasks. Discover the actual requirements in the
@@ -72,7 +86,7 @@ Run `capcomd task schema <verb> --json` and use `dataSchema` for the JSON payloa
 
 | Goal | Command and contract |
 | --- | --- |
-| Resume | `work` returns the latest visible state of each changed task, ordered by cursor. Read `next`, `requests`, `blockedBy`, and each outcome's state and blockers. Keep the returned cursor for `--since-seq` and continue while `more`. Default 20 tasks, maximum 50. Lease expiry is time-based. Refresh without a cursor at expiry. |
+| Resume | `work` returns the latest visible state of each changed task, ordered by cursor. Read `next`, `requests`, `blockedBy`, and each outcome's state and blockers. Keep the returned cursor for `--since-seq` and continue while `more`. Default 20 tasks or 150 with `--brief`, maximum 150. Pages target 16 KiB and keep individual records intact. Lease expiry is time-based. Refresh without a cursor at expiry. |
 | Inspect | `show` returns `task` with the checkpoint, agreement, needs, offers, accepted inputs and submissions. A peer sees only open requests addressed to it. `history` pages through a member's task events with actor, time, decision, and evidence. Use this for intermediate changes that `work` coalesces. |
 | Take over | `claim` returns an epoch and a lease deadline. `renew`, `release`, `checkpoint`, `need` and `submit` require that epoch. Expiry permits takeover. Once another worker takes over, stop writing. The owner can `assign` a replacement with the current task `version` and complete `workers` and `peers` lists. Removing a holder releases its lease. |
 | Ask | Use one `need` per question with `outcome`, `revision`, `ask`, optional `alternatives`, `source` and `to`. It waits for the owner by default. A source is a named output the requester has access to. A resolved source remains a dependency. Withdrawing an open need removes its dynamic link. Other outcomes continue. Reserve `ask` outside the board for a decision that stops the whole agent. |
