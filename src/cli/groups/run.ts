@@ -1,7 +1,7 @@
 // front-run's commands (src/plugins/front/groups.ts): a run, start to end, and what it recorded. Moved as they were
 // from src/cli/index.ts's `switch`, one function per command (plugin API §17.2 step 8).
 import { spawn } from "child_process";
-import { existsSync, mkdirSync, openSync, statSync } from "fs";
+import { closeSync, existsSync, readFileSync, mkdirSync, openSync, statSync } from "fs";
 import { dirname, join } from "path";
 import { RelayError, SCHEMA, EXIT } from "../../core/errors";
 import { approveTask, assertEngine, generateRunId, getStatus, listEvents, paginate } from "../../core/relay";
@@ -14,9 +14,17 @@ import { type Cmd, type KernelCommand, usage, out, deepMerge, runTraceAt, saySki
 
 /** `capcomd run` */
 async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
+  const literal = values["literal-goal"];
+  if (values.brief && (!json || literal || positionals[1] !== "review")) usage("Use --brief with capcomd run review <runId> --json.");
+  if (values["goal-file"] !== undefined && positionals.length > 1) usage("Pass either a goal or --goal-file PATH.");
+  if (!literal && ["list", "inbox", "review"].includes(positionals[1] ?? "")) {
+    return (await import("../commands/run-review")).readRuns({ command: "run", positionals, values, json });
+  }
+  if (values["inspect-only"] || values["require-verified"] || values["require-cases"] || values.vfy !== undefined) usage("Use --vfy, --inspect-only, --require-verified and --require-cases with capcomd run review <runId>.");
+  if (values.report && (!(values.profile || values.agent) || (!literal && positionals[1] === "new"))) usage("Use --report with --profile NAME and a goal.");
   // Capability runs.archive: `capcomd run archive|restore <runId>`: an archived run is read-only (its agents take no
   // messages) until it is restored.
-  if ((positionals[1] === "archive" || positionals[1] === "restore") && positionals.length === 3) {
+  if (!literal && (positionals[1] === "archive" || positionals[1] === "restore") && positionals.length === 3) {
     const P = await import("../../primitives/ops");
     const runId = positionals[2]!;
     const by = (values.by as string | undefined) ?? "operator";
@@ -26,7 +34,7 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
       : (r.changed ? `Restored ${runId}: its agents take messages again.` : `${runId} wasn't archived.`));
     return EXIT.ok;
   }
-  if (positionals[1] === "new" && positionals.length === 2) {
+  if (!literal && positionals[1] === "new" && positionals.length === 2) {
     const { parseBudget } = await import("../../primitives/policy");
     let budget: Record<string, number> = {}; // no budget: the run is unlimited
     try { if (values.budget !== undefined) budget = parseBudget(values.budget); } catch (e) { usage(`--budget: ${(e as Error).message} (e.g. 5 or usd=5,turns=200,wallSeconds=3600)`); }
@@ -49,7 +57,12 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     if (json) out(r); else console.log(r.runId);
     return EXIT.ok;
   }
-  const rawGoal = positionals[1];
+  let rawGoal = positionals[1];
+  if (values["goal-file"] !== undefined) {
+    try { rawGoal = readFileSync(values["goal-file"], "utf8").trim(); }
+    catch (e) { usage(`Cannot read --goal-file: ${(e as Error).message}`); }
+    if (rawGoal.includes("\0")) usage("The goal file must contain plain text.");
+  }
   if (!rawGoal) usage("goal required: capcomd run <goal>");
   // --plugin-config name.key=value: the run's per-run plugin settings, checked now (refused before anything starts).
   const pluginConfig = await runPluginConfig(values);
@@ -93,6 +106,8 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
   // profile (src/recipes/single-agent.ts), which is what POST /v1/runs `profile` (the desktop's Team launcher) asks for.
   const agentFlag = (values.profile ?? values.agent) as string | undefined;
   const single = !!agentFlag && values.planner === undefined && driver === undefined && effort === undefined && plannerModel === undefined && !values.recipe && !values.legacy && !process.env.CAPCOMD_RUN_PATH;
+  if (values.report && (!single || values["goal-branch"] || values.base)) usage("--report requires one --profile and no goal branch or base");
+
   let planner: string | null = null;
   if (values.planner !== undefined) {
     if (values.recipe || values.legacy) usage("--planner runs a planner agent; don't combine it with --recipe/--legacy");
@@ -172,6 +187,7 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
   // Humans only (scripts and --json callers read stdout; stderr isn't a terminal for them).
   if (!planner && !single && process.stderr.isTTY) console.error(`capcomd run ${realVms ? "--recipe" : "without a planner agent"} plans with a placeholder model (the same generic tasks for any goal) and judges nothing. For real work: --planner <profile> (capcomd setup writes one named "planner"), or the primitives (run new, spawn, verify, merge).`);
   const runId = (values["run-id"] as string | undefined) ?? generateRunId();
+  if (values.detach && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runId)) usage("Invalid detached run ID.");
   let targetBranch = values["target-branch"] as string | undefined;
   await assertEngine();
   // A planner run gets a goal branch (unless --no-goal-branch): cut from the base the user picked (--base; with a goal
@@ -185,7 +201,7 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     if (targetBranch !== undefined && targetBranch !== values.base) usage("--base and --target-branch name different branches");
     targetBranch = values.base as string;
   }
-  if ((planner || single) && !values["no-goal-branch"]) {
+  if ((planner || single) && !values.report && !values["no-goal-branch"]) {
     if (values.base !== undefined && targetBranch !== undefined && values.base !== targetBranch) usage("--base and --target-branch name different branches: with a goal branch, pass only --base");
     const G = await import("../../merge/goal");
     const { env: envVar } = await import("../../utils/env");
@@ -212,10 +228,20 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     const dir = join((await import("../../utils/home")).stateDir(), "runs");
     mkdirSync(dir, { recursive: true });
     const log = join(dir, `${runId}.ndjson`);
-    const fd = openSync(log, "a");
+    const goalInput = values["goal-file"] !== undefined
+      ? ["--goal-file", (await import("../commands/goal-input")).pinGoal(dir, runId, goal)]
+      : ["--", goal];
     const goalArgs = goalBranch ? ["--goal-branch", goalBranch.branch, "--base", goalBranch.base] : values["no-goal-branch"] ? ["--no-goal-branch"] : [];
-    const [cmd, ...args] = (await import("../../utils/self")).selfArgv("run", "--json", "--run-id", runId, ...(targetBranch ? ["--target-branch", targetBranch] : []), ...goalArgs, ...(planner ? ["--planner", planner] : values.recipe ? ["--recipe"] : values.legacy ? ["--legacy"] : []), ...(single ? singleArgs(values) : []), ...(driver ? ["--planner-provider", driver] : []), ...(effort ? ["--planner-effort", effort] : []), ...(plannerModel ? ["--planner-model", plannerModel] : []), ...(runSandbox ? ["--sandbox", runSandbox] : []), ...(pluginConfig ? (await import("../../plugins/run-config")).pluginConfigFlags(pluginConfig) : []), "--", goal);
-    const child = spawn(cmd!, args, { detached: true, stdio: ["ignore", fd, fd], env: process.env });
+    const [cmd, ...args] = (await import("../../utils/self")).selfArgv("run", "--json", "--literal-goal", "--run-id", runId, ...(targetBranch ? ["--target-branch", targetBranch] : []), ...goalArgs, ...(planner ? ["--planner", planner] : values.recipe ? ["--recipe"] : values.legacy ? ["--legacy"] : []), ...(single ? singleArgs(values) : []), ...(driver ? ["--planner-provider", driver] : []), ...(effort ? ["--planner-effort", effort] : []), ...(plannerModel ? ["--planner-model", plannerModel] : []), ...(runSandbox ? ["--sandbox", runSandbox] : []), ...(pluginConfig ? (await import("../../plugins/run-config")).pluginConfigFlags(pluginConfig) : []), ...goalInput);
+    const fd = openSync(log, "a", 0o600);
+    const child = (() => {
+      try { return spawn(cmd!, args, { detached: true, stdio: ["ignore", fd, fd], env: process.env }); }
+      finally { closeSync(fd); }
+    })();
+    await new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("spawn", resolve);
+    });
     child.unref();
     if (json) out({ runId, detached: true, log, pid: child.pid, ...(goalBranch ? { goalBranch: goalBranch.branch, base: goalBranch.base } : {}) });
     else console.log(`Started run ${runId} in the background (log: ${log})`);
@@ -238,7 +264,7 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
   const result = planner
     ? await PA.runWithPlanner({ goal, runId, targetBranch, emit, profile: plannerRef!, ...(driver ? { driver } : {}), ...(runSandbox ? { sandbox: runSandbox } : {}), ...(goalBranch ? { goalBranch } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
     : single
-    ? await (await import("../../recipes/single-agent")).runWithAgent({ goal, runId, targetBranch, emit, profile: agentRef!, ...(runSandbox ? { sandbox: runSandbox } : {}), ...(goalBranch ? { goalBranch } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
+    ? await (await import("../../recipes/single-agent")).runWithAgent({ goal, runId, targetBranch, emit, profile: agentRef!, report: !!values.report, ...(runSandbox ? { sandbox: runSandbox } : {}), ...(goalBranch ? { goalBranch } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
     : runPath === "recipe"
     ? await recipe!.recipe({ goal, runId, targetBranch, emit, ...(runSandbox ? { sandbox: runSandbox } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
     : await recipe!.legacy({ goal, runId, targetBranch, emit });
@@ -249,7 +275,7 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
 /** A run of one agent, detached: its profile flags as given (the background process checks them again). */
 function singleArgs(values: Cmd["values"]): string[] {
   const sets = (values.set as string[] | undefined) ?? [];
-  return ["--profile", String(values.profile ?? values.agent), ...sets.flatMap((s) => ["--set", s]), ...(values.overrides ? ["--overrides", String(values.overrides)] : []), ...(values.operator ? ["--operator"] : [])];
+  return [...(values.report ? ["--report"] : []), "--profile", String(values.profile ?? values.agent), ...sets.flatMap((s) => ["--set", s]), ...(values.overrides ? ["--overrides", String(values.overrides)] : []), ...(values.operator ? ["--operator"] : [])];
 }
 
 /** `--plugin-config <plugin>.<key>=<value>` (repeatable), checked against the plugins' per-run settings; null: none. */
@@ -322,6 +348,8 @@ async function statusCommand({ positionals, json }: Cmd): Promise<number> {
   if (json) out({ run: s, recovery });
   else {
     console.log((await import("../status-text")).statusText(s, recovery).join("\n"));
+    const asked = (await import("../status-text")).openQuestionsText(s.runId, s.openQuestions);
+    if (asked.length) console.log(`\n${asked.join("\n")}`);
     if (s.tasks.length) {
       console.log(`\nTasks:`);
       for (const t of s.tasks) console.log(`  ${t.taskId}: ${t.state}${t.targetBranch ? ` → ${t.targetBranch}` : ""}`);
@@ -573,6 +601,21 @@ async function approveCommand({ positionals, values, json }: Cmd): Promise<numbe
   return EXIT.ok;
 }
 
+/** `capcomd answer <runId> <qst-…|agt-…> <answer…> [--recommended] [--note N]`: answer an agent's open question. */
+async function answerCommand({ positionals, values, json }: Cmd): Promise<number> {
+  const use = 'usage: capcomd answer <runId> <qst-…|agt-…> "<answer>" [--note N]  ·  capcomd answer <runId> <qst-…|agt-…> --recommended';
+  const runId = positionals[1] ?? usage(use);
+  const ref = positionals[2] ?? usage(use);
+  const text = positionals.slice(3).join(" ").trim();
+  if (!text && !values.recommended) usage(`an answer needs its text, or --recommended to take the question's recommendation (\`capcomd status ${runId}\` shows it). ${use}`);
+  if (text && values.recommended) usage("give the answer's text or --recommended, not both");
+  const r = await (await import("../../primitives/ops")).answerOpenQuestion(runId, ref, { ...(values.recommended ? { recommended: true } : { answer: text }), ...(values.note ? { note: String(values.note) } : {}),
+    by: (values.by as string | undefined) ?? "operator", ...(values.key ? { key: String(values.key) } : {}) });
+  if (json) out(r);
+  else console.log(`answered ${r.questionId} (${r.agentId})${r.recommended ? " with its recommendation" : ""}: ${r.answer}${r.continued ? `; ${r.agentId} continues with it` : ""}`);
+  return EXIT.ok;
+}
+
 export const COMMANDS: Record<string, KernelCommand> = {
   "run": runCommand,
   "goal": goalCommand,
@@ -587,6 +630,8 @@ export const COMMANDS: Record<string, KernelCommand> = {
   "events": eventsCommand,
   "replay": eventsCommand,
   "trace": traceCommand,
+  "evidence": async (c) => (await import("../commands/evidence")).evidenceCommand(c),
   "approve": approveCommand,
+  "answer": answerCommand,
   "triggers": triggersCommand,
 };

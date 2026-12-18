@@ -2,8 +2,8 @@
 // shell redirection, `sh -c`), so the kernel looks at its checkout itself: changed files or new commits at the end of a
 // turn (its CLI's result) or of its run end it, with the files named, for every provider (here Claude Code; codex in
 // codex.test.ts). Nothing it wrote is committed or pushed, not even as a checkpoint.
-import { beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { bareRepo } from "../merge/gitfixture";
@@ -17,11 +17,24 @@ import { taskBranch } from "../../src/merge/config";
 const FAKE_CLAUDE = new URL("./fake-claude.sh", import.meta.url).pathname;
 const KEY = "sk-ant-api03-TESTKEY-0123456789abcdefghijklmnopqrstuvwxyz";
 
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const clean of cleanups.splice(0)) await clean();
+  resetSpans();
+});
+
 async function setup(goal: string, over: Record<string, string> = {}) {
   const r = await bareRepo();
   const workdir = mkdtempSync(join(tmpdir(), "capcomd-orch-writes-"));
   const provider = new FakeProvider({ hostExec: true });
   const { id } = await provider.ensure({ idemKey: `o-${Math.random()}`, isolated: true, ttlSeconds: 60, egressAllow: AGENT_EGRESS, labels: {} });
+  cleanups.push(async () => {
+    try { await provider.destroy(id); }
+    finally {
+      rmSync(workdir, { recursive: true, force: true });
+      rmSync(r.root, { recursive: true, force: true });
+    }
+  });
   await provider.waitReady(id, 1000);
   const cfg = { ...loadAgentConfig({ CAPCOMD_AGENT_WORKDIR: workdir, CAPCOMD_AGENT_CLAUDE_BIN: FAKE_CLAUDE, CAPCOMD_AGENT_POLL_MS: "50", ...over }), toolMode: "orchestrate" as const };
   const task = { runId: "r1", taskId: "task-1", epoch: 1, branch: taskBranch("r1", "task-1"), target: "main", repoUrl: r.bare, goal, agentId: "agt-lead1" };
@@ -32,12 +45,11 @@ beforeEach(() => resetSpans());
 test("a file written in a turn stops it at that turn's end; it fails naming the file; nothing is committed, pushed or checkpointed", async () => {
   // [linger]: the CLI stays up ~6 s after its result, as one open for a next turn. Checkpoints every 200 ms would
   // snapshot the edit for an execute agent.
-  const s = await setup("[linger] route the work", { CAPCOMD_AGENT_CHECKPOINT_MS: "200" });
+  const s = await setup("[linger][observe-stop] route the work", { CAPCOMD_AGENT_CHECKPOINT_MS: "200" });
   const lines: string[] = [];
   const reports: any[] = [];
-  const t0 = Date.now();
   const res = await runClaudeCode(s.provider, s.id, s.task, s.cfg, { apiKey: KEY, heartbeatMs: 100, onLog: (l) => lines.push(...l), onReport: (x) => reports.push(x) });
-  expect(Date.now() - t0).toBeLessThan(5_500); // stopped at the turn's end, not when the CLI exited
+  expect(readFileSync(join(s.cfg.workdir, s.task.agentId, "turn-stop"), "utf8").trim()).toBe("stopped");
   expect(res.orchestrateWrites).toEqual({ files: ["src/sum.ts"], total: 1, commits: 0, at: "turn" });
   expect(res).toMatchObject({ sha: "", stopReason: "orchestrate_wrote_files" });
   expect(lines).toContain("[capcomd] orchestrate: it changed src/sum.ts in a turn, so it was stopped there; an orchestrate agent writes nothing, so it fails (its changes are discarded, never committed or pushed)");

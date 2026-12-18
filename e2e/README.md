@@ -69,8 +69,7 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
 - **Scoped to the app's window.** Tests query through `appWindow(screen)` (`getByTestId('main')`). `screen` reads the
   active window of the test copy only.
 - **One at a time.** `/tmp/capcomd-e2e-gui.lock` (one GUI run: one screen), the session lock for `up`/`down`, the Swift
-  build lock. A load average above 10 refuses to start (`E2E_ALLOW_LOAD=1` overrides it for a measurement, prints a warning, and
-  tags every timing `load-inflated`).
+  build lock. Test admission is independent of machine load.
 - Telemetry is off (`E2E_TELEMETRY_DISABLED=1`, set by the harness; set it yourself when you call the e2e CLI by hand).
 - **Never launch the maintainer's installed app, never point a session at it.** The engine refuses to launch a
   single-instance app that is already running, and the test copy has another bundle id. With `live`, an agent must open

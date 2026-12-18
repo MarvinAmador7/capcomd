@@ -17,6 +17,7 @@ const seeing = async (op: string) => {
 let finish: (v: Record<string, unknown>) => void = () => {};
 mock.module("../../src/primitives/ops", () => ({
   settleCleanups: async () => {},
+  whenRecorded: async (_run: string, _id: string, done: Promise<unknown>) => { await done; },
   verifyIdFor: () => "vfy-1",
   mergeIdFor: async () => "mrg-9",
   verifyRef: () => seeing("verify"),

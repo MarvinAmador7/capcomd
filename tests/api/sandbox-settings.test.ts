@@ -150,7 +150,7 @@ describe("PATCH /v1/sandboxes/{name}/settings", () => {
 	});
 });
 
-describe("Memory per agent (agentMemory, Docker): presets, precedence, and the Agents at once row follows it", () => {
+describe("Memory per agent (agentMemory, Docker): presets, precedence, without admission control", () => {
 	const GB = 1024 ** 3;
 	const withSlots = (o: { settings?: SettingsStore; env?: Record<string, string> } = {}) => {
 		const settings = o.settings ?? memorySettingsStore();
@@ -171,30 +171,30 @@ describe("Memory per agent (agentMemory, Docker): presets, precedence, and the A
 		expect(SandboxDetail.safeParse(d).success).toBe(true);
 		expect(d.descriptor.settings).toEqual(["idleLifetime", "agentMemory", "parkedRetention"]);
 		expect(field(d, "agentMemory")).toEqual({
-			id: "agentMemory", type: "choice", label: "Memory per agent", help: expect.stringContaining("Agents here share Docker's memory"),
+			id: "agentMemory", type: "choice", label: "Memory per agent", help: expect.stringContaining("Legacy setting kept for compatibility"),
 			value: "1024", display: "1 GB", default: "1024",
 			choices: [{ value: "512", label: "512 MB" }, { value: "1024", label: "1 GB" }, { value: "2048", label: "2 GB" }, { value: "4096", label: "4 GB" }],
 			source: "default", editable: true, appliesTo: "new_agents", needsRestart: false, state: null,
 		});
-		expect(field(d, "agentSlots")).toMatchObject({ value: "8", display: "8 (8 GB ÷ 1 GB per agent)" });
+		expect(field(d, "agentSlots")).toMatchObject({ value: null, display: "No local cap", source: "daemon" });
 		const boxd = (await get("/v1/sandboxes/boxd")).body;
 		expect(boxd.settings.map((f: any) => f.id)).toEqual(["idleLifetime", "parkedRetention"]);
 	});
 
-	test("a change is stored, and the same answer's Agents at once row already uses it (no stale budget)", async () => {
+	test("a change is stored, but the Agents at once row remains uncapped", async () => {
 		const { get, patch, settings } = withSlots();
 		const rev = (await get("/v1/sandboxes/docker")).body.rev;
 		const r = await patch("docker", { values: { agentMemory: "512" }, rev });
 		expect(r.status).toBe(200);
 		expect(settings.read("docker")).toEqual({ agentMemory: 512 });
 		expect(field(r.body, "agentMemory")).toMatchObject({ value: "512", display: "512 MB", source: "config" });
-		expect(field(r.body, "agentSlots")).toMatchObject({ value: "16", display: "16 (8 GB ÷ 512 MB per agent)" });
+		expect(field(r.body, "agentSlots")).toMatchObject({ value: null, display: "No local cap", source: "daemon" });
 		expect(r.body.rev).not.toBe(rev);
 		// GET agrees, and a second change from the new rev works.
 		const again = (await get("/v1/sandboxes/docker")).body;
-		expect(field(again, "agentSlots").value).toBe("16");
+		expect(field(again, "agentSlots").value).toBeNull();
 		const four = await patch("docker", { values: { agentMemory: "4096" }, rev: again.rev });
-		expect(field(four.body, "agentSlots")).toMatchObject({ value: "2", display: "2 (8 GB ÷ 4 GB per agent)" });
+		expect(field(four.body, "agentSlots")).toMatchObject({ value: null, display: "No local cap", source: "daemon" });
 		// Only the presets; and not on boxd.
 		expect((await patch("docker", { values: { agentMemory: "1536" }, rev: four.body.rev })).body.message).toBe("Memory per agent: use one of 512 (512 MB), 1024 (1 GB), 2048 (2 GB), 4096 (4 GB)");
 		expect((await patch("boxd", { values: { agentMemory: "512" }, rev: (await get("/v1/sandboxes/boxd")).body.rev })).body.message).toBe("\"agentMemory\" isn't a setting of boxd (its settings: idleLifetime, parkedRetention)");
@@ -204,7 +204,7 @@ describe("Memory per agent (agentMemory, Docker): presets, precedence, and the A
 		const { get, patch } = withSlots({ settings: memorySettingsStore({ docker: { agentMemory: 4096 } }), env: { CAPCOMD_DOCKER_AGENT_MEMORY_MB: "2048" } });
 		const d = (await get("/v1/sandboxes/docker")).body;
 		expect(field(d, "agentMemory")).toMatchObject({ value: "2048", source: "env", editable: false, display: "Set by CAPCOMD_DOCKER_AGENT_MEMORY_MB in capcomd's environment" });
-		expect(field(d, "agentSlots")).toMatchObject({ value: "4", source: "env" });
+		expect(field(d, "agentSlots")).toMatchObject({ value: null, display: "No local cap", source: "daemon" });
 		const r = await patch("docker", { values: { agentMemory: "512" }, rev: d.rev });
 		expect(r).toEqual({ status: 422, body: { code: "invalid", message: "Memory per agent is set by CAPCOMD_DOCKER_AGENT_MEMORY_MB in capcomd's environment, so it can't be changed here" } });
 	});

@@ -109,12 +109,23 @@ export const ContextContribution = z.object({
   kinds: z.array(z.enum(["fact", "memory"])).min(1).describe("The kinds of item it serves: fact (owned, sourced business knowledge) and memory (lessons a project learned)"),
 }).strict();
 
+/** The kinds of verifier (ADR-030). Mirrors `VERIFIER_KINDS` in verifier.ts; the test asserts the two agree. */
+export const MANIFEST_VERIFIER_KINDS = ["static", "command", "contrast", "artifact", "monitor", "judge", "person", "service"] as const;
+
+/** A verifier (ADR-030, §4.7.6): an adapter that tests claims and returns evidence. Listed and looked up as
+ *  `<plugin>/<name>`. */
+export const VerifierContribution = z.object({
+  name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/).describe("The verifier's name within the plugin: its descriptor's name is `<plugin>/<name>` (`lint/style`)"),
+  kind: z.enum(MANIFEST_VERIFIER_KINDS).describe("How it gets its answer: static (reads the diff), command (runs a command on the tree), contrast (runs on two trees and compares), artifact (drives the built product), monitor (checks an event feed or a trace), judge (a model answers), person (a person answers), service (an outside system answers)"),
+}).strict();
+
 /** Declarative contributions: scanned at `validated`, before any code runs (§4.7). The code may register only these. */
 export const Contributions = z.object({
   hooks: z.partialRecord(HookNameSchema, HookDeclaration).optional().describe("Hook listeners by hook name (§6). One listener per hook per plugin"),
   seams: z.array(SeamContribution).max(3).optional().describe("Seam implementations (§7). At most one per kind"),
   sources: z.array(SourceContribution).optional().describe("Trigger sources this plugin feeds (§16.3); each must be listed in provides as source:<name>"),
   context: z.array(ContextContribution).optional().describe("Context providers (ADR-025 §3.1); each must be listed in provides as context:<name>"),
+  verifiers: z.array(VerifierContribution).optional().describe("Verifiers (ADR-030, §4.7.6): each registered with ctx.verifiers.register under <plugin>/<name>"),
   cli: z.array(CliCommandContribution).optional(),
   mcp: z.array(McpToolContribution).optional(),
   api: z.array(ApiRouteContribution).optional(),
@@ -184,6 +195,8 @@ export const PluginManifest = z.object({
     if (!provided.has(`context:${c.name}`)) ctx.addIssue({ code: "custom", path: ["provides"], message: `a context contribution must be listed in provides: context:${c.name}` });
   }
   for (const id of provided) if (id.startsWith("context:") && !contextNames.has(id.slice("context:".length))) ctx.addIssue({ code: "custom", path: ["provides"], message: `${id} is provided but not contributed (contributes.context)` });
+  const verifiers = m.contributes?.verifiers ?? [];
+  for (const [i, v] of verifiers.entries()) if (verifiers.findIndex((x) => x.name === v.name) !== i) ctx.addIssue({ code: "custom", path: ["contributes", "verifiers"], message: `the verifier ${v.name} is listed twice` });
   const routes = m.contributes?.api ?? [];
   for (const [i, a] of routes.entries()) for (const b of routes.slice(i + 1)) {
     const both = a.method === b.method ? ambiguousRoutes(a.path, b.path) : null;
@@ -197,7 +210,7 @@ export const PluginManifest = z.object({
     if (gate && decl.failure === "open") ctx.addIssue({ code: "custom", path: ["contributes", "hooks", hook, "failure"], message: `${hook} is a gate hook: failure is always closed (§6.5)` });
     if (decl.changes && hook !== "job.changed") ctx.addIssue({ code: "custom", path: ["contributes", "hooks", hook, "changes"], message: `changes is for job.changed only, not ${hook} (§4.7)` });
   }
-  if (m.entry.runtime === "in-process" && (m.contributes?.hooks ? Object.keys(m.contributes.hooks).length : 0) === 0 && !seams.length && !sources.length && !contexts.length && !m.contributes?.cli?.length && !m.contributes?.mcp?.length && !m.contributes?.api?.length && !m.contributes?.ui?.length && !m.contributes?.events?.length)
+  if (m.entry.runtime === "in-process" && (m.contributes?.hooks ? Object.keys(m.contributes.hooks).length : 0) === 0 && !seams.length && !sources.length && !contexts.length && !verifiers.length && !m.contributes?.cli?.length && !m.contributes?.mcp?.length && !m.contributes?.api?.length && !m.contributes?.ui?.length && !m.contributes?.events?.length)
     ctx.addIssue({ code: "custom", path: ["contributes"], message: "a plugin must contribute something (§4.7)" });
 });
 
@@ -208,6 +221,7 @@ export type Contributions = z.infer<typeof Contributions>;
 export type HookDeclaration = z.infer<typeof HookDeclaration>;
 export type SeamKind = z.infer<typeof SeamKind>;
 export type ContextContribution = z.infer<typeof ContextContribution>;
+export type VerifierContribution = z.infer<typeof VerifierContribution>;
 export type Entry = z.infer<typeof Entry>;
 
 /** Parse and validate a manifest; the structured issues are what `capcomd plugins validate` prints (§4.9). */

@@ -1,7 +1,7 @@
 // The hook catalog (spec §6): every hook name, its mode, payload, patch and result types, in one typed registry. A
 // misspelled hook name, a wrong payload or a result of the wrong shape is a type error. The kernel fires these and
 // nothing else; a plugin cannot fire a kernel hook (§6.1).
-import type { Agent, AgentNotice, AgentResult, AgentStep, Approval, AttachedPersona, AttachedSkill, Budget, Decision, Job, Merge, PinnedSpec, Principal, Run, ThreadItem, Timestamp, Trigger, TriggerDecision, Untrusted, Verification, VmSpec } from "./shapes";
+import type { Agent, AgentNotice, AgentResult, AgentStep, Approval, AttachedPersona, AttachedSkill, Budget, Decision, EvidenceOutcome, Job, Merge, PinnedSpec, Principal, Run, ThreadItem, Timestamp, Trigger, TriggerDecision, Untrusted, Verification, VerificationDecision, VmSpec } from "./shapes";
 
 export type HookMode = "observe" | "veto" | "modify";
 
@@ -172,7 +172,10 @@ export type VerifyChange =
   | { kind: "started" }
   | { kind: "checked"; passed: boolean; where: "vm" | "host" | "reused" | "none"; excerpt: string | null }
   | { kind: "judged"; by: string; passed: boolean; reasons: string[] }
-  | { kind: "finished"; passed: boolean };
+  | { kind: "finished"; passed: boolean }
+  /** The verification layer's (ADR-030): an evidence record was written; the policy decided. */
+  | { kind: "evidence"; evidenceId: string; outcome: EvidenceOutcome }
+  | { kind: "decided"; verdict: VerificationDecision["verdict"]; mode: VerificationDecision["mode"] };
 export interface VerifyChanged { verification: Verification; change: VerifyChange }
 
 export interface MergeLanding {

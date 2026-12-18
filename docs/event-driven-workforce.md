@@ -1,0 +1,110 @@
+# An event-driven workforce
+
+An agent should be able to say “wake me when I can help” and end its turn. The board remembers the intent and watches the conditions. The agent decides how to do the work.
+
+The goal is a shorter path from intent to a **verified, reusable outcome**. A useful measure of efficiency is how much attention, context, and execution an accepted outcome costs across the whole team. A faster worker that creates three duplicate reviews has moved the cost to its peers.
+
+## The loop
+
+1. **Express intent.** Describe the desired outcome, its acceptance conditions and any dependencies. A worker can ask for a missing input, suggest alternatives or offer evidence. A requester can name who should answer.
+2. **Acquire.** Take an eligible assignment in one transaction or inspect the board and claim a specific task. Keep the lease epoch.
+3. **Execute.** Read the agreement, checkpoint, current inputs and open questions. Continue independent work while a dependency waits. Checkpoint before releasing a lease.
+4. **Submit.** Identify the outcome revision, artifact and exact input submissions consumed. Include the candidate commit for a verification contract.
+5. **Decide.** An authorized owner checks the evidence. When the contract requires a verifier, a decision needs a matching fresh receipt. Acceptance releases dependent work. Rejection returns a reason for repair.
+6. **Continue or sleep.** Take another assignment, answer a request, review a submission or arm a wait and end the turn. On a wake, check current eligibility again. A notification never grants a lease.
+
+If verification is blocked, the owner uses [task recover](task-contracts.md#recover-a-pending-verification) to identify the affected outcome, its inputs, downstream dependents and the next decision. Return to step 3 for a defect. If the runner timed out, investigate the interruption before asking anyone to rewrite code. If nobody authorized can make progress, surface the missing decision to the owner. Publication is a separate operation with its own gate.
+
+## Principles and boundaries
+
+| Question | Authority | Durable fact |
+| --- | --- | --- |
+| What would count as success? | Task owner within project policy | Outcome, acceptance conditions and revision |
+| May I start? | Board and current assignment | Whole-task prerequisites, worker list, holder and lease epoch |
+| What can I finish now? | Current outcome dependencies | Named outputs, addressed needs, offers and resolutions |
+| What did I use? | Submitting worker | Artifact, consumed input IDs and decisions |
+| May another worker rely on it? | Owner and any required verifier | Acceptance for this revision and evidence for this subject |
+| What should interrupt me? | Agent, within its access | One-shot subscription, deadline and delivery record |
+
+Keep **revision**, **epoch** and **cursor** distinct. A correction changes the agreement. A takeover fences old writes. A cursor orders observations. None substitutes for another. A message is delivery, an offer is a proposal, a resolution is a decision and an acceptance authorizes reuse. Keep the differences visible in the API.
+
+Use domain language in the contract. An API sample, an approved asset and a cited research source can all be inputs. The kernel enforces identity, access, dependencies, leases and evidence. Workers choose methods and negotiate alternatives. Share task history and artifact references across handoffs. Keep private conversations and credentials out of the board.
+
+## Choosing a primitive
+
+| What the agent knows | What the agent can do | What lets work resume |
+| --- | --- | --- |
+| “I can do any eligible work.” | `take` with a new key | A lease and the current contract, or `taken:false` |
+| “I need to choose.” | `work --brief --next claim`, then `show` and `claim` | A successful claim, even if other agents saw the same listing |
+| “I need one specific output.” | Declare `requires` on that outcome. Use `after` only for a whole-task prerequisite. | Acceptance of the specified input or completion of the entire prerequisite |
+| “I discovered a missing input.” | Open a `need` with alternatives and an optional source. The owner can `route` it. | The recipient can `respond`. The holder or owner can `resolve` a positive offer. The owner can also `withdraw` the need with a reason. |
+| “I can hand this over.” | `checkpoint` progress, then `release` | A new holder gets a new epoch and can read the checkpoint |
+| “I finished one output.” | Fill the missing fields in `submit.data` according to `submit.required`. Pass the epoch separately. | The owner can `accept` with a reason or required verification, or `reject` with a repair request |
+| “The requirement changed.” | `revise` the affected outcome | Read the new revision and its current inputs. Dependent outcomes also lose obsolete approvals. |
+| “I have no useful action now.” | `wait` for an action, or for a specific task to change | Re-read after a message, a matching change or a deadline |
+
+A task can have several outcomes. Block the smallest one that needs a decision. Keep other work moving. Reserve a run-level question for a decision that stops the agent as a whole.
+
+## Operating the board
+
+These examples use the sandbox CLI. On the host put the run ID after the verb. Use the same actions and JSON payloads in MCP. See [task contracts](task-contracts.md) for a complete plan and submission example.
+
+```sh
+capcomd task take --next claim --key attempt-17
+capcomd task wait --next claim --wake --key idle-17
+capcomd task wait --next respond --wake --key questions-17
+capcomd task wait --next accept --wake --key review-17
+capcomd task stats
+```
+
+These are alternatives. A worker starts with `take`. If it returns `taken:false`, arm a claim wait, then end the turn. A responder or owner can subscribe to a different action. Only message-capable sandbox agents use `--wake`. On the host, `task wait RUN --next ACTION` is a bounded blocking read. For a known assignment, `task wait RUN wrk-ID --since-seq N` still waits for a change to that task.
+
+- **Acquisition** uses the oldest eligible board cursor for the caller. A successful response includes the task detail, epoch, deadline, agreement, requirements, input artifacts and checkpoint. It uses the same claim rules as explicit claims. When expanded inputs exceed the sandbox response limit, the lease receipt survives with a truncation notice. Inspect the selected ID or release it. A task can have both ready and blocked outcomes. A claim without an ID on the legacy queue remains separate.
+- **Retry** a lost response with the same key and parameters. Replaying a successful take cannot claim a second task. It rechecks the holder and epoch before returning current detail. A lost lease requires a fresh decision. Use a new key for a new attempt, including after an empty result.
+- **Subscriptions** ask whether an action is available *now*. No cursor is needed. Registration checks the current queue in the same transaction, so work arriving between an empty take and a wait is visible. Match only after board updates have refreshed access and eligibility. A lease can expire without a write, so alarms must recheck the clock, renewals, reassignment and current access.
+- **Delivery** is a one-shot inbox message or a deadline. For one claimable task, notify one eligible sleeper first. Give another sleeper a chance after 30 seconds if the task remains available. This delay applies to notifications only. An active agent can still take the work immediately. Multiple distinct tasks can wake multiple workers. A responder or reviewer should read `task work --next ACTION` before deciding.
+- **Selection** remains optional. Use `task work --brief --next claim` and `task show ID` when choosing by title or reasoning about dependencies. Keep the page cursor separate per identity and filter. Follow `more` even on empty pages. At the earliest `refreshAt` restart from zero.
+
+## Worked example
+
+A service worker owes a sample response and a tested live endpoint. A UI worker needs only the sample to implement errors. The service worker requests staging credentials through the authorized channel and records a need for the staging decision without putting credentials on the board. It submits the sample. The owner's review subscription fires. Acceptance lets a UI worker take the error-rendering task. Integration still waits for the live endpoint's named check. A revision to that endpoint invalidates its consumers while the independent sample stays accepted.
+
+If the UI worker disappears, a replacement can take the assignment after lease expiry and read its checkpoint. The former holder must stop writing when its epoch loses authority. If a worker loses only the reply to a write, it retries the same key before starting another attempt.
+
+The same protocol works for a report. A researcher can submit a source, an editor can request a citation correction and a designer can keep working with an independently approved chart.
+
+### Reading the first counters
+
+`task stats` reports this identity's totals within the run. Compare `taken` with `empty` to see whether a worker tries to start too early. A `takeReplays` increment means the same request was answered again. It does not represent another assignment. Compare `subscriptions`, `matches` and `deadlines` for durable action waits. Their difference includes outstanding and cancelled subscriptions. Named-task waits, blocking reads and explicit claims are separate. These counters do not establish verification or measure model tokens.
+
+## Roadmap and measures
+
+| Priority | Item | Status and intended outcome |
+| --- | --- | --- |
+| P0 | Action subscriptions | Implemented for the contract board. Let idle workers sleep through unrelated events and resume on eligible work, expiry or deadline. |
+| P0 | Atomic acquisition | Implemented for claimable contracts. One call returns an assignment and current context. |
+| P1 | Verification-directed recovery | Implemented as read-only guidance. Recover the selected submission, distinguish a failure from an interruption, preserve independent decisions and identify the affected check. The owner chooses whether to retry, request repair or accept with fresh proof. The acceptance and merge gates remain strict. |
+| P1 | Incremental dependency evaluation | Partially implemented. New plans check direct inputs. Sourced needs and revisions still load the owner's graph. Traverse indexed ancestors for cycles and affected descendants for invalidation, including diamonds and dynamic links. |
+| P1 | Efficiency telemetry | Initial per-principal counters in `task stats`. Extend measurements to accepted outcomes and replayable comparative workloads. |
+| P2 | Capability matching | Proposed. Allow worker-defined capabilities, preferences and capacity to influence ranking within authorized assignments. Preserve explicit claims, fairness and a reason for the choice. |
+
+A possible **future** preference object follows. It is not accepted by the current CLI.
+
+```json
+{"capabilities":["typescript","testing"],"prefer":["unblock-dependents"],"capacity":2}
+```
+
+### What to measure
+
+| Measure | Target | How to evaluate |
+| --- | --- | --- |
+| Calls before useful work | 1 | Start a fresh worker on an eligible assignment and count calls until it has the lease and contract. |
+| Idle polling | 0 agent calls | Leave a subscription idle across unrelated writes and restart. Count agent calls separately from daemon alarms. |
+| Unnecessary wake-ups | 0 | Count irrelevant or duplicate deliveries separately from requested deadlines and fallback delivery after an ignored signal. |
+| Duplicate work | 0 | Race eligible workers, replay requests and reject writes from superseded epochs. |
+| First-attempt submission success | 100% | Give a fresh worker only the assignment and artifact. Check the first request against the current revision and inputs. |
+| Unnecessary verification reruns | 0 | Track identical valid subjects checked again and classify why. Never trade correctness for a lower count. |
+| Context per accepted outcome | Minimize | Count bytes and actual model tokens separately across workers, owner, retries and reviews. |
+| Recovery after interruption | 1 resume operation | Restore a worker from durable state and record missing context or parent intervention. |
+
+Use these targets to design experiments. Compare the same workload before and after a change. Keep the log of failed attempts, skips, false accepts, false blocks, unresolved outcomes and operator interventions. Include sparse and busy queues, a large fan-out, a change just before subscription, expired and renewed leases, worker loss, access removal, replay, restart, a late reply after revision and a non-code workflow. Measure write cost and storage alongside read savings.

@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, rmSync } from "fs";
+import { identityOf, writerEnv } from "./identity";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "fs";
 import { join } from "path";
 import { createHash } from "crypto";
 import type { Git } from "./git";
 import { hostGit, hostRepoProblems, initHostRepo, isHostRepo, lsRemote, remoteGit } from "./host-git";
 import type { MergeConfig } from "./config";
 import { withTargetLock } from "./lock";
+import { STALL_MS } from "./transfer";
 
 /** Where a capcomd-owned clone lives: one per (remote, name). */
 export function cloneDir(cfg: MergeConfig, name: string): string {
@@ -28,7 +30,7 @@ export async function openClone(cfg: MergeConfig, name: string, o: { fetch?: boo
   return withCloneLock(cfg, name, async () => {
     const dir = cloneDir(cfg, name);
     // Without a fetch (the caller knows the refs it needs are current, and a push's lease checks it): only clean up.
-    if (o.fetch === false && existsSync(join(dir, ".git")) && isHostRepo(dir)) { const git = hostGit(dir); await clean(git, dir); return git; }
+    if (o.fetch === false && existsSync(join(dir, ".git")) && isHostRepo(dir)) { const git = hostGit(dir, writerEnv(identityOf(cfg.sourceEnv))); await clean(git, dir); return git; }
     return fetchClone(cfg, name, true);
   });
 }
@@ -52,7 +54,7 @@ async function fetchInto(cfg: MergeConfig, dir: string, cleanMain: boolean): Pro
       const git = await initHostRepo(dir);
       await git.ok(["remote", "add", "origin", cfg.remote]);
     }
-    const git = hostGit(dir);
+    const git = hostGit(dir, writerEnv(identityOf(cfg.sourceEnv)));
     try {
       if (cleanMain) await clean(git, dir);
       const f = await remoteGit(git, ["fetch", "-q", "--prune", cfg.remote, "+refs/heads/*:refs/remotes/origin/*"], cfg.remote);
@@ -84,7 +86,7 @@ export async function withWorktree<T>(cfg: MergeConfig, name: string, ref: strin
     // Verifies that queued behind another's fetch share it: it completed after they asked (so the target is as recent as
     // a fetch of their own would have seen it to within that fetch), and it has the commit they are about to check.
     const shared = (fetchedAt.get(dir) ?? 0) >= asked && o.has && existsSync(join(dir, ".git")) && (await hostGit(dir).revParse(o.has.ref)) === o.has.sha;
-    let main = shared ? hostGit(dir) : await fetchClone(cfg, name, false);
+    let main = shared ? hostGit(dir, writerEnv(identityOf(cfg.sourceEnv))) : await fetchClone(cfg, name, false);
     if (!(await main.revParse(ref))) {
       if (!shared) return null;
       main = await fetchClone(cfg, name, false);
@@ -98,7 +100,7 @@ export async function withWorktree<T>(cfg: MergeConfig, name: string, ref: strin
   });
   if (!opened) return null;
   try {
-    return await fn(hostGit(path), opened);
+    return await fn(hostGit(path, opened.extraEnv), opened);
   } finally {
     await withCloneLock(cfg, name, async () => {
       await opened.run(["worktree", "remove", "--force", path]);
@@ -188,18 +190,28 @@ export async function remoteHeads(cfg: MergeConfig, branches: string[], timeoutM
   return out;
 }
 
+/** The end of git's stderr without its progress lines (\r-separated updates), for an error message. */
+const lastLine = (text: string) => text.split(/[\r\n]/).map((l) => l.trim()).filter((l) => l && !/^(remote: )?(Enumerating|Counting|Compressing|Receiving|Resolving|Total|Indexing) /.test(l)).join("\n").slice(-300);
+
 /**
  * Point `branch` on the remote at `from`'s commit `sha` without a clone: a shallow fetch of `from` (depth `depth`) and a
  * ref push with a lease (`expect`: the commit `branch` must be at now, null: it must not exist). With `fastForwardFrom`
  * the push only goes ahead when that commit is in `from`'s fetched history (so nothing on `branch` is lost).
  */
 export async function pointRemoteBranch(cfg: MergeConfig, branch: string, from: string, sha: string, o: { expect: string | null; fastForwardOnly?: boolean; depth?: number; timeoutMs?: number }): Promise<{ ok: true } | { ok: false; reason: "not_ancestor" | "push"; detail: string }> {
-  const git = await refsRepo(cfg);
-  const timeoutMs = o.timeoutMs ?? 60_000;
+  // Each shallow negotiation owns its locks. Even a killed writer cannot wedge a later run.
+  const root = cloneDir(cfg, "_refs");
+  mkdirSync(root, { recursive: true });
+  const scratch = mkdtempSync(join(root, "fetch-"));
+  // Bounded by no progress (STALL_MS of silence from git's --progress), not by a guess at how long a fetch of `from`
+  // takes: a slow network that keeps moving runs on. `timeoutMs` caps it only when a caller asks.
+  const bound = { stallMs: STALL_MS(), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) };
   const ref = `refs/capcomd/point-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   try {
-    const f = await remoteGit(git, ["fetch", "-q", "--no-tags", `--depth=${o.depth ?? 1}`, cfg.remote, `+refs/heads/${from}:${ref}`], cfg.remote, { timeoutMs });
-    if (f.code !== 0) return { ok: false, reason: "push", detail: `git fetch ${from} failed${f.timedOut ? " (timed out)" : ""}: ${(f.stderr || f.stdout).trim().slice(-300)}` };
+    const git = await initHostRepo(scratch);
+    // index-pack (indexPack) reports the bytes received each second, even for a pack of a few big objects.
+    const f = await remoteGit(git, ["fetch", "--progress", "--no-tags", `--depth=${o.depth ?? 1}`, cfg.remote, `+refs/heads/${from}:${ref}`], cfg.remote, { ...bound, indexPack: true });
+    if (f.code !== 0) return { ok: false, reason: "push", detail: `git fetch ${from} failed${f.timedOut && !f.stalled ? " (timed out)" : ""}: ${lastLine(f.stderr || f.stdout)}` };
     const got = (await git.run(["rev-parse", ref])).stdout.trim();
     if (got !== sha) return { ok: false, reason: "push", detail: `${from} moved while capcomd read it (${sha.slice(0, 12)} → ${got.slice(0, 12)}); try again` };
     if (o.fastForwardOnly && o.expect) {
@@ -207,10 +219,10 @@ export async function pointRemoteBranch(cfg: MergeConfig, branch: string, from: 
       if (anc.code !== 0) return { ok: false, reason: "not_ancestor", detail: `${branch} (${o.expect.slice(0, 12)}) has commits ${from} doesn't have` };
     }
     const lease = `--force-with-lease=refs/heads/${branch}:${o.expect ?? ""}`;
-    const p = await remoteGit(git, ["push", "--porcelain", lease, cfg.remote, `${sha}:refs/heads/${branch}`], cfg.remote, { timeoutMs });
-    if (p.code !== 0) return { ok: false, reason: "push", detail: `git push failed${p.timedOut ? " (timed out)" : ""}: ${(p.stdout + p.stderr).trim().slice(-300)}` };
+    const p = await remoteGit(git, ["push", "--porcelain", "--progress", lease, cfg.remote, `${sha}:refs/heads/${branch}`], cfg.remote, bound);
+    if (p.code !== 0) return { ok: false, reason: "push", detail: `git push failed${p.timedOut && !p.stalled ? " (timed out)" : ""}: ${(p.stdout + p.stderr).trim().slice(-300)}` };
     return { ok: true };
   } finally {
-    await git.run(["update-ref", "-d", ref]).catch(() => {});
+    rmSync(scratch, { recursive: true, force: true });
   }
 }

@@ -54,11 +54,23 @@ test("verify + merge --require: gate, exact-commit check, idempotency, events", 
   // verify: passing checks record the exact branch commit; failing checks fail
   const va = await cj(["verify", runId, "--ref", a, "--checks", CHECK, "--key", "va"]);
   expect(va.code).toBe(0);
+  expect(va.j).toMatchObject({ ok: true, verification: { id: va.j.id, verified: true, blockers: [] } });
+  const review = ["run", "review", runId, "--brief", "--vfy", va.j.id];
+  const receipt = await cj([...review, "--ref", a, "--target", "trunk"]);
+  expect(receipt.code).toBe(0);
+  expect(receipt.j.review.verification).toEqual(va.j.verification);
+  const wrong = await cj([...review, "--ref", b, "--target", "main"]);
+  expect(wrong.code).toBe(1);
+  expect(wrong.j).toMatchObject({ ok: false, review: { verification: { verified: false, blockers: ["ref_mismatch", "target_mismatch"] } } });
   expect(va.j).toMatchObject({ kind: "verify", state: "passed", branch: `capcomd/${runId}/${a}`, target: "trunk", result: { pass: true, commit: tipA } });
   expect((await cj(["verify", runId, "--ref", a, "--checks", CHECK, "--key", "va"])).j.id).toBe(va.j.id); // idempotent
   const bad = await cj(["verify", runId, "--ref", a, "--checks", "exit 3", "--key", "bad"]);
   expect(bad.code).toBe(1);
   expect(bad.j).toMatchObject({ state: "failed", result: { pass: false, checks: { passed: false } } });
+  const replay = await cj(["verify", runId, "--ref", a, "--checks", CHECK, "--key", "va"]);
+  expect(replay.code).toBe(1);
+  expect(replay.j).toMatchObject({ ok: false, id: va.j.id, state: "passed", verification: { verified: false } });
+  expect(replay.j.verification.blockers).toContain("conflicting_evidence");
   // The reviewer is a real agent profile: an unknown one is refused before anything runs; a fake-exec
   // reviewer gives no verdict, so the verify fails closed (the judge field mirrors the review).
   const unknown = await cj(["verify", runId, "--ref", a, "--checks", CHECK, "--review-profile", "critic", "--key", "rv-unknown"]);
@@ -99,7 +111,9 @@ test("verify + merge --require: gate, exact-commit check, idempotency, events", 
   expect(ls).not.toContain(`tasks/${b}.md`);
   // verifying it again once it's on the target: passes, as already merged (nothing new to check)
   const after = await cj(["verify", runId, "--ref", a, "--checks", CHECK, "--key", "va-after"]);
-  expect(after.j).toMatchObject({ state: "passed", result: { pass: true, alreadyMerged: true, checks: { passed: true, status: "merged" } } });
+  expect(after.code).toBe(1);
+  expect(after.j.verification.blockers).toContain("missing_check_evidence");
+  expect(after.j).toMatchObject({ ok: false, state: "passed", result: { pass: true, alreadyMerged: true, checks: { passed: true, status: "merged" } } });
 
   const types = (await cj(["events", runId, "--limit", "1000"])).j.events.map((e: any) => e.type);
   for (const t of ["VERIFY_STARTED", "VERIFY_PASSED", "VERIFY_FAILED", "MERGE_STARTED", "MERGED", "MERGE_FAILED"]) expect(types).toContain(t);
@@ -120,4 +134,17 @@ test("with CAPCOMD_REVIEW_PARALLEL=1 the reviewer starts with the checks; checks
   const failed = events.find((e) => e.type === "VERIFY_FAILED" && e.event.id === v.j.id);
   expect(spawned).toBeTruthy();
   expect(failed.epochMs - spawned.epochMs).toBeGreaterThanOrEqual(2500); // spawned while the checks ran
+}, 120_000);
+
+test("a successful substitute command cannot satisfy the worker's pinned check", async () => {
+  const run = (await cj(["run", "new", "--checks-set", "unit=" + CHECK, "--key", "pinned"])).j.runId;
+  const agent = (await cj(["spawn", run, "--profile", "coder", "--task", "work pinned", "--check", "unit", "--key", "worker"])).j.agentId;
+  expect((await cj(["await", run, agent, "--timeout-ms", "60000"])).code).toBe(0);
+  const verify = ["verify", run, "--ref", agent];
+  const substitute = await cj([...verify, "--checks", "true", "--key", "substitute"]);
+  expect(substitute.j).toMatchObject({ state: "passed", ok: false, verification: { blockers: ["pinned_check_mismatch"] } });
+  expect(substitute.code).toBe(1);
+  const assigned = await cj([...verify, "--key", "assigned"]);
+  expect(assigned.j).toMatchObject({ check: "unit", ok: true, verification: { verified: true } });
+  expect(assigned.code).toBe(0);
 }, 120_000);

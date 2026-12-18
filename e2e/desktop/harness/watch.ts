@@ -57,7 +57,7 @@ export async function cycle(testArgs: string[], log: Log): Promise<number> {
   if (!existsSync(exe)) { console.log(`build ok but ${exe} is missing`); return 2; }
   const swap = swapBundle(state.bundlePath, exe);
   log(`build ${(build.ms / 1000).toFixed(1)}s, swap ${swap.ms} ms (${swap.detail})`);
-  const code = await runTests(testArgs, log, { skipLoadCheck: true });
+  const code = await runTests(testArgs, log);
   console.log(`${code === 0 ? "GREEN" : "RED"}: edit to result ${((Date.now() - t0) / 1000).toFixed(1)}s (build ${(build.ms / 1000).toFixed(1)}s, swap ${swap.ms} ms)`);
   return code;
 }

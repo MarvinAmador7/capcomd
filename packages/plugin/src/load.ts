@@ -11,10 +11,10 @@ import { parseRange, satisfies } from "./semver";
  *  and the ones its built-in front doors register (`front-*`): a plugin's CLI group may not take one (§4.7.1).
  *  `tests/plugins/front-doors.test.ts` keeps it equal to the CLI's. */
 export const KERNEL_COMMANDS = [
-  "agent-drive", "agents", "approve", "auth", "await", "budget", "cancel", "clients", "doctor", "env", "events", "goal",
+  "agent-drive", "agents", "answer", "approve", "auth", "await", "budget", "cancel", "clients", "doctor", "env", "events", "goal",
   "grant", "help", "inspect", "kv", "logs", "mcp", "merge", "pause", "plugins", "pr", "profiles", "replay", "resume", "run", "sandbox",
   "secrets", "send", "serve", "service", "setup", "skills", "spawn", "status", "task", "title", "token", "trace", "tree",
-  "tui", "ui", "update", "upgrade", "verify", "version", "wait-any", "check", "hermes", "triggers", "worktree",
+  "tui", "ui", "update", "upgrade", "verify", "version", "wait-any", "check", "hermes", "triggers", "worktree", "evidence",
 ] as const;
 
 const PROCESS_PROTOCOL = 1;
@@ -61,7 +61,7 @@ export function checkManifest(m: PluginManifest, o: CheckOptions = {}): { invali
   // front door of a process plugin would never be
   // registered, so its manifest can't declare one (its `provides` would order and resolve others by a lie).
   if (m.entry.runtime === "process")
-    for (const k of ["seams", "sources", "context", "cli", "mcp", "api", "ui"] as const)
+    for (const k of ["seams", "sources", "context", "verifiers", "cli", "mcp", "api", "ui"] as const)
       if (m.contributes?.[k]?.length) invalid.push({ path: `contributes.${k}`, message: `an out-of-process plugin contributes hooks and events only in protocol ${PROCESS_PROTOCOL}; ${k} are in-process (§9.6)` });
   for (const [i, c] of (m.contributes?.cli ?? []).entries())
     if (!o.kernelSurface && (KERNEL_COMMANDS as readonly string[]).includes(c.name)) invalid.push({ path: `contributes.cli.${i}.name`, message: `\`capcomd ${c.name}\` is a kernel command (§4.7.1)` });

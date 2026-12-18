@@ -42,12 +42,15 @@ export async function frontVerify(o: VerifyOpts, w: Wait): Promise<FrontAnswer> 
     ...(o.ref ? { ref: o.ref } : {}), ...(o.id ? { id: o.id } : {}), ...(o.check !== undefined ? { check: o.check } : {}), ...(o.checks !== undefined ? { checks: o.checks } : {}),
     ...(o.acceptance !== undefined ? { acceptance: o.acceptance } : {}), ...(o.target !== undefined ? { target: o.target } : {}),
     ...((o.reviewProfile ?? o.judgeProfile) !== undefined ? { reviewProfile: o.reviewProfile ?? o.judgeProfile } : {}), ...(o.key !== undefined ? { key: o.key } : {}),
+    ...(o.claims?.length ? { claims: o.claims } : {}),
     ...(await ownDriveEnv()),
   };
   return front(`/v1/runs/${encodeURIComponent(o.runId)}/verifications`, "steer", body, (id) => ({ id }), FRONT_HOOKS.verify, w, async () => {
     const O = await import("./ops");
     const id = o.id ?? O.verifyIdFor(o.runId, o.ref, o.key);
-    return { id, done: O.verifyRef({ ...o, id }) };
+    const done = O.verifyRef({ ...o, id });
+    await O.whenRecorded(o.runId, id, done, o);
+    return { id, done };
   });
 }
 
@@ -71,7 +74,9 @@ export async function frontMerge(o: MergeOpts, w: Wait): Promise<FrontAnswer> {
   return front(`/v1/runs/${encodeURIComponent(o.runId)}/merges`, "steer", body, (id) => ({ id }), FRONT_HOOKS.merge, w, async () => {
     const O = await import("./ops");
     const id = o.id ?? (await O.mergeIdFor(o.runId, o.ref, o.key, o.target));
-    return { id, done: O.mergeRef({ ...o, id }) };
+    const done = O.mergeRef({ ...o, id });
+    await O.whenRecorded(o.runId, id, done, o);
+    return { id, done };
   });
 }
 

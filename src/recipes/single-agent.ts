@@ -14,7 +14,7 @@ export const SINGLE_AGENT_KEY = "agent";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs the goal with one agent of `profile` (a name, or an encoded ref with overrides); ok when its work landed. */
-export async function runWithAgent(opts: RunOptions & { profile: string; budget?: Record<string, number>; goalBranch?: { branch: string; base: string }; pollMs?: number }): Promise<RunResult> {
+export async function runWithAgent(opts: RunOptions & { profile: string; report?: boolean; budget?: Record<string, number>; goalBranch?: { branch: string; base: string }; pollMs?: number }): Promise<RunResult> {
   await assertEngine();
   const emit = opts.emit;
   const runId = opts.runId!;
@@ -42,7 +42,7 @@ export async function runWithAgent(opts: RunOptions & { profile: string; budget?
 
   let agentId: string;
   try {
-    const a = await spawnAgent({ runId, task: opts.goal, key: SINGLE_AGENT_KEY, profile: ref.name, ...(ref.overrides ? { overrides: ref.overrides } : {}) });
+    const a = await spawnAgent({ runId, task: opts.goal, report: opts.report, key: SINGLE_AGENT_KEY, profile: ref.name, ...(ref.overrides ? { overrides: ref.overrides } : {}) });
     agentId = a.agentId;
   } catch (e) {
     return fail(`the agent couldn't start: ${(e as Error)?.message ?? String(e)}`, { kind: e instanceof RelayError ? e.code : "internal" }, e instanceof RelayError ? e.hint : undefined);
@@ -53,11 +53,11 @@ export async function runWithAgent(opts: RunOptions & { profile: string; budget?
   let last = "";
   let ag: any;
   for (;;) {
-    const r: any = await awaitAgents(runId, [agentId], { timeoutMs: 5000 });
+    const r: any = await awaitAgents(runId, [agentId], { timeoutMs: 5000, untilGoal: true });
     // A wait that ran out says "timeout", not the agent's status: read that from the scope.
     ag = r.timeout ? (await client().scope.getOrCreate([runId]).listAgents({})).find((x: any) => x.agentId === agentId) ?? r.agents[0] : r.agents[0];
     if (ag.status !== last) { last = ag.status; emit("agent.status", { agentId, parent: null, profile: ref.name, status: ag.status }, `  ${agentId} ${ref.name}: ${ag.status}`); }
-    if (TERMINAL_AGENT.has(ag.status)) break;
+    if (TERMINAL_AGENT.has(ag.status) && !ag.asked && !ag.held) break;
   }
   const summary = typeof ag.result?.summary === "string" ? ag.result.summary : "";
   if (ag.status !== "done") return fail(`${ref.name} ${ag.status}${ag.result?.error ? `: ${String(ag.result.error).split("\n")[0]}` : ""}`, { agentId, status: ag.status });

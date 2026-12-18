@@ -1,3 +1,4 @@
+import { writerEnv, type CommitIdentity } from "../merge/identity";
 // Generic headless-agent runner: clone → detect/install CLI → resolve credential (boxd host-bound
 // secret placeholder preferred, env injection fallback) → run in background → stream + guard →
 // commit with capcomd trailers → push. Agent specifics live in adapters.ts. ADR-014, ADR-015.
@@ -13,7 +14,7 @@ import { lsRemote } from "../merge/host-git";
 import { stateDir } from "../utils/home";
 import { join as joinPath } from "path";
 import { addSpanEvent, agentSpanId, pushBranchSpan, setSpanAttributes, withSpan } from "../utils/tracing-simple";
-import { readFileSync, rmSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { randomUUID } from "crypto";
 import { SessionSync } from "./session-sync";
 import { StuckWatch, type Stuck } from "./stuck";
@@ -125,7 +126,7 @@ export interface AgentRunOptions {
   apiKey?: string;
   /** Where the host keeps its git repos for the run's repository (MergeConfig.workdir): every fetch and push of the
    *  agent's checkout goes through the host's mirror there (src/merge/transfer.ts). Default: <state>/host-git. */
-  hostGit?: { workdir: string };
+  hostGit?: { workdir: string; identity?: CommitIdentity };
   isCancelled?: () => Promise<boolean>;
   /** The operator asked to pause the agent: stop it like a limit ("paused"), keeping its work on the branch. */
   isPaused?: () => Promise<boolean>;
@@ -407,7 +408,7 @@ export function taskSubject(goal: string): string {
  *  task brief's first sentence; never the raw brief. */
 export function subjectFor(o: { own?: string | null; summary?: string | null; title?: string | null; goal: string }): string {
   const own = o.own?.trim();
-  if (own) return own;
+  if (own && !/^(?:wip\b|test(?:s|ing)?(?:\(.+?\))?:|red\b|fixup!|squash!|docs(?:\(.+?\))?:|help\b)/i.test(own)) return own;
   const sum = summarySubject(o.summary ?? "");
   if (sum) return cap(sum);
   const title = o.title?.trim();
@@ -720,13 +721,23 @@ async function hostProjectCheckout(task: AgentTask): Promise<string | null> {
   } catch { return null; }
 }
 
-/** The agent's worktree at `path` (its checkout path, kept across attempts): an earlier attempt's is removed first, as
- *  a clone would be started over (its branch is kept when it holds unmerged commits). */
+/** Resume the same agent's private checkout without resetting its index or working files. */
 async function hostWorktree(main: string, task: AgentTask, machine: string, path: string) {
   const S = await import("../worktrees/service");
-  for (const r of S.listRecords().filter((r) => r.path === path || (r.project.path === main && r.name === task.branch))) await S.removeWorktree(`id:${r.id}`, { force: true }).catch(() => {});
-  rmSync(path, { recursive: true, force: true });
-  await (await import("../merge/host-git")).hostGit(main).run(["worktree", "prune"]);
+  const previous = S.listRecords().find(r => r.path === path);
+  if (previous && existsSync(path)) {
+    if (previous.createdBy !== "host-sandbox" || previous.project.path !== main ||
+        previous.branch !== task.branch || previous.links.runId !== task.runId ||
+        previous.links.agentId !== task.agentId) throw new AgentError("git", `Workspace ownership changed at ${path}`);
+    const g = (await import("../merge/host-git")).hostGit(path);
+    if ((await g.ok(["branch", "--show-current"])).trim() !== task.branch)
+      throw new AgentError("git", `Checkout branch changed at ${path}. Local edits retained.`);
+    const facts = await S.factsOf(previous);
+    if (facts.dirty === null) throw new AgentError("git", `Cannot inspect ${path}. Local edits retained.`);
+    if (facts.dirty) return { ...S.setWorktree("id:" + previous.id, { links: { machine } }), adopted: true };
+    await S.removeWorktree("id:" + previous.id);
+  }
+  if (existsSync(path)) throw new AgentError("git", `Unrecognized checkout at ${path}. Local files retained.`);
   return S.createWorktree({ name: task.branch, branch: task.branch, project: main, path, createdBy: "host-sandbox", links: { runId: task.runId, ...(task.agentId ? { agentId: task.agentId } : {}), machine } });
 }
 
@@ -750,13 +761,14 @@ export async function runAgent(adapter: AgentAdapter, provider: SandboxProvider,
   const home = onHost ? onHost.home : agentHome(cfg);
   const baseEnv = onHost ? { PATH: onHost.path, HOME: home } : { PATH: agentPath(home), HOME: home };
   const capEnv: Record<string, string> = onHost ? (await import("../merge/host-git")).hostPolicyEnv() : {};
+  const commitEnv = writerEnv(opts.hostGit?.identity);
   const name = adapter.kind;
 
   /** `agent`: the agent's own start (none of capcomd's git policy in its environment). */
   const sh = async (script: string, env: Record<string, string> = {}, timeoutMs = 120_000, agent = false): Promise<ExecResult> =>
     provider.exec(vmId, ["sh", "-c", script], { env: { ...baseEnv, ...(agent ? {} : capEnv), ...env }, timeoutMs });
   const git = async (args: string[], cwd?: string, timeoutMs = 120_000): Promise<ExecResult> => {
-    const res = await provider.exec(vmId, ["git", ...args], { env: { ...baseEnv, ...capEnv }, timeoutMs, ...(cwd ? { cwd } : {}) });
+    const res = await provider.exec(vmId, ["git", ...args], { env: { ...baseEnv, ...capEnv, ...commitEnv }, timeoutMs, ...(cwd ? { cwd } : {}) });
     return { code: res.code, stdout: r.text(res.stdout), stderr: r.text(res.stderr) };
   };
   const must = (res: ExecResult, what: string, kind: AgentError["kind"] = "git") => {
@@ -803,7 +815,7 @@ export async function runAgent(adapter: AgentAdapter, provider: SandboxProvider,
     must(await sh(`mkdir -p ${sq(W)} ${sq(home)}`), "mkdir");
     // A run of this attempt whose runner died (the daemon stopped or restarted, a host crash) may still be going here:
     // stop it before starting over, so two agent CLIs never work in one checkout or race on its exit file.
-    await sh(stopStaleRun(W)).catch(() => {});
+    must(await sh(stopStaleRun(W)), "confirm the previous attempt stopped", "failed");
 
     // 1. The workspace: the image's warm template in place when it fits (Docker), else a fresh clone. Either way the
     //    branch and tree the agent starts from are the same.
@@ -863,7 +875,7 @@ git rev-parse HEAD`);
       }
       return null;
     };
-    const kept = opts.parked && !task.review && !task.report && !task.rework ? await keptCheckout() : null;
+    let kept = opts.parked && !task.review && !task.report && !task.rework ? await keptCheckout() : null;
     // This Mac: a git worktree of the project's own checkout (src/worktrees), when the run was started in one of this
     // repository; a review (verify's reviewer) still gets a fresh clone, as does a run with no checkout here.
     const hostCheckout = onHost && !task.review && !kept ? await hostProjectCheckout(task) : null;
@@ -876,11 +888,21 @@ git rev-parse HEAD`);
     else if (hostCheckout) {
       const wt = await hostWorktree(hostCheckout, task, vmId, repo);
       hostWorktreeEnv = wt.env;
+      if ("adopted" in wt) {
+        kept = repo;
+        opts.onLog?.(["[capcomd] resumed the existing workspace with local edits"]);
+      }
       opts.onLog?.([`[capcomd] workspace: a git worktree of ${hostCheckout} (${wt.id}, branch ${wt.branch})${wt.setup && !wt.setup.ok ? `; its setup failed (exit ${wt.setup.code})` : ""}`]);
       // The target (and the agent's branch, when it was pushed) as the remote has them, through the host's mirror: the
       // checkout's own remote-tracking refs, as a fetch would set them.
       wsBytes += (await viaHost("git fetch", () => sendToSandbox(host, box, repo, { branches: [task.target, ...(branchExists ? [task.branch] : [])], onProgress: progress("git fetch"), onTick: tick }))).bytes;
     } else {
+      if (onHost && existsSync(repo)) {
+        const known = (await import("../worktrees/service")).listRecords().some(r => r.path === repo);
+        if (known) throw new AgentError("git", `Cannot confirm the project for registered checkout ${repo}. Local files retained.`);
+        const changes = must(await git(["status", "--porcelain"], repo), "inspect existing checkout");
+        if (changes.stdout.trim()) throw new AgentError("git", `Uncommitted files retained in ${repo}. Cannot replace an unregistered checkout.`);
+      }
       must(await sh(`rm -rf ${sq(repo)}`), "clean");
       // What `git clone --no-tags --branch <target>` made, from the host's mirror: every branch as origin/*, the
       // target checked out tracking origin/<target>, origin's URL without credentials.
@@ -1104,10 +1126,13 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     if (sessionSync && sessionCtx) await sessionSync.begin(sessionCtx.resume || sessionSeam!.firstRunArgs(sessionCtx.id).length ? sessionCtx.id : null, sessionCtx.resume);
     if (sessionCtx) setSpanAttributes(span, { "agent.session_id": sessionCtx.id, "agent.session_resumed": sessionCtx.resume });
     const agentLine = `${cfg.timeoutMs ? `timeout -k 10 ${Math.ceil(cfg.timeoutMs / 1000)} ` : ""}${adapter.command({ bin: bin!, repo, promptFile: `${W}/prompt.txt`, jsonl, errFile, dir: W, cfg, systemFile, appendSystemFile, ...(capcomdCtx ? { capcomd: capcomdCtx } : {}), ...(mcpCtx ? { mcp: mcpCtx } : {}), ...(streaming ? { stdinPrompt: true } : {}), ...(sessionCtx ? { session: sessionCtx } : {}) }, sq)}`;
+    const token = randomUUID();
+    const receipt = `${W}/started-${token}.json`;
     if (supervised) {
       await provider.upload(vmId, `${W}/agent.sh`, new TextEncoder().encode(`${agentLine}\n`));
       await provider.upload(vmId, `${W}/supervisor.mjs`, new TextEncoder().encode(SUPERVISOR_SOURCE));
       await provider.upload(vmId, `${W}/supervisor.json`, new TextEncoder().encode(JSON.stringify({
+        launchReceipt: { path: receipt, token }, commitEnv, materializedLinks: !!onHost,
         script: `${W}/agent.sh`, dir: W, repo, jsonl, outbox, ref: ckptRef, agentId: task.agentId ?? task.taskId,
         heartbeatMs: opts.heartbeatMs ?? 30_000, checkpointEveryMs: task.review || task.report || orchestrate ? 0 : cfg.checkpointEveryMs,
         // §16.1: an orchestrate agent's checkout is never snapshotted (a checkpoint is a commit, pushed to its ref).
@@ -1128,6 +1153,8 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
       "#!/bin/sh",
       `cd ${sq(repo)} || exit 97`,
       `echo $$ > ${sq(pidFile)}`,
+      // launch.err holds what kept it from starting (below); from here on its stderr goes nowhere, as before.
+      "exec 2>/dev/null",
       ...(prelude ? [prelude] : []),
       ...(capcomdPrelude ? [capcomdPrelude] : []),
       supervised ? `node ${sq(`${W}/supervisor.mjs`)} ${sq(`${W}/supervisor.json`)}` : agentLine,
@@ -1136,8 +1163,27 @@ if [ -n "$L" ] && [ -d ${sq(T)}/node_modules ] && [ "$H" = "$L" ] && [ ! -e ${sq
     await provider.upload(vmId, `${W}/run.sh`, new TextEncoder().encode(script + "\n"));
     // The credential exists only in this exec's env (inherited by the agent). Never logged. A plugin's variables
     // (agent.preparing) go in it too, never in place of the runner's, the provider's or the credential's.
-    must(await sh(`rm -f ${sq(exitFile)} ${sq(jsonl)} ${sq(outbox)} ${sq(inboxFile)} ${sq(`${W}/checkpoint.request`)} ${sq(`${W}/${INPUT_CLOSE}`)}; chmod +x ${sq(`${W}/run.sh`)}; setsid nohup ${sq(`${W}/run.sh`)} > /dev/null 2>&1 < /dev/null & echo started`,
-      { ...(cfg.pluginEnv ?? {}), ...hostWorktreeEnv, ...baseEnv, ...adapter.baseEnv(), ...(adapter.kind === "claude-code" && opts.subagents && opts.subagents.maySpawn !== false ? BLOCKING_WAIT_ENV : {}), ...(credential ? adapter.credentialEnv(credential) : {}) }, 120_000, true), `start ${name}`, "failed");
+    // Supervised launches require the child receipt. Legacy shells only have a PID. The line launched in the background
+    // returned: a `setsid` that isn't there (This Mac's stand-in deleted, 2026-12-14) or a checkout that is gone left an
+    // agent `running` with no process. It waits for one or the other: run.sh writing its pid, or the background
+    // command ending without it (then why, from its exit code and stderr).
+    const acknowledged = supervised ? receipt : pidFile;
+    const started = await sh(`rm -f ${sq(exitFile)} ${sq(pidFile)} ${sq(jsonl)} ${sq(outbox)} ${sq(inboxFile)} ${sq(`${W}/checkpoint.request`)} ${sq(`${W}/${INPUT_CLOSE}`)} ${sq(`${W}/launch.err`)}; chmod +x ${sq(`${W}/run.sh`)}; setsid nohup ${sq(`${W}/run.sh`)} > /dev/null 2> ${sq(`${W}/launch.err`)} < /dev/null & b=$!
+while [ ! -s ${sq(acknowledged)} ] && kill -0 "$b" 2>/dev/null; do sleep 0.1; done
+if [ -s ${sq(acknowledged)} ]; then echo started; else wait "$b"; c=$?; echo "run.sh did not start (exit $c): $(tail -c 400 ${sq(`${W}/launch.err`)} 2>/dev/null)" >&2; exit 1; fi`,
+      { ...(cfg.pluginEnv ?? {}), ...hostWorktreeEnv, ...baseEnv, ...adapter.baseEnv(), ...(adapter.kind === "claude-code" && opts.subagents && opts.subagents.maySpawn !== false ? BLOCKING_WAIT_ENV : {}), ...(credential ? adapter.credentialEnv(credential) : {}) }, 120_000, true).catch(async (err) => {
+        // The connection may have dropped after the supervisor acknowledged the child.
+        if (supervised && (await sh(`test -s ${sq(receipt)}`)).code === 0) return { code: 0, stdout: "", stderr: "" };
+        throw err;
+      });
+    must(started, `start ${name}`, "failed");
+    if (supervised) {
+      const ack = JSON.parse(new TextDecoder().decode(await provider.download(vmId, receipt)));
+      if (ack.token !== token || !Number.isSafeInteger(ack.child) || ack.child <= 1 ||
+          !Number.isSafeInteger(ack.supervisor) || ack.supervisor <= 1) {
+        throw new AgentError("failed", `Invalid supervisor receipt for ${name}`);
+      }
+    }
 
     const kill = async () => { await sh(`p=$(cat ${sq(pidFile)} 2>/dev/null) && kill -TERM -"$p" 2>/dev/null; sleep 1; [ -n "$p" ] && kill -KILL -"$p" 2>/dev/null; true`).catch(() => {}); };
     const timeoutFrom = now();

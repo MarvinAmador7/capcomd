@@ -291,7 +291,7 @@ describe("the installer", () => {
 	test("cancel while it installs kills it", async () => {
 		const r = rig({ installed: false });
 		const pidFile = join(r.fb.dir, "install.pid");
-		const c = new BoxdConnect({ ...hermetic(r.fb), env: r.env, startupEnv: {}, configPath: r.configPath, fetch: (async () => new Response(`#!/bin/sh\necho $$ > ${pidFile}\nexec sleep 30\n`)) as unknown as typeof fetch });
+		const c = new BoxdConnect({ ...hermetic(r.fb), env: r.env, startupEnv: {}, configPath: r.configPath, fetch: (async () => new Response(`#!/bin/sh\necho $$ > ${pidFile}.tmp\nmv ${pidFile}.tmp ${pidFile}\nexec sleep 30\n`)) as unknown as typeof fetch });
 		cleanups.push(() => c.dispose());
 		expect(ok(await c.start({ installCli: true })).state).toBe("installing");
 		for (let i = 0; i < 100 && !existsSync(pidFile); i++) await Bun.sleep(20);

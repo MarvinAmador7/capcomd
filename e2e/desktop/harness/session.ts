@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { assertTokenCapable, copyPids, makeBundle, stopCopy, swapBundle, wipeAppState } from "./bundle.ts";
 import { addClient, clearRuns, fixturePaths, healthy, makeFixtures, PORTS, resetFixtures, resolveSrc, revokeClient, startDaemon, stopDaemon } from "./daemon.ts";
-import { checkLoad, withLock } from "./lock.ts";
+import { withLock } from "./lock.ts";
 import { APP_PKG, SESSION_DIR, sessionPaths } from "./paths.ts";
 import { alive, listeners } from "./sh.ts";
 import { clearState, readState, writeState, type State } from "./state.ts";
@@ -44,7 +44,6 @@ export async function up(log: Log = stderrLog, dir = SESSION_DIR): Promise<State
   return withLock(sessionPaths(dir).lock, "e2e up/down", async () => {
     const again = await isUp(dir); // another `up` may have finished while we waited
     if (again && existsSync(again.bundlePath)) return again;
-    checkLoad();
     if (readState(dir) || existsSync(dir)) {
       log("cleaning up what an earlier session left");
       const issues = await tearDown(dir, log);

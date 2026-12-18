@@ -194,3 +194,12 @@ test("RUN_ENDED (a run its agents didn't end) projects to run.failed / run.cance
 	expect(lifecycleEvents("run-x", done).filter((e) => e.type.startsWith("run.")).map((e) => e.type)).toEqual(["run.started", "run.completed"]);
 	expect(strictEventData("run.ended", { state: "failed", reason: "r", by: null })).toEqual({ ok: true });
 });
+
+test("a failed helper followed by a successful root completes the goal", () => {
+  const feed = lifecycleEvents("run-r", [
+    ev(1, "AGENT_SPAWNED", "root", {}), ev(2, "AGENT_STARTED", "root"),
+    ev(3, "AGENT_SPAWNED", "child", { parent: "root" }), ev(4, "AGENT_STARTED", "child"),
+    ev(5, "AGENT_FAILED", "child"), ev(6, "AGENT_DONE", "root"),
+  ]);
+  expect(feed.filter(e => e.type.startsWith("run.")).map(e => e.type)).toEqual(["run.started", "run.completed"]);
+});

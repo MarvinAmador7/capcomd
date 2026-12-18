@@ -1,3 +1,4 @@
+import { goalState } from "../core/goal-state";
 // lifecycle_events (decided Oct 25, 2026; docs/harness-architecture.md §13): the feed of ONLY run and agent state changes
 // plus approval requested/decided, and agent and run titles (agent.titled, run.titled). Tool calls and messages stay in
 // step and thread events.
@@ -29,6 +30,8 @@ export const LIFECYCLE_TYPES = [
 	"agent.wake_armed", "agent.woken", "agent.wake_cancelled", "agent.continued",
 	"agent.asked", "agent.answered", "agent.question_passed", "agent.question_withdrawn",
 	"approval.requested", "approval.decided",
+	// The verification layer's (ADR-030): listed, nothing emits them yet.
+	"evidence.recorded", "verification.claim_judged", "verification.decided",
 ] as const;
 export type LifecycleType = (typeof LIFECYCLE_TYPES)[number];
 
@@ -77,7 +80,8 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 	const status = new Map<string, "pending" | "running" | "paused" | "done" | "failed" | "cancelled">();
 	let run: "new" | "running" | "paused" | "ended" = "new";
 	// runCancel: a run-wide cancel (agent.cancelled with by "run", the operator's Stop) ended the run, whatever ended before.
-	let anyFailed = false, anyDone = false, runCancel = false;
+	const parents = new Map<string, string | null>();
+	let runCancel = false, hadResult = false;
 	// reaped: agents stopped because their parent ended while they still worked (agent.reaped); armed: the wakes an agent
 	// waits on that outlive its attempt (wake id → agent).
 	let reaped = 0;
@@ -109,7 +113,7 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 			const env = out.at(-1)!;
 			env.data = { ...env.data, reason: d.reason ?? null, ...(d.by ? { by: d.by } : {}) };
 			if (failed) env.text = "The run could not start.";
-			run = "ended"; anyFailed = false; anyDone = false; runCancel = false;
+			run = "ended"; runCancel = false; hadResult = false;
 			continue;
 		}
 		// The goal branch (capability runs.goal_branch): ready when the planner finished, then the user's choice. Its own
@@ -137,7 +141,7 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 			// cancelled, its question is) and nothing else works: the run ends here, cancelled. Said after the approval below.
 			const st = status.get(e.agentId);
 			const over = t === "AGENT_QUESTION_WITHDRAWN" && (st === "done" || st === "failed") && (run === "running" || run === "paused") && ![...status].some(([id, s]) => isLive(id, s));
-			const end = () => { if (!over) return; runEvt(e, "run.cancelled", "cancelled"); run = "ended"; anyFailed = false; anyDone = false; runCancel = false; reaped = 0; };
+			const end = () => { if (!over) return; runEvt(e, "run.cancelled", "cancelled"); run = "ended"; runCancel = false; hadResult = false; reaped = 0; };
 			const also = (type: "approval.requested" | "approval.decided", data: Record<string, unknown>) => {
 				const env = toEnvelope(runId, { ...e, type, data }, next(k), projectId);
 				env.id = `evt_${runId}_${e.seq}_${type}`;
@@ -189,11 +193,11 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 		out.push(env);
 		// fold run state
 		const a = e.agentId;
-		if (t === "AGENT_SPAWNED") status.set(a, "pending");
+		if (t === "AGENT_SPAWNED") { status.set(a, "pending"); parents.set(a, (e.data as any).parent ?? null); }
 		else if (t === "AGENT_STARTED" || t === "AGENT_RESUMED" || t === "AGENT_CONTINUED") status.set(a, "running");
 		else if (isPause) status.set(a, "paused");
-		else if (t === "AGENT_DONE") { status.set(a, "done"); anyDone = true; }
-		else if (t === "AGENT_FAILED") { status.set(a, "failed"); anyFailed = true; }
+		else if (t === "AGENT_DONE") { status.set(a, "done"); hadResult = true; }
+		else if (t === "AGENT_FAILED") { status.set(a, "failed"); hadResult = true; }
 		else if (TERMINAL.has(t)) { status.set(a, "cancelled"); if (t === "AGENT_CANCELLED" && (e.data as any)?.by === "run") runCancel = true; }
 		if (t === "AGENT_REAPED") reaped++;
 		const live = [...status].filter(([id, s]) => isLive(id, s)).map(([, s]) => s);
@@ -201,18 +205,19 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 		else if (t === "AGENT_RESUMED" && run === "paused") { runEvt(e, "run.resumed", "resumed"); run = "running"; }
 		else if (isPause && run === "running" && live.length && live.every((s) => s === "paused")) { runEvt(e, "run.paused", "all_agents_paused"); run = "paused"; }
 		else if (TERMINAL.has(t) && run !== "new" && run !== "ended" && live.length === 0) {
-			if (runCancel && (anyFailed || anyDone)) runEvt(e, "run.cancelled", "cancelled");
-			else if (anyFailed) runEvt(e, "run.failed", "agent_failed");
+			const outcome = goalState([...status].map(([id, status]) => ({ status, parent: parents.get(id) })));
+			if (runCancel && hadResult) runEvt(e, "run.cancelled", "cancelled");
+			else if (outcome === "failed") runEvt(e, "run.failed", "agent_failed");
 			// Agents were stopped mid-work because their parent ended: the run was cut short, not completed.
-			else if (anyDone && reaped) {
+			else if (outcome === "done" && reaped) {
 				runEvt(e, "run.cancelled", "parent_ended");
 				const env = out.at(-1)!;
 				env.data = { ...env.data, reason: `Stopped: ${reaped} agent${reaped === 1 ? " was" : "s were"} still working when their parent ended` };
 				env.text = "The run was stopped: its parent ended while agents still worked.";
 			}
-			else if (anyDone) runEvt(e, "run.completed", "all_agents_done");
+			else if (outcome === "done") runEvt(e, "run.completed", "all_agents_done");
 			else runEvt(e, "run.cancelled", "all_agents_cancelled");
-			run = "ended"; anyFailed = false; anyDone = false; runCancel = false; reaped = 0;
+			run = "ended"; runCancel = false; hadResult = false; reaped = 0;
 		}
 	}
 	return out;

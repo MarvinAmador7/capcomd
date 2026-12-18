@@ -1,3 +1,4 @@
+import { goalState } from "../core/goal-state";
 // The primitives for a "driver": the user's own agent orchestrating through `capcomd mcp` (ADR-018 §3, §4).
 // A driver runs the swarm (runs, spawns, waits, verifies, merges, the board and kv) but the gates stay the
 // human's: checks, the reviewer and protected branches come from the project's config, approvals for protected
@@ -151,8 +152,8 @@ const RUN_READ_MS = 5_000;
  *  (cancelled, failed), idle once its agents finished, new before any; unknown without a scope. */
 export function runState(meta: { ended?: { state: string } | null } | null, agents: Array<{ status: string }>): string {
   if (!meta) return "unknown";
-  if (agents.some((a) => a.status === "running" || a.status === "pending" || a.status === "paused")) return "running";
-  return meta.ended ? meta.ended.state : agents.length ? "idle" : "new";
+  const state = goalState(agents);
+  return state === "running" ? state : meta.ended?.state ?? (state === "done" ? "idle" : state);
 }
 
 export async function runs(a: { limit?: number; project?: { name: string; path: string } | null }) {
@@ -169,14 +170,16 @@ export async function runs(a: { limit?: number; project?: { name: string; path: 
       return await within((async () => {
         // A listed run whose scope this engine doesn't have (another engine's) lists no agents: never create one.
         const s = await existingActor("scope", [r.runId]);
-        if (!s) return { ...r, state: "unknown", agents: {}, pendingApprovals: [] };
-        const [meta, agents, ops] = await Promise.all([s.getScope({}).catch(() => null), s.listAgents({}).catch(() => []), s.listOps({ state: "awaiting_approval", kind: "merge" }).catch(() => [])]) as [any, any[], any[]];
+        if (!s) return { ...r, state: "unknown", agents: {}, pendingApprovals: [], openQuestions: [] };
+        const [meta, agents, ops, questions] = await Promise.all([s.getScope({}), s.listAgents({}), s.listOps({ state: "awaiting_approval", kind: "merge" }),
+          O.openQuestions(r.runId)]) as [any, any[], any[], O.OpenQuestion[]];
         const counts: Record<string, number> = {};
         for (const x of agents) counts[x.status] = (counts[x.status] ?? 0) + 1;
-        return { ...r, state: runState(meta, agents), agents: counts, pendingApprovals: ops.map((m) => m.id) };
+        // Questions its agents asked that wait on an answer (`capcomd answer <runId> <qst-…> <answer>`).
+        return { ...r, state: runState(meta, agents), agents: counts, pendingApprovals: ops.map((m) => m.id), openQuestions: questions };
       })(), RUN_READ_MS, `reading ${r.runId}`);
     } catch {
-      return { ...r, state: "unknown", agents: null, pendingApprovals: null, note: `the engine didn't answer for this run within ${RUN_READ_MS / 1000}s; capcomd_tree reads it on its own` };
+      return { ...r, state: "unknown", agents: null, pendingApprovals: null, openQuestions: null, note: `the engine didn't answer for this run within ${RUN_READ_MS / 1000}s; capcomd_tree reads it on its own` };
     }
   }));
   return { runs: out };
@@ -185,7 +188,8 @@ export async function runs(a: { limit?: number; project?: { name: string; path: 
 export async function tree(a: { runId: string; root?: string }) {
   const t: any = await O.treeOf(a.runId, a.root);
   const { within } = await import("../utils/within");
-  return { ...t, pendingApprovals: await within(O.pendingMerges(a.runId), RUN_READ_MS).catch(() => null) };
+  const [pendingApprovals, openQuestions] = await Promise.all([within(O.pendingMerges(a.runId), RUN_READ_MS).catch(() => null), within(O.openQuestions(a.runId), RUN_READ_MS).catch(() => null)]);
+  return { ...t, pendingApprovals, openQuestions };
 }
 
 export async function inspect(a: { runId: string; agent: string; tail?: number }) {
@@ -314,12 +318,12 @@ export async function check(a: { runId: string; ref?: string; id?: string; check
   return { ...v, next: opNext(a.runId, v) };
 }
 
-export async function verify(a: { runId: string; ref?: string; id?: string; check?: string; acceptance?: unknown; key?: string; timeoutMs?: number }) {
+export async function verify(a: { runId: string; ref?: string; id?: string; check?: string; acceptance?: unknown; key?: string; timeoutMs?: number; claims?: Array<{ kind: string; key?: string; params?: Record<string, unknown> }> }) {
   if (!a.ref && !a.id) throw new RelayError("usage", "ref or id required", "Pass the agent to verify (ref), or the vfy-… id of a verification to poll.");
   // Checks are named by the operator, the reviewer is the run's: a driver picks a check, never writes one.
   // A call without a key or id gets an id of its own up front, so the answer names it and later calls poll that one.
   const id = a.id ?? O.verifyIdFor(a.runId, a.ref!, a.key ?? `drv-${crypto.randomUUID()}`);
-  const r = await (await F()).frontVerify({ runId: a.runId, ref: a.ref ?? "", id, ...(a.check ? { check: a.check } : {}), ...(a.acceptance !== undefined ? { acceptance: a.acceptance } : {}), ...(a.key ? { key: a.key } : {}) }, { waitMs: waitMs(a.timeoutMs), what: "capcomd_verify" });
+  const r = await (await F()).frontVerify({ runId: a.runId, ref: a.ref ?? "", id, ...(a.check ? { check: a.check } : {}), ...(a.acceptance !== undefined ? { acceptance: a.acceptance } : {}), ...(a.key ? { key: a.key } : {}), ...(a.claims?.length ? { claims: a.claims } : {}) }, { waitMs: waitMs(a.timeoutMs), what: "capcomd_verify" });
   if (!r.done) return { id, state: "running", next: still(a.runId, id, "The checks (and the review, if the run has a reviewer) are") };
   const v: any = r.value;
   return { ...v, ...notConsulted(r.skipped, NO_DAEMON), next: opNext(a.runId, v) };
@@ -485,6 +489,8 @@ async function approveElicited(a: { runId: string; merge: string; deny?: boolean
 
 export async function task(a: { runId: string; action: string; title?: string; task?: string; epoch?: number; leaseMs?: number; after?: string[]; data?: unknown; result?: unknown; status?: string; key?: string }) {
   const key = a.key ? `${DRIVER}:${a.key}` : undefined;
+  if (a.action === "schema") return S.boardSchema(a.task);
+  if (S.isWorkAction(a.action,a.task)) return S.boardWork(a.runId,DRIVER,S.boardCommand(a),a.key);
   switch (a.action) {
     case "add": return S.taskAdd(a.runId, { title: String(a.title ?? ""), data: a.data, after: a.after, key });
     case "list": return { tasks: (await S.taskList(a.runId, a.status)).tasks };

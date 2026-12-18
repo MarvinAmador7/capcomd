@@ -1,3 +1,4 @@
+import { goalState } from "../core/goal-state";
 // HarnessSource over the Rivet scope actors: what `capcomd serve` exposes on the harness socket.
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -263,10 +264,10 @@ export async function runOfRow(r: ReturnType<typeof recentRuns>[number]) {
 	const s = await existingScope(r.runId).catch(() => null);
 	const meta = (s ? await s.getScope({}).catch(() => null) : null) as { goal?: string | null; ended?: { state: string } | null; goalBranch?: import("../actors/scope").GoalState | null; agentTitle?: { title: string } | null; archived?: { at: number; by: string } | null } | null;
 	const agents = s && meta ? await s.listAgents({}).catch(() => []) : [];
-	const live = (agents as Array<{ status: string; held?: boolean }>).some((a) => a.status === "running" || a.status === "pending" || a.status === "paused" || a.held === true);
+	const outcome = goalState(agents);
 	// A run that ended by itself (it couldn't start its planner, or was stopped before any agent ran): failed / cancelled.
 	const goal = meta?.goal ?? null;
-	return { id: r.runId, projectId: projectIdOf(r.repo), label: r.label, state: !meta ? "unknown" : live ? "running" : meta.ended ? meta.ended.state : agents.length ? "idle" : "new", goal, ...runTitle({ label: r.label, goal, agentTitle: meta?.agentTitle?.title ?? null, agents: (agents as TitleAgent[]).map((a) => ({ ...a, task: a.task ? redactShapes(String(a.task)) : null })) }), repo: r.repo, createdAt: isoTs(r.createdAt),
+	return { id: r.runId, projectId: projectIdOf(r.repo), label: r.label, state: !meta ? "unknown" : outcome === "running" ? "running" : meta.ended ? meta.ended.state : outcome === "done" ? "idle" : outcome, goal, ...runTitle({ label: r.label, goal, agentTitle: meta?.agentTitle?.title ?? null, agents: (agents as TitleAgent[]).map((a) => ({ ...a, task: a.task ? redactShapes(String(a.task)) : null })) }), repo: r.repo, createdAt: isoTs(r.createdAt),
 		goalBranch: goalSummary(meta?.goalBranch, agents as any[], !!meta?.ended), ...withTrigger(r.runId),
 		// Capability runs.archive: set only on an archived run.
 		...(meta?.archived ? { archived: true as const, archivedAt: isoTs(meta.archived.at) } : {}) };

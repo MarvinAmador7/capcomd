@@ -94,13 +94,18 @@ capcomd result --summary "watched" >/dev/null`), { task: "watch two workers" });
   // its await, result and exit can take longer than the 3 s window, so a notice on it then is allowed, never sooner.)
   const ends = evs.filter((e) => ["AGENT_DONE", "AGENT_FAILED", "AGENT_CANCELLED"].includes(e.type) && [busyId, stuckId, readerId].includes(e.agentId ?? ""));
   expect(ends).toHaveLength(3);
+  // A slow planner can have a notice *before* its first spawn. Check the interval during which
+  // it actually has children, and measure the worker's notice using its own ID.
+  const firstChild = evs.findIndex(e => e.type === "AGENT_SPAWNED" && e.agentId === busyId);
+  expect(firstChild).toBeGreaterThanOrEqual(0);
   const lastChildEnd = Math.max(...ends.map((e: any) => e.at));
-  for (const n of notices.filter((e) => e.agentId === planner)) expect((n as any).data.at - lastChildEnd).toBeGreaterThanOrEqual(STALLED_MS - 600);
+  for (const n of notices.filter((e) => e.agentId === planner && evs.indexOf(e) >= firstChild)) expect((n as any).data.at - lastChildEnd).toBeGreaterThanOrEqual(STALLED_MS - 600);
   expect(notices.filter((e) => e.agentId !== planner).map((e) => e.agentId)).toEqual([stuckId]);
-  const raisedAfter = notices[0]!.data.at - lastStuck;
+  const stalled = notices.find(e => e.agentId === stuckId)!;
+  const raisedAfter = stalled.data.at - lastStuck;
   expect(raisedAfter).toBeGreaterThanOrEqual(STALLED_MS - 600);
   expect(raisedAfter).toBeLessThan(STALLED_MS + EVERY_MS + 2500);
-  expect(notices[0]!.data.detail).toMatch(/^no progress for \d s: no file change seen, no agent of its own started or ended, no check or approval it waited on finished; (no tool step|\d+ tool steps?) seen meanwhile; the watchdog stops it after 6 s without progress$/);
+  expect(stalled.data.detail).toMatch(/^no progress for \d s: no file change seen, no agent of its own started or ended, no check or approval it waited on finished; (no tool step|\d+ tool steps?) seen meanwhile; the watchdog stops it after 6 s without progress$/);
   // Then stopped, by the watchdog, with why; after its notice and at the configured time.
   const cancelled = evs.filter((e) => e.type === "AGENT_CANCELLED");
   expect(cancelled.map((e) => e.agentId)).toEqual([stuckId]);
@@ -108,7 +113,7 @@ capcomd result --summary "watched" >/dev/null`), { task: "watch two workers" });
   const stoppedAfter = (cancelled[0] as any).at - lastStuck;
   expect(stoppedAfter).toBeGreaterThanOrEqual(STOP_MS - 600);
   expect(stoppedAfter).toBeLessThan(STOP_MS + EVERY_MS + 2500);
-  expect(evs.indexOf(cancelled[0]!)).toBeGreaterThan(evs.indexOf(notices[0]!));
+  expect(evs.indexOf(cancelled[0]!)).toBeGreaterThan(evs.indexOf(stalled));
   // Said once, on the run's stream.
   const said = evs.filter((e) => e.type === "plugin.watchdog.stopped");
   expect(said).toHaveLength(1);

@@ -65,7 +65,16 @@ export async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<RpcRe
     const holdMs = Number.isFinite(asked) && asked >= 0 ? Math.min(VERIFY_HOLD_MS, asked) : VERIFY_HOLD_MS;
     let result = await dispatch(claims, req.op as Op, redactShapes(req.args ?? {}), id, { ...ctx, holdMs });
     const js = JSON.stringify(result ?? null);
-    if (Buffer.byteLength(js) > RESPONSE_MAX_BYTES) result = { truncated: [{ field: "response", bytes: Buffer.byteLength(js), kept: 0 }], hint: "Response too large; narrow the query (e.g. --tail, --limit, a subtree root)." };
+    const bytes = Buffer.byteLength(js);
+    if (bytes > RESPONSE_MAX_BYTES) {
+      // A successful take already fenced the assignment. Never discard the
+      // lease receipt when many expanded upstream artifacts exceed RPC limits.
+      if (req.op === "task" && req.args?.action === "take" && (result as any)?.taken === true) {
+        const { task, ...receipt } = result as Record<string, unknown>;
+        result = { ...receipt, truncated: [{ field: "task", bytes: Buffer.byteLength(JSON.stringify(task)), kept: 0 }],
+          hint: "Lease granted. Inspect task work " + receipt.taskId + " or release it with the returned epoch." };
+      } else result = { truncated: [{ field: "response", bytes, kept: 0 }], hint: "Response too large; narrow the query (e.g. --tail, --limit, a subtree root)." };
+    }
     ctx.onCall?.(req.op, true);
     return { id, ok: true, result };
   } catch (e) {
@@ -293,6 +302,30 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const action = String(args.action ?? "list");
       const holder = c.sub; // a VM agent can only hold leases as itself
       const key = args.key ? `${c.sub}:${args.key}` : undefined;
+      if (action === "schema") return S.boardSchema(args.task);
+      if (S.isWorkAction(action,args.task)) {
+        const cmd = S.boardCommand({...args,action});
+        if (cmd.action === "plan" || cmd.action === "assign" || cmd.action === "revise") {
+          const agents = await scopeAgents(run);
+          const own = subtree(agents, c.sub);
+          const parent = agents.find(a => a.agentId === c.sub)?.parent;
+          const plans = cmd.action === "plan" ? cmd.tasks : cmd.action === "assign" ? [cmd] : [];
+          const outcomes = cmd.action === "plan" ? cmd.tasks.flatMap(t => t.outcomes) : cmd.action === "revise" ? [cmd.replacement] : [];
+          for (const id of [...plans.flatMap(t => t.workers), ...outcomes.flatMap(o => o.verify ? [o.verify.ref] : [])])
+            if (!own.has(id)) deny("Workers and verification subjects must stay inside your subtree");
+          for (const id of plans.flatMap(t => t.peers))
+            if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests");
+        }
+        const arm = cmd.action === "wait" && args.wake === true;
+        if (cmd.action === "wait" && arm && cmd.next) return armWake(c,reqId,
+          {kind:"events",types:["TASK_CHANGED"],boardAction:cmd.next,after:0},
+          {key:args.key,inMs:args.timeoutMs ?? args.data?.timeoutMs},{next:cmd.next});
+        const result = await S.boardWork(run,holder,cmd,args.key,arm);
+        if (cmd.action === "wait" && arm) return armWake(c,reqId,
+          {kind:"events",types:["TASK_CHANGED"],workId:cmd.task,after:cmd.since},
+          {key:args.key,inMs:cmd.timeoutMs},{taskId:cmd.task,cursor:result.cursor});
+        return result;
+      }
       if (action === "add") return S.taskAdd(run, { title: String(args.title ?? ""), data: args.data, after: args.after, key });
       if (action === "list") return { tasks: (await S.taskList(run, args.status)).tasks };
       if (action === "show") return S.taskGet(run, String(args.task));
@@ -318,28 +351,21 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const key = args.key ? `${c.sub}:${args.key}` : undefined;
       // A poll of a verification that already finished gets its record at once (one lookup, not the
       // whole verify path, which can outlast a short hold and would answer "running" forever).
-      const done = await O.finishedVerify(run, O.verifyIdFor(run, ref, key));
+      const id = O.verifyIdFor(run, ref, key);
+      const done = await O.finishedVerify(run, id);
       if (done) return done;
       // ADR-026 §3: `verify --wake` holds nothing: it starts the verification and arms a wake on its end.
       const wake = isWake(args);
       if (wake) await assertWakeable(c);
       // A review takes minutes, longer than one RPC: answer "running" after VERIFY_HOLD_MS; the CLI polls
       // with the same key, and the in-flight verify is shared (never re-run) until it finishes.
-      const p = O.verifyRef({ runId: run, ref, ...(pinned ? { check: pinned } : { checks: await operatorChecks(c) }), acceptance: args.acceptance, key, reviewParent: c.sub });
-      p.catch(() => {}); // a later poll gets the error
+      const p = O.verifyRef({ runId: run, id, ref, ...(pinned ? { check: pinned } : { checks: await operatorChecks(c) }), acceptance: args.acceptance, key, reviewParent: c.sub });
+      await O.whenRecorded(run, id, p, { ref, acceptance: args.acceptance });
       if (wake) {
-        const id = O.verifyIdFor(run, ref, key);
-        // Its op record is written as it starts: wait for that (a moment), so the wake's arming sees it. A verify that
-        // fails before it has one (its child has no branch) answers with that failure.
-        for (let i = 0; i < 100 && !(await s.getOp({ opId: id })); i++) {
-          const early = await Promise.race([p.then((v) => ({ v }), (e) => ({ e })), new Promise<null>((r) => setTimeout(() => r(null), 100))]);
-          if (early && "e" in early) throw early.e;
-          if (early && "v" in early) return early.v;
-        }
         return armWake(c, reqId, { kind: "op", op: id }, { ...args, key: undefined }, { id, kind: "verify", state: "running", ref });
       }
       const held = await Promise.race([p.catch((e) => { if (transportTimeout(e)) return null; throw e; }), new Promise((r) => setTimeout(() => r(null), ctx.holdMs ?? VERIFY_HOLD_MS))]);
-      return held ?? { id: O.verifyIdFor(run, ref, key), kind: "verify", state: "running", ref };
+      return held ?? { id, kind: "verify", state: "running", ref };
     }
     case "fetch": return fetchInto(ctx, args);
     case "job.start": case "job.output": case "job.list": case "job.kill": return jobOp(c, op, args, ctx);

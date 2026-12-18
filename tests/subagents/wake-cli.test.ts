@@ -326,3 +326,22 @@ test("an agents wake also wakes on a stuck notice, as a blocking await returns o
   for (let i = 0; i < 100 && (await s.wakeList({ agentId: "agt-watcher", state: "armed" })).length; i++) await Bun.sleep(100);
   expect((await s.inbox({ agentId: "agt-watcher" })).at(-1)!.body).toContain(`${kid} ended: cancelled`);
 }, 60_000);
+
+test("a detached check resumes without a wake, even with duplicate recovery delivery", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const { Git } = await import("../../src/merge/git");
+  const sha = (await new Git(repo.bare).run(["rev-parse", "main"])).stdout.trim();
+  const { activate, resumeDetachedOps } = await import("../../src/primitives/activation");
+  const opId = "chk-lostcaller";
+  const ticket = activate(run, opId);
+  const mark = join(dir, "lost-caller-count");
+  await s.startOp({ opId, kind: "check", paramsHash: "lost", data: { ref: "main", branch: "main", sha, agentId: null, checks: `echo once >> '${mark}'` } });
+  ticket.detached();
+  const results = await Promise.all([resumeDetachedOps(), resumeDetachedOps()]);
+  expect(results.reduce((a,b) => a + b, 0)).toBeGreaterThanOrEqual(1);
+  for (let i = 0; i < 300 && (await s.getOp({ opId }))?.state === "running"; i++) await Bun.sleep(100);
+  expect((await s.getOp({ opId }))?.state).toBe("passed");
+  await resumeDetachedOps();
+  expect(await Bun.file(mark).text()).toBe("once\n");
+}, 60_000);

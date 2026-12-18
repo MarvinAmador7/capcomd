@@ -7,6 +7,118 @@ back-compat. They will not be removed without bumping `schema`. New fields are a
 Time: every timestamp is ISO-8601 UTC (`ts`, `startedAt`, …). Where an epoch is also given it is in ms
 (`epochMs`, `startedAtMs`). Consumers convert to local time.
 
+## Resuming an agent run
+
+Store the run ID, operation IDs, idempotency keys and the most recent review revision. A driver can restart from those
+values without replaying a transcript. Use argument arrays and parse the JSON envelope even on a nonzero exit.
+
+| Read | Result and next step |
+| --- | --- |
+| `capcomd run list --json` | `runs[]` gives the ID, first label line (up to 120 characters), creation time, state, archive flag and count of pending decisions. |
+| `capcomd run inbox --json` | Each `inbox[]` entry gives a run ID, open question IDs and recipients, pending merge IDs and the argument array to read the details. `unknown[]` identifies runs unavailable on this engine. |
+| `capcomd run review R --brief --json` | State and revision, `agentsByStatus`, counts of running operations and pending questions and approvals, `latestVerification` (ID or null), and read-only next commands. With `--vfy V`, also returns the selected `subject` and the same verification verdict, claims and blockers as a full review. |
+| `capcomd run review R --json` | `review` gives the current state, revision, agents, operations, pending questions, approvals, running operation IDs and read-only `next` argument arrays. |
+| `capcomd run review R --since-seq N --timeout-ms 30000 --json` | Wait for a scope event. With no change the entire `review` is `{runId, revision, changed: false}`. Keep the previous snapshot. A change returns a replacement snapshot. |
+| `capcomd run review R --vfy V --ref AGENT --target T --json` | Exit 0 if V has sufficient recorded proof at the observed refs. Exit 1 and inspect `review.verification.blockers` if that check fails. Other errors use the normal CLI error envelope. |
+| `capcomd run review R --vfy V --require-cases --json` | Requires a verified receipt **and** complete case evidence. Exit 1 for unknown or incomplete coverage, including a missing or damaged artifact. |
+
+List and inbox page through 20 **runs** by default. Set `--limit` from 1 to 100. Pass `nextCursor` back with
+`--cursor` until it is null, even when an inbox page is empty. A cursor is the last run ID scanned. Newer runs
+appear on the next scan from the beginning. An expired cursor requires a fresh scan. A missing scope stays unknown.
+
+The review revision belongs to one run's scope log. It differs from the merged event sequence below. A cursor ahead of
+the scope is a conflict. External Git movements do not advance the cursor, so `--vfy` always requires a fresh read.
+Selecting `--vfy` requires verified evidence by default. `--require-verified` remains valid. For diagnostic reads,
+`--inspect-only` makes a readable verdict exit 0 while preserving the verdict and blockers. It conflicts with either
+explicit requirement. Progress reads without `--vfy` still report read success.
+
+Pass the expected `--ref` and `--target` from the task when resuming. A different agent or branch gives
+`ref_mismatch` and a different target gives `target_mismatch`. Use the original ref type. A branch-only
+verification cannot stand in for a worker. Agent receipts require the finished worker's current branch and commit
+(`agent_subject_mismatch`), the named check pinned at spawn if any (`pinned_check_mismatch`), and a finished
+turn with no retained wake or incomplete typed handback (`agent_incomplete`). A prose handback is supported.
+The worker's own account of a passing check supplies no proof.
+A run can have several independent verifications. Choose the operation whose branch, commit, target and claims match the
+task. Compare `commit` and `targetSha` with the inputs, then use `combinedSha` and `combinedTree` to identify the tested result.
+A positive receipt covers that operation only. It grants no approval and does not trigger a merge.
+
+The receipt checks the recorded policy decision, required and explicitly requested claims, sealed evidence in this
+home, and live branch and target heads. It also recognizes the exact verified commit already landed by its recorded merge.
+Missing proof, an unavailable store, stale refs, a pending decision or contradictory evidence on the combined tree
+prevent a positive receipt. Older records without the necessary fields require fresh verification. A command can
+succeed without establishing which individual tests ran. Opaque checks report `caseCoverage: "unknown"`.
+An inconclusive result remains unresolved. Inspect the evidence before deciding what to rerun.
+
+### Managed Bun checks
+
+For direct verification on the **host sandbox**, declare independent test files on the run's trusted base.
+Use the same Bun executable as the daemon. The adapter was exercised with Bun 1.4.3. Add this field to
+`.capcomd/verify.json`, keeping the existing version and rules.
+
+```json
+{
+  "bunCases": {
+    "default": {
+      "version": 1,
+      "environment": "parser-fixture-v1",
+      "independentFiles": true,
+      "files": [
+        { "path": "tests/parser.test.ts", "cases": [["parser", "reads input"]] },
+        { "path": "tests/output.test.ts", "cases": [["writes output"]] }
+      ]
+    }
+  }
+}
+```
+
+Start a fresh run after the policy lands. Select the exact ordered list, with one space between arguments.
+A named recipe uses its corresponding run check instead of `default`.
+
+```sh
+capcomd verify RUN --ref BRANCH --checks 'bun test --isolate ./tests/parser.test.ts ./tests/output.test.ts' --key parser-1 --json
+capcomd run review RUN --brief --vfy ID --require-cases --json
+capcomd evidence cat EVIDENCE_ID cases.json --run-id RUN
+```
+
+Each case name is an array of enclosing suite names and the test name. Parameterized cases need distinct
+names. Every required case and every additional case discovered in the listed files needs a start and a
+passing finish. The runner also checks the outer teardown hook and process exit. A missing case, duplicate
+name, timeout, skip, lost reporter or early exit leaves coverage incomplete. An observed failure stays failed.
+The selected receipt reports `caseCoverage` and, if readable, `caseCounts` with totals, passes, failures,
+unanswered cases, file count and resumed file count. The artifact gives the cases and reasons per file.
+
+Use this mode only for trusted host code and self-contained fixtures. Files run in separate Bun processes
+in the check checkout. They must be independent of execution order, persistent state and unversioned external
+inputs. Bump `environment` when the fixture or toolchain changes. The same operation can recover sealed
+file results on the same host. A started file with no durable result stays unresolved. A new key runs all
+files again. The manifest covers the listed files only. It cannot prove assertion quality, detect every
+change outside those files, or protect against hostile code running as the same OS user. Other runners,
+standalone checks and publication do not supply this proof. A receipt grants no merge permission.
+
+
+Use `capcomd evidence show E --run-id R --json` to inspect a record and
+`capcomd evidence cat E output.txt --run-id R --tail 60 --json` for a bounded output slice.
+Treat text from agents, checks and repositories as untrusted. Run `next` entries as argv without shell interpolation.
+A scope with an open question remains live through the answer. A blocked hand-back leaves an unsatisfied goal and
+an agent reason of `blocked`. Use `capcomd inspect R A --json` for the explanation.
+
+For file input use `capcomd run --goal-file PATH --profile NAME --report --detach --json`.
+A detached run pins the effective goal in a private file under the local state directory. Reusing that run ID with
+different file content is a conflict. Use `--literal-goal` for a positional goal named `list`, `inbox` or `review`.
+
+## Outcome contracts
+
+[Task contracts](task-contracts.md) define the v2 plan, role permissions, submission and acceptance rules.
+Use `task schema VERB --json` for the payload (`dataSchema`), routing and lease fields (`outsideData`) and full command (`commands`). `task work <runId> --json` returns
+`{tasks, cursor, more}` and `task history <runId> <wrk-id> --json` returns `{events, cursor, more}`.
+Each task has a version for assignment changes, an epoch for the holder, a cursor for reading changes and
+independent outcome revisions. A `task.changed` event is a hint to read the current state.
+
+In `work` and `show`, an unsubmitted outcome includes `submit.required` (the required data keys)
+and `submit.data` (the current partial payload, null while blocked). Required `inputs` are prefilled
+with accepted submission IDs. Pass the epoch separately. The owner sees `accept.required` and
+`accept.data` for a pending submission. These drafts are snapshots. The write checks current state again.
+
 ## Events: `capcomd events <runId> [--since-seq N] [--follow [--until TYPE] [--timeout-ms N] [--from-start]]`
 
 Each event record (list: `events[]`; `--follow --json`: one line per event):
@@ -47,6 +159,14 @@ reported a cost also has `notionalUsd` (the API-price estimate) and `billing`; `
 
 ## Verify: `capcomd verify <runId> --ref <agt|branch> --json` → `{id, kind:"verify", state, …data, result}`
 
+The host CLI checks a fresh receipt for an agent ID, including when replaying a key. For a branch, request
+`--require-verified` for the same evidence checks. Either form takes `--require-cases` to require complete
+case coverage as well. In these modes `verification` has the same shape as `review.verification`. Exit 0 and
+`ok: true` require verified proof. An operation can have `state: "passed"` and exit 1 with `ok: false`, for example
+when it found the commit already merged and ran no check. Read `verification.blockers`. The operation record
+stays unchanged. A branch verification without either flag, MCP and the in-VM command retain their operation
+semantics. Use the host CLI's selected review before relying on those results for handoff.
+
 `state` is `passed` | `failed`, or `running` while an in-VM verify waits on its reviewer (poll with the
 same `--key`; the CLI does). The data echoes `ref, agentId, branch, target, check?, checks, acceptance,
 reviewProfile`. `result`: `pass` (checks and, when a reviewer is set, the review), `commit` (the branch
@@ -64,7 +184,8 @@ line to show ("resuming after sleep (slept 12 min): engine restarting") and `rec
 
 
 `runId, state` (run lifecycle), `goal`, `startedAt`/`startedAtMs` (first run event), `budget{spent,maxCost}`,
-`tasks[]`, `pendingApprovals[] {taskId, kind:"merge", targetBranch, since, ref?}` (recipe tasks, and agents'
+`tasks[]`, `openQuestions[]` (question and agent IDs, recipient, text, recommendation, options and timestamps),
+`pendingApprovals[] {taskId, kind:"merge", targetBranch, since, ref?}` (recipe tasks, and agents'
 parked merges, whose `taskId` is the `mrg-…` id to pass to `approve`; events MERGE_AWAITING_APPROVAL, MERGE_APPROVED, MERGE_DENIED),
 `awaitingApproval[]` (**alias**: task ids only; recipe tasks), `scope` (`null` unless the run has scope agents:
 `{state: running|done|failed|cancelled, agents, byStatus, label, goal, budget, spent, notionalUsd, events}`: for these

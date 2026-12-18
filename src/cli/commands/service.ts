@@ -1,10 +1,12 @@
+import { randomUUID } from "crypto";
+import { withTargetLock } from "../../merge/lock";
 // `capcomd service install|uninstall|status [--port N] [--dry-run] [--no-login]`: the engine as a background service, so
 // nobody keeps a terminal open. macOS: a launchd agent (~/Library/LaunchAgents); Linux: a systemd user unit.
 // `install --no-login` starts it now without starting it at the next login (the app's "Start capcomd when I log in", off).
 // It starts in the home directory, so only the user config applies (sandbox, the keychain's boxd key);
 // repository settings come from each run (recorded at `run new`).
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import { capcomdHome } from "../../utils/home";
@@ -146,6 +148,49 @@ export async function waitForEngine(port: number, tries = 40): Promise<boolean> 
   return up;
 }
 
+/** Serialise replacements. Keep a recoverable definition until launchd has
+ * acknowledged the replacement. The test seam never needs a real launchd job. */
+export async function replaceLaunchAgent(spec: ServiceSpec, exec = sh) {
+  const f = serviceFile(spec);
+  const domain = `gui/${uid()}`, job = `${domain}/${LABEL}`;
+  const call = (...args: string[]) => exec("launchctl", args);
+  const write = (body: string) => {
+    const tmp = f.path + "." + randomUUID();
+    try {
+      writeFileSync(tmp, body, { flag: "wx", mode: 0o600 });
+      renameSync(tmp, f.path);
+    } finally { rmSync(tmp, { force: true }); }
+  };
+  await withTargetLock(join(dirname(spec.logFile), "service-locks"), f.path, LABEL, async () => {
+    const prior = existsSync(f.path) ? readFileSync(f.path, "utf8") : null;
+    const loaded = call("print", job).code === 0;
+    if (loaded && !prior) throw new RelayError("config", "Loaded service has no recoverable definition", "Inspect the loaded launch agent before replacing it.");
+    write(f.body);
+    let removed = false, added = false;
+    try {
+      const requireOk = (...args: string[]) => {
+        const r = call(...args);
+        if (r.code) throw new Error(`launchctl ${args[0]} failed: ${r.out.slice(-300)}`);
+      };
+      if (loaded) { requireOk("bootout", job); removed = true; }
+      requireOk("bootstrap", domain, f.path);
+      added = true;
+      if (spec.atLogin === false) requireOk("kickstart", job);
+    } catch (e) {
+      const issues: string[] = [];
+      if (added && call("bootout", job).code) issues.push("replacement still loaded");
+      if (prior === null) rmSync(f.path, { force: true });
+      else write(prior);
+      if (removed && !issues.length) {
+        const old = call("bootstrap", domain, f.path);
+        if (old.code) issues.push("old service failed to load: " + old.out.slice(-250));
+        else if (call("kickstart", job).code) issues.push("old service failed to start");
+      }
+      throw new RelayError("config", `${(e as Error).message}. ${issues.length ? issues.join(", ") : "Previous definition restored."}`, `Check ${f.path} and ${spec.logFile}.`);
+    }
+  });
+}
+
 export async function serviceInstall(o: { port?: number; dryRun?: boolean; atLogin?: boolean } = {}) {
   const spec = serviceSpec(o);
   const atLogin = spec.atLogin !== false;
@@ -153,16 +198,10 @@ export async function serviceInstall(o: { port?: number; dryRun?: boolean; atLog
   if (o.dryRun) return { installed: false, dryRun: true, path: f.path, body: f.body };
   mkdirSync(dirname(f.path), { recursive: true });
   mkdirSync(dirname(spec.logFile), { recursive: true });
-  writeFileSync(f.path, f.body);
   if (spec.platform === "darwin") {
-    sh("launchctl", ["bootout", `gui/${uid()}/${LABEL}`]); // replace a previous install
-    const r = sh("launchctl", ["bootstrap", `gui/${uid()}`, f.path]);
-    if (r.code !== 0) throw new RelayError("config", `launchctl bootstrap failed: ${r.out.slice(-300)}`, `Check ${f.path}; logs in ${spec.logFile}.`);
-    if (!atLogin) {
-      const k = sh("launchctl", ["kickstart", `gui/${uid()}/${LABEL}`]);
-      if (k.code !== 0) throw new RelayError("config", `launchctl kickstart failed: ${k.out.slice(-300)}`, `Check ${f.path}; logs in ${spec.logFile}.`);
-    }
+    await replaceLaunchAgent(spec);
   } else {
+    writeFileSync(f.path, f.body);
     const steps = atLogin ? [["--user", "daemon-reload"], ["--user", "enable", "--now", UNIT]]
       : [["--user", "daemon-reload"], ["--user", "disable", UNIT], ["--user", "start", UNIT]];
     for (const args of steps) {

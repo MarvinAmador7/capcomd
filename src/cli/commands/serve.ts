@@ -471,9 +471,6 @@ export async function serve(opts: { port: number; harnessSocket?: string }) {
   // The timers of the daemon and its runs, from their records (§16.2 rule 6), now that their listeners are loaded. (A
   // place that doesn't delete idle machines by itself, Docker, sweeps on its plugin's own timer.)
   await J.resumeTimers().catch((e) => console.error(`${serveTag()} re-arming timers: ${(e as Error).message}`));
-  // ADR-026 §3: the verifies, checks and merges an agent's armed wake waits on, restarted now that the plugins that judge
-  // them are loaded (nobody polls them; a restart mid-op would leave the wake waiting for its deadline). In the background.
-  void import("../../primitives/wake-sweep").then((W) => W.resumeWaitedOps()).catch((e) => console.error(`${serveTag()} restarting waited-on ops: ${(e as Error).message}`));
   // And the agent providers are the ones its plugins registered (§7.3, §17.2 step 4); a host that didn't start leaves
   // the built-ins.
   if (started) (await import("../../plugins/agents")).useAgentSeams(host.contributions);
@@ -482,6 +479,22 @@ export async function serve(opts: { port: number; harnessSocket?: string }) {
   if (started) (await import("../../plugins/forges")).useForges(host);
   // And the context providers a profile names are its plugins' (ADR-025 §3.1).
   if (started) (await import("../../context/providers")).useContextHost(host);
+  // A wake is only a notification. All new operations carry independent activation tickets.
+  // Also pick up armed wakes written by older daemons.
+  const recovery = await import("../../primitives/activation");
+  const legacy = await import("../../primitives/wake-sweep");
+  let sweeping = false;
+  const recover = async () => {
+    if (sweeping) return;
+    sweeping = true;
+    try { await recovery.resumeDetachedOps(); await legacy.resumeWaitedOps(); }
+    catch (e) { console.error(`${serveTag()} restarting operations: ${(e as Error).message}`); }
+    finally { sweeping = false; }
+  };
+  void recover();
+  setInterval(recover, 15_000).unref();
+
+
 
   // harness.v1 API on the 0600 Unix socket (flag > CAPCOMD_HARNESS_SOCKET > config harness.socket > ~/.capcomd/harness.sock).
   try {

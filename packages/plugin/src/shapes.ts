@@ -147,7 +147,150 @@ export interface Verification {
   tested: { sha: string; targetSha: string } | null;
   passed: boolean | null;
   reasons: string[];
+  /** The verification layer's (ADR-030), all optional. `state` keeps its three values for old clients: a
+   *  verification that could not tell is `failed` there and `inconclusive` here. */
+  outcome?: "passed" | "passed_with_waiver" | "failed" | "inconclusive";
+  /** One verdict per claim. */
+  claims?: ClaimVerdict[];
+  decision?: VerificationDecision;
+  /** How many evidence records it has, and their size. */
+  evidence?: { count: number; bytes: number };
 }
+
+// ── Verification layer (ADR-030): claims, evidence, verdicts. Mirrors of the zod schemas in `src/api/contract.ts`. ──
+
+/** What a claim is about: a tree, not a branch name. */
+export interface Subject {
+  /** git tree hash of the tested tree (the agent's commit put on the target). */
+  tree: string;
+  /** The agent's commit. */
+  commit: string;
+  /** Tree of the target commit it was put on; null in a dry run. */
+  baseTree: string | null;
+  targetSha: string | null;
+}
+
+export type ClaimKind =
+  | "checks_pass"            // a named operator check exits 0 on the subject
+  | "fails_without_change"   // named tests fail on base + the change's tests, pass on the subject
+  | "no_regression"          // tests that passed on base still pass on the subject
+  | "tests_not_weakened"     // the diff does not remove, skip or loosen existing assertions
+  | "scope_respected"        // the diff touches only paths the task allows
+  | "behavior_observed"      // a named user-visible behavior was reached and observed on the built artifact
+  | "accepted_by_judge"      // an independent model judged the change against the acceptance criteria
+  | "accepted_by_person"     // a person approved
+  | "premise_holds"          // a statement in the brief was confirmed against the repository
+  | "merges_cleanly"         // the branch merges onto the current target with no conflict
+  | "findings_addressed";    // every finding of the verification that rejected an earlier tree is answered
+
+/** One statement about a subject that someone wants relied on. */
+export interface Claim {
+  /** "clm-" + first 16 hex of sha256(runId, subject.tree, kind, key). */
+  claimId: string;
+  kind: ClaimKind;
+  /** Distinguishes claims of one kind: a check name, a test id list hash, a behavior id. */
+  key: string;
+  /** One line, at most 200 characters, written for a person. */
+  statement: string;
+  /** Who asked for the claim to be relied on; whether it is required is the policy's to say. */
+  origin: "policy" | "task" | "agent" | "brief";
+  /** Agent id for origin agent, brief or task; null for policy. */
+  madeBy: string | null;
+  /** Kind-specific. */
+  params: Record<string, unknown>;
+}
+
+/** An evidence record's or a claim verdict's outcome. `fail` always means the product is wrong. (`Outcome` is the
+ *  context layer's.) */
+export type EvidenceOutcome = "pass" | "fail" | "inconclusive" | "not_run";
+
+/** Why an outcome is `inconclusive` or `not_run`: required with those. */
+export type Cause =
+  | "environment"  // the place could not start the check (missing tool, deps did not install, load over the limit)
+  | "unsupported_environment" // not_run only: the place lacks a capability the verifier needs
+  | "infrastructure" // the verifier's own machinery failed part-way
+  | "conflict"     // merges_cleanly only: the branch does not merge onto the current target
+  | "timeout" | "cancelled" | "budget"
+  | "vacuous"      // it ran but exercised nothing (0 tests, state not reached)
+  | "flaky"        // attempts on one tree disagreed
+  | "unexamined"   // a judge passed without opening the change or the evidence
+  | "verifier_error" // the verifier threw or gave an answer that cannot be read
+  | "waived"       // not_run only: a person waived the claim for this run
+  | "not_applicable" | "skipped_by_policy" | "upstream_failed";
+
+/** A property of passing evidence; a policy names the ones it needs. */
+export type Strength = "reproduced" | "discriminating" | "independent";
+
+/** Enough to run a check again. */
+export interface Recipe {
+  /** Run with `sh -c`. */
+  command: string;
+  /** Relative to the checkout root. */
+  cwd: string;
+  /** The tree it ran on. */
+  tree: string;
+  /** Files copied from another tree before running. */
+  overlay?: { fromTree: string; paths: string[] };
+  /** Names only; values come from the place, never from the record. */
+  envKeys: string[];
+  timeoutMs: number;
+}
+
+export interface ArtifactRef { name: string; digest: string; bytes: number; mediaType: string; kept: "full" | "head_tail" }
+
+/** An immutable record of one attempt to test claims, with what came out. Without its `excerpt` it is at most 4 KB. */
+export interface Evidence {
+  /** "evd-" + first 16 hex of sha256 of the canonical record without seal. */
+  evidenceId: string;
+  runId: string; vfyId: string | null;
+  claimIds: string[];
+  verifier: { name: string; version: string };
+  /** Who produced it. An agent's is an exhibit: stored and shown, never enough for a required claim. */
+  origin: "runner" | "agent" | "judge" | "person" | "service";
+  subject: Subject;
+  environment: { envId: string; place: string; checkout: "worktree" | "clone" | "archive" | "none" };
+  /** Enough to run it again; null for judge and person. */
+  recipe: Recipe | null;
+  outcome: EvidenceOutcome; cause?: Cause;
+  reach: { units: number; witness: string | null } | null;
+  sensitivity: { kind: "none" | "red_green" | "mutation" | "seeded"; detail: string };
+  fidelity: "real" | "logical" | "fixture" | "mock" | null;
+  attempt: number; attemptsAgree: boolean | null;
+  /** At most 240 characters; what a planner reads. */
+  summary: string;
+  /** At most 40 lines and 8 KB, failure first. */
+  excerpt: string | null;
+  artifacts: ArtifactRef[];
+  startedAt: string; durationMs: number;
+  /** Time spent waiting for a slot or a lock before it started. */
+  queuedMs: number;
+  /** Billed, and what a plan login would have cost; judges only. */
+  cost: { usd: number; notionalUsd: number } | null;
+  fingerprint: string | null;
+  /** Judge only. */
+  judge?: { agentId: string; profile: string; family: string };
+  /** Judge only: evidence ids, files and commands it opened or ran. */
+  examined?: string[];
+  seal: string;
+}
+
+/** The fold of all evidence for one claim on one subject. Computed, never written by an agent. */
+export interface ClaimVerdict {
+  claimId: string;
+  outcome: EvidenceOutcome; cause?: Cause;
+  /** Which properties the passing evidence has. */
+  strengths: Strength[];
+  /** false when attempts on this tree disagreed. */
+  attemptsAgree: boolean;
+  /** The records the verdict rests on, newest last. */
+  evidenceIds: string[];
+  /** At most 5 lines of 200 characters. */
+  reasons: string[];
+}
+
+/** What a policy concludes from the verdicts. `policy` is the policy file's blob hash, or "default". (`Decision` is
+ *  an approval's.) */
+export interface VerificationDecision { verdict: "allow" | "deny" | "hold"; policy: string; mode: "shadow" | "enforce"; reasons: string[]; waivers: string[] }
 
 /** A merge record (`mrg-…`; `src/primitives/ops.ts` MergeOpts, `src/merge/types.ts` MergeOutcome). */
 export interface Merge {

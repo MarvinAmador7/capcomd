@@ -1,6 +1,6 @@
 // Checks on the host (fake sandboxes) run without the operator's credentials, but with their toolchain.
 import { expect, test } from "bun:test";
-import { mkdtempSync } from "fs";
+import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Git } from "../../src/merge/git";
@@ -37,22 +37,17 @@ test("a host check doesn't see BOXD_API_KEY, and gets the run's ids", async () =
   } finally { if (saved === undefined) delete process.env.BOXD_API_KEY; else process.env.BOXD_API_KEY = saved; }
 });
 
-test("a tree that passed a command isn't checked again with it (verify, then merge onto an unmoved target)", async () => {
-  const root = mkdtempSync(join(tmpdir(), "capcomd-reuse-"));
-  const dir = join(root, "clone");
-  const g = new Git(root);
-  await g.ok(["init", "-q", dir]);
-  const git = new Git(dir);
-  await git.ok(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
-  const runs = join(root, "runs.txt");
-  const cmd = `echo ran >> ${runs}`;
-  expect(await runTests(git, cmd, {})).toMatchObject({ passed: true, where: "host" });
-  const again = await runTests(git, cmd, {});
-  expect(again).toMatchObject({ passed: true, where: "reused" });
-  expect(again.output).toContain("not run again");
-  expect((await Bun.file(runs).text()).trim().split("\n")).toHaveLength(1);
-  // another command, or a failure, always runs
-  expect(await runTests(git, `${cmd}; true`, {})).toMatchObject({ where: "host" });
-  expect(await runTests(git, "exit 1", {})).toMatchObject({ passed: false });
-  expect(await runTests(git, "exit 1", {})).toMatchObject({ passed: false, where: "host" });
+test("a pass cannot transfer to a new invocation with different inputs or external state", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "capcomd-reuse-"));
+  try {
+    const git = new Git(dir);
+    await git.ok(["init", "-q"]);
+    await git.ok(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    const cmd = 'test "$PROBE_FLAG" = yes && test ! -e marker';
+    expect(await runTests(git, cmd, { PROBE_FLAG: "yes" })).toMatchObject({ passed: true, where: "host" });
+    expect(await runTests(git, cmd, { PROBE_FLAG: "no" })).toMatchObject({ passed: false, where: "host" });
+    await Bun.write(join(dir, "marker"), "changed");
+    expect(await runTests(git, cmd, { PROBE_FLAG: "yes" })).toMatchObject({ passed: false, where: "host" });
+    expect(await runTests(git, "exit 1", {})).toMatchObject({ passed: false, where: "host" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

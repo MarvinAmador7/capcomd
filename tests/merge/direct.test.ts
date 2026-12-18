@@ -264,3 +264,22 @@ describe("signed commits", () => {
     }
   });
 });
+
+test("a squash uses the project's local author and committer even with a different daemon identity", async () => {
+  const { projectIdentity } = await import("../../src/merge/identity");
+  const r = await bareRepo();
+  try {
+    await r.seed.ok(["config", "user.name", "Project Owner"]);
+    await r.seed.ok(["config", "user.email", "owner@example.test"]);
+    expect(await projectIdentity(r.seed.cwd, "other")).toBeNull();
+    const identity = await projectIdentity(r.seed.cwd, r.bare);
+    expect(identity).toEqual({ name: "Project Owner", email: "owner@example.test" });
+    const cfg = loadMergeConfig({ ...r.env, CAPCOMD_COMMIT_NAME: identity!.name, CAPCOMD_COMMIT_EMAIL: identity!.email })!;
+    const task = req("identity-run", "task-1");
+    await produceFakeWork(cfg, { ...task, epoch: 1 });
+    const result = await mergeTask(task, cfg);
+    expect(result.status).toBe("merged");
+    await r.seed.ok(["fetch", "origin"]);
+    expect(await r.seed.ok(["log", "-1", "--format=%an %ae %cn %ce", "origin/main"])).toBe("Project Owner owner@example.test Project Owner owner@example.test");
+  } finally { (await import("fs")).rmSync(r.root, { recursive: true, force: true }); }
+}, 60_000);

@@ -308,8 +308,8 @@ async function removeRecord(r: WorktreeRecord, o: { force?: boolean; deleteBranc
   if (f.exists) await removeSimulators(r);
   const g = await git(r.project.path);
   if (f.exists) {
-    const rm = await g.run(["worktree", "remove", "--force", r.path]);
-    if (rm.code !== 0 && existsSync(r.path)) rmSync(r.path, { recursive: true, force: true });
+    const rm = await g.run(["worktree", "remove", ...(o.force ? ["--force"] : []), r.path]);
+    if (rm.code !== 0 && existsSync(r.path)) throw new RelayError("conflict", `Git refused to remove ${r.path}: ${rm.stderr.trim()}`, "Inspect the checkout and retry.");
   }
   await g.run(["worktree", "prune"]);
   const del = (f.unmerged === 0 || (o.deleteBranch && o.force)) ? await g.run(["branch", "-D", r.branch]) : null;

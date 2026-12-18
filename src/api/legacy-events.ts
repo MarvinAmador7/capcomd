@@ -92,8 +92,10 @@ export const SCOPE_EVENT_TYPES = [
 	"CHECK_STARTED", "CHECK_PASSED", "CHECK_FAILED",
 	"JOB_STARTED", "JOB_ENDED",
 	"PLUGIN_GATE_DENIED", "PLUGIN_GATE_BYPASSED",
-	"TASK_ADDED", "TASK_CLAIMED", "TASK_LEASE_EXPIRED", "TASK_DONE", "TASK_RELEASED",
+	"TASK_CHANGED", "TASK_ADDED", "TASK_CLAIMED", "TASK_LEASE_EXPIRED", "TASK_DONE", "TASK_RELEASED",
 	"KV_PUT", "KV_DELETE", "KV_CAS",
+	// The verification layer's (ADR-030): listed, nothing emits them yet. Their payloads are in contract.ts (EventData).
+	"EVIDENCE_RECORDED", "VERIFICATION_CLAIM_JUDGED", "VERIFICATION_DECIDED",
 ] as const;
 export type ScopeEventType = (typeof SCOPE_EVENT_TYPES)[number];
 
@@ -287,6 +289,7 @@ export const LegacyEventShapes = {
 		hook: z.literal("merge.landing"), entity: S.describe("The merge (mrg-…)"), by: S.describe("Who bypassed them: operator (`capcomd merge --operator`)"),
 		plugins: z.array(z.object({ plugin: S, reason: T.describe("Agent-written text (here the plugin's own words): render as plain text") })).describe("Every plugin that denied or held the merge, in the order they were asked"),
 	},
+	"task.changed": { taskId: S, action: S, version: N },
 	"task.added": { taskId: S, title: T, after: z.array(S).optional() },
 	"task.claimed": { ...task, leaseUntil: N, takeoverFrom: S.optional() },
 	"task.lease_expired": task,
@@ -301,8 +304,21 @@ export const LegacyEventData = Object.fromEntries(
 	Object.entries(LegacyEventShapes).map(([t, shape]) => [t, z.looseObject(shape)]),
 ) as { [K in keyof typeof LegacyEventShapes]: z.ZodObject<(typeof LegacyEventShapes)[K], z.core.$loose> };
 
+const verificationOutcome = z.enum(["pass", "fail", "inconclusive", "not_run"]);
+/** The verification layer's events (ADR-030; verifier-interface.md §6): what the daemon may emit of them. Their
+ *  published payloads, with the claim kinds and causes spelled out, are contract.ts's (EventData, which this file cannot
+ *  import); these are the same fields, closed. */
+const VerificationEventShapes = {
+	"evidence.recorded": {
+		evidenceId: S, vfyId: nS, claimIds: z.array(S), verifier: z.strictObject({ name: S, version: S }), origin: z.enum(["runner", "agent", "judge", "person", "service"]),
+		outcome: verificationOutcome, cause: S.optional(), summary: z.string().max(240), bytes: N,
+	},
+	"verification.claim_judged": { vfyId: S, claimId: S, kind: S, key: S, outcome: verificationOutcome, cause: S.optional(), strengths: z.array(z.enum(["reproduced", "discriminating", "independent"])), required: z.boolean() },
+	"verification.decided": { vfyId: S, verdict: z.enum(["allow", "deny", "hold"]), policy: S, mode: z.enum(["shadow", "enforce"]), reasons: z.array(S) },
+} satisfies Record<string, z.ZodRawShape>;
+
 const STRICT: Record<string, z.ZodType> = Object.fromEntries(
-	Object.entries(LegacyEventShapes).map(([t, shape]) => [t, OPEN.has(t) ? z.looseObject(shape) : z.strictObject(shape)]),
+	Object.entries({ ...LegacyEventShapes, ...VerificationEventShapes }).map(([t, shape]) => [t, OPEN.has(t) ? z.looseObject(shape) : z.strictObject(shape)]),
 );
 
 /** Daemon-side check of an outgoing payload: unknown fields and wrong types are errors. */

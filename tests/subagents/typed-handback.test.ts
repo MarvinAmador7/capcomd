@@ -165,3 +165,18 @@ test("bookkeeping is recorded but internal: the thread routes leave it out unles
   const cont = await s.continuation({ agentId: id });
   expect(cont!.items.map((i: any) => i.text).reverse()).toEqual(["Starting the parser.", "Run bun test", "The parser works."]);
 }, 90_000);
+
+test("a typed blocker retains its cause for the parent and cannot complete a goal", async () => {
+  const run = (await w.cj(["run", "new"])).j.runId;
+  const handback = { ...HANDBACK, status: "blocked", outcome: "missing test fixture", changed: [], checked: [] };
+  const script = w.script("typed-blocked", `capcomd result --handback '${JSON.stringify(handback)}' >/dev/null`);
+  const id = await spawnRoot(w, run, "worker", script);
+  const done = (await waitAll(w, run, [id])).agents[0];
+  expect(done.status).toBe("failed");
+  const a = await (await scope(run)).getAgent({ agentId: id });
+  expect(a?.result).toMatchObject({ errorKind: "blocked", error: handback.outcome, typed: { value: handback } });
+  const review = (await w.cj(["run", "review", run])).j.review;
+  expect(review.state).toBe("failed");
+  expect(review.agents[0].reason).toBe("blocked");
+  expect(review.next).toContainEqual(["capcomd", "inspect", run, id, "--json"]);
+}, 120_000);

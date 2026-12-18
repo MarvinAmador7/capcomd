@@ -52,7 +52,9 @@ export function kernelFrontDoor(): FrontDoorOps {
         runId, ref: b.ref ?? "", id, ...(b.check !== undefined ? { check: b.check } : {}), ...(b.checks !== undefined ? { checks: b.checks } : {}),
         ...(b.acceptance !== undefined ? { acceptance: b.acceptance } : {}), ...(b.target !== undefined ? { target: b.target } : {}),
         ...(b.reviewProfile !== undefined ? { reviewProfile: b.reviewProfile } : {}), ...(b.key !== undefined ? { key: b.key } : {}),
+        ...(b.claims !== undefined ? { claims: b.claims } : {}),
       })) as Promise<Record<string, unknown>>;
+      await O.whenRecorded(runId, id, done, b);
       return { id, done };
     },
     async merge(runId, b) {
@@ -64,6 +66,7 @@ export function kernelFrontDoor(): FrontDoorOps {
         operator: b.operator === true, ...(b.requestApproval ? { requestApproval: true } : {}), ...(b.key !== undefined ? { key: b.key } : {}),
         ...(b.protectedBranches?.length ? { alsoProtected: b.protectedBranches } : {}),
       })) as Promise<Record<string, unknown>>);
+      await O.whenRecorded(runId, id, done, b);
       return { id, done };
     },
     async decide(runId, mergeId, b) {

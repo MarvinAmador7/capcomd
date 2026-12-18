@@ -5,7 +5,7 @@ import { kernelGroup } from "./group";
 
 export const FRONT_RUN = kernelGroup({
   name: "front-run",
-  description: "The CLI's run commands: start a run, follow it, decide its approvals, cancel or pause it, and read what it recorded (events, trace, logs) and what triggers from sources did.",
+  description: "The CLI's run commands: start a run, follow it, decide its approvals, answer its agents' questions, cancel or pause it, and read what it recorded (events, trace, logs) and what triggers from sources did.",
   load: async () => (await import("../../cli/groups/run")).COMMANDS,
   commands: [
     { name: "run", summary: "Start or resume a run (a planner agent, or the built-in recipe); `run new` makes a scope that plans nothing" },
@@ -13,12 +13,14 @@ export const FRONT_RUN = kernelGroup({
     { name: "goal", summary: "A goal-branch run's result; `goal done` and `goal keep`" },
     { name: "pr", summary: "Open a pull request from a run's goal branch into its base" },
     { name: "approve", summary: "Approve (or deny) a merge parked for approval" },
+    { name: "answer", summary: "Answer an agent's open question by its id (or take its recommendation)" },
     { name: "cancel", summary: "Cancel a run, or an agent and its subtree" },
     { name: "pause", summary: "Pause agents and their descendants, their work kept" },
     { name: "resume", summary: "Run paused agents again now" },
     { name: "events", summary: "A run's lifecycle events, paged or followed" },
     { name: "replay", summary: "The same as events" },
     { name: "trace", summary: "A run's span waterfall" },
+    { name: "evidence", summary: "A run's evidence: list its records, show one, read an artifact, add an exhibit" },
     { name: "inspect", summary: "A run's bundle (status, tree, trace, events), or one agent's record and logs" },
     { name: "logs", summary: "An agent's logs, or follow them" },
     { name: "agent-drive", summary: "Drive one agent of a run in this process (the driver's own step)" },

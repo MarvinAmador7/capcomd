@@ -464,6 +464,210 @@ export const ProfileChange = z.object({
 	from: z.string().nullable().describe("Before, as the field's `value` said it (null: unset, a prompt, or a value outside capcomd's rows)"),
 	to: z.string().nullable().describe("After, the same way"),
 });
+// ── Verification layer (ADR-030; docs/specs/verification-layer/model.md §4, verifier-interface.md §3, §6) ──────────
+// The shared shapes: a claim about a tree, the evidence of one attempt to test it, the verdict folded from the
+// evidence, and what a policy decides. Mirrored for plugins in packages/plugin/src/shapes.ts. Nothing emits or
+// serves them yet.
+/** What a claim is about: a tree, not a branch name. */
+export const Subject = z.object({
+	tree: z.string().describe("git tree hash of the tested tree (the agent's commit put on the target)"),
+	commit: z.string().describe("The agent's commit"),
+	baseTree: z.string().nullable().describe("Tree of the target commit it was put on; null in a dry run"),
+	targetSha: z.string().nullable(),
+});
+export const ClaimKind = z.enum([
+	"checks_pass", "fails_without_change", "no_regression", "tests_not_weakened", "scope_respected", "behavior_observed",
+	"accepted_by_judge", "accepted_by_person", "premise_holds", "merges_cleanly", "findings_addressed",
+]).describe("checks_pass: a named operator check exits 0 on the subject; fails_without_change: named tests fail on base + the change's tests, pass on the subject; no_regression: tests that passed on base still pass on the subject; tests_not_weakened: the diff does not remove, skip or loosen existing assertions; scope_respected: the diff touches only paths the task allows; behavior_observed: a named user-visible behavior was reached and observed on the built artifact; accepted_by_judge: an independent model judged the change against the acceptance criteria; accepted_by_person: a person approved; premise_holds: a statement in the brief was confirmed against the repository; merges_cleanly: the branch merges onto the current target with no conflict; findings_addressed: every finding of the verification that rejected an earlier tree is answered");
+/** One statement about a subject that someone wants relied on. */
+export const Claim = z.object({
+	claimId: z.string().describe("\"clm-\" + first 16 hex of sha256(runId, subject.tree, kind, key)"),
+	kind: ClaimKind,
+	key: z.string().describe("Distinguishes claims of one kind: a check name, a test id list hash, a behavior id"),
+	statement: z.string().max(200).describe("One line, at most 200 characters, written for a person"),
+	origin: z.enum(["policy", "task", "agent", "brief"]).describe("Who asked for the claim to be relied on. Whether it is required is the policy's to say"),
+	madeBy: z.string().nullable().describe("Agent id for origin agent, brief or task; null for policy"),
+	params: z.record(z.string(), z.unknown()).describe("Kind-specific"),
+});
+export const EvidenceOutcome = z.enum(["pass", "fail", "inconclusive", "not_run"]).describe("fail always means the product is wrong; anything else that stops a check is inconclusive or not_run, with a cause");
+export const Cause = z.enum([
+	"environment", "unsupported_environment", "infrastructure", "conflict", "timeout", "cancelled", "budget", "vacuous", "flaky", "unexamined",
+	"verifier_error", "waived", "not_applicable", "skipped_by_policy", "upstream_failed",
+]).describe("Why an outcome is inconclusive or not_run (required with those). environment: the place could not start the check; unsupported_environment (not_run only): the place lacks a capability the verifier needs; infrastructure: the verifier's own machinery failed part-way; conflict (merges_cleanly only): the branch does not merge onto the current target; vacuous: it ran but exercised nothing; flaky: attempts on one tree disagreed; unexamined: a judge passed without opening the change or the evidence; verifier_error: the verifier threw or gave an answer that cannot be read; waived (not_run only): a person waived the claim for this run");
+export const Strength = z.enum(["reproduced", "discriminating", "independent"]).describe("A property of passing evidence: reproduced (capcomd ran the recipe on the subject tree itself), discriminating (it failed without the change), independent (the examiner did none of the work)");
+/** Enough to run a check again. */
+export const Recipe = z.object({
+	command: z.string().describe("Run with `sh -c`"),
+	cwd: z.string().describe("Relative to the checkout root"),
+	tree: z.string().describe("The tree it ran on"),
+	overlay: z.object({ fromTree: z.string(), paths: z.array(z.string()) }).optional().describe("Files copied from another tree before running"),
+	envKeys: z.array(z.string()).describe("Names only; values come from the place, never from the record"),
+	timeoutMs: z.number(),
+});
+export const ArtifactRef = z.object({ name: z.string(), digest: z.string(), bytes: z.number(), mediaType: z.string(), kept: z.enum(["full", "head_tail"]) });
+/** An evidence record without its excerpt is at most this many UTF-8 bytes of JSON; its excerpt at most EVIDENCE_EXCERPT_MAX_BYTES, in at most EVIDENCE_EXCERPT_MAX_LINES lines. */
+export const EVIDENCE_RECORD_MAX_BYTES = 4096;
+export const EVIDENCE_EXCERPT_MAX_BYTES = 8192;
+export const EVIDENCE_EXCERPT_MAX_LINES = 40;
+const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+const causeNeeded = (v: { outcome: string; cause?: string }, ctx: z.RefinementCtx) => {
+	if ((v.outcome === "inconclusive" || v.outcome === "not_run") && v.cause === undefined) ctx.addIssue({ code: "custom", path: ["cause"], message: `outcome ${v.outcome} needs a cause` });
+};
+/** An immutable record of one attempt to test claims, with what came out. */
+export const Evidence = z.object({
+	evidenceId: z.string().describe("\"evd-\" + first 16 hex of sha256 of the canonical record without seal"),
+	runId: z.string(),
+	vfyId: z.string().nullable(),
+	claimIds: z.array(z.string()),
+	verifier: z.object({ name: z.string(), version: z.string() }),
+	origin: z.enum(["runner", "agent", "judge", "person", "service"]).describe("Who produced the record. An agent's is an exhibit: stored and shown, never enough for a required claim"),
+	subject: Subject,
+	environment: z.object({ envId: z.string(), place: z.string(), checkout: z.enum(["worktree", "clone", "archive", "none"]) }),
+	recipe: Recipe.nullable().describe("Enough to run it again; null for judge and person"),
+	outcome: EvidenceOutcome,
+	cause: Cause.optional(),
+	reach: z.object({ units: z.number(), witness: z.string().nullable() }).nullable().describe("How much work the check did (tests executed, screens visited) and a short fact that the named state was reached; null when the verifier cannot count"),
+	sensitivity: z.object({ kind: z.enum(["none", "red_green", "mutation", "seeded"]), detail: z.string() }),
+	fidelity: z.enum(["real", "logical", "fixture", "mock"]).nullable(),
+	attempt: z.number(),
+	attemptsAgree: z.boolean().nullable(),
+	summary: z.string().max(240).describe("At most 240 characters; what a planner reads"),
+	excerpt: z.string().nullable().describe(`At most ${EVIDENCE_EXCERPT_MAX_LINES} lines and ${EVIDENCE_EXCERPT_MAX_BYTES} bytes, failure first`),
+	artifacts: z.array(ArtifactRef),
+	startedAt: z.string(),
+	durationMs: z.number(),
+	queuedMs: z.number().describe("Time spent waiting for a slot or a lock before it started"),
+	cost: z.object({ usd: z.number(), notionalUsd: z.number() }).nullable().describe("Billed, and what a plan login would have cost; judges only"),
+	fingerprint: z.string().nullable(),
+	judge: z.object({ agentId: z.string(), profile: z.string(), family: z.string() }).optional().describe("Judge only"),
+	examined: z.array(z.string()).optional().describe("Judge only: evidence ids, files and commands it opened or ran"),
+	seal: z.string(),
+}).superRefine((v, ctx) => {
+	causeNeeded(v, ctx);
+	if (v.excerpt !== null) {
+		if (utf8Bytes(v.excerpt) > EVIDENCE_EXCERPT_MAX_BYTES) ctx.addIssue({ code: "custom", path: ["excerpt"], message: `the excerpt is over ${EVIDENCE_EXCERPT_MAX_BYTES} bytes` });
+		if (v.excerpt.split("\n").length > EVIDENCE_EXCERPT_MAX_LINES) ctx.addIssue({ code: "custom", path: ["excerpt"], message: `the excerpt is over ${EVIDENCE_EXCERPT_MAX_LINES} lines` });
+	}
+	if (utf8Bytes(JSON.stringify({ ...v, excerpt: null })) > EVIDENCE_RECORD_MAX_BYTES) ctx.addIssue({ code: "custom", message: `the record, not counting its excerpt, is over ${EVIDENCE_RECORD_MAX_BYTES} bytes` });
+});
+/** The fold of all evidence for one claim on one subject. Computed, never written by an agent. */
+export const ClaimVerdict = z.object({
+	claimId: z.string(),
+	outcome: EvidenceOutcome,
+	cause: Cause.optional(),
+	strengths: z.array(Strength).describe("Which properties the passing evidence has"),
+	attemptsAgree: z.boolean().describe("false when attempts on this tree disagreed"),
+	evidenceIds: z.array(z.string()).describe("The records the verdict rests on, newest last"),
+	reasons: z.array(z.string().max(200)).max(5).describe("At most 5 lines of 200 characters"),
+}).superRefine(causeNeeded);
+/** What a policy concludes from the verdicts. (`Decision` is an approval's.) */
+export const VerificationDecision = z.object({
+	verdict: z.enum(["allow", "deny", "hold"]),
+	policy: z.string().describe("The policy file's blob hash, or \"default\""),
+	mode: z.enum(["shadow", "enforce"]).describe("shadow: reported only, gates nothing; enforce: it gates"),
+	reasons: z.array(z.string()),
+	waivers: z.array(z.string()),
+});
+/** A verification record (vfy-…), as packages/plugin/src/shapes.ts mirrors it. The last four fields are the verification layer's, all optional. */
+export const Verification = z.looseObject({
+	vfyId: z.string(),
+	runId: z.string(),
+	ref: z.string(),
+	target: z.string(),
+	check: z.string().nullable(),
+	state: z.enum(["running", "passed", "failed"]).describe("Stays these three for old clients: a verification that could not tell is failed here, with `outcome` inconclusive"),
+	tested: z.object({ sha: z.string(), targetSha: z.string() }).nullable().describe("The commit the checks ran on (the branch put on the target) and the target commit at that time"),
+	passed: z.boolean().nullable(),
+	reasons: z.array(z.string()),
+	outcome: z.enum(["passed", "passed_with_waiver", "failed", "inconclusive"]).optional().describe("What new clients read instead of `state`"),
+	claims: z.array(ClaimVerdict).optional().describe("One verdict per claim"),
+	decision: VerificationDecision.optional(),
+	evidence: z.object({ count: z.number(), bytes: z.number() }).optional().describe("How many evidence records it has, and their size"),
+});
+/** The verification layer's event payloads (verifier-interface.md §6). Declared only: nothing emits them yet. */
+const VerificationEventData = {
+	"evidence.recorded": z.looseObject({
+		evidenceId: z.string(),
+		vfyId: z.string().nullable(),
+		claimIds: z.array(z.string()),
+		verifier: z.object({ name: z.string(), version: z.string() }),
+		origin: Evidence.shape.origin,
+		outcome: EvidenceOutcome,
+		cause: Cause.optional(),
+		summary: z.string().max(240),
+		bytes: z.number().describe("The record's stored size, its artifacts included"),
+	}).describe("Durable: one evidence record was written. The record's excerpt is not here (an event stays small): read the record for it"),
+	"verification.claim_judged": z.looseObject({
+		vfyId: z.string(),
+		claimId: z.string(),
+		kind: ClaimKind,
+		key: z.string(),
+		outcome: EvidenceOutcome,
+		cause: Cause.optional(),
+		strengths: z.array(Strength),
+		required: z.boolean().describe("Whether the policy requires this claim"),
+	}).describe("Durable: a claim's verdict, after the fold; one per claim of a verification"),
+	"verification.decided": z.looseObject({
+		vfyId: z.string(),
+		verdict: VerificationDecision.shape.verdict,
+		policy: VerificationDecision.shape.policy,
+		mode: VerificationDecision.shape.mode,
+		reasons: z.array(z.string()),
+	}).describe("Durable: what the policy decided from the verdicts; once per verification"),
+};
+
+/** Capability evidence: the most records one page of GET …/evidence returns, and how many it returns unless `limit` says. */
+export const EVIDENCE_PAGE_MAX = 200;
+export const EVIDENCE_PAGE_DEFAULT = 50;
+/** The most lines one read of an artifact returns (the store's `readMaxLines`), and the longest `grep` text a caller may send: it is looked for in an artifact of up to 8 MiB. */
+export const EVIDENCE_SLICE_MAX_LINES = 400;
+export const EVIDENCE_GREP_MAX_CHARS = 200;
+/** An exhibit's bytes, decoded: the store's bound on one artifact. */
+export const EVIDENCE_EXHIBIT_MAX_BYTES = 8 * 1024 * 1024;
+export const EvidenceId = z.string().regex(/^evd-[0-9a-f]{16}$/);
+const ArtifactName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/).describe("Letters, digits, dots, dashes and underscores; at most 120 characters");
+/** An evidence record's field names: what `fields` may ask for. */
+export const EVIDENCE_FIELDS = Object.keys(Evidence.shape);
+export const EvidenceListQuery = z.object({
+	runId: z.string(),
+	vfyId: z.string().optional().describe("Only records of this verification"),
+	claimId: z.string().optional().describe("Only records that name this claim"),
+	outcome: EvidenceOutcome.optional(),
+	fields: z.string().max(400).refine((v) => v.split(",").every((f) => EVIDENCE_FIELDS.includes(f)), "fields is a comma list of an evidence record's field names").optional().describe("A comma list of the record's fields to return (e.g. evidenceId,summary). Default: every field but `excerpt`"),
+	limit: z.coerce.number().int().positive().max(EVIDENCE_PAGE_MAX).optional().describe(`At most ${EVIDENCE_PAGE_MAX}; default ${EVIDENCE_PAGE_DEFAULT}`),
+	cursor: EvidenceId.optional().describe("The previous page's `next`: the records older than that one"),
+});
+export const EvidencePage = z.object({
+	records: z.array(z.object(Evidence.shape).partial()).describe("Newest first; each without `excerpt` unless `fields` asks for it"),
+	total: z.number().describe("How many records match, on every page"),
+	next: z.string().nullable().describe("The `cursor` of the next page; null on the last"),
+});
+const SliceCount = z.coerce.number().int().positive();
+export const EvidenceSliceQuery = z.object({
+	from: SliceCount.optional().describe("The first line, from 1 (default 1); with `grep`, where matching starts"),
+	lines: SliceCount.max(EVIDENCE_SLICE_MAX_LINES).optional().describe(`How many lines from \`from\`, at most ${EVIDENCE_SLICE_MAX_LINES}`),
+	tail: SliceCount.max(EVIDENCE_SLICE_MAX_LINES).optional().describe(`The last lines instead, at most ${EVIDENCE_SLICE_MAX_LINES}`),
+	grep: z.string().min(1).max(EVIDENCE_GREP_MAX_CHARS).optional().describe(`Only the lines that contain this text, without regard to case: a fixed string, not a regular expression (\`a.b\` matches only a, a dot and b). At most ${EVIDENCE_GREP_MAX_CHARS} characters`),
+});
+export const EvidenceSlice = z.object({
+	name: z.string(), mediaType: z.string(),
+	lines: z.array(z.object({ n: z.number().describe("The line's number, from 1"), text: z.string() })).describe(`At most ${EVIDENCE_SLICE_MAX_LINES}`),
+	total: z.number().describe("The artifact's lines"),
+	matched: z.number().describe("How many lines the request selects"),
+	truncated: z.boolean().describe("More were selected than one read returns: ask again with `from`"),
+});
+/** POST /v1/runs/{runId}/evidence: an exhibit. Any other key (origin, verifier, outcome…) is ignored. */
+export const ExhibitBody = z.object({
+	claimIds: z.array(z.string().min(1).max(80)).max(16).optional().describe("The claims it is about"),
+	name: ArtifactName.describe("The artifact's name, e.g. out.log"),
+	mediaType: z.string().min(1).max(120).regex(/^[\w.+-]+\/[\w.+-]+(;.*)?$/).describe("e.g. text/plain, image/png"),
+	data: z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/).optional().describe("The bytes, base64; or `text`"),
+	text: z.string().optional().describe("The text; or `data`"),
+	summary: z.string().min(1).max(240).describe("One line saying what it shows"),
+}).refine((v) => (v.data === undefined) !== (v.text === undefined), "exactly one of data (base64) and text");
+const EVIDENCE_DOC = "Capability evidence. ";
+export const EVIDENCE_ADD_DOC = EVIDENCE_DOC + `Adds an exhibit to the run: a file someone attached (\`capcomd evidence add\`). Needs the steer scope. The record's \`origin\` is always \`agent\` and its \`verifier\` \`exhibit\`, whatever the body says: no route writes a runner's, a judge's, a person's or a service's record, and an exhibit is never enough for a required claim. Its outcome is \`not_run\` (cause \`not_applicable\`): nobody ran anything. The body is at most ${EVIDENCE_EXHIBIT_MAX_BYTES} bytes decoded (413 \`invalid\` over it); text has its secrets redacted. 409 \`conflict\` once the run's artifacts are at their bound. 201 with the stored record.`;
+
 /** SSE event payloads (data field) by dotted type. docs/events.md is generated from this map. */
 export const EventData = {
 	...LegacyEventData,
@@ -484,6 +688,7 @@ export const EventData = {
 	}),
 	"approval.decided": Decision.extend({ cause: LifecycleCause.optional() }).loose(),
 	...RunLifecycleData,
+	...VerificationEventData,
 	"sandbox.settings_changed": z.looseObject({
 		sandbox: z.string().describe("The place (a listed provider's name)"),
 		id: z.string().describe("The setting's id (idleLifetime)"),
@@ -589,6 +794,11 @@ export const FrontVerifyBody = z.object({
 	acceptance: z.unknown().optional().describe("Acceptance criteria for the reviewer"),
 	target: z.string().min(1).max(255).optional(),
 	reviewProfile: z.string().min(1).max(128).optional().describe("The reviewer profile, instead of the run's"),
+	claims: z.array(z.object({
+		kind: ClaimKind,
+		key: z.string().max(200).optional().describe("Tells claims of one kind apart; default: none"),
+		params: z.record(z.string(), z.unknown()).optional().describe("The kind's parameters: for fails_without_change, `command` (one of the run's checks, or a narrowing of one the run's policy allows) and optionally `testPaths`"),
+	}).strict()).max(20).optional().describe("Claims to test beside the policy's (`capcomd verify --red`, `--claim`); only when starting it. Today: fails_without_change"),
 	key: FrontKey,
 	driveEnv: FrontDriveEnv,
 	waitMs: FrontWait,
@@ -728,6 +938,7 @@ export const CAPABILITIES = {
 	"profiles.avatar": "One face per profile: GET /v1/profiles rows carry `avatarSeed` (`identity.avatar.seed`), and so do Agent and agent.spawned (the seed its profile had at spawn); PUT /v1/profiles/{name} takes the field identity.avatar.seed (text; null removes it)",
 	"runs.planner": "POST /v1/runs takes `planner`: the profile that plans the run (`capcomd run --planner <name>`), one of GET /v1/run-options `planners`; not with `profile` (422)",
 	"profiles.propose": "Profile proposals: an agent can't write a profile; it proposes one (`capcomd profile propose`, `capcomd_profile_propose` in its machine) with the values PUT /v1/profiles/{name} takes, a persona and the profile it extends, and stops until the user decides. Only a person decides it, never an agent (an agent's `capcomd answer` is refused, and a message doesn't answer it). An approval of kind profile per open proposal (subject: questionId prp-…, proposal: name, extends, why, holds, persona, values, place, project, the would-be profile and its rows, powers: what it could do beyond its proposer); Agent.asked with kind profile; agent.asked / agent.answered (answer created or declined, `profile` when created) and approval.decided (status approved with `profile`, or denied with the note as `reason`). POST /v1/approvals/{approvalId}/decision approve creates it where `place` says (the project's profiles, or user: All projects), with the user's `profile` changes, trusts its persona, its skills and its sandbox file, adds it to the profiles its proposer may spawn, and continues the proposer with a message saying so (profile.changed on the daemon stream); deny declines it with `reason` as the note. The thread keeps it as a `question` item of kind profile (`question.proposal`: its name, project, and where it went once created), in the proposer's thread and its run's root's. At most CAPCOMD_PROFILE_PROPOSALS_MAX (3) per run; past it a proposal is refused",
+	"evidence": "A run's evidence records (verification layer): GET /v1/runs/{runId}/evidence lists them newest first, filtered and paged; GET …/evidence/{evidenceId} is one record with its excerpt; GET …/evidence/{evidenceId}/artifacts/{name} a slice of an artifact's lines, or a binary artifact's bytes; POST /v1/runs/{runId}/evidence (the steer scope) adds an exhibit, a record whose origin is always agent",
 } as const;
 /** Capability events.wait: GET /v1/events/wait's filters and wait, and the page it answers. */
 const ListParam = z.union([z.string(), z.array(z.string())]).optional();
@@ -1654,6 +1865,14 @@ export const contract = {
 			.input(z.object({ runId: z.string(), attachmentId: z.string().regex(/^att-[0-9a-f]+$/) })).output(Attachment),
 		content: oc.route({ method: "GET", path: "/v1/runs/{runId}/attachments/{attachmentId}/content", description: ATTACHMENT_CONTENT_DOC })
 			.input(z.object({ runId: z.string(), attachmentId: z.string().regex(/^att-[0-9a-f]+$/) })).output(z.string().describe("The attachment's bytes")),
+	},
+	evidence: {
+		list: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence", description: EVIDENCE_DOC + "The run's evidence records, newest first. 404 for an unknown run." }).input(EvidenceListQuery).output(EvidencePage),
+		get: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence/{evidenceId}", description: EVIDENCE_DOC + "One record, with its excerpt." }).input(z.object({ runId: z.string(), evidenceId: EvidenceId })).output(Evidence),
+		artifact: oc.route({ method: "GET", path: "/v1/runs/{runId}/evidence/{evidenceId}/artifacts/{name}", description: EVIDENCE_DOC + `A text artifact: a slice of its lines as JSON (the first ${EVIDENCE_SLICE_MAX_LINES} unless \`from\`, \`lines\`, \`tail\` or \`grep\` say; \`tail\` goes with neither \`grep\` nor \`from\` and \`lines\`). Any other artifact: its bytes, and Content-Type says what they are. \`grep\` is a fixed string matched without regard to case, never a regular expression. 422 \`invalid\` for more than ${EVIDENCE_SLICE_MAX_LINES} lines or a pattern over ${EVIDENCE_GREP_MAX_CHARS} characters. 404 when the record has no artifact of that name, or its bytes were swept.` })
+			.input(EvidenceSliceQuery.extend({ runId: z.string(), evidenceId: EvidenceId, name: z.string() })).output(EvidenceSlice),
+		add: oc.route({ method: "POST", path: "/v1/runs/{runId}/evidence", successStatus: 201, inputStructure: "detailed", description: EVIDENCE_ADD_DOC })
+			.input(z.object({ params: z.object({ runId: z.string() }), body: ExhibitBody })).output(Evidence),
 	},
 	runOptions: {
 		get: oc.route({ method: "GET", path: "/v1/run-options", description: RUN_OPTIONS_DOC }).input(RunOptionsQuery).output(RunOptions),

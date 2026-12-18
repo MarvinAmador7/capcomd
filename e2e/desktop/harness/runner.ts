@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { compareAccents, CONTROLS } from "./accent.ts";
-import { checkLoad, loadInflated, withLock } from "./lock.ts";
+import { withLock } from "./lock.ts";
 import { promptMarker, startWatchdog } from "./watchdog.ts";
 import { stopCopy } from "./bundle.ts";
 import { E2E_DIR, GUI_LOCK, REPO_DIR, RESULTS_DIR, SESSION_DIR } from "./paths.ts";
@@ -103,9 +103,8 @@ export function planChanged(args: RunArgs, files = changedFiles(), map = readCha
 }
 
 /** Run the chosen tests; returns the process exit code (1 only for a red test). */
-export async function runTests(argv: string[], log: Log, o: { skipLoadCheck?: boolean } = {}): Promise<number> {
+export async function runTests(argv: string[], log: Log): Promise<number> {
   const args = parseRunArgs(argv, E2E_DIR);
-  if (!o.skipLoadCheck) checkLoad();
   let tags = args.tags;
   if (args.changed) {
     const plan = planChanged(args);
@@ -118,7 +117,7 @@ export async function runTests(argv: string[], log: Log, o: { skipLoadCheck?: bo
   assertNoPrompt(state);
   return withLock(GUI_LOCK, "e2e run", async () => {
     const t1 = Date.now();
-    const inflated = loadInflated();
+    const inflated = false;
     if (!args.noReset) await reset(SESSION_DIR, log);
     const results = newResultsDir();
     const logFile = join(results, "e2e.log");
@@ -157,7 +156,6 @@ const tailOf = (f: string, n = 25) => { try { return readFileSync(f, "utf8").spl
 
 /** `shot [screen]`: launch the test copy at a screen; one screenshot and the accessibility tree out. Screens: see tests/tool/shot.e2e.ts. */
 export async function shot(screen: string, log: Log): Promise<number> {
-  checkLoad();
   const state = await up(log);
   assertNoPrompt(state);
   return withLock(GUI_LOCK, "e2e shot", async () => {

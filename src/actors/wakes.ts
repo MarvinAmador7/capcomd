@@ -29,6 +29,7 @@
 import type { RawAccess } from "rivetkit/db";
 import { dottedType } from "../api/envelope";
 import { SCOPE_EVENT_TYPES } from "../api/legacy-events";
+import { nextAction, type NextAction } from "../primitives/collaboration";
 import { questionHint } from "./questions";
 
 export type WakeFilter =
@@ -38,7 +39,7 @@ export type WakeFilter =
   | { kind: "agents"; agents: string[]; mode: "any" | "all" }
   /** Any of these event types (optionally about one agent) appended after the cursor `after` (a scope event seq), about
    *  an agent in the subtree of `within` (what the arming agent may see: its parent's subtree, else its own). */
-  | { kind: "events"; types: string[]; agent?: string; after: number; within?: string }
+  | { kind: "events"; types: string[]; agent?: string; after: number; within?: string; workId?: string; boardAction?: NextAction }
   /** Only the time: a check-in the agent scheduled for itself. With `every` (ms), a recurring schedule whose slot 0 is due
    *  at `from` (epoch ms), at most `times` slots (null: until it ends). */
   | { kind: "timer"; every?: number; times?: number | null; from?: number };
@@ -53,7 +54,7 @@ export interface WakeRow {
 export const WAKES_SQL = [
   `CREATE TABLE IF NOT EXISTS wakes (
     wake_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, idem_key TEXT UNIQUE, filter TEXT NOT NULL, note TEXT,
-    state TEXT NOT NULL, at INTEGER, created_at INTEGER NOT NULL, fired_at INTEGER, fired_seq INTEGER, message_seq INTEGER, reason TEXT)`,
+    state TEXT NOT NULL, at INTEGER, created_at INTEGER NOT NULL, fired_at INTEGER, fired_seq INTEGER, message_seq INTEGER, reason TEXT, board_action TEXT)`,
   "CREATE INDEX IF NOT EXISTS wakes_state ON wakes (state)",
   // The event that ended each op, by op id (an op wake armed after the op ended reads it here, not by scanning the log).
   "CREATE TABLE IF NOT EXISTS op_ends (op_id TEXT PRIMARY KEY, seq INTEGER NOT NULL, type TEXT NOT NULL)",
@@ -128,7 +129,9 @@ async function satisfies(tx: RawAccess, f: WakeFilter, ev: { seq: number; type: 
     return agentsWhy(f, rows, ev.agentId);
   }
   if (f.kind === "events") {
+    if (f.boardAction) return null;
     if (ev.seq <= f.after || !f.types.includes(ev.type) || (f.agent && ev.agentId !== f.agent)) return null;
+    if (f.workId && ev.data.taskId !== f.workId) return null;
     // Only what the agent that armed it may see (src/subagents/rpc.ts `events`: its subtree, or its parent's).
     if (f.within && (!ev.agentId || !(await inSubtree(tx, f.within, ev.agentId)))) return null;
     return { text: `${dottedType(ev.type)}${ev.agentId ? ` from ${ev.agentId}` : ""}`, by: "event" };
@@ -165,6 +168,7 @@ function agentsWhy(f: Extract<WakeFilter, { kind: "agents" }>, rows: any[], ende
 
 /** What the woken agent can do next: where the full record is (an op's agent, read from the op in the transaction). */
 async function nextHint(tx: RawAccess, f: WakeFilter, why: Why): Promise<string> {
+  if (f.kind === "events" && f.workId) return "Read capcomd task show " + f.workId + " before acting.";
   if (why.hint) return why.hint;
   if (f.kind === "agents") return "`capcomd status <agt>` shows each one's result.";
   if (f.kind !== "op") return "";
@@ -295,20 +299,27 @@ export async function cancelWake(tx: RawAccess, w: WakeRow, reason: "agent" | "e
  * Called by addEvent for every event it appends, in its transaction: index an op's end by its id, fire each armed wake
  * the event satisfies, and cancel the wakes of an agent that ended (nothing would read their message).
  */
-export async function matchWakes(tx: RawAccess, ev: { seq: number; type: string; agentId: string | null; data: Record<string, any> }, addEvent: AddEvent): Promise<number> {
+export async function matchWakes(tx: RawAccess, ev: { continuing?: boolean; seq: number; type: string; agentId: string | null; data: Record<string, any> }, addEvent: AddEvent): Promise<number> {
   if (OWN.has(ev.type)) return 0;
   if (OP_END.has(ev.type) && typeof ev.data?.id === "string") await tx.execute("INSERT OR REPLACE INTO op_ends (op_id, seq, type) VALUES (?, ?, ?)", ev.data.id, ev.seq, ev.type);
-  const armed = ((await tx.execute("SELECT * FROM wakes WHERE state = 'armed' ORDER BY created_at, wake_id")) as any[]).map(wakeRow);
+  // Action subscriptions are matched once per board transaction. Only an
+  // agent end needs to see them here for cancellation.
+  const armed = (await tx.execute(AGENT_END.has(ev.type)
+    ? "SELECT * FROM wakes WHERE state='armed' ORDER BY created_at,wake_id"
+    : "SELECT * FROM wakes WHERE state='armed' AND board_action IS NULL ORDER BY created_at,wake_id"
+  )).map(wakeRow);
   if (!armed.length) return 0;
   let n = 0;
   for (const w of armed) {
+    // Explicit event subscriptions see every attempt. An agent wait follows the work across attempts.
+    if (ev.continuing && w.filter.kind === "agents") continue;
     const why = await satisfies(tx, w.filter, ev);
     if (why && (await fireWake(tx, w, why, ev.seq, addEvent)) !== null) n++;
   }
   // An agent's end cancels what it waited on (nothing would read it), but not its check-ins (schedules): a turn that ended
   // idle keeps them, and one that fires continues it. Cancelled or reaped, it keeps nothing.
   const gone = ev.type === "AGENT_CANCELLED" || ev.type === "AGENT_REAPED";
-  if (AGENT_END.has(ev.type) && ev.agentId) for (const w of armed) if (w.agentId === ev.agentId && (gone || w.filter.kind !== "timer") && (gone || !isHeld(tx, ev.agentId))) await cancelWake(tx, w, "ended", addEvent);
+  if (!ev.continuing && AGENT_END.has(ev.type) && ev.agentId) for (const w of armed) if (w.agentId === ev.agentId && (gone || w.filter.kind !== "timer") && (gone || !isHeld(tx, ev.agentId))) await cancelWake(tx, w, "ended", addEvent);
   return n;
 }
 
@@ -333,6 +344,11 @@ export async function alreadySatisfied(tx: RawAccess, f: WakeFilter): Promise<{ 
     return why ? { why, seq: null } : null;
   }
   if (f.kind === "events") {
+    if (f.boardAction) return null;
+    if (f.workId) {
+      const row = (await tx.execute("SELECT seq FROM board_history WHERE task_id=? AND seq>? ORDER BY seq LIMIT 1",f.workId,f.after))[0];
+      return row ? {why:{text:"task.changed",by:"event"},seq:Number(row.seq)} : null;
+    }
     const evs = (await tx.execute(`SELECT seq, type, agent_id, data FROM scope_events WHERE seq > ? AND type IN (${f.types.map(() => "?").join(",")}) ORDER BY seq`, f.after, ...f.types)) as any[];
     for (const e of evs) {
       const why = await satisfies(tx, f, { seq: Number(e.seq), type: String(e.type), agentId: e.agent_id ?? null, data: JSON.parse(e.data) });
@@ -351,6 +367,17 @@ export function parseFilter(v: any): WakeFilter {
   if (v.kind === "events" && Array.isArray(v.types) && v.types.length && v.types.length <= 20) {
     const types = v.types.map((t: unknown) => WAKEABLE.get(String(t)));
     if (types.some((t: string | undefined) => !t)) throw new Error(`not an event type a wake can wait for: ${v.types.filter((t: unknown) => !WAKEABLE.has(String(t))).map(String).join(", ").slice(0, 200)} (use the event's name, e.g. agent.done)`);
+    if (v.boardAction !== undefined) {
+      const parsed = nextAction.safeParse(v.boardAction);
+      if (types.length !== 1 || types[0] !== "TASK_CHANGED" || v.workId !== undefined || !parsed.success || v.after !== 0)
+        throw new Error("Invalid action subscription");
+      return { kind: "events", types: ["TASK_CHANGED"], boardAction: parsed.data, after: 0 };
+    }
+    if (v.workId !== undefined) {
+      if (types.length !== 1 || types[0] !== "TASK_CHANGED" || !/^wrk-[a-zA-Z0-9_-]{1,60}$/.test(v.workId) || !Number.isSafeInteger(v.after) || v.after < 0)
+        throw new Error("Invalid task subscription");
+      return {kind:"events", types:["TASK_CHANGED"], workId:v.workId, after:v.after};
+    }
     return { kind: "events", types: [...new Set<string>(types)], ...(typeof v.agent === "string" && /^agt-/.test(v.agent) ? { agent: v.agent } : {}), after: Math.max(0, Number(v.after ?? 0) || 0), ...(typeof v.within === "string" ? { within: v.within } : {}) };
   }
   if (v.kind === "timer") {

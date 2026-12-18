@@ -8,7 +8,7 @@
 //  (d) a permanent error still fails at once.
 // The same with the agent workflow (the default) and with CAPCOMD_AGENT_WORKFLOW=0.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { world, newRun, spawnRoot, waitAll, WORKER, type World } from "./harness";
@@ -27,7 +27,7 @@ beforeAll(async () => {
     CAPCOMD_MACHINES_LEDGER: ledger,
   });
 }, 120_000);
-afterAll(async () => { await w?.stop(); }, 60_000);
+afterAll(async () => { try { await w?.stop(); } finally { rmSync(dir, { recursive: true, force: true }); } }, 60_000);
 
 const client = async () => (await import("../../src/core/relay")).client();
 const workerState = async (run: string, id: string) => (await (await client()).worker.getOrCreate([run, id]).getWorker({ workerId: id }))?.state ?? null;
@@ -40,9 +40,8 @@ const events = async (run: string, id: string) => ((await w.cj(["events", run]))
 
 test("(a) an outage shorter than the window: the agent waits for its machine, says so, and finishes; nothing is left", async () => {
   const run = await newRun(w);
-  // Long enough to still be on when a slow runner's spawn makes its first provider call (1.2 s wasn't on CI), short of
-  // the 3 s window. The notice comes from the setup calls retrying.
-  outage({ ms: 2500 });
+  // Time the outage from the first actual provider call, independent of CLI and daemon startup.
+  writeFileSync(faultFile, JSON.stringify({ until: Date.now() + 90_000, fromFirstCallMs: 1200 }));
   const id = await spawnRoot(w, run, "worker", w.script("a", WORKER));
   const aw = await waitAll(w, run, [id], 60_000);
   expect(aw.agents[0].status).toBe("done");
@@ -59,12 +58,30 @@ test("(a) an outage shorter than the window: the agent waits for its machine, sa
 test("(b) longer than the window: the agent fails with sandbox_unreachable, and its machine goes once the provider answers", async () => {
   noOutage();
   const run = await newRun(w);
-  const id = await spawnRoot(w, run, "worker", w.script("b", `sleep 2\n${WORKER}`));
-  // Its machine is up and the agent works: now the provider stops answering, for longer than the window.
-  await until("worker busy", () => workerState(run, id), (s) => s === "busy", 30_000);
-  const t0 = Date.now();
-  outage({ ms: 9000 });
-  const aw = await waitAll(w, run, [id], 60_000);
+  // Synchronize with the running script. A fixed sleep can end before the test observes
+  // "busy", and a fixed outage can expire before the worker makes its next provider call.
+  const ready = join(dir, "busy"), resume = join(dir, "resume");
+  const id = await spawnRoot(w, run, "worker", w.script("b", `
+touch ${JSON.stringify(ready)}
+i=0
+while [ ! -f ${JSON.stringify(resume)} ]; do
+  i=$((i+1))
+  [ "$i" -lt 600 ] || exit 1
+  sleep 0.1
+done
+${WORKER}`));
+  let t0: number, aw: Awaited<ReturnType<typeof waitAll>>;
+  try {
+    await until("worker script", async () => existsSync(ready), Boolean, 30_000);
+    expect(await workerState(run, id)).toBe("busy");
+    t0 = Date.now();
+    outage({ ms: 90_000 }); // Safety bound only. Restore service when this attempt ends.
+    writeFileSync(resume, "");
+    aw = await waitAll(w, run, [id], 60_000);
+  } finally {
+    noOutage();
+    if (!existsSync(resume)) writeFileSync(resume, "");
+  }
   expect(aw.agents[0].status).toBe("failed");
   expect(aw.agents[0].result.errorKind).toBe("sandbox_unreachable");
   expect(aw.agents[0].result.retryable).toBe(true);
@@ -74,7 +91,7 @@ test("(b) longer than the window: the agent fails with sandbox_unreachable, and 
   const df = (await events(run, id)).filter((e) => e.type === "DRIVE_FAILED");
   expect(df.length).toBe(1);
   expect(df[0].event.error_kind).toBe("sandbox_unreachable");
-  // The provider answers again (the injected outage ends): the worker's alarm destroys the machine.
+  // Once service returns, the worker's alarm destroys the machine.
   await until("worker destroyed", () => workerState(run, id), (s) => s === "destroyed", 45_000);
   expect(machinesLeft()).toEqual([]);
 }, 120_000);

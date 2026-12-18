@@ -5,8 +5,7 @@
 //   { script, dir, repo, jsonl, outbox, ref, agentId, heartbeatMs, checkpointEveryMs, checkpoints?, input?, reportTree?, treeShare?, jobs?, wakes? }
 // With `reportTree`, each heartbeat carries the workspace's tree hash (for "no change in the workspace", ADR-019 §2).
 // `reportTree: "progress"` (the agent's files changing as its progress, plugin API §16.4) carries a fingerprint of the
-// workspace instead (workPrint: nothing is written to the repository), and skips heartbeats in a checkout where taking
-// it is slow, so it takes at most a `treeShare`th (default 20th) of the time.
+// workspace instead. Between expensive Git scans, check the known dirty paths for fresh edits.
 // With `jobs` (the agent's background jobs' directory, plugin API §16.2), each heartbeat says how many run, and the
 // agent's input stays open while one runs or one ended whose result message hasn't reached it yet: the CLI is still
 // there to read the result when it comes, and the agent keeps its slot. With `wakes` (markers the in-VM capcomd leaves
@@ -17,7 +16,7 @@
 // has finished (a result) with nothing sent since, which ends the CLI.
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, lstatSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const cfg = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -45,7 +44,7 @@ function sample() {
 // A checkpoint snapshots the working tree without touching it: a temporary index, `add -A`, `write-tree`, and a
 // commit on HEAD stored at cfg.ref. The agent's tree, index and history are unchanged.
 const git = (args, env = {}) =>
-  execFileSync("git", args, { cwd: cfg.repo, env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("git", cfg.materializedLinks ? ["-c", "core.symlinks=false", ...args] : args, { cwd: cfg.repo, env: { ...process.env, ...cfg.commitEnv, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 // A temporary index of HEAD whose entries match the files on disk, so `add -A` hashes and writes only what changed.
 // (Written again, every unchanged blob "freshens" the pack holding it: on a checkout from an image layer, the warm
 // template, that copies the whole pack into the container.) `--refresh` exits 1 when files differ: that's expected.
@@ -90,31 +89,40 @@ function workTree() {
 // sees differ from it (untracked files included) with its size and modification time. Unlike workTree it writes
 // nothing: no blob for a changed file (a big generated file changing at every heartbeat would fill the object store)
 // and no index (GIT_OPTIONAL_LOCKS=0: status doesn't refresh the agent's own).
-function workPrint() {
+let lastScan;
+function workPrint(scan) {
   try {
-    const status = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"], {
-      cwd: cfg.repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
-    });
-    const h = createHash("sha1").update(git(["rev-parse", "HEAD"]));
-    for (const entry of status.split("\0")) {
-      if (!entry) continue;
+    if (scan) {
+      const status = execFileSync("git", ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"], {
+        cwd: cfg.repo, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20,
+      });
+      lastScan = { head: git(["rev-parse", "HEAD"]), entries: status.split("\0").filter(Boolean) };
+    }
+    if (!lastScan || (!scan && !lastScan.entries.length)) return undefined;
+    // Reuse exactly the same representation so switching between full and partial looks
+    // cannot manufacture progress. A new path or commit still requires the next Git scan.
+    const h = createHash("sha1").update(lastScan.head);
+    for (const entry of lastScan.entries) {
       let seen = "-";
-      try { const st = statSync(join(cfg.repo, entry.slice(3))); seen = `${st.size}:${st.mtimeMs}`; } catch { /* deleted */ }
+      try { const st = lstatSync(join(cfg.repo, entry.slice(3))); seen = `${st.size}:${st.mtimeMs}`; }
+      catch (e) { if (e.code !== "ENOENT" && e.code !== "ENOTDIR") return undefined; }
       h.update(`\0${entry}\0${seen}`);
     }
-    return h.digest("hex");
+    const print = h.digest("hex");
+    if (!scan && (!lastScan.print || print === lastScan.print)) return undefined;
+    lastScan.print = print;
+    return print;
   } catch { return undefined; }
 }
 
-// What this heartbeat carries: with `reportTree: true` the tree, every time; with "progress" the fingerprint, none
-// until a `treeShare`th of the time is spent taking it (one that took 3 s is next taken a minute later).
+// Space out slow Git scans, not the progress reports of an editor still writing a known file.
 let treeAfter = 0;
 function heartbeatTree() {
   if (!cfg.reportTree) return undefined;
   if (cfg.reportTree === true) return workTree();
-  if (Date.now() < treeAfter) return undefined;
   const t0 = Date.now();
-  const print = workPrint();
+  if (t0 < treeAfter) return workPrint(false);
+  const print = workPrint(true);
   treeAfter = t0 + (Date.now() - t0) * (Number(cfg.treeShare) || 20);
   return print;
 }
@@ -177,7 +185,14 @@ function pendingWakes() {
 // The baseline, before the agent starts: an unchanged tree isn't a checkpoint.
 checkpoint("start");
 const child = spawn("/bin/sh", [cfg.script], { stdio: [cfg.input ? "pipe" : "inherit", "inherit", "inherit"] });
-report("start", { pid: process.pid, agentPid: child.pid });
+child.once("spawn", () => {
+  if (cfg.launchReceipt) {
+    const { path, token } = cfg.launchReceipt;
+    writeFileSync(path + ".tmp", JSON.stringify({ token, supervisor: process.pid, child: child.pid }), { mode: 0o600 });
+    renameSync(path + ".tmp", path);
+  }
+  report("start", { pid: process.pid, agentPid: child.pid });
+});
 
 // Messages in: one JSON line per user message on the CLI's stdin.
 let feed = null;

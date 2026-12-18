@@ -106,9 +106,9 @@ export async function runWithPlanner(opts: RunOptions & { profile: string; drive
   };
   for (;;) {
     await showTree();
-    const r: any = await awaitAgents(runId, [root.agentId], { timeoutMs: 5000 });
+    const r: any = await awaitAgents(runId, [root.agentId], { timeoutMs: 5000, untilGoal: true });
     const a = r.agents[0];
-    if (TERMINAL_AGENT.has(a.status)) {
+    if (!r.timeout && TERMINAL_AGENT.has(a.status)) {
       await showTree();
       const summary = typeof a.result?.summary === "string" ? a.result.summary : a.result?.error ?? "";
       if (a.status === "done") {

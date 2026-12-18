@@ -352,3 +352,47 @@ test("an open question is not 'nothing going': an asking planner with nothing ru
   expect(await s.getAgent({ agentId: P2 })).toMatchObject({ status: "running", held: false });
   await stop(run);
 }, 60_000);
+
+test("an unread answer at finish keeps the parent's agent wake armed until the child actually ends", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  try {
+    const parent = await spawn(run, "waiting", "lead");
+    const child = await spawn(run, "answering", "lead", parent);
+    // The answer arrives after the runner's last mailbox read. Its parent arms a fresh wait before finish commits.
+    await s.sendMessage({ to: child, from: parent, body: "continue with the answer" });
+    const waiting = await s.wakeArm({ agentId: parent, filter: { kind: "agents", agents: [child], mode: "any" }, key: "next" });
+    expect(waiting.wake.state).toBe("armed");
+    const attempt = await s.finish({ agentId: child, status: "done", result: { summary: "asked" } });
+    expect(attempt).toMatchObject({ continued: true });
+    expect((await events(run, "AGENT_DONE")).filter(e => e.agentId === child)).toHaveLength(1);
+    expect(await events(run, "AGENT_WOKEN")).toHaveLength(0);
+    expect((await s.wakeList({ agentId: parent }))[0]?.state).toBe("armed");
+    const [answer] = await s.inbox({ agentId: child });
+    await s.messagesDelivered({ agentId: child, seq: answer!.seq });
+    await s.finish({ agentId: child, status: "done", result: { summary: "finished" } });
+    const woken = await events(run, "AGENT_WOKEN");
+    expect(woken).toHaveLength(1);
+    expect(woken[0]).toMatchObject({ agentId: parent, data: { wakeId: waiting.wake.wakeId, text: child + " ended: done" } });
+  } finally { await stop(run); }
+}, 60_000);
+
+test("an event wake sees a failed attempt while an agent wait follows its unread continuation", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  try {
+    const parent = await spawn(run, "watching", "lead");
+    const child = await spawn(run, "resuming", "lead", parent);
+    const agent = await s.wakeArm({ agentId: parent, filter: { kind: "agents", agents: [child], mode: "all" }, key: "agent" });
+    const event = await s.wakeArm({ agentId: parent, filter: { kind: "events", types: ["AGENT_FAILED"], agent: child }, key: "event" });
+    await s.wakeArm({ agentId: child, filter: { kind: "op", op: "chk-pending" }, key: "own" });
+    await s.sendMessage({ to: child, from: parent, body: "keep going" });
+    expect(await s.finish({ agentId: child, status: "failed", result: { error: "first attempt" } })).toMatchObject({ continued: true });
+    expect((await events(run, "AGENT_WOKEN")).map(e => e.data.wakeId)).toEqual([event.wake.wakeId]);
+    expect((await s.wakeList({ agentId: child }))[0]?.state).toBe("armed");
+    // With no message reader, there is no next attempt. The agent wait fires and the child's own wait ends.
+    await s.finish({ agentId: child, status: "done", result: {}, readsMessages: false });
+    expect((await events(run, "AGENT_WOKEN")).map(e => e.data.wakeId)).toEqual([event.wake.wakeId, agent.wake.wakeId]);
+    expect((await s.wakeList({ agentId: child }))[0]?.state).toBe("cancelled");
+  } finally { await stop(run); }
+}, 60_000);

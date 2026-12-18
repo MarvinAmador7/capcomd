@@ -122,7 +122,7 @@ describe("GET /v1/sandboxes/{name}", () => {
 		expect(r.body.settings[0].help).toContain("up to 5 minutes over");
 		expect(r.body.info.map((f: any) => f.id)).toEqual(["logins", "checkpoints", "agentSlots"]);
 		// Without Docker's memory (the in-memory source has none) the row still says the budget.
-		expect(r.body.info[2]).toMatchObject({ id: "agentSlots", type: "info", label: "Agents at once", value: null, display: "1 GB per agent (Docker's memory isn't known yet)", editable: false, source: "daemon" });
+		expect(r.body.info[2]).toMatchObject({ id: "agentSlots", type: "info", label: "Agents at once", value: null, display: "No local cap", editable: false, source: "daemon" });
 	});
 	test("a place clients don't see, or none at all: 404 not_found", async () => {
 		const { get } = setup();

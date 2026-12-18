@@ -10,6 +10,7 @@ export interface MergeRequest {
   testOnly?: boolean;
   /** Override the repo's test command (primitive `capcomd verify --checks`). */
   testCommand?: string;
+  managed?: import("../verification/bun-recovery").ManagedCheck;
   /** Merge only if the task branch tip is still this commit (the one `capcomd verify` passed). */
   expectSha?: string;
   /** Land it this way whatever the repo's merge mode: a run's goal branch takes reviewed work by a direct push (no PR). */
@@ -83,6 +84,16 @@ export function sameHold(approved: PluginHold, now: { plugin: string; text: stri
   if (approved.holdId !== undefined || now.holdId !== undefined) return approved.holdId === now.holdId;
   return approved.reason === now.text;
 }
+
+/**
+ * A branch put on its target for a verification (src/merge/direct.ts `integrate`). `ok`: the commit made (`sha`, `tree`)
+ * is checked out in `worktree`, a private worktree of the run's clone that stays until `releaseWorktree(worktree)`.
+ * Not `ok`: there is nothing to check and no worktree is kept; `outcome` is what a verify answers then (a conflict,
+ * with its `conflictFiles`; a branch that is missing, moved, or already on the target).
+ */
+export type Integration =
+  | { ok: true; sha: string; tree: string; targetSha: string; taskSha: string; worktree: string; how: string }
+  | { ok: false; conflictFiles?: string[]; targetSha?: string; taskSha?: string; outcome: MergeOutcome };
 
 export class MergeRetryableError extends Error {
   constructor(message: string) { super(message); this.name = "MergeRetryableError"; }

@@ -101,8 +101,9 @@ describe("AgentSlots", () => {
       for (const [k, v] of [["CAPCOMD_FAKE_MEMORY_MB", saved.mem], ["CAPCOMD_DOCKER_AGENT_MEMORY_MB", saved.budget]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   });
-  test("only Docker has a cap (the cloud doesn't); the fakes only with the test knob", () => {
-    expect(slotsFor("docker")).toBeInstanceOf(AgentSlots);
+  test("no production sandbox has a memory cap, only the fakes with the test knob", () => {
+    expect(slotsFor("docker")).toBeNull();
+    expect(slotsFor("host")).toBeNull();
     expect(slotsFor("boxd")).toBeNull();
     expect(slotsFor(null)).toBeNull();
     const saved = process.env.CAPCOMD_FAKE_MEMORY_MB;
@@ -114,12 +115,13 @@ describe("AgentSlots", () => {
   });
 });
 
-test("the Agents at once row: the cap from Docker's memory and the budget, and who set the budget", () => {
-  expect(agentSlotsField({ memTotal: 8 * GB, memory: { mb: 1024, source: "default" } })).toMatchObject({ id: "agentSlots", value: "8", display: "8 (8 GB ÷ 1 GB per agent)", source: "daemon", editable: false });
-  const env = agentSlotsField({ memTotal: 7.8 * GB, memory: { mb: 1536, source: "env" } });
-  expect(env).toMatchObject({ value: "5", display: "5 (7.8 GB ÷ 1.5 GB per agent)", source: "env" });
-  expect(env.help).toContain("Set by CAPCOMD_DOCKER_AGENT_MEMORY_MB");
-  expect(agentSlotsField({ memTotal: 8 * GB, memory: { mb: 512, source: "config" } })).toMatchObject({ value: "16", display: "16 (8 GB ÷ 512 MB per agent)", help: expect.stringContaining("Change it with Memory per agent.") });
+test("the Agents at once row never promises a local cap, even with a saved memory budget", () => {
+  for (const source of ["default", "env", "config"] as const) {
+    expect(agentSlotsField({ memTotal: 8 * GB, memory: { mb: 1024, source } })).toMatchObject({
+      id: "agentSlots", value: null, display: "No local cap", source: "daemon", editable: false,
+      help: expect.stringContaining("without a memory check"),
+    });
+  }
 });
 
 describe("holdSlot (a check's machine, capcomd check)", () => {

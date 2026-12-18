@@ -106,13 +106,14 @@ describe("a children grant that would have no effect", () => {
 });
 
 describe("how many agents run at once here", () => {
-  test("Docker: its memory over the memory per agent; boxd: no local cap; fakes: none unless given memory", async () => {
-    const d = await placeCapacity("docker", {}, async () => 7.8 * GB);
-    expect(d).toMatchObject({ sandbox: "docker", agentsAtOnce: 7 });
-    expect(d.detail).toContain("7.8 GB");
-    expect(teamShapeHint(d)).toBe("Plan the team shape first (skill: Choose a team shape): 7 agents can run at once here (docker).");
-    expect((await placeCapacity("docker", { CAPCOMD_DOCKER_AGENT_MEMORY_MB: "2048" }, async () => 8 * GB)).agentsAtOnce).toBe(4);
-    expect(await placeCapacity("docker", {}, async () => null)).toMatchObject({ agentsAtOnce: null, detail: expect.stringContaining("isn't known") });
+  test("production places never probe memory for admission, fakes can simulate capacity", async () => {
+    let probed = false;
+    for (const place of ["docker", "host"]) {
+      const d = await placeCapacity(place, { CAPCOMD_DOCKER_AGENT_MEMORY_MB: "2048" }, async () => { probed = true; throw new Error("unexpected memory probe"); });
+      expect(d.agentsAtOnce).toBeNull();
+      expect(teamShapeHint(d)).toContain("no fixed number");
+    }
+    expect(probed).toBe(false);
     const b = await placeCapacity("boxd", {});
     expect([b.sandbox, b.agentsAtOnce]).toEqual(["boxd", null]);
     expect(b.detail).toContain("no local cap");

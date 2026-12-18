@@ -98,6 +98,17 @@ describe("HostProvider", () => {
     await p.destroy(live.id);
   });
 
+  test("a stale PID or a PID file in the checkout cannot nominate an unrelated process group", async () => {
+    const dir = mkdtempSync(join(ROOT, "stale-"));
+    const child = Bun.spawn(["sleep", "60"], { detached: true });
+    try {
+      mkdirSync(join(dir, "repo"));
+      writeFileSync(join(dir, "repo", "server.pid"), String(child.pid));
+      writeFileSync(join(dir, "agent.pid"), String(child.pid));
+      expect(machinePids([dir]).groups).not.toContain(child.pid);
+    } finally { child.kill(); await child.exited; }
+  });
+
   test.skipIf(!mac)("destroy kills what the machine left running: the agent's session (its pid file) and anything in its folders", async () => {
     const { p, env, d } = provider();
     const { id } = await p.ensure(spec("k5"));
@@ -258,8 +269,7 @@ describe("the kernel on This Mac", () => {
     expect(currentAgentMemory("host", { env })).toEqual({ mb: 4096, source: "default" });
     expect(currentAgentMemory("host", { env: { ...env, CAPCOMD_HOST_AGENT_MEMORY_MB: "2048" } })).toEqual({ mb: 2048, source: "env" });
     const c = await placeCapacity("host", env);
-    const { totalmem } = await import("os");
-    expect(c.agentsAtOnce).toBe(Math.max(1, Math.floor(Math.max(4096 * 1024 ** 2, totalmem() - 4096 * 1024 ** 2) / (4096 * 1024 ** 2))));
+    expect(c.agentsAtOnce).toBeNull();
     expect(hostCapOn({ ...env, CAPCOMD_HOST_AGENT_CAP: "off" })).toBe(false);
     writeFileSync(join(home, "config.json"), JSON.stringify({ sandboxes: { host: { agentCap: false } } }));
     expect(hostCapOn(env)).toBe(false);

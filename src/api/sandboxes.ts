@@ -558,7 +558,7 @@ export interface SurfaceDeps extends ResourceDeps {
 export function sandboxSurface(deps: SurfaceDeps) {
 	const catalog = resourceCatalog(deps);
 	const env = () => deps.env ?? process.env;
-	const slots = async (name: ListedProvider) => (deps.agentSlots ? await deps.agentSlots(name).catch(() => null) : null);
+	const slots = async (_name: ListedProvider): Promise<SlotsLike | null> => null;
 	/** The settings change in progress (updateSandboxSettings: one at a time). */
 	let changing: Promise<void> = Promise.resolve();
 	const detail = async (name: ListedProvider) => (await sandboxDetail(name, { env: env(), logins: await deps.logins(), idleLifetime: currentIdleLifetime(name, { env: env(), store: deps.settings }), writable: deps.settings.writable(), slots: await slots(name), store: deps.settings }))!;

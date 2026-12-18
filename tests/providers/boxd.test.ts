@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeEach } from "bun:test";
+import { describe, expect, jest, test, beforeEach } from "bun:test";
 import {
   BoxdProvider, vmNameFor, SandboxConfigError, SandboxQuotaError, SandboxTimeoutError,
   SandboxHibernatedError, SandboxNotFoundError, type BoxdLike, type BoxdMachine,
@@ -203,33 +203,45 @@ describe("BoxdProvider (mocked SDK)", () => {
 
   test("ADR-026 §6: hibernate parks with boxd's hibernate (never pause) and stops the keepalive; wake wakes and keeps it awake again", async () => {
     const k = new BoxdProvider({ client: sdk, dbPath: ":memory:", keepaliveMs: 20 });
-    const { id } = await k.ensure(spec({ idemKey: "park" }));
-    await k.extendTtl(id, 86_400);
-    await k.hibernate(id);
-    expect(sdk.vms.get(id)!.status).toBe("hibernated");
-    expect(sdk.calls.some((c) => c[0] === "pause")).toBe(false);
-    expect(sdk.calls.filter((c) => c[0] === "setDeleteAfter").at(-1)).toEqual(["setDeleteAfter", id, 86_400]);
-    // Nothing keeps it awake while it is parked.
-    const parked = sdk.calls.length; await Bun.sleep(70);
-    expect(sdk.calls.slice(parked).some((c) => c[0] === "exec")).toBe(false);
-    // Hibernating a hibernated machine is a no-op.
-    await k.hibernate(id);
-    expect(sdk.calls.filter((c) => c[0] === "hibernate")).toHaveLength(1);
-    await k.wake(id);
-    expect(sdk.vms.get(id)!.status).toBe("running");
-    expect(sdk.calls.filter((c) => c[0] === "wake")).toEqual([["wake", id]]);
-    await Bun.sleep(70);
-    expect(sdk.calls.filter((c) => c[0] === "exec" && c[1] === id).length).toBeGreaterThanOrEqual(2);
-    // A machine that is gone (deleted after its retention) can't be woken: not_found, so the caller takes a fresh one.
-    await k.destroy(id);
-    await expect(k.wake(id)).rejects.toBeInstanceOf(SandboxNotFoundError);
-    await expect(k.hibernate("m_nope")).rejects.toBeInstanceOf(SandboxNotFoundError);
-    // boxd's own failure to wake is the provider's typed error.
-    const { id: other } = await p.ensure(spec({ idemKey: "park2" }));
-    await p.hibernate(other);
-    sdk.fail.wake = new APIStatusError("deadline exceeded", 4);
-    await expect(p.wake(other)).rejects.toBeInstanceOf(SandboxTimeoutError);
-    await k.close();
+    jest.useFakeTimers();
+    try {
+      const { id } = await k.ensure(spec({ idemKey: "park" }));
+      await k.extendTtl(id, 86_400);
+      await k.hibernate(id);
+      expect(sdk.vms.get(id)!.status).toBe("hibernated");
+      expect(sdk.calls.some((c) => c[0] === "pause")).toBe(false);
+      expect(sdk.calls.filter((c) => c[0] === "setDeleteAfter").at(-1)).toEqual(["setDeleteAfter", id, 86_400]);
+      const pings = () => sdk.calls.filter(c => c[0] === "exec" && c[1] === id).map(c => c[2].command);
+      // Drive three intervals while parked, then check the exact boundaries after waking.
+      jest.advanceTimersByTime(60);
+      expect(pings()).toEqual([]);
+      // Hibernating a hibernated machine is a no-op.
+      await k.hibernate(id);
+      expect(sdk.calls.filter((c) => c[0] === "hibernate")).toHaveLength(1);
+      await k.wake(id);
+      expect(sdk.vms.get(id)!.status).toBe("running");
+      expect(sdk.calls.filter((c) => c[0] === "wake")).toEqual([["wake", id]]);
+      jest.advanceTimersByTime(19);
+      expect(pings()).toEqual([]);
+      jest.advanceTimersByTime(1);
+      expect(pings()).toEqual([["true"]]);
+      jest.advanceTimersByTime(20);
+      expect(pings()).toEqual([["true"], ["true"]]);
+      // A machine that is gone (deleted after its retention) can't be woken: not_found, so the caller takes a fresh one.
+      await k.destroy(id);
+      jest.advanceTimersByTime(60);
+      expect(pings()).toHaveLength(2);
+      await expect(k.wake(id)).rejects.toBeInstanceOf(SandboxNotFoundError);
+      await expect(k.hibernate("m_nope")).rejects.toBeInstanceOf(SandboxNotFoundError);
+      // boxd's own failure to wake is the provider's typed error.
+      const { id: other } = await p.ensure(spec({ idemKey: "park2" }));
+      await p.hibernate(other);
+      sdk.fail.wake = new APIStatusError("deadline exceeded", 4);
+      await expect(p.wake(other)).rejects.toBeInstanceOf(SandboxTimeoutError);
+    } finally {
+      jest.useRealTimers();
+      await k.close();
+    }
   });
 
   test("destroy is idempotent, marks the ledger, and list filters by prefix", async () => {
