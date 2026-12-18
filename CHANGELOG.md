@@ -6,6 +6,62 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 ## Unreleased
 
 
+## 0.16.0-alpha.1 (2026-12-18)
+
+<!-- kinds: accounts-one-row-per-provider=feature board-action-fields=feature board-discovery=feature board-index=feature board-workforce=feature collaboration-board=feature continued-agent-wake=fix evidence-commands=feature evidence-store=feature evidence-test-timeouts=feature evidence-through-daemon=feature fix-ask-no-silent-truncation=fix fix-ask-not-failed=fix fix-branches-never-spin=fix fix-consolidator-ignored-memory=fix fix-daemon-survives-sleep=fix fix-engine-restarting-message=fix fix-goal-nothing-landed-and-open-question=fix fix-hide-empty-thinking=fix fix-no-live-branch-name=fix fix-place-badge-padding=fix fix-planner-end-with-live-work=fix fix-question-card-readable=fix fix-resuming-after-sleep-reporting=fix fix-settings-back-button=fix fix-setup-card-fx=fix fix-sleep-budgets=fix fix-sleep-launchd-envoy=fix fix-sleep-liveness=fix fix-sleep-machines-jobs=fix fix-sse-heartbeat-leak=fix fix-start-feedback=fix fix-stopped-fetch-no-stale-lock=fix fix-waiting-row-no-explainer=fix host-checks-real-checkout=fix host-recovery=fix managed-bun-cases=feature open-questions-in-status-and-answer=feature owned-checks=fix project-identity=fix read-runs=breaking remove-machine-admission=breaking restore-launch-agent=fix resume-abandoned-ops=fix retain-counterexamples=fix trace-spans-and-notional-cost=fix tui-live-view-long-goal=fix verification-connection=fix verification-contract=feature verification-directed-recovery=feature verification-github-paths=fix verified-handoffs=breaking verifier-interface=feature verify-environment-and-reviewer-after-checks=feature verify-evidence=feature verify-failure-facts=feature verify-policy=feature verify-red=feature watchdog-edits=fix -->
+
+Alpha: Agents can take ready work, wait for an outcome, and recover an interrupted review using evidence tied to the exact code they tested.
+
+This alpha includes the changes since 0.15.0-beta.2. Read the [agent workflow](docs/event-driven-workforce.md) and [task contracts](docs/task-contracts.md) for a complete example.
+
+### Before upgrading
+
+- **Breaking:** `capcomd run list`, `run inbox` and `run review` are commands. For a goal named `list`, `inbox` or `review`, use `capcomd run --literal-goal NAME`. The list and inbox scan 20 runs per page. Pass `nextCursor` to `--cursor` until it is null, even after an empty inbox page.
+- **Breaking:** On the host, `capcomd verify RUN --ref AGENT` and `capcomd run review RUN --vfy ID` exit 1 when proof is missing or stale, even if the operation passed. Read `verification.blockers` or `review.verification.blockers`. For the previous diagnostic exit behavior, use `run review RUN --vfy ID --inspect-only`.
+- **Breaking:** Ready agents and checks start without waiting for a memory slot on This Mac or Docker. Legacy agent memory and host caps no longer limit concurrency. Set explicit profile limits on child delegation. Desktop tests also skip the machine load check.
+
+### Coordinate shared work
+
+- Start with `capcomd task work RUN --json` to resume an assignment. Use `task plan RUN --data JSON` for new shared work. Each outcome can be reviewed independently and can require a fresh named check before dependents start. Workers can ask for help, offer alternatives and hand a checkpoint to a successor. Existing `task add` queues keep their completion rules.
+- Use `task take RUN --key K --json` to claim ready work and get its lease, inputs, checkpoint and requirements in one call. Reuse the key for retries and choose a fresh one for each new attempt.
+- Wait for available work with `task wait RUN --next claim`, `--next respond` or `--next accept`. In a message-capable sandbox, add `--wake` and end the turn. Take the assignment after waking to secure its lease. Use `task stats RUN --json` to inspect acquisitions, retries and wakes.
+- To browse first, use `task work RUN --brief --next claim --json` and `task show RUN ID`. Filtered reads build an index automatically. Follow the cursor while `more` is true, including on empty pages. MCP takes `brief` and `next` in `data`.
+- Fill in the missing fields listed by `submit.required` or `accept.required` using the corresponding `data` draft. `task schema VERB` separates payload fields from routing and lease fields. `task history` shows prior decisions.
+- Owners can resume a pending review with `capcomd task recover RUN wrk-ID --data '{"outcome":"ID"}' --json`. It shows the inputs, recent activity, affected dependents and the next action. Add `--vfy ID` to inspect a specific attempt. Recovery leaves the decision with the owner.
+
+### Verify a handoff
+
+- Use `capcomd run review RUN --brief --json` to inspect progress, then select a receipt with `--vfy ID`. Pin the expected worker and target with `--ref AGENT --target BRANCH`. For branch verification, use `verify RUN --ref BRANCH --require-verified`. Wait for changes with `--since-seq N --timeout-ms 30000` on review.
+- In `verify --json`, read `result.outcome`, `claims`, `decision` and `evidence` alongside the existing state. Verification records the tested commits and trees in `result.subject` even on failure. Read `result.checks.failures` for failing tests and `verification.recovery` for the next step. Timeout-only failures are inconclusive. An assertion failure still counts, even if other tests time out. Rerunning a failed claim on the same subject preserves conflicting evidence.
+- With a base-branch `bunCases` manifest, direct host verification records outcomes in `cases.json` and can resume at the next independent file after a restart. Add `--require-cases` to require complete case evidence.
+- GitHub Actions log grouping no longer becomes part of paths reported for failed tests and timeout retries.
+- Use `verify RUN --ref REF --red 'COMMAND'` to check that a regression test passes with the fix and fails on the base with the new tests. The command must fit the run's allowed checks.
+- Reviewers start after checks pass. Set `CAPCOMD_REVIEW_PARALLEL=1` for parallel review. If checks cannot start, look for `result.checks.kind` set to `environment` and a suggested `fix`.
+- On This Mac, checks run in isolated Git checkouts with your HOME and PATH. Run startup checks for missing programs. Direct verification stays connected through long checks. Sandbox checks have no implicit 20-minute cutoff. Set `CAPCOMD_CHECKS_TIMEOUT_MS` for an explicit limit.
+
+### Inspect evidence and extend verification
+
+- Use `capcomd evidence list RUN --failed`, then `evidence show ID --run-id RUN` or `evidence cat ID --run-id RUN --tail 60`. Attach files with `evidence add FILE --run-id RUN --summary TEXT`. The daemon names its store on stderr. Use `--local` for direct disk access. Search with `--grep` for case-insensitive text on the daemon or a regular expression locally. `capcomd doctor` reports evidence storage.
+- Runs snapshot `.capcomd/verify.json` from the remote base at startup. Invalid policies block startup. An unreadable remote falls back to defaults and records a note in `_policy`. Later edits cannot change the policy for that run. Inspect it with `capcomd kv get RUN _policy`.
+- The harness and plugin API describe claims, subjects, recipes, artifacts, evidence and decisions. Plugins can declare `contributes.verifiers` and call `ctx.verifiers.register(impl)`. Registration alone does not run a verifier. The built-in `evidence` command reserves that name. Listeners to `verify.changed` should handle or ignore the new `evidence` and `decided` kinds.
+
+### Resume interrupted work
+
+- Inspect unanswered questions in `capcomd status RUN`, the MCP run list or the tree. Use `capcomd answer RUN QUESTION --recommended` or supply your own answer and optional `--note`. Oversized questions are rejected before delivery. An open question keeps the run active.
+- Pass `--goal-file PATH` to `capcomd run` to read a goal from disk. Add `--profile NAME --report` for a report without a goal branch. A blocked handoff retains its reason. An empty goal branch or unfinished handoff no longer reads as ready.
+- Planners wait for live children and pending verification or merge operations. An unread message can continue an agent as its turn ends. `await --wake` stays armed across that transition.
+- The daemon resumes interrupted checks, verifications and merges even after the caller exits. Running verifications and merges expose durable operation IDs. Protected merges still wait for approval.
+- Laptop sleep no longer consumes agent time budgets or makes active jobs look abandoned. The daemon reports sleep, wake and engine recovery events, restarts across short wakes and identifies the restart in status output. During a restart, check `retryable` and `error.recovery` in JSON responses. Disconnected event streams release their heartbeat timers.
+- On This Mac, startup repairs missing helper commands and cleanup preserves uncommitted worktrees. A failed service replacement restores the previous definition and attempts a restart. Active edits remain visible between slow Git scans. Interrupted fetches no longer leave stale locks. If Git ignores the context folder, the consolidator explains why it made no commit.
+- Worker commits, checkpoints and squash commits use the matching checkout's Git identity. Set both `CAPCOMD_COMMIT_NAME` and `CAPCOMD_COMMIT_EMAIL` to override it.
+
+### Desktop, terminal and traces
+
+- Settings groups accounts by provider and directs login to the first place that needs it. Project setup offers fx alongside Claude Code and Codex. The composer gives feedback during startup, recovers the base-branch picker and waits to name the goal branch.
+- Question cards are easier to read, empty thinking rows are hidden, and waiting cards are shorter. Settings navigation and the Local badge have more room.
+- In `capcomd tui`, press `g` to expand a long goal. Live view gives more space to agent activity. Rollups distinguish plan usage from billed cost and avoid counting overlapping time twice.
+- `capcomd trace` groups continued turns without duplicate rows. The worker span is now `actor.worker.runAgent`. Sandbox and Git spans include a short command preview. Keep secrets out of command arguments because redaction covers only recognized patterns.
+
 ## 0.15.0-beta.2 (2026-12-02)
 
 <!-- kinds: app-token-file=fix desktop-system-accent=fix effort-picker-fits-menu=fix goal-branch-topic-name=fix shift-return-line-break=fix site-desktop-workspace=feature -->
