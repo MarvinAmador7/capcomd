@@ -65,8 +65,8 @@ const LIST = /^\d+ tests? (?:failed|skipped|todo):$/;
 const RAN = /^Ran \d+ tests? across \d+ files?\./;
 /** `bun run`'s own last line when the script it ran exited nonzero. */
 const SCRIPT_EXIT = /^error: script ".*" exited with code \d+$/;
-/** The header bun prints before a file's failures ("tests/a.test.ts:"). */
-const FILE = /^\S.*\.(?:test|spec|_test|_spec)\.[cm]?[jt]sx?:$/;
+/** Bun prefixes file headers with ::group:: on GitHub Actions. Only the path belongs in a retry. */
+const FILE = /^(?:::group::)?(\S.*\.(?:test|spec|_test|_spec)\.[cm]?[jt]sx?):$/;
 const DURATION = /\[(\d+(?:\.\d+)?)(m?s)\]$/;
 
 /**
@@ -97,7 +97,8 @@ export function failureReport(output: string): FailureReport | null {
 		if (RAN.test(line)) lastRan = i;
 		if (/^# Unhandled error/.test(line)) { blocks++; unhandled = 2; continue; }
 		if (unhandled && /^-+$/.test(line)) { unhandled--; continue; }
-		if (FILE.test(line)) { file = line.slice(0, -1); blockError = ""; }
+		const header = FILE.exec(line);
+		if (header) { file = header[1]!; blockError = ""; }
 		// bun's lists at the end ("12 tests skipped:", "2 tests failed:") name no file.
 		if (LIST.test(line)) file = null;
 		if (RECAP.test(line)) { recap = failures.length; blockError = ""; continue; }

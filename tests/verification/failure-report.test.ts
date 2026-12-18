@@ -95,6 +95,19 @@ describe("failureReport: bun 1.4.3's own output", () => {
 		expect(failureReport(output)).toMatchObject({ cause: "failure", errors: 1, failed: 3 });
 	}, 30_000);
 
+	test("GitHub Actions grouping stays out of retry paths", () => {
+		for (const prefix of ["", "::group::"]) {
+			const path = "tests/a folder/group::name.test.ts";
+			const report = failureReport([
+				"bun test v1.4.3", `${prefix}${path}:`, "(fail) slow [300.00ms]",
+				"  ^ this test timed out after 300ms.", prefix ? "::endgroup::" : "",
+				" 0 pass", " 1 fail", "Ran 1 test across 1 file. [300.00ms]",
+			].join("\n"));
+			expect(report?.failures[0]?.file).toBe(path);
+			expect(report?.timedOutFiles).toEqual([path]);
+		}
+	});
+
 	test("nothing failed, or no summary: null", () => {
 		expect(failureReport(`bun test v1.4.3 (c6da4a4d3)\n\n 3 pass\n 0 fail\nRan 3 tests across 1 file. [3.00ms]\n`)).toBeNull();
 		expect(failureReport("everything looks fine\n")).toBeNull();
