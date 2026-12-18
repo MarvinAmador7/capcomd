@@ -2,6 +2,7 @@ import type { ScopeAgent, ScopeOp } from "../actors/scope";
 import type { Evidence } from "../verification/store";
 import { HANDBACK } from "../schemas/builtin";
 import { caseSummary } from "../verification/case-summary";
+import { explainBlockers } from "./verification-recovery";
 import { goalState } from "./goal-state";
 
 const text = (v: unknown) => typeof v === "string" && v ? v : null;
@@ -18,6 +19,7 @@ export function reviewAgent(a: Pick<ScopeAgent, "agentId" | "parent" | "status" 
 export function reviewOp(op: ScopeOp, selected = true) {
   const r = op.result, d = op.data;
   const s = r?.subject, e = r?.checks?.evidence;
+  const failures = selected && Array.isArray(r?.checks?.failures) ? r.checks.failures : [];
   const entries: Obligation[] = Array.isArray(r?.obligations) ? r.obligations : [];
   const obligations = new Map(entries.filter(o => text(o?.claimId) && text(o?.kind) && typeof o.required === "boolean").map(o => [o.claimId, o]));
   const asked = Array.isArray(r?.asked) ? r.asked : [];
@@ -46,8 +48,12 @@ export function reviewOp(op: ScopeOp, selected = true) {
     namedCheck: text(d.check), branch: d.branch ?? null, target: d.target ?? null, require: d.require ?? null,
     commit: s?.commit ?? r?.commit ?? d.sha ?? null, targetSha: s?.targetSha ?? null,
     combinedTree: s?.combinedTree ?? null, combinedSha: s?.combinedSha ?? null,
+    ...(r?.alreadyMerged === true ? { alreadyMerged: true } : {}),
     landed: op.state === "merged" ? r?.sha ?? null : null,
     outcome: r?.outcome ?? null, cause: e?.cause ?? r?.checks?.kind ?? null,
+    ...(failures.length ? { failureCounts: {
+      reported: failures.length, timedOut: failures.filter((f: unknown) => f && typeof f === "object" && "timedOut" in f && f.timedOut === true).length,
+    } } : {}),
     evidence: e?.evidenceId ?? null, check: e?.outcome ?? null,
     decision: r?.decision?.verdict ?? null, policy: r?.decision?.policy ?? null,
     checked: r?.combined?.checked === true && r?.combined?.passed === true && r?.checks?.passed === true,
@@ -80,6 +86,7 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
   const blockers = new Set<string>();
   const subject = selected ? ops.find(o => o.id === selected && o.kind === "verify") : undefined;
   let coverage: ReturnType<typeof caseSummary> = null;
+  let conflicts: typeof ops = [];
   if (subject) {
     const v = subject;
     if (expected.ref !== undefined && expected.ref !== (v.agent ?? v.branch)) blockers.add("ref_mismatch");
@@ -118,8 +125,9 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
     }
     if (v.decision !== "allow") blockers.add("policy_not_satisfied");
     if (v.claims.some(c => c.binding && (c.outcome !== "pass" || !c.consistent || !c.evidence.length))) blockers.add("unproven_claim");
-    if (ops.some(o => o.id !== v.id && o.kind === "verify" && o.combinedTree && o.combinedTree === v.combinedTree &&
-        (o.check === "fail" || o.hasFailure))) blockers.add("conflicting_evidence");
+    conflicts = ops.filter(o => o.id !== v.id && o.kind === "verify" && o.combinedTree && o.combinedTree === v.combinedTree &&
+        (o.check === "fail" || o.hasFailure));
+    if (conflicts.length) blockers.add("conflicting_evidence");
     if (!heads || !v.branch || !v.target) blockers.add("refs_unknown");
     else {
       const landed = ops.some(o => o.kind === "merge" && o.require === v.id && o.target === v.target && o.landed === v.combinedSha && heads[v.target] === o.landed);
@@ -127,13 +135,13 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
       if (!landed && heads[v.target] !== v.targetSha) blockers.add("target_moved");
     }
   } else if (selected) blockers.add("unknown_verification");
-  const next: string[][] = [];
+  const recovery = blockers.size ? explainBlockers([...blockers], subject, conflicts) : undefined;
+  const next = evidenceActions(runId, subject?.evidence, recovery);
   for (const a of agents) if (a.status === "failed") next.push(["capcomd", "inspect", runId, a.id, "--json"]);
   if (waiting) next.push(["capcomd", "status", runId, "--json"]);
   const latest = ops.findLast(o => o.kind === "verify");
   if (!selected && latest && latest.state !== "running")
     next.push(["capcomd", "run", "review", runId, "--vfy", latest.id, "--require-verified", "--json"]);
-  if (subject?.evidence) next.push(["capcomd", "evidence", "show", subject.evidence, "--run-id", runId, "--json"]);
   if (state === "running" || state === "new" && !latest) next.push(["capcomd", "run", "review", runId, "--since-seq", String(snap.revision), "--timeout-ms", "30000", "--json"]);
   if (!next.length) next.push(["capcomd", "evidence", "list", runId, "--json"]);
   const operations = ops.map(o => {
@@ -144,8 +152,20 @@ export function reviewRun(runId: string, snap: ReviewSnapshot, selected?: string
     agents, operations, next, verification: selected ? {
       id: selected, verified: !!subject && blockers.size === 0, blockers: [...blockers], heads: heads ?? null,
       claims: subject?.claims ?? [], scope: "recorded_checks_and_claims", caseCoverage: coverage ? coverage.complete ? "complete" : "incomplete" : "unknown",
+      ...(recovery ? { recovery } : {}),
       ...(coverage ? { caseCounts: coverage.counts } : {}),
     } : null };
+}
+
+// Put evidence before any blocking wait. A failed policy claim can conflict
+// even when its command passed. Inspect that verification, not the green log.
+function evidenceActions(runId: string, evidence?: string | null, recovery?: ReturnType<typeof explainBlockers>) {
+  const show = (id: string) => ["capcomd", "evidence", "show", id, "--run-id", runId, "--json"];
+  const actions = evidence ? [show(evidence)] : [];
+  for (const c of recovery?.conflicts ?? []) {
+    actions.push(c.evidence ? show(c.evidence) : ["capcomd", "run", "review", runId, "--vfy", c.vfy, "--inspect-only", "--json"]);
+  }
+  return actions;
 }
 
 /** Stable-size progress, even when thousands of agents or approvals are present.
@@ -160,7 +180,7 @@ export function briefReview(runId: string, progress: {
   const next = [["capcomd", "run", "review", runId, "--json"]];
   if (state === "running" || state === "new") next.unshift(["capcomd", "run", "review", runId, "--brief",
     "--since-seq", String(revision), "--timeout-ms", "30000", "--json"]);
-  if (subject?.evidence) next.unshift(["capcomd", "evidence", "show", subject.evidence, "--run-id", runId, "--json"]);
+  next.unshift(...evidenceActions(runId, subject?.evidence, verification?.recovery));
   return { runId, ...progress, brief: true, subject, verification, next };
 }
 

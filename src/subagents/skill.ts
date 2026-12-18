@@ -346,7 +346,8 @@ ${BRIEF_RULES}
 - For partial results, use capcomd task plan with version 2. Use task work --next respond for requests or --next accept for submissions, task schema VERB
   for fields. ${wake ? "Use task wait --next accept --wake and end the turn when waiting for a reviewable submission." : "Use task wait --next accept for a bounded wait."}
   Route needs to authorized peers. Complete submit.data using submit.required and pass the epoch separately.
-  Check each submission against its revision and evidence before completing accept.data with the fields in accept.required.
+  For a pending verification contract, task recover ID --data '{"outcome":"OUTPUT"}' gives the owner the attempts,
+  dependents and next action. Resolve blockers before retrying. Check the artifact before using accept.data.
 - Coordinate peers with \`capcomd kv cas\` (versioned) and \`capcomd task\` (leases with epochs).
 - Report milestones with \`capcomd heartbeat "<note>"\` (something decided, landed or blocked), not "still working".
 - \`capcomd handoff --task …\` passes the rest of your task to a successor; then exit.

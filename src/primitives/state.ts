@@ -96,7 +96,7 @@ export async function followEvents(runId: string, o: { emit: (e: EventRecord) =>
 // from a command's data object.
 export { isWorkAction, boardSchema } from "./collaboration";
 
-type WorkArgs = { action: string; task?: string; data?: unknown; epoch?: number; leaseMs?: number;
+type WorkArgs = { action: string; vfy?: string; task?: string; data?: unknown; epoch?: number; leaseMs?: number;
   since?: number; timeoutMs?: number; limit?: number; brief?: boolean; next?: string; key?: string };
 export function boardCommand(a: WorkArgs): Command {
   const raw: Record<string,unknown> = {};
@@ -115,7 +115,7 @@ export function boardCommand(a: WorkArgs): Command {
       raw[k] = v;
     }
   }
-  for (const k of ["action","task","epoch","leaseMs","since","timeoutMs","limit","brief","next"] as const) {
+  for (const k of ["action","task","epoch","leaseMs","since","timeoutMs","limit","brief","next","vfy"] as const) {
     if (a[k] === undefined) continue;
     if (Object.hasOwn(raw,k)) bad("Duplicate field "+k);
     raw[k] = a[k];
@@ -126,12 +126,17 @@ export function boardCommand(a: WorkArgs): Command {
   return parsed.data;
 }
 
-export async function boardWork(runId: string, who: string, cmd: Command, key?: string, arm = false) {
+export async function boardWork(runId: string, who: string, cmd: Command, key?: string, arm = false): Promise<Record<string, unknown>> {
   if (!/^(driver|agt-[a-zA-Z0-9_-]{1,80})$/.test(who)) throw new RelayError("usage","Invalid board identity","Use driver or an agent ID.");
   const s = await scope(runId);
   const request = {who,cmd,key};
   const read = () => s.board(request).catch(asRelay);
   let result = await read();
+  if (cmd.action === "recover") {
+    const context = result as import("../actors/board-recovery").RecoveryContext;
+    const {recoverSubmission} = await import("./board-recovery");
+    return recoverSubmission(runId, s, context, who, cmd.vfy);
+  }
   if (cmd.action === "wait" && !arm) {
     const {waitReview} = await import("./ops");
     const end = performance.now()+cmd.timeoutMs;
@@ -152,7 +157,7 @@ export async function boardWork(runId: string, who: string, cmd: Command, key?: 
     const op = snap.operations.find(o => o.id === cmd.vfy);
     const receipt = review.verification;
     if (!receipt?.verified || !op?.namedCheck || !op.evidence || !op.combinedTree || !op.commit || !op.targetSha || !op.target || !op.branch)
-      throw new RelayError("conflict","Verification ineligible for acceptance","Run the named check against the current subject and inspect run review.", {code:"board_verification"});
+      throw new RelayError("conflict","Verification ineligible for acceptance","Use task recover on this task with its outcome and verification ID to inspect the blockers.", {code:"board_verification"});
     return s.board({...request,proof:{id:cmd.vfy,ref:op.agent ?? op.branch,target:op.target,check:op.namedCheck,commit:op.commit,
       tree:op.combinedTree,targetSha:op.targetSha,evidence:op.evidence,coverage:receipt.caseCoverage,observed:review.revision}}).catch(asRelay);
   }

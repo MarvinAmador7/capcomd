@@ -49,6 +49,7 @@ export async function readRuns({ positionals, values, json }: Cmd): Promise<numb
       for (const q of review.questions) console.log("  Pending", q.kind, q.id, "from", q.agent);
       for (const o of review.operations) console.log(" ", o.id, o.outcome ?? o.state, o.branch ?? "", o.landed ?? o.commit ?? "", o.cause ?? "", o.evidence ?? "");
       if (review.verification) console.log(review.verification.verified ? "Recorded checks and claims verified" : "Unverified", ...review.verification.blockers);
+      if (review.verification?.recovery) console.log(review.verification.recovery.action, review.verification.recovery.hint);
       for (const args of review.next) console.log(" ", JSON.stringify(args));
     }
     return ok ? EXIT.ok : EXIT.run_failed;

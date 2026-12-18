@@ -19,6 +19,7 @@ import {
   type Work,
 } from "../primitives/collaboration";
 import { ACTION_SQL, actionBoundary, actionPage, availableAction, boardStats, countBoard, indexActions, readers } from "./board-actions";
+import { recoveryContext } from "./board-recovery";
 import { paramsHash } from "../primitives/policy";
 
 export const BOARD_SQL = [
@@ -214,7 +215,7 @@ export async function boardTx(
   const cursor = await head(tx);
   if ("since" in cmd && cmd.since > cursor) return fail("conflict", "Cursor ahead of this run");
   if (cmd.action === "stats") return boardStats(tx, who);
-  const read = ["work", "wait", "show", "history"].includes(cmd.action);
+  const read = ["work", "wait", "show", "history", "recover"].includes(cmd.action);
   const idem = !read && key ? JSON.stringify([who, key]) : null;
   if (idem) {
     const prior = (await tx.execute("SELECT hash,result FROM board_writes WHERE idem=?", idem))[0];
@@ -247,6 +248,11 @@ export async function boardTx(
   if ("task" in cmd && cmd.task) {
     const row = (await tx.execute("SELECT body FROM board_work WHERE task_id=?", cmd.task))[0];
     if (!row || !visible((task = decode(row)), who)) return fail("not_found", "Unknown task " + cmd.task);
+  }
+  if (cmd.action === "recover") {
+    if (archived || (await tx.execute("SELECT k FROM scope_meta WHERE k='ended'")).length)
+      return fail("conflict", "Cannot recover a closed board");
+    return recoveryContext(tx, task!, cmd, who, cursor, fail);
   }
   if (cmd.action === "history") {
     if (!member(task!, who)) return fail("forbidden", "Task history is for assigned workers and the owner");

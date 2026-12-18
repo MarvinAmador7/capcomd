@@ -185,14 +185,26 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   expect(accept.submission).toBe(sub.id);
   await task("accept", { ...accept, reason: "trust me" }, true);
   const verify = (check: string) => cli(["verify", run, "--ref", "schema", "--check", check, "--key", check]);
-  await task("accept", { ...accept, vfy: (await verify("other")).id }, true);
+  const recover = (vfy?: string) => task("recover", { outcome: "sample", vfy });
+  const before = await task("history", {});
+  expect(await recover()).toMatchObject({ action: "verify", verify: { ref: "schema", check: "unit", target: "trunk" } });
+  expect(await task("history", {})).toEqual(before);
+  const wrong = (await verify("other")).id;
+  await task("accept", { ...accept, vfy: wrong }, true);
+  expect(await recover(wrong)).toMatchObject({ action: "select_verification", vfy: null });
+  expect((await recover()).action).toBe("verify");
   const vfy = (await verify("unit")).id;
-  expect((await task("accept", { ...accept, vfy })).status).toBe("done");
+  const ready = await recover();
+  expect(ready).toMatchObject({ action: "accept", vfy, commit, blockers: [], accept: { data: { ...accept, vfy } } });
+  expect(ready.timeline.at(-1).action).toBe("submit");
+  expect((await task("accept", ready.accept.data)).status).toBe("done");
+  await task("recover", { outcome: "sample" }, true);
   expect((await task("show", {})).task.outcomes[0].accepted.receipt).toMatchObject({ commit, id: vfy, check: "unit" });
   await task("revise", { ...current, replacement: spec, reason: "recheck" });
   await task("claim", {});
   const again = await task("submit", { ...current, revision: 2, epoch: 2, artifact: "schema.txt", commit });
   await task("accept", { ...current, revision: 2, submission: again.id, vfy }, true);
+  expect(await recover()).toMatchObject({ action: "verify", blockers: ["stale_verification"] });
 }, 120000);
 
 test("sandbox worker can wait across a response, retain a checkpoint and cannot grant itself owner powers", async () => {
@@ -369,4 +381,52 @@ capcomd result --summary "released"
   expect(receipt).toMatchObject({ taken: true, taskId: "wrk-bulk", epoch: 1, truncated: [{ field: "task", kept: 0 }] });
   expect(receipt.task).toBeUndefined();
   expect((await cli(["task", "work", run, "--brief", "--next", "claim", "--holder", worker])).tasks[0].taskId).toBe("wrk-bulk");
+}, 120000);
+
+test("a failed check suggests repair and a later pass exposes the conflicting evidence through CLI and MCP", async () => {
+  const run = (await cli(["run", "new", "--checks-set", "lint=false", "--checks-set", "unit=true"])).runId;
+  const g = w.repo.seed;
+  const ref = "recovery";
+  await g.ok(["checkout", "-q", "-B", ref, "main"]);
+  writeFileSync(join(g.cwd, "recover.txt"), "candidate");
+  await g.ok(["add", "recover.txt"]);
+  await g.ok(["commit", "-qm", "recovery candidate"]);
+  await g.ok(["push", "-q", "origin", ref]);
+  const commit = (await g.ok(["rev-parse", "HEAD"])).trim();
+  const task = "wrk-checked";
+  const outcomes = ["lint", "unit"].map(check => ({ id: check, expect: check, verify: { ref, target: "trunk", check } }));
+  await cli(["task", "plan", run, ...data({ version: 2, tasks: [{ ...item(task), outcomes }] })]);
+  await cli(["task", "claim", run, task]);
+  for (const { id: outcome } of outcomes) await cli(["task", "submit", run, task, ...data({
+    outcome, revision: 1, epoch: 1, commit, artifact: "recover.txt",
+  })]);
+  const verify = (name: string, fail = false) => cli(["verify", run, "--ref", ref, "--check", name, "--key", name], fail);
+  const failed = await verify("lint", true);
+  const repair = await cli(["task", "recover", run, task, ...data({ outcome: "lint" })]);
+  expect(repair).toMatchObject({ action: "repair", vfy: failed.id, reject: { required: ["reason"] } });
+  expect(repair.accept).toBeUndefined();
+  const passed = await verify("unit");
+  const conflict = { vfy: failed.id, check: "lint", evidence: failed.result.checks.evidence.evidenceId };
+  const review = await cli(["run", "review", run, "--brief", "--vfy", passed.id, "--require-verified"], true);
+  expect(review.review.verification.recovery).toMatchObject({ action: "inspect_conflict", conflicts: [conflict] });
+  expect(review.review.next.slice(0, 2).map((a: string[]) => a[3])).toEqual([passed.result.checks.evidence.evidenceId, conflict.evidence]);
+  const mcp = new Client({ name: "recover-test", version: "1" }, { capabilities: {} });
+  try {
+    await mcp.connect(new StdioClientTransport({
+      command: "bun", args: [join(import.meta.dir, "../../src/cli/index.ts"), "mcp"],
+      cwd: w.dir, stderr: "ignore", env: { ...process.env, ...w.env } as Record<string, string>,
+    }));
+    const call: any = await mcp.callTool({
+      name: "capcomd_task", arguments: { runId: run, task, action: "recover", data: { outcome: "unit" } },
+    });
+    const blocked = JSON.parse(call.content[0].text);
+    expect(blocked).toMatchObject({ action: "inspect_conflict", conflicts: [conflict], vfy: passed.id });
+    expect(blocked.accept).toBeUndefined();
+    expect(blocked.verify).toBeUndefined();
+    await cli(["task", "accept", run, task, ...data({
+      outcome: "unit", revision: 1, submission: blocked.submission, vfy: passed.id,
+    })], true);
+  } finally {
+    await mcp.close();
+  }
 }, 120000);

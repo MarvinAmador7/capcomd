@@ -22,6 +22,10 @@ Keep existing `tsk-` queues on their original protocol. Always use `--json`, kee
   page cursor. Keep separate cursors per run, identity, task and filter. Restart at the earliest `refreshAt`. Inspect a task with
   `capcomd task show R wrk-ID --json` and use `task history` for earlier decisions. Check the current holder,
   epoch, checkpoint and outstanding requests before acting. Refresh without a cursor when a lease expires.
+- On a pending verified submission, the owner uses `capcomd task recover R wrk-ID --data '{"outcome":"OUTPUT"}' --json`.
+  Inspect the attempted check, inputs, recent history and dependent outcomes. Honor the returned blockers. A timeout
+  calls for inspecting the runner. A conflicting failure needs investigation even if the latest check passed.
+  Use `accept.data` only after reviewing the artifact. Recovery is read-only and each acceptance rechecks the proof.
 - Use `capcomd run review R --brief --json` for counts. Drop `--brief` to inspect agent and operation IDs.
   Keep `review.revision` per run. Wait with
   `capcomd run review R --brief --since-seq N --timeout-ms 30000 --json`. On `changed: false`, retain the last snapshot.

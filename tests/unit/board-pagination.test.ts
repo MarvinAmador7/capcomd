@@ -278,3 +278,50 @@ test("filtered queues agree with the live policy across routing, offers, rejecti
     db.close();
   }
 });
+
+test("recovery traces exact outcome edges, retains independent decisions and bounds the context", async () => {
+  const { db, run, plan } = fixture();
+  try {
+    db.run("CREATE TABLE ops(op_id TEXT PRIMARY KEY, kind TEXT, state TEXT, data TEXT)");
+    const task = "wrk-paper0", outcome = "source", source = task + "." + outcome;
+    const verify = { ref: "candidate", target: "main", check: "unit" };
+    const one = { id: outcome, expect: "Source" };
+    await plan(
+      { ...item(0), outcomes: [{ ...one, verify, requires: [task + ".independent"] }, item(0).outcomes[1]] },
+      item(1), { ...item(2), after: [task] },
+      { ...item(3), outcomes: [{ ...one, requires: ["wrk-paper1.source", "wrk-paper2.independent"] }] },
+      { ...item(4), outcomes: [one] },
+      { ...item(5), outcomes: [{ ...one, requires: [task + ".independent"] }] },
+    );
+    const dynamic = { task: "wrk-paper4", outcome, revision: 1 };
+    await run("claim", { task: dynamic.task });
+    const { need } = await run("need", { ...dynamic, epoch: 1, ask: "Source?", source });
+    await run("claim", { task });
+    const agreed = { task, outcome: "independent", revision: 1 };
+    const { submission } = await run("submit", { ...agreed, epoch: 1, artifact: "sample" });
+    await run("accept", { ...agreed, submission, reason: "reviewed" });
+    const commit = "b".repeat(40);
+    await run("submit", { task, outcome, epoch: 1, revision: 1, artifact: "article", commit, inputs: [submission] });
+    for (let i = 0; i < 10; i++) await run("checkpoint", { task, epoch: 1, note: "private note" });
+    const read = () => run("recover", { task, outcome });
+    const context = await read();
+    expect(context).toMatchObject({
+      submission: expect.any(String), commit, by: "driver", earlierHistory: true,
+      inputs: [{ output: task + ".independent", submission, revision: 1 }],
+      retained: [{ outcome: "independent", submission, revision: 1 }],
+      impact: { dependents: ["wrk-paper1.source", "wrk-paper2.source", "wrk-paper2.independent", "wrk-paper4.source", "wrk-paper3.source"], truncated: false },
+    });
+    expect(context.timeline).toHaveLength(8);
+    expect(JSON.stringify(context)).not.toContain("private note");
+    await expect(run("recover", { task, outcome }, "agt-assistant")).rejects.toThrow("forbidden");
+    await expect(run("recover", { task, outcome }, "agt-unknown")).rejects.toThrow("not_found");
+    await run("withdraw", { ...dynamic, need, reason: "alternate" });
+    expect(JSON.stringify((await read()).impact)).not.toContain(dynamic.task);
+    await plan(...Array.from({ length: 100 }, (_, i) => ({ ...item(10 + i), outcomes: [{ ...one, requires: [source] }] })));
+    const impact = (await read()).impact as { dependents: string[]; truncated: boolean };
+    expect(impact.truncated).toBe(true);
+    expect(impact.dependents).toHaveLength(100);
+  } finally {
+    db.close();
+  }
+});

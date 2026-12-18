@@ -97,3 +97,54 @@ test("an agent receipt belongs to the finished worker, its current commit and it
   delete op.data.agentId;
   expect(receipt().blockers).toContain("ref_mismatch");
 });
+
+test("recovery keeps conflicts bounded, names the counterexamples and preserves the strict verdict", () => {
+  const { snap, review } = fixture();
+  const failed = Array.from({ length: 12 }, (_, i) => ({
+    ...snap().operations[0]!, id: "prior-" + i, check: "fail", evidence: "ev-" + i,
+  }));
+  const r = review({ operations: [...failed, ...snap().operations] });
+  expect(r.verification?.verified).toBeFalse();
+  expect(r.verification?.recovery?.action).toBe("inspect_conflict");
+  expect(r.verification?.recovery?.conflictCount).toBe(12);
+  expect(r.verification?.recovery?.conflicts?.map(c => c.vfy)).toEqual(failed.slice(-10).map(c => c.id));
+  expect(r.next).toContainEqual(["capcomd", "evidence", "show", "ev-11", "--run-id", "r", "--json"]);
+  expect(JSON.stringify(r)).not.toContain("secret");
+});
+
+test("recovery never prepares acceptance when the snapshot, contract, coverage or authority changed", async () => {
+  const { recoveryPlan } = await import("../../src/primitives/board-recovery");
+  const { op, snap, review } = fixture();
+  op.data.check = "unit";
+  const context = {
+    taskId: "wrk-one", outcome: "build", revision: 2, submission: "act-current", commit: subject.commit,
+    cursor: 42, since: 10, started: 11, vfy: "v", contract: { ref: "feature", target: "main", check: "unit", cases: false },
+    artifact: "code", by: "agt-worker", epoch: 1, inputs: [], resolutions: [], timeline: [], earlierHistory: false,
+    attempts: [], earlierAttempts: false, untrusted: true, impact: { dependents: [], truncated: false }, retained: [],
+  };
+  const current = { revision: 42, state: "new", running: 0, pending: 0, op: reviewOp(op), proof: review().verification };
+  const ok = recoveryPlan(context, "driver", current);
+  expect(ok).toMatchObject({ eligible: true, action: "accept", accept: { data: { submission: "act-current" } } });
+  for (const [result, action] of [
+    [recoveryPlan(context, "driver", { ...current, revision: 43 }), "refresh"],
+    [recoveryPlan({ ...context, started: 10 }, "driver", current), "verify"],
+    [recoveryPlan({ ...context, commit: "d".repeat(40) }, "driver", current), "review_candidate"],
+    [recoveryPlan({ ...context, contract: { ...context.contract, cases: true } }, "driver", current), "inspect_cases"],
+    [recoveryPlan({ ...context, vfy: null }, "driver", { ...current, proof: null, op: undefined, pending: 1 }), "resolve_decision"],
+    [recoveryPlan({ ...context, vfy: null }, "driver", { ...current, proof: null, op: undefined, running: 1 }), "wait"],
+  ] as const) {
+    expect(result).toMatchObject({ action, eligible: false });
+    expect(result).not.toHaveProperty("accept");
+  }
+  const failure = { ...reviewOp(op), id: "private", check: "fail", evidence: "ev-private" };
+  const proof = review({ operations: [failure, ...snap().operations] }).verification;
+  const restricted = recoveryPlan(context, "agt-owner", { ...current, proof });
+  expect(restricted.action).toBe("inspect_conflict");
+  expect(JSON.stringify(restricted)).not.toContain("private");
+});
+
+test("an already integrated branch has no new proof to accept", () => {
+  const { op, review } = fixture();
+  op.result = { alreadyMerged: true, outcome: "passed", checks: { passed: true, status: "merged" } };
+  expect(review().verification).toMatchObject({ verified: false, recovery: { action: "inspect_landing" } });
+});

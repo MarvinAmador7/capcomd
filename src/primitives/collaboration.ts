@@ -47,6 +47,8 @@ export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("take"), next: z.literal("claim").default("claim"), leaseMs })
     .describe("Atomically take the oldest claimable contract and return its current detail. Use a fresh key for each attempt."),
   z.strictObject({ action: z.literal("stats") }).describe("Read your own board acquisition and action wake counts."),
+  z.strictObject({ action: z.literal("recover"), task, outcome: id, vfy: id.optional() })
+    .describe("Owner only. Inspect a submitted outcome, its dependents and the next safe action. Omit vfy for the latest matching named check."),
   z.strictObject({ action: z.literal("history"), task, ...page }),
   z.strictObject({ action: z.literal("show"), task }),
   z.strictObject({
@@ -203,7 +205,7 @@ function output(board: Board, key: string) {
   return board.get(taskId!)?.outcomes.find((o) => o.id === id);
 }
 
-function sources(o: Outcome) {
+export function sources(o: Outcome) {
   return [...new Set([...o.requires, ...o.needs.flatMap((n) => (n.source && !n.resolution?.reason ? [n.source] : []))])];
 }
 export function dependencies(w: Work) {
@@ -404,6 +406,21 @@ export function project(board: Board, w: Work, who: string, now: number, detail 
   };
 }
 
+// Shared by the read-only recovery projection and the final compare-and-swap.
+// Only the write also checks the observed scope cursor and the selected ID.
+export function proofProblems(
+  contract: NonNullable<Outcome["verify"]>, commit: string | undefined, since: number,
+  proof: Pick<Receipt, "check" | "target" | "ref" | "commit" | "started" | "coverage">,
+) {
+  const problems: string[] = [];
+  if (contract.check !== proof.check || contract.target !== proof.target || contract.ref !== proof.ref)
+    problems.push("contract_mismatch");
+  if (commit !== proof.commit) problems.push("commit_mismatch");
+  if (proof.started <= since) problems.push("stale_verification");
+  if (contract.cases && proof.coverage !== "complete") problems.push("case_coverage_unknown");
+  return problems;
+}
+
 export function applyWork(
   board: Board,
   cmd: Command,
@@ -522,7 +539,7 @@ export function applyWork(
   } else if (cmd.action === "checkpoint") {
     hold(cmd.epoch);
     w.checkpoint = { note: cmd.note, artifact: cmd.artifact, by: who, epoch: w.epoch };
-  } else if ("outcome" in cmd) {
+  } else if ("revision" in cmd && "outcome" in cmd) {
     const o = w.outcomes.find((x) => x.id === cmd.outcome);
     if (!o) return fail("not_found", "Unknown outcome");
     if (cmd.revision !== o.revision) fail("conflict", "Outcome revision changed. Read the current task.");
@@ -622,18 +639,9 @@ export function applyWork(
           delete o.candidate;
         } else {
           if (o.verify) {
-            if (
-              !proof ||
-              cmd.vfy !== proof.id ||
-              proof.check !== o.verify.check ||
-              proof.target !== o.verify.target ||
-              proof.ref !== o.verify.ref ||
-              proof.commit !== c.commit ||
-              proof.observed !== cursor ||
-              proof.started <= o.since ||
-              (o.verify.cases && proof.coverage !== "complete")
-            )
-              fail("conflict", "Fresh verification of the assigned subject and check is required");
+            if (!proof || cmd.vfy !== proof.id || proof.observed !== cursor ||
+                proofProblems(o.verify, c.commit, o.since, proof).length)
+              fail("conflict", "Fresh verification of the assigned subject and check is required. Use task recover with the outcome and vfy to diagnose.");
           } else if (cmd.vfy || !cmd.reason) fail("usage", "An owner decision needs a reason and no verification ID");
           o.accepted = { by: who, reason: cmd.reason, receipt: proof };
           if (w.outcomes.every((x) => x.accepted)) {

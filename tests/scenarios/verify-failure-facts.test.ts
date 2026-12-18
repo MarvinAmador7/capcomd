@@ -92,6 +92,9 @@ test("an assertion among timeouts: state failed as before; subject, stages, caus
   });
   await expectSubject(v.result.subject, commit);
   expectStages(v.result.timings, ["integrate", "checks"]);
+  const failed = await w.cj(["run", "review", run, "--brief", "--vfy", v.id]);
+  expect(failed.j.review.verification.recovery).toMatchObject({ action: "repair", failureCounts: { reported: 3, timedOut: 2 } });
+  expect(JSON.stringify(failed.j.review.verification.recovery)).not.toContain("math > adds");
   // Where the whole output is: the command verifier's record, with its artifacts.
   const ev = v.result.checks.evidence;
   expect(ev.evidenceId).toMatch(/^evd-/);
@@ -110,7 +113,9 @@ test("an assertion among timeouts: state failed as before; subject, stages, caus
 }, 180_000);
 
 test("timeouts only: state failed as before; cause timeout, both tests timed out, subject kept", async () => {
-  const { v, commit } = await verified("timeouts", "sh check.sh timeouts");
+  const { v, commit, run } = await verified("timeouts", "sh check.sh timeouts");
+  const failed = await w.cj(["run", "review", run, "--brief", "--vfy", v.id]);
+  expect(failed.j.review.verification.recovery).toMatchObject({ action: "inspect_timeout", cause: "timeout" });
   expect(v).toMatchObject({ state: "failed", result: { pass: false, commit: null, checks: { passed: false, status: "failed" } } });
   await expectSubject(v.result.subject, commit);
   expect(v.result.checks).toMatchObject({ cause: "timeout", failed: 2, timedOutFiles: ["tests/slow.test.ts"] });

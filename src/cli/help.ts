@@ -140,6 +140,7 @@ Usage:
   Discover with work --brief --next claim, then show the chosen task. Follow more even on empty pages. Refresh at refreshAt.
   capcomd task take <runId> [--next claim] [--lease-ms MS] [--key K]   claim one ready contract with its full detail
   capcomd task wait <runId> --next ACTION [--timeout-ms MS]   ·   task stats <runId>   your take and wake counters
+  capcomd task recover <runId> <wrk-id> --data '{"outcome":"ID"}'   [--vfy ID]   owner diagnosis, impact and next action
   capcomd task show|history|wait <runId> <wrk-id>   (history/wait resume with --since-seq N)
   capcomd task claim|renew|release|checkpoint|need|respond|resolve|submit <runId> <wrk-id> [--epoch E] [--data JSON] [--key K]
   capcomd task assign|route|withdraw|accept|reject|revise <runId> <wrk-id> --data JSON [--key K]    v2 defaults to driver

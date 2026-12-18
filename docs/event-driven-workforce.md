@@ -13,7 +13,7 @@ The goal is a shorter path from intent to a **verified, reusable outcome**. A us
 5. **Decide.** An authorized owner checks the evidence. When the contract requires a verifier, a decision needs a matching fresh receipt. Acceptance releases dependent work. Rejection returns a reason for repair.
 6. **Continue or sleep.** Take another assignment, answer a request, review a submission or arm a wait and end the turn. On a wake, check current eligibility again. A notification never grants a lease.
 
-If work fails verification, return to step 3 with the affected outcome and the evidence. If nobody authorized can make progress, surface the missing decision to the owner. Publication is a separate operation with its own gate.
+If verification is blocked, the owner uses [task recover](task-contracts.md#recover-a-pending-verification) to identify the affected outcome, its inputs, downstream dependents and the next decision. Return to step 3 for a defect. If the runner timed out, investigate the interruption before asking anyone to rewrite code. If nobody authorized can make progress, surface the missing decision to the owner. Publication is a separate operation with its own gate.
 
 ## Principles and boundaries
 
@@ -83,7 +83,7 @@ The same protocol works for a report. A researcher can submit a source, an edito
 | --- | --- | --- |
 | P0 | Action subscriptions | Implemented for the contract board. Let idle workers sleep through unrelated events and resume on eligible work, expiry or deadline. |
 | P0 | Atomic acquisition | Implemented for claimable contracts. One call returns an assignment and current context. |
-| P1 | Verification-directed recovery | Planned. Explain what failed, which outputs depend on it, what evidence still applies and which actions can repair it. Preserve valid evidence only where identity, scope, inputs and freshness still match. Repeat affected checks and keep the acceptance and merge gates strict. |
+| P1 | Verification-directed recovery | Implemented as read-only guidance. Recover the selected submission, distinguish a failure from an interruption, preserve independent decisions and identify the affected check. The owner chooses whether to retry, request repair or accept with fresh proof. The acceptance and merge gates remain strict. |
 | P1 | Incremental dependency evaluation | Partially implemented. New plans check direct inputs. Sourced needs and revisions still load the owner's graph. Traverse indexed ancestors for cycles and affected descendants for invalidation, including diamonds and dynamic links. |
 | P1 | Efficiency telemetry | Initial per-principal counters in `task stats`. Extend measurements to accepted outcomes and replayable comparative workloads. |
 | P2 | Capability matching | Proposed. Allow worker-defined capabilities, preferences and capacity to influence ranking within authorized assignments. Preserve explicit claims, fairness and a reason for the choice. |
