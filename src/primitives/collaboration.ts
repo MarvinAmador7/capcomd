@@ -212,10 +212,16 @@ export function sources(o: Outcome) {
 export function dependencies(w: Work) {
   return new Set([...(w.after ?? []), ...w.outcomes.flatMap(sources).map((key) => key.split(".")[0]!)]);
 }
+// A whole-task prerequisite consumes every outcome. A named or sourced
+// requirement consumes just its own input, even on the same task.
+export function* dependentOutputs(task: Work, source: string, key: string) {
+  const all = task.after?.includes(source);
+  for (const o of task.outcomes) if (all || sources(o).includes(key)) yield ref(task, o);
+}
 function prerequisites(board: Board, w: Work) {
   return (w.after ?? []).flatMap((t) => board.get(t)!.outcomes.map((o) => t + "." + o.id));
 }
-function graphOf(board: Board, fail: Fail, keys: Iterable<string> = board.keys()) {
+function validatePlan(board: Board, fail: Fail, keys: Iterable<string>) {
   const graph = new Map<string, string[]>();
   for (const taskId of keys) {
     const w = board.get(taskId)!;
@@ -225,15 +231,12 @@ function graphOf(board: Board, fail: Fail, keys: Iterable<string> = board.keys()
       const key = ref(w, o);
       if (graph.has(key)) fail("usage", "Duplicate outcome " + key);
       const links = sources(o);
-      for (const k of links)
-        if (!output(board, k) || board.get(k.split(".")[0]!)?.owner !== w.owner)
-          fail("usage", "Unknown or unauthorized output " + k);
+      for (const k of links) checkSource(board, w, k, fail);
       graph.set(key, [...all, ...links]);
     }
   }
   const cycle = findCycle(graph);
   if (cycle) fail("cycle", "Circular dependency " + cycle.join(" → "));
-  return graph;
 }
 
 function pending(board: Board, o: Outcome) {
@@ -422,7 +425,122 @@ export function proofProblems(
   return problems;
 }
 
-export function applyWork(
+// Storage supplies missing tasks on demand. The caller holds the run transaction
+// throughout the walk. Only the contract determines which outcomes are connected.
+export interface BoardReader {
+  load(ids: Set<string>, ancestorsOf?: Work): Promise<void>;
+  // Return each matching task once across the walk, even if multiple inputs match.
+  consumers(ids: Set<string>): Promise<Work[]>;
+}
+
+function checkSource(board: Board, w: Work, key: string, fail: Fail) {
+  const o = output(board, key);
+  if (!o || board.get(key.split(".")[0]!)?.owner !== w.owner)
+    return fail("usage", "Unknown or unauthorized output " + key);
+  return o;
+}
+
+// The existing graph is acyclic. Adding a need can only close a path from
+// its proposed source back to the requesting outcome. A bare task ID means
+// every output of an "after" prerequisite. Expand those IDs only once.
+async function checkNeed(
+  board: Board, reader: BoardReader, w: Work, root: string, source: string, who: string, fail: Fail,
+) {
+  const taskId = source.split(".")[0]!;
+  await reader.load(new Set([taskId]));
+  const producer = board.get(taskId);
+  if (!owns(w, who) && (!producer || producer.owner !== w.owner || !member(producer, who)))
+    return fail("forbidden", "Ask the owner to declare this cross-task input");
+
+  const parent = new Map([[source, root]]);
+  let layer = [source];
+  while (layer.length) {
+    const ids = new Set(layer.map(key => key.split(".")[0]!));
+    await reader.load(ids, w);
+    const next: string[] = [];
+    const add = (key: string, from: string) => {
+      if (!parent.has(key)) {
+        parent.set(key, from);
+        next.push(key);
+      }
+    };
+    for (const key of layer) {
+      if (key === root) {
+        const path = [root];
+        for (let p = parent.get(root)!; p !== root; p = parent.get(p)!) path.push(p);
+        // Access to both ends does not imply access to every task between them.
+        if (path.some(k => !member(board.get(k.split(".")[0]!)!, who)))
+          return fail("cycle", "Circular dependency. Ask the owner to inspect the dependency path.");
+        return fail("cycle", "Circular dependency " + [root, ...path.reverse()].join(" → "));
+      }
+      if (!key.includes(".")) {
+        const task = board.get(key);
+        if (!task || task.owner !== w.owner) return fail("usage", "Unknown or unauthorized prerequisite " + key);
+        for (const o of task.outcomes) add(ref(task, o), parent.get(key)!);
+      } else {
+        const o = checkSource(board, w, key, fail);
+        const task = board.get(key.split(".")[0]!)!;
+        for (const input of sources(o)) add(input, key);
+        for (const id of task.after ?? []) add(id, key);
+      }
+    }
+    layer = next;
+  }
+}
+
+// Revisions must visit every dependent, even beyond the recovery preview.
+// Index each consumer once but retain its sibling links for later layers.
+// A replacement can only close a cycle by naming one of these dependents.
+async function revisionImpact(reader: BoardReader, w: Work, root: string, requires: string[], fail: Fail) {
+  const parent = new Map([[root, root]]);
+  const expanded = new Set<string>();
+  const consumers = new Map<string, Work[]>();
+  let layer = [root];
+  while (layer.length) {
+    const tasks = new Set<string>();
+    for (const key of layer) {
+      const id = key.split(".")[0]!;
+      if (!expanded.has(id)) tasks.add(id);
+    }
+    if (tasks.size) {
+      for (const task of await reader.consumers(tasks)) {
+        if (task.owner !== w.owner) return fail("usage", "Unauthorized dependent");
+        for (const input of dependencies(task)) {
+          const list = consumers.get(input);
+          if (list) list.push(task);
+          else consumers.set(input, [task]);
+        }
+      }
+      // Preserve the prior cursor order across batches, including a task
+      // discovered earlier via another input of a diamond.
+      for (const id of tasks) {
+        consumers.get(id)?.sort((a, b) => a.cursor - b.cursor);
+        expanded.add(id);
+      }
+    }
+    const next: string[] = [];
+    for (const key of layer) {
+      const id = key.split(".")[0]!;
+      for (const task of consumers.get(id) ?? []) {
+        for (const out of dependentOutputs(task, id, key)) {
+          if (parent.has(out)) continue;
+          parent.set(out, key);
+          next.push(out);
+        }
+      }
+    }
+    layer = next;
+  }
+  for (const source of requires) {
+    if (!parent.has(source)) continue;
+    const path = [root];
+    for (let key = source; key !== root; key = parent.get(key)!) path.push(key);
+    return fail("cycle", "Circular dependency " + [...path, root].join(" → "));
+  }
+  return parent;
+}
+
+export async function applyWork(
   board: Board,
   cmd: Command,
   who: string,
@@ -430,6 +548,7 @@ export function applyWork(
   cursor: number,
   now: number,
   fail: Fail,
+  reader: BoardReader,
   proof?: Receipt,
 ) {
   const dirty = new Set<string>();
@@ -484,7 +603,7 @@ export function applyWork(
     }
     // Existing tasks cannot reference a previously absent ID. Only the new
     // subgraph can form a cycle. Its external edges still require validation.
-    graphOf(board, fail, dirty);
+    validatePlan(board, fail, dirty);
     return finish();
   }
   if (!("task" in cmd) || !cmd.task) return fail("usage", "A task ID is required");
@@ -547,17 +666,11 @@ export function applyWork(
     if (cmd.action === "revise") {
       requireOwner();
       if (cmd.replacement.id !== o.id) fail("usage", "A revision must preserve the outcome ID");
-      const graph = graphOf(board, fail);
-      const affected = new Set([ref(w, o)]);
-      const consumers = new Map<string, Set<string>>();
-      for (const [key, inputs] of graph)
-        for (const input of inputs) {
-          if (!consumers.has(input)) consumers.set(input, new Set());
-          consumers.get(input)!.add(key);
-        }
-      // Set iteration visits newly added dependents once, including diamonds.
-      for (const key of affected) for (const dependent of consumers.get(key) ?? []) affected.add(dependent);
-      for (const key of affected) {
+      const { requires } = cmd.replacement;
+      await reader.load(new Set(requires.map(k => k.split(".")[0]!)));
+      for (const input of requires) checkSource(board, w, input, fail);
+      const affected = await revisionImpact(reader, w, ref(w, o), requires, fail);
+      for (const key of affected.keys()) {
         const task = board.get(key.split(".")[0]!)!,
           prev = output(board, key)!;
         const spec = prev === o ? cmd.replacement : prev;
@@ -578,7 +691,6 @@ export function applyWork(
         if (task.status === "done") task.status = "open";
         mark(task);
       }
-      graphOf(board, fail);
     } else {
       if (o.accepted) fail("conflict", "Outcome already accepted. Revise it first.");
       if (cmd.action === "need") {
@@ -586,12 +698,8 @@ export function applyWork(
         if (o.candidate) fail("conflict", "Submission is under review");
         const to = cmd.to ?? w.owner;
         if (to !== w.owner && !w.peers.includes(to)) fail("forbidden", "Ask the owner to route this request");
-        if (cmd.source && !owner) {
-          const producer = board.get(cmd.source.split(".")[0]!);
-          if (!producer || !member(producer, who)) fail("forbidden", "Ask the owner to declare this cross-task input");
-        }
+        if (cmd.source) await checkNeed(board, reader, w, ref(w, o), cmd.source, who, fail);
         o.needs.push({ id, by: who, ask: cmd.ask, alternatives: cmd.alternatives, source: cmd.source, to, offers: [] });
-        if (cmd.source) graphOf(board, fail);
       } else if ("need" in cmd) {
         const n = o.needs.find((x) => x.id === cmd.need);
         if (!n || n.resolution) return fail("conflict", "Need is absent or already resolved");

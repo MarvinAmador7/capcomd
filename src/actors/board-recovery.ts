@@ -1,7 +1,7 @@
 // Read-only. Follow the reverse task index, but propagate only the outcomes
 // that would be invalidated by a revision (including resolved source needs).
 import type { RawAccess } from "rivetkit/db";
-import { owns, sources, type Command, type Fail, type Work } from "../primitives/collaboration";
+import { owns, dependentOutputs, type Command, type Fail, type Work } from "../primitives/collaboration";
 
 async function impact(tx: RawAccess, root: Work, outcome: string) {
   const first = root.taskId + "." + outcome;
@@ -19,9 +19,8 @@ async function impact(tx: RawAccess, root: Work, outcome: string) {
       for (const row of rows) {
         const w = JSON.parse(String(row.body)) as Work;
         after = w.taskId;
-        for (const o of w.outcomes) {
-          if (!w.after?.includes(source) && !sources(o).includes(key)) continue;
-          affected.add(w.taskId + "." + o.id);
+        for (const out of dependentOutputs(w, source, key)) {
+          affected.add(out);
           if (affected.size > 101) return { dependents: [...affected].slice(1, 101), truncated: true };
         }
       }

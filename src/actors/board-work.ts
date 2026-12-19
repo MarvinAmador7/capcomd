@@ -13,6 +13,7 @@ import {
   visible,
   owns,
   type Board,
+  type BoardReader,
   type Command,
   type Receipt,
   type Fail,
@@ -43,7 +44,9 @@ const decode = (row: { body?: unknown }): Work => JSON.parse(String(row.body));
 async function save(tx: RawAccess, w: Work, cmd: Command) {
   await tx.execute("INSERT OR REPLACE INTO board_work VALUES (?,?,?,?)", w.taskId, w.owner, w.cursor, JSON.stringify(w));
   const fresh = cmd.action === "plan";
-  if (fresh || cmd.action === "revise" || cmd.action === "withdraw" || (cmd.action === "need" && cmd.source)) {
+  // Invalidation reopens consumers but preserves their edges, including
+  // resolved source needs. Only the replacement changes the graph.
+  if (fresh || (cmd.action === "revise" && cmd.task === w.taskId) || cmd.action === "withdraw" || (cmd.action === "need" && cmd.source)) {
     if (!fresh) await tx.execute("DELETE FROM board_links WHERE consumer=?", w.taskId);
     const sources = [...dependencies(w)];
     for (let i = 0; i < sources.length; i += 50) {
@@ -71,13 +74,35 @@ async function save(tx: RawAccess, w: Work, cmd: Command) {
 async function hydrate(tx: RawAccess, tasks: Work[]): Promise<Board> {
   const board: Board = new Map(tasks.map((w) => [w.taskId, w]));
   const ids = new Set(tasks.flatMap((w) => [...dependencies(w)]));
-  for (const k of board.keys()) ids.delete(k);
   await loadTasks(tx, board, ids);
   return board;
 }
 
-async function loadTasks(tx: RawAccess, board: Board, ids: Set<string>) {
-  const rest = [...ids];
+async function loadTasks(tx: RawAccess, board: Board, ids: Set<string>, ancestorsOf?: Work) {
+  const rest = [...ids].filter(id => !board.has(id));
+  // On a long chain, avoid a round trip per input. Only a single-outcome
+  // task guarantees that all its indexed links apply. Stop at a split,
+  // the original task or the batch limit and resume from exact contracts.
+  if (ancestorsOf && rest.length === 1) {
+    const rows = await tx.execute(
+      `SELECT body FROM board_work WHERE task_id IN (
+         WITH RECURSIVE inputs(id) AS (
+           VALUES (?)
+           UNION
+           SELECT l.source FROM inputs i
+             CROSS JOIN board_work w ON w.task_id=i.id
+             CROSS JOIN board_links l ON l.consumer=i.id
+           WHERE w.owner=? AND l.source<>? AND json_array_length(w.body,'$.outcomes')=1
+           LIMIT 100
+         ) SELECT id FROM inputs
+       )`, rest[0]!, ancestorsOf.owner, ancestorsOf.taskId,
+    );
+    for (const row of rows) {
+      const w = decode(row);
+      if (!board.has(w.taskId)) board.set(w.taskId, w);
+    }
+    return;
+  }
   for (let i = 0; i < rest.length; i += 100) {
     const keys = rest.slice(i, i + 100);
     for (const row of await tx.execute(
@@ -88,6 +113,32 @@ async function loadTasks(tx: RawAccess, board: Board, ids: Set<string>) {
       board.set(w.taskId, w);
     }
   }
+}
+
+// The reverse index gives candidate tasks. Exact outcome links live in
+// the contract. Share the identity map even for tasks reached several ways.
+function graphReader(tx: RawAccess, board: Board): BoardReader {
+  const indexed = new Set<string>();
+  return {
+    load: (ids, ancestorsOf) => loadTasks(tx, board, ids, ancestorsOf),
+    async consumers(ids) {
+      const sources = [...ids];
+      const consumers = new Set<string>();
+      for (let i = 0; i < sources.length; i += 100) {
+        const batch = sources.slice(i, i + 100);
+        for (const row of await tx.execute(
+          "SELECT DISTINCT consumer FROM board_links WHERE source IN (" + batch.map(() => "?").join(",") + ")",
+          ...batch,
+        )) {
+          const id = String(row.consumer);
+          if (!indexed.has(id)) consumers.add(id);
+        }
+      }
+      await loadTasks(tx, board, consumers);
+      for (const id of consumers) indexed.add(id);
+      return [...consumers].map(id => board.get(id)!);
+    },
+  };
 }
 
 // A one-call take or subscription cannot treat a cold migration page
@@ -312,11 +363,6 @@ async function executeBoard(
       for (const o of t.outcomes) for (const ref of o.requires) ids.add(ref.split(".")[0]!);
     }
     await loadTasks(tx, board, ids);
-  } else if (cmd.action === "revise" || (cmd.action === "need" && cmd.source)) {
-    for (const row of await tx.execute("SELECT body FROM board_work WHERE owner=?", task?.owner ?? who)) {
-      const w = decode(row);
-      board.set(w.taskId, w);
-    }
   } else if (task) {
     if (["claim", "submit", "accept", "reject", "resolve"].includes(cmd.action)) {
       for (const [k, w] of await hydrate(tx, [task])) board.set(k, w);
@@ -333,7 +379,7 @@ async function executeBoard(
   }
   const id = "act-" + randomUUID();
   const previousCursor = task?.cursor;
-  const dirty = applyWork(board, cmd, who, id, cursor, now, fail, proof);
+  const dirty = await applyWork(board, cmd, who, id, cursor, now, fail, graphReader(tx, board), proof);
   const changed = [];
   for (const taskId of dirty) {
     const w = board.get(taskId)!;

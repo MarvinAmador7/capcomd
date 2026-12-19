@@ -444,3 +444,29 @@ test("a failed check suggests repair and a later pass exposes the conflicting ev
     await mcp.close();
   }
 }, 120000);
+
+test("deep sourced needs reject only a path back to the requesting outcome", async () => {
+  const run = await newRun(w);
+  const worker = "agt-source";
+  const root = { ...item("wrk-root"), workers: [worker] };
+  const chain = Array.from({ length: 5 }, (_, i) => ({
+    ...item("wrk-step" + i), workers: i === 4 ? [worker] : ["driver"],
+    outcomes: [{ id: "sample", expect: "Copy", requires: [i ? "wrk-step" + (i - 1) + ".sample" : "wrk-root.sample"] }],
+  }));
+  await cli(["task", "plan", run, ...data({ version: 2, tasks: [root, ...chain] })]);
+  await cli(["task", "claim", run, root.task, "--holder", worker]);
+  const need = (outcome: string) => [
+    "task", "need", run, root.task, "--holder", worker,
+    ...data({ outcome, revision: 1, epoch: 1, ask: "Use this result?", source: "wrk-step4.sample" }),
+  ];
+  const rejected = await cli(need("sample"), true);
+  expect(rejected.error.reason).toBe("board_cycle");
+  expect(JSON.stringify(rejected)).not.toContain("wrk-step3");
+  await cli(need("live"));
+  await cli(["task", "revise", run, root.task, ...data({
+    ...current, replacement: { id: "sample", expect: "New sample" }, reason: "Change format",
+  })]);
+  const show = await cli(["task", "show", run, root.task]);
+  expect(show.task.outcomes.map((o: { revision: number }) => o.revision)).toEqual([2, 2]);
+  expect((await cli(["task", "show", run, "wrk-step4"])).task.outcomes[0].revision).toBe(2);
+}, 60_000);
