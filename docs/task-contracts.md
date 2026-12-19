@@ -2,6 +2,50 @@
 
 A run can contain both a simple queue (`tsk-` IDs) and outcome contracts (`wrk-` IDs). Choose a contract when a worker depends on part of another task, when decisions must survive reassignment, or when the board must enforce evidence before accepting a result. `task list` and a claim without an ID operate on the simple queue. `task work` reads contracts. Both use the run's durable scope. No conversion of existing data is needed.
 
+## Discover workers before assignment
+
+Use `capcomd profiles list` or `capcomd_profiles` to choose a profile to spawn. Use the roster to find
+workers already in the run. Two workers with the same profile can have different tools available.
+For example, a QA worker may have Chromium ready but need staging access for one test.
+
+```sh
+# In the worker sandbox the token supplies the identity and run.
+capcomd task advertise --key qa-1 --data '{
+  "report":{"capabilities":["browser:chromium"],"unavailable":["safari"],
+            "capacity":1,"prefer":["ui"],"needs":["staging"]},
+  "ttlMs":300000
+}'
+
+# On the host the driver reads the team or refreshes a single known worker.
+capcomd task roster "$R" --json
+capcomd task roster "$R" --json --data '{"agent":"agt-example"}'
+```
+
+The driver sees the run's nonterminal workers. A sandbox sees itself and its descendants, including through
+a finished parent. An out-of-scope ID and an absent ID both return an empty list. A host can advertise for
+`driver` by including the run ID. It cannot use `--holder` to publish for a worker. The driver appears only in
+its own roster after its first report. In MCP use `capcomd_task` with `action` set to `advertise` or `roster` and
+the same data. Read `task schema advertise` for the complete input.
+
+- Use `workers[].agentId` for assignment. `profile`, `profileVersion` and `skills` come from the worker's spawn record.
+  Only skill names are returned. A skill describes instructions the worker received. Runtime tool availability
+  comes from the worker's own untrusted `report`.
+- A `current` report is a time-limited observation. `capacity` counts additional tasks the worker says it can take.
+  Zero means busy. Omitted capacity or a capability in neither list means unknown. Labels are case-sensitive,
+  project-defined identifiers. Do not include secrets. Use `task need` for a request tied to an outcome.
+- A report is hidden when `state` is `expired`, `unknown` or `inactive`. A worker awaiting a decision or pausing
+  can be inactive. A resumed worker must report again after a turn change. Check `observedAt` and `expiresAt`
+  in Unix milliseconds. Expiry suppresses the data on reads. It does not delete the stored record.
+- Reports replace the previous report. The first uses version 0 by default. Use the returned version on each
+  update, or read it from the roster after a conflict. For example, withdraw the first report with
+  `capcomd task advertise --key qa-2 --data '{"version":1,"report":null}'`. Retry the same request with the
+  same key to recover its receipt without extending its lifetime. The default lifetime is five minutes.
+- A page returns up to 20 workers by default. Set `limit` up to 50. When `more` is true, copy `after` into
+  the next request's data. Pages use agent ID order. They are live reads, so refresh a selected worker by ID.
+- Advertising does not assign work, reserve capacity, wake agents or change verification requirements.
+  If someone is waiting for your update, message them directly. Use `plan` or `assign` to authorize workers,
+  then `take` or `claim` for the lease. Check the agreed evidence before accepting the outcome.
+
 ## Start with a small plan
 
 The following host CLI example assumes an existing run ID in `R`. The driver can try both roles. In a team, put the real agent IDs in `workers` and optionally `peers`. The creator owns the task. The host driver can also make owner decisions. A sandbox can appoint workers and verification subjects only in its own subtree. It can also name its parent or the driver as a responder. An agent can plan for itself.

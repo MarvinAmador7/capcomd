@@ -92,21 +92,22 @@ queue page and claiming separately with taking one assignment and its context to
 | P0 | Atomic acquisition | Implemented for claimable contracts. One call returns an assignment and current context. |
 | P1 | Verification-directed recovery | Implemented as read-only guidance. Recover the selected submission, distinguish a failure from an interruption, preserve independent decisions and identify the affected check. The owner chooses whether to retry, request repair or accept with fresh proof. The acceptance and merge gates remain strict. |
 | P1 | Incremental dependency evaluation | Implemented. A sourced need checks its ancestors for a path back to the requester. A revision follows consumers, advancing each affected outcome once. Unconnected assignments add no contract reads. |
-| P1 | Efficiency telemetry | Initial per-principal counters in `task stats`. Extend measurements to accepted outcomes and replayable comparative workloads. |
+| P1 | Efficiency telemetry | Implemented. Compare calls and board bytes per accepted outcome on the same workload with `task stats`. |
+| P2 | Capability discovery | Implemented. Workers report current capabilities and needs with `task advertise`. Planners see their team with `task roster`. |
 | P2 | Capability matching | Proposed. Allow worker-defined capabilities, preferences and capacity to influence ranking within authorized assignments. Preserve explicit claims, fairness and a reason for the choice. |
 
 ### How a project team could use matching
 
-Today the planner can inspect project profiles, choose a worker and assign a contract. The board checks access, availability of work and lease ownership. The proposed matcher would use the same profiles and board. A profile describes what the worker can do. The running worker can report what tools it has available and how much work it can take. The contract describes what an outcome needs.
+Profiles describe candidates for a new spawn. The [run roster](task-contracts.md#discover-workers-before-assignment) describes existing workers. Two workers can share a profile and have different tools available right now. The planner chooses who should work on an outcome and records that assignment with real worker IDs.
 
 For a password reset feature, the planner could choose an API specialist, a UI specialist and a tester. Once the owner accepts an example error response, UI work can proceed while staging is unavailable. When the endpoint is ready, the planner could ask which authorized tester has a browser and spare capacity. An idle worker could ask the inverse question to prioritize work that unblocks a teammate.
 
 Matching should explain its recommendation or report the missing capability to the owner. The owner still controls assignment, an explicit claim remains available, `take` still checks eligibility atomically, and acceptance still requires the agreed proof. A profile tag cannot grant access or prove that a test ran.
 
-A possible **future** preference object follows. It is not accepted by the current CLI.
+A worker can already describe its preferences with this `task advertise` payload. Automatic ranking is still a proposal.
 
 ```json
-{"capabilities":["typescript","testing"],"prefer":["unblock-dependents"],"capacity":2}
+{"report":{"capabilities":["typescript","testing"],"prefer":["unblock-dependents"],"capacity":2}}
 ```
 
 ### What to measure

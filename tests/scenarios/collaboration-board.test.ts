@@ -470,3 +470,69 @@ test("deep sourced needs reject only a path back to the requesting outcome", asy
   expect(show.task.outcomes.map((o: { revision: number }) => o.revision)).toEqual([2, 2]);
   expect((await cli(["task", "show", run, "wrk-step4"])).task.outcomes[0].revision).toBe(2);
 }, 60_000);
+
+test("workers advertise as themselves, the driver discovers them before assignment, and reports end with the turn", async () => {
+  const run = await newRun(w);
+  const roster = (query = {}) => cli(["task", "roster", run, ...data(query)]);
+  expect((await roster()).workers).toEqual([]);
+  const file = (name: string) => join(w.dir, "s", "roster-" + name);
+  const read = (name: string) => JSON.parse(readFileSync(file(name), "utf8"));
+  const worker = await spawnRoot(w, run, "worker", w.script("advertiser", `
+set -e
+capcomd task advertise --data '{"report":{"capabilities":["browser"],"capacity":1,"needs":["staging"]}}' --key ready > "$S/roster-receipt"
+for i in $(seq 1 300); do test -f "$S/roster-other" && break; sleep .1; done
+capcomd task roster > "$S/roster-self"
+capcomd task roster --data "{\\"agent\\":\\"$(cat "$S/roster-other")\\"}" > "$S/roster-hidden"
+if capcomd task advertise --data '{"agent":"driver","report":{"capacity":2}}'; then exit 3; fi
+capcomd task take --key no-assignment > "$S/roster-take"
+touch "$S/roster-seen"
+for i in $(seq 1 300); do test -f "$S/roster-stop" && break; sleep .1; done
+capcomd result --summary "reported"
+`));
+  const other = await spawnRoot(w, run, "worker", w.script("other-advertiser", `
+set -e
+capcomd task advertise --data '{"report":{"capacity":0,"unavailable":["browser"]}}' --key busy > "$S/roster-busy"
+for i in $(seq 1 300); do test -f "$S/roster-stop" && break; sleep .1; done
+capcomd result --summary "busy"
+`));
+  try {
+    writeFileSync(file("other"), other);
+    for (let i = 0; i < 300 && (!existsSync(file("seen")) || !existsSync(file("busy"))); i++) await Bun.sleep(100);
+    expect(read("receipt")).toMatchObject({ version: 1, agentId: worker });
+    expect(read("self").workers.map((x: any) => x.agentId)).toEqual([worker]);
+    expect(read("hidden").workers).toEqual([]);
+    expect(read("take").taken).toBe(false);
+    await cli(["task", "advertise", run, "--holder", worker, ...data({ version: 1, report: null })], true);
+    const page = await roster({ limit: 1 });
+    expect(page.more).toBe(true);
+    const rest = await roster({ after: page.after });
+    expect(rest.more).toBe(false);
+    expect([...page.workers, ...rest.workers].map(x => x.agentId)).toEqual([worker, other].sort());
+    expect((await roster({ agent: worker })).workers).toMatchObject([{
+      agentId: worker, state: "current", version: 1, report: { capacity: 1, capabilities: ["browser"], needs: ["staging"] },
+    }]);
+    expect((await roster({ agent: other })).workers[0].report).toMatchObject({ capacity: 0, unavailable: ["browser"] });
+    const mcp = new Client({ name: "roster-test", version: "1" }, { capabilities: {} });
+    try {
+      await mcp.connect(new StdioClientTransport({
+        command: "bun", args: [join(import.meta.dir, "../../src/cli/index.ts"), "mcp"],
+        cwd: w.dir, stderr: "ignore", env: { ...process.env, ...w.env } as Record<string, string>,
+      }));
+      const call: any = await mcp.callTool({
+        name: "capcomd_task", arguments: { runId: run, action: "roster", data: { agent: worker } },
+      });
+      expect(JSON.parse(call.content[0].text).workers).toEqual((await roster({ agent: worker })).workers);
+      const ack: any = await mcp.callTool({
+        name: "capcomd_task", arguments: { runId: run, action: "advertise", key: "driver-ready", data: { report: { capacity: 1 } } },
+      });
+      expect(JSON.parse(ack.content[0].text)).toMatchObject({ agentId: "driver", version: 1 });
+      expect((await roster({ agent: "driver" })).workers[0].report.capacity).toBe(1);
+    } finally {
+      await mcp.close();
+    }
+  } finally {
+    writeFileSync(file("stop"), "done");
+  }
+  await waitAll(w, run, [worker, other]);
+  expect((await roster()).workers.map((x: any) => x.agentId)).toEqual(["driver"]);
+}, 120000);

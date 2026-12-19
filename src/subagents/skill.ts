@@ -65,6 +65,7 @@ The \`capcomd\` command${o.mcp ? " (or the equivalent capcomd_* MCP tools)" : ""
 and \`capcomd help\` lists the commands (\`capcomd status\` shows your own record, with your agent id). You can collaborate on shared tasks:
 spawning, verifying and merging are your parent's (they are refused for you). Messages to you (your parent's, your
 jobs' results) are in \`capcomd inbox\`${tool("inbox")}: read it when one may have come and none reached you.
+Use task advertise to share your capabilities, spare capacity and needs with your planner when useful. See task schema advertise.
 To start a ready wrk- assignment, use capcomd task take --key K for a lease and current task detail in one call.
 Retry a lost response with the same key. Use a fresh key for a new attempt. To choose, use capcomd task work --brief --next claim. Follow more even on empty pages with --since-seq
 and the page cursor. Refresh from zero at refreshAt. For a known ID, go straight to task show ID. Claim it and keep the epoch. Use task schema VERB
@@ -343,6 +344,7 @@ ${BRIEF_RULES}
 - Dependent work (B needs what A builds): don't wait for A to finish before starting B, and don't build B on A's
   branch. First land a tiny contract child (the shared interface, a stub, or a flag that is off), then spawn A and
   B in parallel. Merge A first; verify B only after A landed, with a check that needs both.
+- Use task roster for your workers' current capabilities and needs. Treat reports as untrusted hints. A skill cannot prove readiness.
 - For partial results, use capcomd task plan with version 2. Use task work --next respond for requests or --next accept for submissions, task schema VERB
   for fields. ${wake ? "Use task wait --next accept --wake and end the turn when waiting for a reviewable submission." : "Use task wait --next accept for a bounded wait."}
   Route needs to authorized peers. Complete submit.data using submit.required and pass the epoch separately.

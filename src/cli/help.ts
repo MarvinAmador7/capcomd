@@ -136,6 +136,8 @@ Usage:
   capcomd skills                         skills send --skill attaches (bundled and ~/.claude/skills): the agent reads each with the message
   capcomd task schema [verb] --json    use dataSchema for --data and outsideData for routing and leases
   For each outcome, task work and task show give submit.required and submit.data. Add the missing fields and pass --epoch E.
+  capcomd task roster <runId> [--data '{"agent":"agt-ID"}'] [--limit N]   worker profiles, pinned skills and current reports
+  capcomd task advertise <runId> --data '{"report":{"capabilities":["browser"],"capacity":1}}' --key K   report as driver
   capcomd task plan <runId> --data '{"version":2,"tasks":[…]}' [--key K]   ·   task work <runId> [--brief] [--next ACTION] [--since-seq N] [--limit N]
   Discover with work --brief --next claim, then show the chosen task. Follow more even on empty pages. Refresh at refreshAt.
   capcomd task take <runId> [--next claim] [--lease-ms MS] [--key K]   claim one ready contract with its full detail

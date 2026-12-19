@@ -256,6 +256,8 @@ async function taskCommand({ positionals, values, json }: Cmd): Promise<number> 
     const cmd = S.boardCommand({action:sub,task:positionals[3],data:jsonish(values.data),vfy:sub==="recover"?values.vfy:undefined,key,epoch:num("epoch"),leaseMs:lease,
       brief:values.brief as boolean | undefined,next:values.next as string | undefined,
       since:num("since-seq"),limit:num("limit"),timeoutMs:num("timeout-ms")});
+    if (cmd.action === "advertise" && values.holder !== undefined && values.holder !== "driver")
+      usage("Advertise from the worker itself. The host can advertise only as driver.");
     r = await S.boardWork(runId,String(values.holder ?? "driver"),cmd,key);
   }
   else if (sub === "add") r = await S.taskAdd(runId, { title: (values.title as string | undefined) ?? positionals[3] ?? usage("--title required"), data: jsonish(values.data), key, after: ((values.after as string[] | undefined) ?? []).flatMap((x) => x.split(",")).map((x) => x.trim()).filter(Boolean) });

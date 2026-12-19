@@ -745,6 +745,7 @@ export const scopeActor = actor({
           params_hash TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
         )`);
       await database.execute(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, version INTEGER NOT NULL, writer TEXT, updated_at INTEGER NOT NULL)`);
+      await database.execute("CREATE INDEX IF NOT EXISTS agents_by_parent ON agents_v2(parent,agent_id)");
       for (const sql of BOARD_SQL) await database.execute(sql);
       await addColumn(database, "board_tasks", "after_ids", "TEXT");
       await addColumn(database, "kv", "deleted", "INTEGER NOT NULL DEFAULT 0");

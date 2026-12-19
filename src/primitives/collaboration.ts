@@ -34,6 +34,16 @@ const page = { since: z.number().int().nonnegative().default(0), limit: z.number
 export const WORK_SCAN = 150;
 export const nextAction = z.enum(["respond", "accept", "reject", "submit", "claim", "resolve", "route", "withdraw", "release", "assign", "wait"]);
 export type NextAction = z.infer<typeof nextAction>;
+// Project-defined labels, never instructions, command lines or credentials.
+const labels = z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,63}$/)).max(16)
+  .refine(xs => new Set(xs).size === xs.length, "Duplicate labels").default([]);
+const report = z.strictObject({
+  capabilities: labels.describe("Capabilities you can use now."),
+  unavailable: labels.describe("Explicitly unavailable. An omitted capability is unknown."),
+  capacity: z.number().int().min(0).max(1024).optional().describe("Additional tasks you can take now. Zero means busy."),
+  prefer: labels.describe("Work preferences, advisory only."),
+  needs: labels.describe("Resources or decisions you need. Use task need for a specific outcome."),
+}).refine(r => !r.capabilities.some(x => r.unavailable.includes(x)), "A capability cannot be both present and unavailable");
 export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("plan"), version: z.literal(2), tasks: z.array(plan).min(1).max(100) }),
   z.strictObject({
@@ -46,6 +56,19 @@ export const WorkCommand = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("take"), next: z.literal("claim").default("claim"), leaseMs })
     .describe("Atomically take the oldest claimable contract and return its current detail. Use a fresh key for each attempt."),
+  z.strictObject({
+    action: z.literal("advertise"),
+    version: z.number().int().nonnegative().default(0).describe("Previous report version, initially 0. Read task roster to refresh."),
+    report: report.nullable().describe("Replace your own report, or send null to withdraw it."),
+    ttlMs: z.number().int().min(1000).max(3600000).default(300000),
+  }).describe("Publish current capabilities and availability for your run. Retry the same write with the same key."),
+  z.strictObject({
+    action: z.literal("roster"),
+    agent: principal.optional().describe("Look up one worker in your subtree."),
+    after: principal.optional().describe("Resume from the previous roster page's after value."),
+    limit: z.number().int().min(1).max(50).default(20),
+  }).refine(q => !q.agent || !q.after, "Use agent or after, not both.")
+    .describe("Read live workers, pinned profile skills and current self-reports. Follow after while more is true."),
   z.strictObject({ action: z.literal("stats"), scope: z.enum(["self", "run"]).optional() })
     .describe("Read your board effort and outcomes. Driver only: scope=run includes team totals and verification repeats."),
   z.strictObject({ action: z.literal("recover"), task, outcome: id, vfy: id.optional() })
