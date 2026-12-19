@@ -18,9 +18,10 @@ function fixture() {
   db.run("CREATE TABLE scope_events (seq INTEGER PRIMARY KEY, type TEXT, idem_key TEXT UNIQUE)");
   db.run("CREATE TABLE scope_meta (k TEXT PRIMARY KEY, v TEXT)");
   for (const sql of BOARD_SQL) db.run(sql);
-  const stats = { bodies: 0 };
+  const stats = { bodies: 0, statements: 0 };
   const tx = {
     execute: async (sql: string, ...args: any[]) => {
+      stats.statements++;
       const rows = db.query(sql).all(...args);
       if (sql.startsWith("SELECT") && sql.includes("body")) stats.bodies += rows.length;
       return rows;
@@ -321,6 +322,174 @@ test("recovery traces exact outcome edges, retains independent decisions and bou
     const impact = (await read()).impact as { dependents: string[]; truncated: boolean };
     expect(impact.truncated).toBe(true);
     expect(impact.dependents).toHaveLength(100);
+  } finally {
+    db.close();
+  }
+});
+
+const assignment = (task: string, requires: string[] = [], after: string[] = []) => ({
+  ...item(0), task, after,
+  outcomes: [{ id: "source", expect: "Reference", requires }, { id: "other", expect: "Independent" }],
+});
+const root = { task: "wrk-root", outcome: "source", revision: 1 };
+const revise = (requires: string[] = []) => ({
+  ...root, reason: "New edition", replacement: { id: root.outcome, expect: "New", requires },
+});
+
+test("unrelated assignments do not increase need or revision reads, and a diamond preserves cursor order", async () => {
+  const { db, run, plan, stats } = fixture();
+  try {
+    await plan(
+      assignment("wrk-base"), assignment(root.task),
+      assignment("wrk-z", ["wrk-root.source"]), assignment("wrk-a", ["wrk-root.source"]),
+      assignment("wrk-join", ["wrk-a.source", "wrk-z.source"]), assignment("wrk-final", [], ["wrk-join"]),
+    );
+    for (let i = 0; i < 10; i++)
+      await plan(...Array.from({ length: 100 }, (_, j) => assignment("wrk-unrelated" + (i * 100 + j))));
+    await run("claim", { task: root.task });
+    stats.bodies = 0;
+    const need = await run("need", { ...root, source: "wrk-base.source", epoch: 1, ask: "Source?" });
+    expect(stats.bodies).toBe(2);
+    stats.bodies = 0;
+    await run("revise", revise());
+    expect(stats.bodies).toBe(5);
+    const events = db.query("SELECT task_id FROM board_history WHERE seq>? ORDER BY seq").values(need.cursor as number);
+    expect(events.flat()).toEqual(["wrk-root", "wrk-z", "wrk-a", "wrk-join", "wrk-final"]);
+    const revisions = (task: string) => db.query(
+      "SELECT json_extract(body,'$.outcomes[0].revision'),json_extract(body,'$.outcomes[1].revision') FROM board_work WHERE task_id=?",
+    ).values(task)[0];
+    expect(revisions("wrk-join")).toEqual([2, 1]);
+    expect(revisions("wrk-final")).toEqual([2, 2]);
+    expect(revisions("wrk-base")).toEqual([1, 1]);
+  } finally {
+    db.close();
+  }
+});
+
+test("cycle checks follow exact named, sibling, whole-task and dynamic edges before writing", async () => {
+  const { db, run, plan, stats } = fixture();
+  try {
+    await plan(
+      assignment(root.task),
+      { ...assignment("wrk-mid", ["wrk-root.source"]), outcomes: [
+        { id: "source", expect: "First", requires: ["wrk-root.source"] },
+        { id: "other", expect: "Later", requires: ["wrk-mid.source"] },
+      ] },
+      assignment("wrk-dynamic"), assignment("wrk-leaf", [], ["wrk-dynamic"]),
+    );
+    const dynamic = { task: "wrk-dynamic", outcome: "source", revision: 1 };
+    await run("claim", { task: root.task });
+    await run("claim", { task: dynamic.task });
+    const { need } = await run("need", { ...dynamic, source: "wrk-mid.other", epoch: 1, ask: "Cite?" });
+    const before = db.query("SELECT * FROM board_history ORDER BY seq").all();
+    const path = "wrk-root.source → wrk-leaf.other → wrk-dynamic.source → wrk-mid.other → wrk-mid.source → wrk-root.source";
+    await expect(run("need", { ...root, epoch: 1, source: "wrk-leaf.other", ask: "Use?" })).rejects.toThrow(path);
+    await expect(run("revise", revise(["wrk-leaf.other"]))).rejects.toThrow(path);
+    await expect(run("revise", revise(["wrk-root.source"]))).rejects.toThrow("cycle");
+    await expect(run("revise", revise(["wrk-leaf.unknown"]))).rejects.toThrow("unauthorized");
+    await expect(run("need", { ...root, epoch: 1, source: "wrk-ghost.x", ask: "Use?" })).rejects.toThrow("unauthorized");
+    expect(db.query("SELECT * FROM board_history ORDER BY seq").all()).toEqual(before);
+
+    // A link to an independent sibling does not form a cycle. Withdrawal
+    // also cuts the reverse path, including the whole-task edge beyond it.
+    await run("need", { ...root, epoch: 1, source: "wrk-dynamic.other", ask: "Independent?" });
+    await run("withdraw", { ...dynamic, need, reason: "Alternative" });
+    stats.bodies = 0;
+    await run("revise", revise(["wrk-leaf.other"]));
+    expect(stats.bodies).toBe(3);
+    const show = async (task: string) => (await run("show", { task })).task as { outcomes: { revision: number }[] };
+    expect((await show("wrk-mid")).outcomes.map(o => o.revision)).toEqual([2, 2]);
+    expect((await show("wrk-leaf")).outcomes.map(o => o.revision)).toEqual([1, 1]);
+  } finally {
+    db.close();
+  }
+});
+
+test("a worker assigned by two owners cannot probe the other owner's source", async () => {
+  const { db, run, plan } = fixture();
+  try {
+    await plan(assignment(root.task));
+    await run("plan", { version: 2, tasks: [assignment("wrk-private")] }, "agt-owner");
+    await run("claim", { task: root.task }, "agt-assistant");
+    for (const source of ["wrk-private.source", "wrk-private.unknown", "wrk-missing.source"])
+      await expect(run("need", { ...root, source, ask: "Read?", epoch: 1 }, "agt-assistant")).rejects.toThrow("forbidden");
+    await expect(run("revise", revise(["wrk-private.source"]))).rejects.toThrow("unauthorized");
+  } finally {
+    db.close();
+  }
+});
+
+test("revision exceeds the preview limit and a resolved need reopens without stale offers", async () => {
+  const { db, run, plan, stats } = fixture();
+  try {
+    await plan(assignment(root.task), assignment("wrk-dynamic"));
+    const d = { task: "wrk-dynamic", outcome: "source", revision: 1 };
+    for (const task of [d.task, root.task]) await run("claim", { task });
+    const { need } = await run("need", { ...d, epoch: 1, ask: "Read?", source: "wrk-root.source" });
+    const { offer } = await run("respond", { ...d, need, text: "New source" });
+    const { submission } = await run("submit", { ...root, epoch: 1, artifact: "book" });
+    await run("accept", { ...root, submission, reason: "OK" });
+    await run("resolve", { ...d, need, offer });
+    const pending = await run("submit", { ...d, epoch: 1, artifact: "text", inputs: [submission] });
+    await plan(...Array.from({ length: 100 }, (_, i) => assignment("wrk-child" + i, ["wrk-dynamic.source"])));
+    await plan(assignment("wrk-tail", ["wrk-child99.source", "wrk-child0.source"]));
+    stats.bodies = 0;
+    await run("revise", revise());
+    expect(stats.bodies).toBe(103);
+    const tail = await run("show", { task: "wrk-tail" });
+    expect(tail.task).toMatchObject({ outcomes: [{ revision: 2 }, { revision: 1 }] });
+    await expect(run("accept", { ...d, submission: pending.submission, reason: "old" })).rejects.toThrow("revision");
+    await expect(run("resolve", { ...d, revision: 2, need, offer })).rejects.toThrow("offer");
+    await expect(run("submit", { ...d, revision: 2, epoch: 1, artifact: "stale", inputs: [submission] })).rejects.toThrow("unresolved");
+    await run("revise", { ...revise(), revision: 2 });
+    expect((await run("show", { task: "wrk-tail" })).task).toMatchObject({ outcomes: [{ revision: 3 }, { revision: 1 }] });
+  } finally {
+    db.close();
+  }
+});
+
+test("a deep cycle crosses bounded read batches and stops at the exact sibling", async () => {
+  const { db, run, plan, stats } = fixture();
+  try {
+    await plan(item(0));
+    for (let i = 1; i <= 300; i += 100) {
+      await plan(...Array.from({ length: 100 }, (_, j) => {
+        const t = item(i + j);
+        return { ...t, outcomes: [t.outcomes[0]] };
+      }));
+    }
+    const task = item(0).task;
+    await run("claim", { task });
+    const ask = (outcome: string) => run("need", {
+      task, outcome, revision: 1, epoch: 1, ask: "Need final result", source: "wrk-paper300.source",
+    });
+    stats.statements = stats.bodies = 0;
+    await expect(ask("source")).rejects.toThrow("cycle");
+    expect(stats.bodies).toBe(301);
+    expect(stats.statements).toBeLessThan(12);
+    await ask("independent");
+    await expect(run("revise", {
+      ...revise(["wrk-paper0.independent"]), task,
+    })).rejects.toThrow("cycle");
+  } finally {
+    db.close();
+  }
+});
+
+test("a worker can learn that a dependency is circular without seeing private intermediate tasks", async () => {
+  const { db, run, plan } = fixture();
+  try {
+    await plan(
+      assignment(root.task),
+      { ...assignment("wrk-private", ["wrk-root.source"]), workers: ["driver"] },
+      assignment("wrk-visible", ["wrk-private.source"]),
+    );
+    await run("claim", { task: root.task }, "agt-assistant");
+    const need = { ...root, epoch: 1, ask: "Input?", source: "wrk-visible.source" };
+    await expect(run("need", need, "agt-assistant")).rejects.toThrow(
+      /^cycle Circular dependency\. Ask the owner to inspect the dependency path\.$/,
+    );
+    await expect(run("revise", revise([need.source]))).rejects.toThrow("wrk-private.source");
   } finally {
     db.close();
   }
