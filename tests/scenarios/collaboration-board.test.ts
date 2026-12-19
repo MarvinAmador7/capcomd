@@ -205,6 +205,19 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   const again = await task("submit", { ...current, revision: 2, epoch: 2, artifact: "schema.txt", commit });
   await task("accept", { ...current, revision: 2, submission: again.id, vfy }, true);
   expect(await recover()).toMatchObject({ action: "verify", blockers: ["stale_verification"] });
+  await task("claim", {}, true);
+  const stats = ["task", "stats", run, ...data({ scope: "run" })];
+  const summary = await cli(stats);
+  expect(await cli(stats)).toEqual(summary);
+  expect(summary).toMatchObject({
+    scope: "run",
+    effort: { claims: 2, firstClaims: 1, claimFailures: 1, submissions: 2, accepted: 1, verified: 1, recoveries: 5 },
+    perAccepted: { calls: summary.effort.calls, boardBytes: summary.effort.boardBytes },
+    verification: { attempts: 2, repeats: 0, repeatPasses: 0 },
+  });
+  expect(summary.effort.recoveryContextBytes).toBeGreaterThan(0);
+  await cli(["verify", run, "--ref", "schema", "--check", "unit", "--key", "recheck"]);
+  expect((await cli(stats)).verification).toMatchObject({ attempts: 3, repeats: 1, repeatPasses: 1 });
 }, 120000);
 
 test("sandbox worker can wait across a response, retain a checkpoint and cannot grant itself owner powers", async () => {
@@ -223,6 +236,7 @@ capcomd task take --next claim --key mine --lease-ms 120000 > "$S/claim"
 capcomd task wait --next submit --wake --key mine-ready > "$S/available"
 capcomd inbox > "$S/immediate"
 capcomd task stats > "$S/counters"
+if capcomd task stats --data '{"scope":"run"}'; then exit 3; fi
 capcomd task work wrk-worker > "$S/worker-view"
 capcomd task checkpoint wrk-worker --epoch 1 --data '{"note":"keep this"}'
 capcomd task need wrk-worker --epoch 1 --key request --data '{"outcome":"sample","revision":1,"ask":"Example?"}' > "$S/tmp"

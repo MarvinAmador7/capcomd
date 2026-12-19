@@ -46,7 +46,8 @@ export const WorkCommand = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("take"), next: z.literal("claim").default("claim"), leaseMs })
     .describe("Atomically take the oldest claimable contract and return its current detail. Use a fresh key for each attempt."),
-  z.strictObject({ action: z.literal("stats") }).describe("Read your own board acquisition and action wake counts."),
+  z.strictObject({ action: z.literal("stats"), scope: z.enum(["self", "run"]).optional() })
+    .describe("Read your board effort and outcomes. Driver only: scope=run includes team totals and verification repeats."),
   z.strictObject({ action: z.literal("recover"), task, outcome: id, vfy: id.optional() })
     .describe("Owner only. Inspect a submitted outcome, its dependents and the next safe action. Omit vfy for the latest matching named check."),
   z.strictObject({ action: z.literal("history"), task, ...page }),

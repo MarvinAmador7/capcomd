@@ -73,9 +73,16 @@ If the UI worker disappears, a replacement can take the assignment after lease e
 
 The same protocol works for a report. A researcher can submit a source, an editor can request a citation correction and a designer can keep working with an independently approved chart.
 
-### Reading the first counters
+### Measuring a team
 
-`task stats` reports this identity's totals within the run. Compare `taken` with `empty` to see whether a worker tries to start too early. A `takeReplays` increment means the same request was answered again. It does not represent another assignment. Compare `subscriptions`, `matches` and `deadlines` for durable action waits. Their difference includes outstanding and cancelled subscriptions. Named-task waits, blocking reads and explicit claims are separate. These counters do not establish verification or measure model tokens.
+Workers can use `task stats` to see how often they acquire work, lose a race or submit an artifact.
+The driver can use `task stats "$R" --data '{"scope":"run"}' --json` to compare [effort per accepted outcome](task-contracts.md#measuring-effort).
+Use fresh runs with the same acceptance requirements. Check the number of accepted outcomes and the proof
+before comparing calls or bytes. Multiple acceptances of revised work can make the ratio look better.
+
+Replay the same 20 tasks with `bun test tests/unit/board-workforce.test.ts -t "compare identical queues"`.
+The test counts the planner's batch, every worker request and each decision. It compares reading a full
+queue page and claiming separately with taking one assignment and its context together.
 
 ## Roadmap and measures
 

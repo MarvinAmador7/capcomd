@@ -57,10 +57,38 @@ use the configured wake horizon (normally six hours). Blocking waits default to 
 can shorten the wait to 1–90,000 ms. Claim notifications give one eligible sleeper 30 seconds to act before another
 sleeper gets a chance if work remains. Active workers can still take immediately.
 
-Read `capcomd task stats "$R" --json` for the caller's cumulative counts in this run. `taken` and `empty` count new take
-results. `takeReplays` counts successful key replays. `subscriptions`, `matches` and `deadlines` count durable action waits
-and their deliveries. Cancellation produces no delivery. Explicit claims, ordinary reads, blocking waits and waits on
-one named task are outside these counts. Use `action:"stats"` or `action:"take"` in MCP.
+### Measuring effort
+
+```sh
+capcomd task stats "$R" --json
+capcomd task stats "$R" --data '{"scope":"run"}' --json
+```
+
+The first command returns only the caller's totals. Only the driver can use the second command to sum across
+principals. In MCP use `action: "stats"` and optionally `data: {"scope":"run"}`. Reading stats leaves the numbers
+unchanged. Counters persist across restarts. They carry no task text, artifact names or verification IDs.
+
+| Field | Interpretation |
+| --- | --- |
+| `counts` | `taken` and `empty` count new take results. `takeReplays` counts successful take retries with the same key. `subscriptions`, `matches` and `deadlines` describe durable action waits. Outstanding or cancelled waits have no delivery. |
+| `effort.calls`, `boardBytes` | Successful contract board responses and their compact UTF-8 JSON size. Includes key replays. Excludes stats, blocking wait probes, wake subscriptions, failed calls and internal claim and proof steps. Measures the board response before CLI, MCP or sandbox formatting, truncation and extra recovery guidance. Model tokens and transport bytes require separate measurements. |
+| `replays`, `claims`, `claimFailures`, `takeovers` | Successful key replays across mutations, new leases including takes, explicit claims rejected by board policy, and acquisitions replacing expired holders. An empty take is separate. Rejections are counted after rollback on a best-effort basis. |
+| `firstClaimMs`, `firstClaims`, `acceptMs` | Total milliseconds from planning to each task's first claim, its sample count, and total time from planning to each acceptance. Divide by `firstClaims` or `accepted` respectively. These include dependencies and queue time. |
+| `submissions`, `rejections`, `accepted`, `verified`, `delivered` | The caller's submissions and decisions. Each accepted revision counts once, even if later revised. `verified` counts acceptances backed by a verification receipt. `delivered` credits the submitter if still assigned at acceptance. |
+| `reassignments` | Changes to the worker set. Reordering workers and editing peers alone do not count. |
+| `needMs`, `closedNeeds`, `wakeMs` | Total time from opening each request to resolution or withdrawal, number of timed requests, and total time from subscription to action match or deadline. Overlapping waits add together. These durations cannot establish idle time. |
+| `claimWakes`, `emptyAfterWake` | Claim signals and occasions when the next fresh take was empty before a successful claim. Multiple signals coalesce for this comparison. This suggests contention and cannot establish that a wake was unnecessary. |
+| `recoveries`, `recoveryContextBytes` | Recovery reads and their share of board bytes before live review. |
+
+The run view adds `perAccepted` with calls and board bytes divided by acceptance decisions across the team.
+It is `null` until a decision accepts an outcome. New effort counters start on upgrade. If `priorHistory` is
+true, the board already had history at that point. Use a fresh run for comparisons.
+
+Run-wide `verification` covers all verification operations, including those outside tasks and before upgrade.
+`attempts` includes running operations. `passed` and `failed` count terminal results. `repeats` counts attempts
+after the first with identical verification parameters, commit, target SHA and combined tree. `repeatPasses`
+counts additional passes in those groups. Incomplete subjects are never grouped. A new revision can require
+a fresh check even when the subject matches. These numbers cannot authorize acceptance or skipping a check.
 
 ## Find work without reading every outcome
 

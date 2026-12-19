@@ -1,5 +1,5 @@
 import { dispatchBoard } from "./board-wakes";
-import { countBoard } from "./board-actions";
+import { countBoard } from "./board-metrics";
 import { BOARD_SQL, boardTx, type BoardCall } from "./board-work";
 import { goalState } from "../core/goal-state";
 import { countStatuses, reviewAgent, reviewOp, type ReviewSnapshot } from "../core/review";
@@ -2064,8 +2064,12 @@ export const scopeActor = actor({
       let result: Record<string, unknown> = {};
       const notified: string[] = [];
       let alarm: number | undefined;
+      let claimFailed = false;
       await txn(c, async tx => {
-        result = await boardTx(tx, params, (code, msg) => fail("board_" + code, msg), addEvent, !!await archivedOf(tx),
+        result = await boardTx(tx, params, (code, msg) => {
+          claimFailed = params.cmd.action === "claim";
+          return fail("board_" + code, msg);
+        }, addEvent, !!await archivedOf(tx),
           async (to, taskId, action, id) => {
             // The board remains the inbox for idle agents. A live recipient gets
             // one pointer, never a peer's text or an implicit answer to an ask.
@@ -2076,7 +2080,12 @@ export const scopeActor = actor({
               body:"Board " + action + ". Read capcomd task show " + taskId + " before acting." });
             notified.push(to);
           }, async () => { alarm = (await dispatchBoard(tx, addEvent)).schedule; });
-      }, { name: "scopeBoard" });
+      }, { name: "scopeBoard" }).catch(async error => {
+        // A denied claim rolls back. Never commit failed work for telemetry
+        // or replace the original board error if the counter cannot be saved.
+        if (claimFailed) await countBoard(c.db, params.who, { claimFailures: 1 }).catch(() => {});
+        throw error;
+      });
       if (alarm !== undefined) await c.schedule.at(alarm, "boardAlarm", { at: alarm });
       if (notified.length) messagesChanged(c, notified);
       return result;
@@ -2364,7 +2373,7 @@ export const scopeActor = actor({
         if (recurring(w.filter)) { const before = w.slot; next = await fireSlot(tx, w, addEvent as AddEvent); seq = wakeRow(((await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", w.wakeId)) as any[])[0]).slot > before ? 1 : null; return; }
         seq = await fireWake(tx, w, w.filter.kind === "timer" ? { text: "its check-in time came", by: "time" } : { text: "its deadline passed before what it waited for happened", by: "deadline" }, null, addEvent as AddEvent);
         if (seq !== null && w.filter.kind === "events" && w.filter.boardAction)
-          await countBoard(tx, w.agentId, "deadlines");
+          await countBoard(tx, w.agentId, { deadlines: 1, wakeMs: Math.max(0, Date.now() - w.createdAt) });
       }, { name: "scopeWakeTimer" });
       if (next !== null) await c.schedule.at(next, "wakeTimer", { wakeId: params.wakeId });
       return { fired: seq !== null };

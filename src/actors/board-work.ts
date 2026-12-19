@@ -19,7 +19,8 @@ import {
   type Fail,
   type Work,
 } from "../primitives/collaboration";
-import { ACTION_SQL, actionBoundary, actionPage, availableAction, boardStats, countBoard, indexActions, readers } from "./board-actions";
+import { ACTION_SQL, actionBoundary, actionPage, availableAction, indexActions, readers } from "./board-actions";
+import { boardStats, measureMutation, measureResponse, type Delta } from "./board-metrics";
 import { recoveryContext } from "./board-recovery";
 import { paramsHash } from "../primitives/policy";
 
@@ -261,11 +262,21 @@ export async function boardTx(
   notify: Notify,
   afterIndex?: () => Promise<void>,
 ): Promise<Record<string, unknown>> {
+  const delta: Delta = {};
+  const result = await executeBoard(tx, p, delta, fail, append, archived, notify, afterIndex);
+  if (p.cmd.action !== "stats") await measureResponse(tx, p.who, p.cmd, delta, result);
+  return result;
+}
+
+async function executeBoard(
+  tx: RawAccess, p: BoardCall, delta: Delta, fail: Fail, append: Append, archived: boolean, notify: Notify,
+  afterIndex?: () => Promise<void>,
+): Promise<Record<string, unknown>> {
   const { cmd, who, key } = p;
+  if (cmd.action === "stats") return boardStats(tx, who, cmd.scope === "run", fail);
   const now = Date.now();
   const cursor = await head(tx);
   if ("since" in cmd && cmd.since > cursor) return fail("conflict", "Cursor ahead of this run");
-  if (cmd.action === "stats") return boardStats(tx, who);
   const read = ["work", "wait", "show", "history", "recover"].includes(cmd.action);
   const idem = !read && key ? JSON.stringify([who, key]) : null;
   if (idem) {
@@ -273,8 +284,9 @@ export async function boardTx(
     if (prior) {
       if (prior.hash !== paramsHash(cmd)) return fail("conflict", "Key already used for a different request");
       const result = JSON.parse(String(prior.result));
+      delta.replays = 1;
       if (cmd.action !== "take") return result;
-      await countBoard(tx, who, "takeReplays");
+      delta.takeReplays = 1;
       return acquisition(tx, who, result, fail);
     }
   }
@@ -287,11 +299,11 @@ export async function boardTx(
     if ((await tx.execute("SELECT k FROM scope_meta WHERE k='ended'")).length) return fail("conflict", "Run has ended");
     // Reuse the explicit claim inside this same scope transaction. Its history
     // stays a claim and its fencing and eligibility checks cannot diverge.
-    const claim = match.taskId ? await boardTx(tx, {
+    const claim = match.taskId ? await executeBoard(tx, {
       who, cmd: { action: "claim", task: match.taskId, leaseMs: cmd.leaseMs },
-    }, fail, append, archived, notify, afterIndex) : null;
+    }, delta, fail, append, archived, notify, afterIndex) : null;
     const receipt = claim ? { ...claim, action: "take", taken: true } : { action: "take", taken: false, ...match };
-    await countBoard(tx, who, claim ? "taken" : "empty");
+    delta[claim ? "taken" : "empty"] = 1;
     if (idem) await tx.execute("INSERT INTO board_writes VALUES (?,?,?)", idem, paramsHash(cmd), JSON.stringify(receipt));
     return acquisition(tx, who, receipt, fail);
   }
@@ -336,6 +348,10 @@ export async function boardTx(
     )[0];
     proof = { ...p.proof, started: Number(event?.seq ?? 0) };
   }
+  if (cmd.action === "claim" && task?.holder) delta.takeovers = 1;
+  if (cmd.action === "assign" && task &&
+      (cmd.workers.length !== task.workers.length || cmd.workers.some(id => !task!.workers.includes(id))))
+    delta.reassignments = 1;
   const board: Board = new Map();
   if (cmd.action === "plan") {
     // Load colliding IDs and external endpoints in batches. Existing edges
@@ -402,6 +418,7 @@ export async function boardTx(
     await loadTasks(tx, board, missing);
     await indexActions(tx, board, touched, cmd.action === "plan");
   }
+  await measureMutation(tx, delta, cmd, who, task, now);
   await afterIndex?.();
   // Only new requests and decisions interrupt another agent. A waiting worker
   // subscribes explicitly. Replays return before either delivery path.
