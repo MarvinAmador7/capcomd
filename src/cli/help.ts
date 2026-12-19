@@ -139,7 +139,8 @@ Usage:
   capcomd task plan <runId> --data '{"version":2,"tasks":[…]}' [--key K]   ·   task work <runId> [--brief] [--next ACTION] [--since-seq N] [--limit N]
   Discover with work --brief --next claim, then show the chosen task. Follow more even on empty pages. Refresh at refreshAt.
   capcomd task take <runId> [--next claim] [--lease-ms MS] [--key K]   claim one ready contract with its full detail
-  capcomd task wait <runId> --next ACTION [--timeout-ms MS]   ·   task stats <runId>   your take and wake counters
+  capcomd task wait <runId> --next ACTION [--timeout-ms MS]   ·   task stats <runId>   your effort and outcomes
+  capcomd task stats <runId> --data '{"scope":"run"}' --json   driver only, team effort per accepted outcome
   capcomd task recover <runId> <wrk-id> --data '{"outcome":"ID"}'   [--vfy ID]   owner diagnosis, impact and next action
   capcomd task show|history|wait <runId> <wrk-id>   (history/wait resume with --since-seq N)
   capcomd task claim|renew|release|checkpoint|need|respond|resolve|submit <runId> <wrk-id> [--epoch E] [--data JSON] [--key K]

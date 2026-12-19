@@ -6,6 +6,9 @@ import { inspectWork, type Board, type Work } from "../primitives/collaboration"
 export const ACTION_SQL = [
   "CREATE TABLE IF NOT EXISTS board_signals (task_id TEXT PRIMARY KEY, cursor INTEGER NOT NULL, until_ms INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS board_metrics (principal TEXT, metric TEXT, n INTEGER NOT NULL, PRIMARY KEY(principal,metric))",
+  // The empty principal is reserved. Persist the upgrade boundary once,
+  // before new requests arrive, without replaying historical contracts.
+  "INSERT OR IGNORE INTO board_metrics VALUES ('','priorHistory',EXISTS(SELECT 1 FROM board_history))",
   `CREATE TABLE IF NOT EXISTS board_actions (
      principal TEXT NOT NULL, action TEXT NOT NULL, cursor INTEGER NOT NULL,
      task_id TEXT NOT NULL, starts INTEGER NOT NULL, ends INTEGER NOT NULL,
@@ -90,22 +93,6 @@ export async function actionBoundary(tx: RawAccess, who: string, since: number, 
     who, now, since, cursor,
   );
   return { cursor, ...(deadline.length ? { refreshAt: Number(deadline[0]!.starts) } : {}) };
-}
-
-const metrics = ["taken", "empty", "takeReplays", "subscriptions", "matches", "deadlines"] as const;
-
-export async function countBoard(tx: RawAccess, who: string, metric: typeof metrics[number]) {
-  await tx.execute(
-    "INSERT INTO board_metrics VALUES (?,?,1) ON CONFLICT(principal,metric) DO UPDATE SET n=n+1",
-    who, metric,
-  );
-}
-
-export async function boardStats(tx: RawAccess, who: string) {
-  const counts = Object.fromEntries(metrics.map((metric) => [metric, 0]));
-  for (const row of await tx.execute("SELECT metric,n FROM board_metrics WHERE principal=?", who))
-    counts[String(row.metric)] = Number(row.n);
-  return { counts };
 }
 
 // An armed claim wait gives another recipient time to act on its signal.

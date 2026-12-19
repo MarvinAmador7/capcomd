@@ -1,7 +1,8 @@
 // Availability is a property of the committed board projection, not the
 // TASK_CHANGED event that precedes its update. Dispatch after indexing.
 import type { RawAccess } from "rivetkit/db";
-import { availableAction, countBoard } from "./board-actions";
+import { countBoard } from "./board-metrics";
+import { availableAction } from "./board-actions";
 import { prepareActions } from "./board-work";
 import { fireWake, wakeRow, type AddEvent, type WakeRow } from "./wakes";
 
@@ -21,7 +22,7 @@ export async function dispatchBoard(
   }
   if (opts.arm) {
     await prepareActions(tx, opts.arm.agentId);
-    await countBoard(tx, opts.arm.agentId, "subscriptions");
+    await countBoard(tx, opts.arm.agentId, { subscriptions: 1 });
   }
   const waits = opts.arm ? [opts.arm] : (await tx.execute(
     `SELECT w.* FROM wakes w WHERE w.state='armed' AND w.board_action IS NOT NULL
@@ -46,7 +47,10 @@ export async function dispatchBoard(
     const seq = await fireWake(tx, w, { text: "board action available: " + action, by: "event", hint }, match.cursor!, add);
     if (seq == null) continue;
     fired = seq;
-    await countBoard(tx, w.agentId, "matches");
+    await countBoard(tx, w.agentId, {
+      matches: 1, wakeMs: Math.max(0, now - w.createdAt),
+      ...(claim ? { claimWakes: 1, pendingWake: 1 } : {}),
+    });
     if (claim) {
       await tx.execute("INSERT OR REPLACE INTO board_signals VALUES (?,?,?)", match.taskId, match.cursor, now + SIGNAL_MS);
     }
