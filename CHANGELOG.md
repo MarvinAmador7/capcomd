@@ -5,6 +5,13 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.16.0-alpha.3 (2026-12-19)
+
+<!-- kinds: capability-discovery=feature -->
+
+Alpha 3 lets planners see which workers are available and what they need before assigning work.
+
+- Use `capcomd task roster <runId> --json` to see workers, profile skills and current availability. Workers can share capabilities, capacity, preferences and needs with `capcomd task advertise --data '{"report":{"capabilities":["browser"],"capacity":1}}' --key ready-1`. Reports expire after five minutes by default and leave assignment and verification with the planner.
 
 ## 0.16.0-alpha.2 (2026-12-18)
 
