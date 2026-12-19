@@ -6,6 +6,16 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 ## Unreleased
 
 
+## 0.16.0-alpha.2 (2026-12-18)
+
+<!-- kinds: incremental-board-dependencies=fix task-efficiency=feature -->
+
+Alpha 2 measures the work behind each accepted outcome and limits dependency checks to related tasks.
+
+- Use `capcomd task stats <runId> --json` to see board calls, response bytes, wait times and outcomes. Drivers can add `--data '{"scope":"run"}'` to compare team effort per accepted outcome and spot repeated verification of the same code.
+- On large task boards, adding a `task need` with a source or correcting an outcome with `task revise` no longer reads every assignment owned by the planner. Revisions still reopen every affected outcome, including those beyond the 100 shown by `task recover`.
+- A worker who proposes a circular input gets a request to consult the owner when the path crosses a private task. The diagnostic keeps the private task and outcome names hidden.
+
 ## 0.16.0-alpha.1 (2026-12-18)
 
 <!-- kinds: accounts-one-row-per-provider=feature board-action-fields=feature board-discovery=feature board-index=feature board-workforce=feature collaboration-board=feature continued-agent-wake=fix evidence-commands=feature evidence-store=feature evidence-test-timeouts=feature evidence-through-daemon=feature fix-ask-no-silent-truncation=fix fix-ask-not-failed=fix fix-branches-never-spin=fix fix-consolidator-ignored-memory=fix fix-daemon-survives-sleep=fix fix-engine-restarting-message=fix fix-goal-nothing-landed-and-open-question=fix fix-hide-empty-thinking=fix fix-no-live-branch-name=fix fix-place-badge-padding=fix fix-planner-end-with-live-work=fix fix-question-card-readable=fix fix-resuming-after-sleep-reporting=fix fix-settings-back-button=fix fix-setup-card-fx=fix fix-sleep-budgets=fix fix-sleep-launchd-envoy=fix fix-sleep-liveness=fix fix-sleep-machines-jobs=fix fix-sse-heartbeat-leak=fix fix-start-feedback=fix fix-stopped-fetch-no-stale-lock=fix fix-waiting-row-no-explainer=fix host-checks-real-checkout=fix host-recovery=fix managed-bun-cases=feature open-questions-in-status-and-answer=feature owned-checks=fix project-identity=fix read-runs=breaking remove-machine-admission=breaking restore-launch-agent=fix resume-abandoned-ops=fix retain-counterexamples=fix trace-spans-and-notional-cost=fix tui-live-view-long-goal=fix verification-connection=fix verification-contract=feature verification-directed-recovery=feature verification-github-paths=fix verified-handoffs=breaking verifier-interface=feature verify-environment-and-reviewer-after-checks=feature verify-evidence=feature verify-failure-facts=feature verify-policy=feature verify-red=feature watchdog-edits=fix -->
