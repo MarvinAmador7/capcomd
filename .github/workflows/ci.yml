@@ -169,8 +169,12 @@ jobs:
       - if: steps.changes.outputs.evals == 'true'
         run: bun install --frozen-lockfile
 
-      - name: Primitives eval
+      - name: Workforce benchmark (scripted, frozen alpha.3 baseline)
         if: steps.changes.outputs.evals == 'true'
+        run: bun evals/workforce/run.ts --check
+
+      - name: Primitives eval
+        if: ${{ !cancelled() && steps.changes.outputs.evals == 'true' }}
         run: bun evals/primitives/run.ts --report-latency
 
       - name: Recipe parity eval
