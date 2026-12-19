@@ -21,6 +21,7 @@ import {
 } from "../primitives/collaboration";
 import { ACTION_SQL, actionBoundary, actionPage, availableAction, indexActions, readers } from "./board-actions";
 import { boardStats, measureMutation, measureResponse, type Delta } from "./board-metrics";
+import { advertise, REPORT_SQL, roster } from "./board-roster";
 import { recoveryContext } from "./board-recovery";
 import { paramsHash } from "../primitives/policy";
 
@@ -34,6 +35,7 @@ export const BOARD_SQL = [
   "CREATE TABLE IF NOT EXISTS board_history (seq INTEGER PRIMARY KEY, task_id TEXT, body TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS board_thread ON board_history(task_id,seq)",
   "CREATE TABLE IF NOT EXISTS board_writes (idem TEXT PRIMARY KEY, hash TEXT, result TEXT)",
+  REPORT_SQL,
   ...ACTION_SQL,
 ];
 export type BoardCall = { who: string; cmd: Command; key?: string; proof?: Omit<Receipt, "started"> };
@@ -275,6 +277,10 @@ async function executeBoard(
   const { cmd, who, key } = p;
   if (cmd.action === "stats") return boardStats(tx, who, cmd.scope === "run", fail);
   const now = Date.now();
+  if (cmd.action === "roster") {
+    const closed = archived || !!(await tx.execute("SELECT 1 FROM scope_meta WHERE k='ended'")).length;
+    return roster(tx, who, cmd, now, closed);
+  }
   const cursor = await head(tx);
   if ("since" in cmd && cmd.since > cursor) return fail("conflict", "Cursor ahead of this run");
   const read = ["work", "wait", "show", "history", "recover"].includes(cmd.action);
@@ -336,6 +342,11 @@ async function executeBoard(
   if (cmd.action === "work") return workPage(tx, cmd, who, now, task);
   if (archived) return fail("archived", "This run is archived");
   if ((await tx.execute("SELECT k FROM scope_meta WHERE k='ended'")).length) return fail("conflict", "Run has ended");
+  if (cmd.action === "advertise") {
+    const receipt = await advertise(tx, who, cmd, now, fail);
+    if (idem) await tx.execute("INSERT INTO board_writes VALUES (?,?,?)", idem, paramsHash(cmd), JSON.stringify(receipt));
+    return receipt;
+  }
   let proof: Receipt | undefined;
   if (cmd.action === "accept" && cmd.vfy) {
     const outcome = task!.outcomes.find((o) => o.id === cmd.outcome);

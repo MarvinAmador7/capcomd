@@ -44,6 +44,11 @@ Keep existing `tsk-` queues on their original protocol. Always use `--json`, kee
 
 ## Coordinate new work
 
+Choose spawn profiles with `capcomd_profiles`. For existing workers, use `capcomd task roster R --json` or
+`capcomd_task` with action `roster`. Follow `after` in data while `more` is true. A worker can use
+`task advertise` to report its capabilities, spare capacity, preferences and needs. Missing or expired reports
+leave availability unknown. Keep assignments explicit. A report grants no access and cannot satisfy a check.
+
 1. Use `capcomd task schema plan --json` and `capcomd task plan R --data JSON --key K --json`. A plan has
    `version:2` and a `tasks` array. Give each task a unique `wrk-` ID, title, workers and named outcomes with
    `id` and `expect`. Declare authorized responders in `peers`. Use `requires:["wrk-api.sample"]` on the outcome
