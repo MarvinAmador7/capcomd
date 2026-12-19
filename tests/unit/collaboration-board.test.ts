@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   applyWork,
   boardSchema,
+  dependencies,
   project,
   visible,
   WorkCommand,
@@ -26,14 +27,15 @@ const poster = {
   workers: ["agt-next"],
   outcomes: [{ id: "caption", expect: "Credit", requires: ["wrk-study.source"] }],
 };
-function setup(tasks: unknown[] = [survey, poster]) {
+async function setup(tasks: unknown[] = [survey, poster]) {
   let board: Board = new Map(),
     tick = 0;
   const get = (task = one) => board.get(task)!;
-  function act(action: string, fields: object, who = "driver", proof?: Receipt) {
+  async function act(action: string, fields: object, who = "driver", proof?: Receipt) {
     const next = structuredClone(board);
     const id = "act-" + (tick + 1);
-    const changed = applyWork(
+    const pending = new Set(next.values());
+    const changed = await applyWork(
       next,
       WorkCommand.parse({ action, ...fields }),
       who,
@@ -43,76 +45,84 @@ function setup(tasks: unknown[] = [survey, poster]) {
       (code, message) => {
         throw new Error(code + " " + message);
       },
+      {
+        async load() {}, // In memory, all contracts are already loaded.
+        async consumers(ids) {
+          const matches = [...pending].filter(w => [...dependencies(w)].some(key => ids.has(key)));
+          for (const w of matches) pending.delete(w);
+          return matches;
+        },
+      },
       proof,
     );
     board = next;
     for (const key of changed) get(key).cursor = ++tick;
     return id;
   }
-  act("plan", { version: 2, tasks });
+  await act("plan", { version: 2, tasks });
   const view = (who: string, task = one, detail = true) => project(board, get(task), who, tick * 200, detail);
   const worker = (verb: string, fields: object = {}) => act(verb, { ...request, epoch: 1, ...fields }, "agt-research");
-  act("claim", { task: one, leaseMs: 100 }, "agt-research");
+  await act("claim", { task: one, leaseMs: 100 }, "agt-research");
   return { act, get, worker, view };
 }
 
-test("scoped requests, declines and takeover keep the worker independent", () => {
-  const { act, get, worker, view } = setup();
-  const need = worker("need", { ask: "Source?", to: "agt-library", alternatives: ["DOI", "scan"] });
-  const other = worker("need", { ask: "Private?" });
-  act("checkpoint", { task: one, note: "private path", epoch: 1 }, "agt-research");
+test("scoped requests, declines and takeover keep the worker independent", async () => {
+  const { act, get, worker, view } = await setup();
+  const need = await worker("need", { ask: "Source?", to: "agt-library", alternatives: ["DOI", "scan"] });
+  const other = await worker("need", { ask: "Private?" });
+  await act("checkpoint", { task: one, note: "private path", epoch: 1 }, "agt-research");
   const peer = view("agt-library");
   expect(peer.requests).toHaveLength(1);
   expect(peer).not.toHaveProperty("outcomes");
   expect(JSON.stringify(peer)).not.toContain("private");
-  expect(() => act("claim", { task: one }, "agt-library")).toThrow("forbidden");
-  expect(() => act("respond", { ...request, need: other, text: "oops" }, "agt-library")).toThrow("forbidden");
-  const decline = act("respond", { ...request, need, text: "Unavailable", declined: true }, "agt-library");
-  expect(() => worker("resolve", { need, offer: decline })).toThrow("conflict");
-  const offer = act("respond", { ...request, need, text: "scan", artifact: "archive/page" }, "agt-library");
-  expect(() => worker("submit", { artifact: "book" })).toThrow("conflict");
-  const draft = worker("submit", { outcome: "copy", artifact: "text" });
-  act("accept", { task: one, outcome: "copy", revision: 1, submission: draft, reason: "reviewed" });
-  act("claim", { task: one }, "agt-next");
-  expect(() => worker("resolve", { need, offer })).toThrow("lease_lost");
+  await expect(act("claim", { task: one }, "agt-library")).rejects.toThrow("forbidden");
+  await expect(act("respond", { ...request, need: other, text: "oops" }, "agt-library")).rejects.toThrow("forbidden");
+  const decline = await act("respond", { ...request, need, text: "Unavailable", declined: true }, "agt-library");
+  await expect(worker("resolve", { need, offer: decline })).rejects.toThrow("conflict");
+  const offer = await act("respond", { ...request, need, text: "scan", artifact: "archive/page" }, "agt-library");
+  await expect(worker("submit", { artifact: "book" })).rejects.toThrow("conflict");
+  const draft = await worker("submit", { outcome: "copy", artifact: "text" });
+  await act("accept", { task: one, outcome: "copy", revision: 1, submission: draft, reason: "reviewed" });
+  await act("claim", { task: one }, "agt-next");
+  await expect(worker("resolve", { need, offer })).rejects.toThrow("lease_lost");
   expect(view("agt-next")).toMatchObject({ checkpoint: { note: "private path" }, epoch: 2 });
-  act("resolve", { ...request, need, offer, epoch: 2 }, "agt-next");
+  await act("resolve", { ...request, need, offer, epoch: 2 }, "agt-next");
   expect(visible(get(), "agt-library")).toBe(false);
-  act("withdraw", { ...request, need: other, reason: "Optional" });
-  const sub = act("submit", { ...request, epoch: 2, artifact: "book" }, "agt-next");
+  await act("withdraw", { ...request, need: other, reason: "Optional" });
+  const sub = await act("submit", { ...request, epoch: 2, artifact: "book" }, "agt-next");
   expect(get().outcomes[0]?.candidate?.resolutions[0]?.offer).toBe(offer);
-  act("reject", { ...request, submission: sub, reason: "Missing page" });
-  expect(() => act("accept", { ...request, submission: sub, reason: "replay" })).toThrow("conflict");
+  await act("reject", { ...request, submission: sub, reason: "Missing page" });
+  await expect(act("accept", { ...request, submission: sub, reason: "replay" })).rejects.toThrow("conflict");
   expect(view("agt-next")).toMatchObject({ next: ["submit"] });
 });
 
-test("dynamic cycles and stale routing are rejected without dropping the old contract", () => {
-  const { act, worker, get } = setup([
+test("dynamic cycles and stale routing are rejected without dropping the old contract", async () => {
+  const { act, worker, get } = await setup([
     { ...survey, workers: ["agt-next", "agt-research"] },
     { ...poster, workers: ["agt-research"] },
   ]);
-  expect(() => worker("need", { ask: "Link?", source: "wrk-print.caption" })).toThrow("cycle");
-  const need = worker("need", { ask: "Date?" });
-  const offer = act("respond", { ...request, need, text: "Feb" });
-  act("route", { ...request, need, to: "agt-library" });
-  act("route", { ...request, need, to: "driver" });
-  expect(() => worker("resolve", { need, offer })).toThrow("conflict");
-  act("revise", { ...request, reason: "New edition", replacement: spec });
-  expect(() => act("respond", { ...request, need, text: "May" })).toThrow("revision");
+  await expect(worker("need", { ask: "Link?", source: "wrk-print.caption" })).rejects.toThrow("cycle");
+  const need = await worker("need", { ask: "Date?" });
+  const offer = await act("respond", { ...request, need, text: "Feb" });
+  await act("route", { ...request, need, to: "agt-library" });
+  await act("route", { ...request, need, to: "driver" });
+  await expect(worker("resolve", { need, offer })).rejects.toThrow("conflict");
+  await act("revise", { ...request, reason: "New edition", replacement: spec });
+  await expect(act("respond", { ...request, need, text: "May" })).rejects.toThrow("revision");
   expect(get().outcomes[1]?.revision).toBe(1);
   expect(get(two).outcomes[0]?.revision).toBe(2);
 });
 
-test("a worker cannot import an unrelated private artifact using its address", () => {
-  const { worker } = setup([survey, { ...poster, outcomes: [spec] }]);
-  expect(() => worker("need", { ask: "Reveal it", source: "wrk-print.source" })).toThrow("forbidden");
+test("a worker cannot import an unrelated private artifact using its address", async () => {
+  const { worker } = await setup([survey, { ...poster, outcomes: [spec] }]);
+  await expect(worker("need", { ask: "Reveal it", source: "wrk-print.source" })).rejects.toThrow("forbidden");
 });
 
-test("receipt substitution, stale snapshots and claims without case coverage fail closed", () => {
+test("receipt substitution, stale snapshots and claims without case coverage fail closed", async () => {
   const verify = { ref: "review", check: "contract", target: "main", cases: true };
-  const { act, worker } = setup([{ ...survey, outcomes: [{ ...spec, verify }] }]);
+  const { act, worker } = await setup([{ ...survey, outcomes: [{ ...spec, verify }] }]);
   const commit = "a".repeat(40);
-  const submission = worker("submit", { artifact: "result", commit });
+  const submission = await worker("submit", { artifact: "result", commit });
   const proof = {
     ...verify,
     id: "vfy-ok",
@@ -135,9 +145,9 @@ test("receipt substitution, stale snapshots and claims without case coverage fai
     { started: 0 },
     { ref: "other" },
   ])
-    expect(() => act("accept", decision, "driver", { ...proof, ...alter })).toThrow("conflict");
+    await expect(act("accept", decision, "driver", { ...proof, ...alter })).rejects.toThrow("conflict");
   expect(() => WorkCommand.parse({ action: "accept", ...decision, proof })).toThrow();
-  act("accept", decision, "driver", proof);
+  await act("accept", decision, "driver", proof);
 });
 
 test("submit schema explains conditional fields without suggesting an empty dependency list", () => {
@@ -156,26 +166,26 @@ test("submit schema explains conditional fields without suggesting an empty depe
   expect(WorkCommand.parse(args)).toEqual(WorkCommand.parse({ ...args, inputs: [] }));
 });
 
-test("drafts include exact whole-task and named dependencies once, without exposing partial sets", () => {
-  const { act, worker, view } = setup([survey, { ...poster, after: [one] }]);
+test("drafts include exact whole-task and named dependencies once, without exposing partial sets", async () => {
+  const { act, worker, view } = await setup([survey, { ...poster, after: [one] }]);
   const outcome = (detail: boolean) => {
     const task = view("agt-next", two, detail);
     if (!("outcomes" in task)) throw new Error("missing member view");
     return task.outcomes[0]!;
   };
-  const source = worker("submit", { artifact: "publication" });
-  act("accept", { ...request, submission: source, reason: "reviewed" });
+  const source = await worker("submit", { artifact: "publication" });
+  await act("accept", { ...request, submission: source, reason: "reviewed" });
   expect(outcome(false).submit).toMatchObject({ required: ["outcome", "revision", "artifact", "inputs"], data: null });
-  const copy = worker("submit", { outcome: "copy", artifact: "text" });
-  act("accept", { ...request, outcome: "copy", submission: copy, reason: "read" });
+  const copy = await worker("submit", { outcome: "copy", artifact: "text" });
+  await act("accept", { ...request, outcome: "copy", submission: copy, reason: "read" });
   const draft = outcome(false).submit!;
   expect(draft.data).toEqual({ outcome: "caption", revision: 1, inputs: [source, copy] });
   expect(outcome(true).submit).toEqual(draft);
-  act("claim", { task: two }, "agt-next");
+  await act("claim", { task: two }, "agt-next");
   const args = { task: two, epoch: 1, ...draft.data, artifact: "poster" };
   for (const inputs of [undefined, [source], [source, source], [source, copy, "extra"]])
-    expect(() => act("submit", { ...args, inputs }, "agt-next")).toThrow("submit.data.inputs");
-  const submission = act("submit", args, "agt-next");
+    await expect(act("submit", { ...args, inputs }, "agt-next")).rejects.toThrow("submit.data.inputs");
+  const submission = await act("submit", args, "agt-next");
   expect(outcome(true).submit).toBeUndefined();
   expect(outcome(false).accept).toBeUndefined();
   expect(view("driver", two)).toMatchObject({
@@ -188,37 +198,37 @@ test("drafts include exact whole-task and named dependencies once, without expos
       },
     ],
   });
-  act("reject", { task: two, outcome: "caption", revision: 1, submission, reason: "repair" });
+  await act("reject", { task: two, outcome: "caption", revision: 1, submission, reason: "repair" });
   expect(outcome(true).submit).toEqual(draft);
-  act("revise", { ...request, replacement: spec, reason: "source changed" });
+  await act("revise", { ...request, replacement: spec, reason: "source changed" });
   expect(outcome(false).submit?.data).toBeNull();
-  expect(() => act("submit", args, "agt-next")).toThrow("revision");
+  await expect(act("submit", args, "agt-next")).rejects.toThrow("revision");
 });
 
-test("dynamic sources follow resolution and withdrawal and an offer ID never substitutes for an input", () => {
-  const { act, worker, view } = setup();
-  const sample = worker("submit", { outcome: "copy", artifact: "draft" });
-  act("accept", { ...request, outcome: "copy", submission: sample, reason: "OK" });
-  const need = worker("need", { source: one + ".copy", ask: "Use this version?" });
-  const offer = act("respond", { ...request, need, text: "yes" });
+test("dynamic sources follow resolution and withdrawal and an offer ID never substitutes for an input", async () => {
+  const { act, worker, view } = await setup();
+  const sample = await worker("submit", { outcome: "copy", artifact: "draft" });
+  await act("accept", { ...request, outcome: "copy", submission: sample, reason: "OK" });
+  const need = await worker("need", { source: one + ".copy", ask: "Use this version?" });
+  const offer = await act("respond", { ...request, need, text: "yes" });
   const current = () => {
     const task = view("agt-research");
     if (!("outcomes" in task)) throw new Error("missing member view");
     return task.outcomes[0]!.submit;
   };
   expect(current()?.data).toBeNull();
-  worker("resolve", { need, offer });
+  await worker("resolve", { need, offer });
   expect(current()?.data).toEqual({ outcome: "source", revision: 1, inputs: [sample] });
-  expect(() => worker("submit", { inputs: [offer], artifact: "draft" })).toThrow("conflict");
-  const other = worker("need", { ask: "Archive?", source: one + ".copy" });
-  act("withdraw", { ...request, need: other, reason: "optional" });
+  await expect(worker("submit", { inputs: [offer], artifact: "draft" })).rejects.toThrow("conflict");
+  const other = await worker("need", { ask: "Archive?", source: one + ".copy" });
+  await act("withdraw", { ...request, need: other, reason: "optional" });
   expect(current()?.data).toEqual({ outcome: "source", revision: 1, inputs: [sample] });
 });
 
-test("withdrawing the only dynamic link removes its conditional requirement", () => {
-  const { act, worker, view } = setup();
-  const need = worker("need", { source: one + ".copy", ask: "Can we wait?" });
-  act("withdraw", { ...request, need, reason: "optional" });
+test("withdrawing the only dynamic link removes its conditional requirement", async () => {
+  const { act, worker, view } = await setup();
+  const need = await worker("need", { source: one + ".copy", ask: "Can we wait?" });
+  await act("withdraw", { ...request, need, reason: "optional" });
   const task = view("agt-research");
   if (!("outcomes" in task)) throw new Error("missing member view");
   expect(task.outcomes[0]!.submit).toEqual({
