@@ -154,6 +154,12 @@ test("a byte-limited roster resumes after its last emitted worker and never drop
       after = page.after;
     } while (after);
     expect(seen).toEqual(expected);
+    const result = await run("driver", { action: "match", capabilities, limit: 10 });
+    const matches = result.workers as unknown[];
+    expect(matches.length).toBeGreaterThan(0);
+    expect(matches.length).toBeLessThan(10);
+    expect(result.more).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(matches))).toBeLessThanOrEqual(16 * 1024);
   } finally {
     db.close();
   }
@@ -168,4 +174,96 @@ test("schemas reject identity injection, contradictory claims, excessive lists a
     { report: { needs: Array.from({ length: 17 }, (_, i) => "x" + i) } },
   ]) expect(WorkCommand.safeParse({ ...first, ...invalid }).success).toBe(false);
   expect(WorkCommand.safeParse({ action: "roster", agent: worker, after: worker }).success).toBe(false);
+});
+
+test("match ranks current evidence across pages and limits its output to relevant facts", async () => {
+  const { add, run, db } = fixture();
+  try {
+    add("agt-lead");
+    for (let i = 0; i < 100; i++) add("agt-a" + i, "agt-lead");
+    for (const id of ["agt-full", "agt-part", "agt-cap", "agt-no", "agt-busy"]) add(id, "agt-lead");
+    add("agt-hidden");
+    const report = (id: string, report: object) => run(id, { action: "advertise", report });
+    await report("agt-hidden", { capabilities: ["browser", "staging"] });
+    await report("agt-no", { capabilities: ["browser"], unavailable: ["staging"] });
+    await report("agt-busy", { capabilities: ["browser", "staging"], capacity: 0 });
+    await report("agt-part", { capabilities: ["browser"], capacity: 2 });
+    await report("agt-full", { capabilities: ["staging", "browser", "irrelevant"], needs: ["login"] });
+    await report("agt-cap", { capabilities: ["browser", "staging"], capacity: 1 });
+    const match = (extra: object = {}) => run("agt-lead", { action: "match", capabilities: ["browser", "staging"], ...extra });
+    const r = await match();
+    expect(r).toMatchObject({ more: true, untrusted: true, workers: [
+      { agentId: "agt-cap", reported: ["browser", "staging"], unknown: [], capacity: 1 },
+      { agentId: "agt-full", reported: ["browser", "staging"], unknown: [], needs: ["login"] },
+      { agentId: "agt-part", reported: ["browser"], unknown: ["staging"] },
+    ] });
+    for (const word of ["irrelevant", "private", "agt-hidden", "fit", "score"]) expect(JSON.stringify(r)).not.toContain(word);
+    expect(await match({ limit: 1, exclude: ["agt-cap"] })).toMatchObject({ more: true, workers: [{ agentId: "agt-full" }] });
+    for (const agent of ["agt-hidden", "agt-absent", "agt-no", "agt-busy"]) {
+      expect(await match({ agent })).toMatchObject({ workers: [], more: false });
+    }
+    expect(await match({ agent: "agt-part", exclude: ["agt-part"] })).toMatchObject({ workers: [], more: false });
+    expect((await match({ agent: "agt-a1" })).workers).toEqual([
+      { agentId: "agt-a1", profile: "qa", reported: [], unknown: ["browser", "staging"] },
+    ]);
+    expect(db.query("SELECT * FROM board_writes").all()).toHaveLength(0);
+  } finally { db.close(); }
+});
+
+test("matching drops expired, replaced and withdrawn evidence and respects the run lifecycle", async () => {
+  const { add, run, db } = fixture();
+  const clock = spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    add(worker);
+    const request = { action: "match", capabilities: ["browser"] };
+    const match = () => run("driver", request, "same-read-key");
+    const unknown = [{ agentId: worker, profile: "qa", reported: [], unknown: ["browser"] }];
+    await run(worker, { action: "advertise", report: { unavailable: ["browser"] }, ttlMs: 1000 });
+    expect((await match()).workers).toEqual([]);
+    clock.mockReturnValue(2000);
+    expect((await match()).workers).toEqual(unknown);
+    await run(worker, { action: "advertise", version: 1, report: { capabilities: ["browser"], capacity: 1 } });
+    expect((await match()).workers).toMatchObject([{ reported: ["browser"], reportedAt: 2000, expiresAt: 302000 }]);
+    db.run("UPDATE agents_v2 SET epoch=2");
+    expect((await match()).workers).toEqual(unknown);
+    await run(worker, { action: "advertise", version: 2, report: null });
+    expect((await match()).workers).toEqual(unknown);
+    for (const patch of ["asked='why'", "asked=NULL,pause_requested='pause'", "pause_requested=NULL,status='done'"]) {
+      db.run("UPDATE agents_v2 SET " + patch);
+      expect((await match()).workers).toEqual([]);
+    }
+    await run("driver", { action: "advertise", report: { capabilities: ["browser"] } });
+    expect((await match()).workers).toMatchObject([{ agentId: "driver", reported: ["browser"] }]);
+    expect((await run("driver", request, undefined, true)).workers).toEqual([]);
+    db.run("INSERT INTO scope_meta VALUES ('ended','1')");
+    expect((await match()).workers).toEqual([]);
+  } finally { clock.mockRestore(); db.close(); }
+});
+
+test("match requires bounded distinct labels and external task routing", () => {
+  const request = { action: "match", capabilities: ["browser"] };
+  expect(boardSchema("match").commands).toHaveLength(1);
+  for (const invalid of [{ capabilities: [] }, { capabilities: ["x", "x"] }, { capabilities: ["bad label"] },
+    { limit: 11 }, { limit: 0 }, { exclude: Array(65).fill(worker) }, { who: "driver" }, { task: "tsk-a" }])
+    expect(WorkCommand.safeParse({ ...request, ...invalid }).success).toBe(false);
+});
+
+test("a planner can rotate equal evidence without skipping a better match or writing scheduling state", async () => {
+  const { add, run, db } = fixture();
+  try {
+    for (const id of ["agt-a", "agt-b", "agt-c", "agt-d"]) add(id);
+    for (const id of ["agt-a", "agt-c", "agt-d"])
+      await run(id, { action: "advertise", report: { capabilities: ["x"] } });
+    let rotateAfter: string | undefined;
+    const chosen = [];
+    for (let i = 0; i < 6; i++) {
+      const reply = await run("driver", { action: "match", capabilities: ["x"], rotateAfter, limit: 1 });
+      rotateAfter = (reply.workers as { agentId: string }[])[0]!.agentId;
+      chosen.push(rotateAfter);
+    }
+    expect(chosen).toEqual(["agt-a", "agt-c", "agt-d", "agt-a", "agt-c", "agt-d"]);
+    expect((await run("driver", { action: "match", capabilities: ["X"], limit: 1 })).workers)
+      .toMatchObject([{ reported: [], unknown: ["X"] }]);
+    expect(db.query("SELECT * FROM scope_events").all()).toHaveLength(0);
+  } finally { db.close(); }
 });

@@ -46,6 +46,39 @@ the same data. Read `task schema advertise` for the complete input.
   If someone is waiting for your update, message them directly. Use `plan` or `assign` to authorize workers,
   then `take` or `claim` for the lease. Check the agreed evidence before accepting the outcome.
 
+## Shortlist existing workers
+
+On a large team, ask for the capabilities you need in one read. Use `task roster` for the full team,
+profile skills, preferences and specific blockers. Use `task match` for a compact view of current evidence.
+
+```sh
+capcomd task match "$R" --data '{"capabilities":["browser:chromium","staging"]}' --json
+capcomd task match "$R" wrk-ui --limit 2 --data '{"capabilities":["browser:chromium"]}' --json
+```
+
+Inside a worker, omit the run ID. In MCP, use `capcomd_task` with `action:"match"`, optional `task`
+and the same `data` object. `task schema match` describes the input. Use 1–16 distinct, case-sensitive
+labels. Matching a task restricts the visible roster to its current workers. Only the owner, driver or
+an assigned worker can do that. A sandbox always stays within its own subtree.
+
+- `workers[].reported` and `unknown` partition the requested labels. Unknown means the worker has
+  made no current claim for that capability. Ask the worker if it matters. A matching profile name
+  or a skill never fills in this gap. Read `needs` alongside the report before deciding.
+- Each current report includes `reportedAt`, `expiresAt` and any stated capacity. Omitted capacity is
+  unknown. An expired, withdrawn or prior-turn report contributes no facts, including old blockers.
+  Closed runs return no candidates. Inactive or busy workers and workers currently reporting a requested
+  capability as unavailable are omitted. An empty list means no visible candidate passed those filters.
+- The query checks the full visible set, then orders by the number of requested labels reported,
+  then by whether spare capacity is known, then by ID. It returns up to three workers by default.
+  Raise `limit` up to ten. `more` means candidates were omitted by the result count or byte limit.
+  Use `task roster` for a complete scan.
+- Set `agent` to honor a specific choice with no substitution. Set `exclude` to skip up to 64 worker IDs,
+  for example after failed starts. To share jobs among equally supported workers, pass the last selected ID
+  as `rotateAfter`. This rotates only ties and wraps by ID. It is not a page cursor.
+- These are untrusted reports. Matching never assigns, reserves capacity, wakes a worker, grants access
+  or supplies proof. A lease or prerequisite can still block a claim. Keep the decision with the planner
+  and use `plan`, `assign`, `claim` and `take` as usual.
+
 ## Start with a small plan
 
 The following host CLI example assumes an existing run ID in `R`. The driver can try both roles. In a team, put the real agent IDs in `workers` and optionally `peers`. The creator owns the task. The host driver can also make owner decisions. A sandbox can appoint workers and verification subjects only in its own subtree. It can also name its parent or the driver as a responder. An agent can plan for itself.

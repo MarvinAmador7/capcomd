@@ -94,7 +94,7 @@ queue page and claiming separately with taking one assignment and its context to
 | P1 | Incremental dependency evaluation | Implemented. A sourced need checks its ancestors for a path back to the requester. A revision follows consumers, advancing each affected outcome once. Unconnected assignments add no contract reads. |
 | P1 | Efficiency telemetry | Implemented. Compare calls and board bytes per accepted outcome on the same workload with `task stats`. |
 | P2 | Capability discovery | Implemented. Workers report current capabilities and needs with `task advertise`. Planners see their team with `task roster`. |
-| P2 | Capability matching | Proposed. Allow worker-defined capabilities, preferences and capacity to influence ranking within authorized assignments. Preserve explicit claims, fairness and a reason for the choice. |
+| P2 | Capability matching | Use [task match](task-contracts.md#shortlist-existing-workers) to compare current evidence and unknowns. An optional task ID restricts results to assigned workers. The planner can rotate ties. |
 
 ### How a project team could use matching
 
@@ -102,9 +102,9 @@ Profiles describe candidates for a new spawn. The [run roster](task-contracts.md
 
 For a password reset feature, the planner could choose an API specialist, a UI specialist and a tester. Once the owner accepts an example error response, UI work can proceed while staging is unavailable. When the endpoint is ready, the planner could ask which authorized tester has a browser and spare capacity. An idle worker could ask the inverse question to prioritize work that unblocks a teammate.
 
-Matching should explain its recommendation or report the missing capability to the owner. The owner still controls assignment, an explicit claim remains available, `take` still checks eligibility atomically, and acceptance still requires the agreed proof. A profile tag cannot grant access or prove that a test ran.
+Matching shows exactly which requested labels each worker reported and which still need confirmation. The owner still controls assignment, an explicit claim remains available, `take` still checks eligibility atomically, and acceptance still requires the agreed proof. A profile tag cannot grant access or prove that a test ran.
 
-A worker can already describe its preferences with this `task advertise` payload. Automatic ranking is still a proposal.
+A worker can already describe its preferences with this `task advertise` payload. Preferences are available in the full roster and remain a planner decision.
 
 ```json
 {"report":{"capabilities":["typescript","testing"],"prefer":["unblock-dependents"],"capacity":2}}
