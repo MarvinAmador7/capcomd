@@ -5,6 +5,14 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.16.0-alpha.4 (2026-12-21)
+
+<!-- kinds: capability-match=feature -->
+
+Alpha 4 lets planners shortlist available workers by the capabilities they report before delegating a task.
+
+- Use `capcomd task match <runId> --data '{"capabilities":["browser"]}' --json` to shortlist workers and see which capabilities each reports and which are unknown. Add a task ID after the run ID to search its assigned workers. Matching leaves assignments, claims and verification unchanged.
+
 ## 0.16.0-alpha.3 (2026-12-19)
 
 <!-- kinds: capability-discovery=feature -->
