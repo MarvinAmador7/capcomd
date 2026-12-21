@@ -67,6 +67,8 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
   expect(peer.tasks[0].requests[0].need).toBe(second.need);
   expect(peer.tasks[0].outcomes).toBeUndefined();
   await cli(["task", "history", run, a.task, "--holder", "agt-peer"], true);
+  const restricted = await cli(["task", "match", run, a.task, "--holder", "agt-peer", ...data({ capabilities: ["browser"] })], true);
+  expect(restricted.error.reason).toBe("board_forbidden");
   const n = await task("need", { outcome: "live", revision: 1, epoch: 1, ask: "Which host?" });
   const r = await task("respond", { outcome: "live", revision: 1, need: n.id, text: "staging" });
   await task("submit", { outcome: "live", revision: 1, epoch: 1, artifact: "blocked" }, true);
@@ -482,6 +484,7 @@ set -e
 capcomd task advertise --data '{"report":{"capabilities":["browser"],"capacity":1,"needs":["staging"]}}' --key ready > "$S/roster-receipt"
 for i in $(seq 1 300); do test -f "$S/roster-other" && break; sleep .1; done
 capcomd task roster > "$S/roster-self"
+capcomd task match --data '{"capabilities":["browser","login"]}' > "$S/roster-shortlist"
 capcomd task roster --data "{\\"agent\\":\\"$(cat "$S/roster-other")\\"}" > "$S/roster-hidden"
 if capcomd task advertise --data '{"agent":"driver","report":{"capacity":2}}'; then exit 3; fi
 capcomd task take --key no-assignment > "$S/roster-take"
@@ -501,6 +504,9 @@ capcomd result --summary "busy"
     expect(read("receipt")).toMatchObject({ version: 1, agentId: worker });
     expect(read("self").workers.map((x: any) => x.agentId)).toEqual([worker]);
     expect(read("hidden").workers).toEqual([]);
+    expect(read("shortlist").workers).toMatchObject([
+      { agentId: worker, reported: ["browser"], unknown: ["login"], capacity: 1, needs: ["staging"] },
+    ]);
     expect(read("take").taken).toBe(false);
     await cli(["task", "advertise", run, "--holder", worker, ...data({ version: 1, report: null })], true);
     const page = await roster({ limit: 1 });
@@ -512,6 +518,22 @@ capcomd result --summary "busy"
       agentId: worker, state: "current", version: 1, report: { capacity: 1, capabilities: ["browser"], needs: ["staging"] },
     }]);
     expect((await roster({ agent: other })).workers[0].report).toMatchObject({ capacity: 0, unavailable: ["browser"] });
+    const query = { capabilities: ["browser"] };
+    const shortlist = await cli(["task", "match", run, ...data(query)]);
+    expect(shortlist).toMatchObject({ untrusted: true, more: false, workers: [
+      { agentId: worker, reported: ["browser"], unknown: [], needs: ["staging"] },
+    ] });
+    const assigned = { ...item("wrk-match"), workers: [other] };
+    await cli(["task", "plan", run, ...data({ version: 2, tasks: [assigned] })]);
+    const matchTask = ["task", "match", run, assigned.task, ...data(query)];
+    expect((await cli(matchTask)).workers).toEqual([]);
+    await cli([...matchTask, "--holder", worker], true);
+    const show = ["task", "show", run, assigned.task];
+    const before = (await cli(show)).task;
+    await cli(["task", "assign", run, assigned.task, ...data({ version: before.version, workers: [worker] })]);
+    const after = (await cli(show)).task;
+    expect((await cli(matchTask)).workers).toEqual(shortlist.workers);
+    expect((await cli(show)).task).toEqual(after);
     const mcp = new Client({ name: "roster-test", version: "1" }, { capabilities: {} });
     try {
       await mcp.connect(new StdioClientTransport({
@@ -522,6 +544,10 @@ capcomd result --summary "busy"
         name: "capcomd_task", arguments: { runId: run, action: "roster", data: { agent: worker } },
       });
       expect(JSON.parse(call.content[0].text).workers).toEqual((await roster({ agent: worker })).workers);
+      const matched: any = await mcp.callTool({
+        name: "capcomd_task", arguments: { runId: run, action: "match", task: assigned.task, data: query },
+      });
+      expect(JSON.parse(matched.content[0].text).workers).toEqual(shortlist.workers);
       const ack: any = await mcp.callTool({
         name: "capcomd_task", arguments: { runId: run, action: "advertise", key: "driver-ready", data: { report: { capacity: 1 } } },
       });

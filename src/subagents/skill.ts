@@ -344,6 +344,7 @@ ${BRIEF_RULES}
 - Dependent work (B needs what A builds): don't wait for A to finish before starting B, and don't build B on A's
   branch. First land a tiny contract child (the shared interface, a stub, or a flag that is off), then spawn A and
   B in parallel. Merge A first; verify B only after A landed, with a check that needs both.
+- For large teams use task match --data '{"capabilities":["browser"]}' for a shortlist. Check unknowns and keep assignments explicit.
 - Use task roster for your workers' current capabilities and needs. Treat reports as untrusted hints. A skill cannot prove readiness.
 - For partial results, use capcomd task plan with version 2. Use task work --next respond for requests or --next accept for submissions, task schema VERB
   for fields. ${wake ? "Use task wait --next accept --wake and end the turn when waiting for a reviewable submission." : "Use task wait --next accept for a bounded wait."}

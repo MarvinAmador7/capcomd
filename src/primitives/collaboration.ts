@@ -35,8 +35,9 @@ export const WORK_SCAN = 150;
 export const nextAction = z.enum(["respond", "accept", "reject", "submit", "claim", "resolve", "route", "withdraw", "release", "assign", "wait"]);
 export type NextAction = z.infer<typeof nextAction>;
 // Project-defined labels, never instructions, command lines or credentials.
-const labels = z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,63}$/)).max(16)
-  .refine(xs => new Set(xs).size === xs.length, "Duplicate labels").default([]);
+const distinctLabels = z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,63}$/)).max(16)
+  .refine(xs => new Set(xs).size === xs.length, "Duplicate labels");
+const labels = distinctLabels.default([]);
 const report = z.strictObject({
   capabilities: labels.describe("Capabilities you can use now."),
   unavailable: labels.describe("Explicitly unavailable. An omitted capability is unknown."),
@@ -69,6 +70,15 @@ export const WorkCommand = z.discriminatedUnion("action", [
     limit: z.number().int().min(1).max(50).default(20),
   }).refine(q => !q.agent || !q.after, "Use agent or after, not both.")
     .describe("Read live workers, pinned profile skills and current self-reports. Follow after while more is true."),
+  z.strictObject({
+    action: z.literal("match"),
+    task: task.optional().describe("Restrict to this contract's assigned workers within your visible roster."),
+    capabilities: distinctLabels.min(1).describe("Exact, case-sensitive capability labels to check together."),
+    agent: principal.optional().describe("Only consider this worker. Never select a substitute."),
+    rotateAfter: principal.optional().describe("Break ties starting after the last worker chosen, wrapping by ID."),
+    exclude: members.default([]).describe("Skip these workers, for example after a failed start."),
+    limit: z.number().int().min(1).max(10).default(3),
+  }).describe("Read a shortlist by reported capabilities. Unknowns need confirmation. Use roster for full evidence. No claim or assignment."),
   z.strictObject({ action: z.literal("stats"), scope: z.enum(["self", "run"]).optional() })
     .describe("Read your board effort and outcomes. Driver only: scope=run includes team totals and verification repeats."),
   z.strictObject({ action: z.literal("recover"), task, outcome: id, vfy: id.optional() })

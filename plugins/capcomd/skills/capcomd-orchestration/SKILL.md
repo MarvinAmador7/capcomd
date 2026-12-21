@@ -44,6 +44,10 @@ Keep existing `tsk-` queues on their original protocol. Always use `--json`, kee
 
 ## Coordinate new work
 
+On large teams use `capcomd task match R --data '{"capabilities":["browser"]}' --json` for a shortlist.
+Add a task ID after R to restrict the search to assigned workers. Use `agent` in data for a user-specified
+worker. Check unknowns and needs before assigning. Use the full roster if you need alternatives.
+
 Choose spawn profiles with `capcomd_profiles`. For existing workers, use `capcomd task roster R --json` or
 `capcomd_task` with action `roster`. Follow `after` in data while `more` is true. A worker can use
 `task advertise` to report its capabilities, spare capacity, preferences and needs. Missing or expired reports

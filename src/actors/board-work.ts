@@ -21,7 +21,7 @@ import {
 } from "../primitives/collaboration";
 import { ACTION_SQL, actionBoundary, actionPage, availableAction, indexActions, readers } from "./board-actions";
 import { boardStats, measureMutation, measureResponse, type Delta } from "./board-metrics";
-import { advertise, REPORT_SQL, roster } from "./board-roster";
+import { advertise, matchWorkers, REPORT_SQL, roster } from "./board-roster";
 import { recoveryContext } from "./board-recovery";
 import { paramsHash } from "../primitives/policy";
 
@@ -283,7 +283,7 @@ async function executeBoard(
   }
   const cursor = await head(tx);
   if ("since" in cmd && cmd.since > cursor) return fail("conflict", "Cursor ahead of this run");
-  const read = ["work", "wait", "show", "history", "recover"].includes(cmd.action);
+  const read = ["work", "wait", "show", "history", "recover", "match"].includes(cmd.action);
   const idem = !read && key ? JSON.stringify([who, key]) : null;
   if (idem) {
     const prior = (await tx.execute("SELECT hash,result FROM board_writes WHERE idem=?", idem))[0];
@@ -317,6 +317,11 @@ async function executeBoard(
   if ("task" in cmd && cmd.task) {
     const row = (await tx.execute("SELECT body FROM board_work WHERE task_id=?", cmd.task))[0];
     if (!row || !visible((task = decode(row)), who)) return fail("not_found", "Unknown task " + cmd.task);
+  }
+  if (cmd.action === "match") {
+    if (task && !member(task, who)) return fail("forbidden", "Matching a task requires its owner or an assigned worker");
+    const closed = archived || !!(await tx.execute("SELECT 1 FROM scope_meta WHERE k='ended'")).length;
+    return matchWorkers(tx, who, cmd, now, closed, task?.workers);
   }
   if (cmd.action === "recover") {
     if (archived || (await tx.execute("SELECT k FROM scope_meta WHERE k='ended'")).length)
