@@ -53,23 +53,32 @@ profile skills, preferences and specific blockers. Use `task match` for a compac
 
 ```sh
 capcomd task match "$R" --data '{"capabilities":["browser:chromium","staging"]}' --json
+capcomd task match "$R" --data '{"capabilities":["duckdb"],"preferred":["job-health"]}' --json
 capcomd task match "$R" wrk-ui --limit 2 --data '{"capabilities":["browser:chromium"]}' --json
 ```
 
 Inside a worker, omit the run ID. In MCP, use `capcomd_task` with `action:"match"`, optional `task`
 and the same `data` object. `task schema match` describes the input. Use 1–16 distinct, case-sensitive
-labels. Matching a task restricts the visible roster to its current workers. Only the owner, driver or
-an assigned worker can do that. A sandbox always stays within its own subtree.
+labels in `capabilities`. To favor additional experience, put up to 16 distinct labels in `preferred`.
+Keep the two lists disjoint. Matching a task restricts the visible roster to its current workers.
+Only the owner, driver or an assigned worker can do that. A sandbox always stays within its own subtree.
 
-- `workers[].reported` and `unknown` partition the requested labels. Unknown means the worker has
+- `workers[].reported` and `unknown` partition the labels in `capabilities`. Unknown means the worker has
   made no current claim for that capability. Ask the worker if it matters. A matching profile name
   or a skill never fills in this gap. Read `needs` alongside the report before deciding.
+- In the DuckDB example, check that `reported` includes `duckdb`. A worker who reports only
+  `job-health` still has `unknown: ["duckdb"]`. A worker who reports only `duckdb` stays
+  eligible even when `job-health` is explicitly unavailable. Missing preferences never exclude
+  a worker. When you request preferences, `workers[].preferred` contains only the optional labels
+  the worker currently reports as capabilities, in query order. The worker's own `report.prefer`
+  describes what work they would like to do and has no effect on this ranking.
 - Each current report includes `reportedAt`, `expiresAt` and any stated capacity. Omitted capacity is
   unknown. An expired, withdrawn or prior-turn report contributes no facts, including old blockers.
-  Closed runs return no candidates. Inactive or busy workers and workers currently reporting a requested
+  Closed runs return no candidates. Inactive or busy workers and workers currently reporting a required
   capability as unavailable are omitted. An empty list means no visible candidate passed those filters.
-- The query checks the full visible set, then orders by the number of requested labels reported,
-  then by whether spare capacity is known, then by ID. It returns up to three workers by default.
+- The query checks the full visible set, then orders by the number of required labels reported,
+  then by whether spare capacity is known, then by the number of preferred capabilities reported,
+  then by ID. It returns up to three workers by default.
   Raise `limit` up to ten. `more` means candidates were omitted by the result count or byte limit.
   Use `task roster` for a complete scan.
 - Set `agent` to honor a specific choice with no substitution. Set `exclude` to skip up to 64 worker IDs,

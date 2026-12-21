@@ -84,3 +84,16 @@ bun evals/workforce/run.ts --level planner --model claude-haiku-4-5-20251001 \
   --arms roster,match,facts --cases busy --seeds 1,2,3,4 > /tmp/fit.json
 bun evals/workforce/compare.ts /tmp/fit.json /tmp/fit.json facts
 ```
+
+## Required and preferred capabilities
+
+Run `bun evals/workforce/preferences.ts` for a separate discovery check. It queries the production board
+with the same team and three-slot limit for each strategy. The full roster identifies workers reporting
+the required tool and spare capacity. If any of them also report the optional specialty, that group is
+the target. A hit means the shortlist contains someone from the target group, or shows no confirmed
+eligible worker when none exists. The preferred query must also rank a member of the target group first.
+
+The five cases vary the worker IDs across 30 seeds. They test crowded shortlists, a rare specialist,
+a fallback that explicitly lacks the preferred capability, unavailable workers and a team without any
+qualified worker. These counts measure access to the right candidates. They do not measure model
+choices or verified outcomes and do not alter the frozen reference.

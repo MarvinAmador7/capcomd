@@ -117,6 +117,8 @@ export async function matchWorkers(
   const base = { observedAt: now, untrusted: true };
   if (closed) return { ...base, workers: [], more: false };
   const team = population(who, cmd.agent);
+  // Preferences rank equivalent evidence before LIMIT. Only requirements can veto a worker.
+  const preferred = cmd.preferred?.length ? cmd.preferred : undefined;
   const rows = await tx.execute(`
     WITH RECURSIVE ${team.sql},
     requested(label) AS (SELECT value FROM json_each(?)),
@@ -132,13 +134,15 @@ export async function matchWorkers(
     )
     SELECT id, profile, reported_at, expires_at, current_report,
       (SELECT COUNT(*) FROM json_each(current_report,'$.capabilities') WHERE value IN requested) AS hits,
+      ${preferred ? "(SELECT COUNT(*) FROM json_each(current_report,'$.capabilities') WHERE value IN (SELECT value FROM json_each(?))) AS preferred_hits," : ""}
       json_extract(current_report,'$.capacity') AS capacity
     FROM candidates
     WHERE COALESCE(json_extract(current_report,'$.capacity'),1)>0
       AND NOT EXISTS (SELECT 1 FROM json_each(current_report,'$.unavailable') WHERE value IN requested)
-    ORDER BY hits DESC, capacity IS NOT NULL DESC, id<=?, id LIMIT ?`,
+    ORDER BY hits DESC, capacity IS NOT NULL DESC, ${preferred ? "preferred_hits DESC," : ""} id<=?, id LIMIT ?`,
     ...team.args, JSON.stringify(cmd.capabilities), now, ...(cmd.agent ? [cmd.agent] : []),
     ...(assigned ? [JSON.stringify(assigned)] : []), ...(cmd.exclude.length ? [JSON.stringify(cmd.exclude)] : []),
+    ...(preferred ? [JSON.stringify(preferred)] : []),
     cmd.rotateAfter ?? "", cmd.limit + 1,
   );
   const workers = [];
@@ -150,6 +154,7 @@ export async function matchWorkers(
       agentId: row.id, profile: row.profile,
       reported: cmd.capabilities.filter(label => report?.capabilities.includes(label)),
       unknown: cmd.capabilities.filter(label => !report?.capabilities.includes(label)),
+      ...(preferred ? { preferred: preferred.filter(label => report?.capabilities.includes(label)) } : {}),
       ...(report ? {
         reportedAt: row.reported_at, expiresAt: row.expires_at,
         ...(report.capacity !== undefined ? { capacity: report.capacity } : {}),
