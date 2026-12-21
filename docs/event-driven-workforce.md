@@ -96,6 +96,10 @@ queue page and claiming separately with taking one assignment and its context to
 | P2 | Capability discovery | Implemented. Workers report current capabilities and needs with `task advertise`. Planners see their team with `task roster`. |
 | P2 | Capability matching | Use [task match](task-contracts.md#shortlist-existing-workers) to compare current evidence and unknowns. An optional task ID restricts results to assigned workers. The planner can rotate ties. |
 
+[Workforce benchmarks](../evals/workforce/README.md) compares profiles, the full roster, a shortlist and
+a targeted question on the same cases. Use the roster as the reference for matching. Count uncompleted
+work, verify the artifacts, and compare the extra calls against the failed starts they prevent.
+
 ### How a project team could use matching
 
 Profiles describe candidates for a new spawn. The [run roster](task-contracts.md#discover-workers-before-assignment) describes existing workers. Two workers can share a profile and have different tools available right now. The planner chooses who should work on an outcome and records that assignment with real worker IDs.
