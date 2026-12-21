@@ -197,6 +197,7 @@ bun run test:poisoned          # test:fast with HOME pointing at a decoy ~/.capc
 bun run test:apps              # apps/canvas and apps/tui
 bun run test:scenarios         # the regression suite: scenarios, sub-agents, primitives, agent adapters, merges
 bun run test:scenarios:timings # the same, then refresh tests/scenario-timings.json from this machine's times
+bun evals/workforce/run.ts --check  # reproducible task assignment and roster benchmark
 bun evals/primitives/run.ts    # deterministic evals (fakes): the primitives' recipes against their latency baseline
 bun evals/recipe-parity/run.ts #   and `capcomd run --recipe` against `--legacy`
 ```
@@ -207,7 +208,7 @@ What CI runs, and where (`.github/workflows/`):
 |---|---|
 | `ci.yml` test | contract and title-shim checks, typecheck, `test:fast`, `test:poisoned`, `test:apps` |
 | `ci.yml` scenarios (7 shards) | `test:scenarios`, balanced by `tests/scenario-timings.json` |
-| `ci.yml` evals | both evals above (the primitives eval with `--report-latency`: its baseline is a developer machine's, so on a shared runner a slow case is printed, not failed), and the context eval on the fake sandbox (`--seed 1 --expect` with every runnable arm, below); on a PR, only when something they run changed (src/, packages/, evals/, `scripts/eval-*`, tests/helpers/, plugins/, the dependencies, `ci.yml`) |
+| `ci.yml` evals | the three evals above (the primitives eval with `--report-latency`: its baseline is a developer machine's, so on a shared runner a slow case is printed, not failed), and the context eval on the fake sandbox (`--seed 1 --expect` with every runnable arm, below); on a PR, only when something they run changed (src/, packages/, evals/, `scripts/eval-*`, tests/helpers/, plugins/, the dependencies, `ci.yml`) |
 | `ci.yml` install-smoke | what a user installs, installed and driven (`scripts/release-smoke.sh`): the npm package (`bun pm pack`), installed with `bun add -g` and no lockfile, as a user installs it (every `@rivet-dev/services` resolved is the pinned version, and the engine runs rivet-services as on the default port); the Linux single executable; and `@capcomd/plugin` packed (`packages/plugin/scripts/pack.ts`), installed into a fresh project and used from Node 20, typechecked by a TypeScript 5 consumer (`packages/plugin/scripts/smoke.sh`) |
 | `menubar.yml` macos | when the app, the contract or a file its tests read changes: the Swift app tests (`swift test --parallel`); on main, and on a PR that changes the client or the contract, also the client tests (`swift test`) and the mock daemon checked against the contract (`client/mock/validate.ts`) |
 | `release.yml` test | typecheck, `test:fast`, `test:apps` and `test:scenarios` on Linux and macOS, unsharded |
@@ -294,6 +295,12 @@ with `capcomd env templates rm --repo URL --sandbox boxd`.
 `scripts/mac-plugin-e2e.sh` is the same goal driven the way users drive capcomd: a headless Claude Code session
 loads `plugins/capcomd` and may use only the plugin's MCP tools and skills (no shell, no edits). It needs `claude`
 logged in as well, and fails if the session used any other tool.
+
+### Workforce benchmarks
+
+Run `bun evals/workforce/run.ts --check` to replay the alpha.3 assignment baseline without a model or credentials.
+[Workforce benchmarks](evals/workforce/README.md) describes paired comparisons, how to run a real planner
+and how to require named verification on a private engine. Only the scripted replay runs in CI.
 
 ### Team-shape eval
 
