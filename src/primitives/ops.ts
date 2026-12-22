@@ -1226,16 +1226,13 @@ async function settlePushed(runId: string, a: ScopeAgent, w: any, out: Extract<A
   const verdictOf = review ? { verdict, ...(typedVerdict?.ok ? { typed: { schema: REVIEW_VERDICT, value: typedVerdict.value } } : {}), ...(verdict ? { summary: verdictSummary(verdict) } : declared.summary || limit ? {} : { summary: verdictSummary(null) }) } : {};
   const limitOf = limit ? { limit, error: `${stoppedAt(limit)}; its work so far is on ${branch}${pushed.sha ? ` (${String(pushed.sha).slice(0, 12)})` : ""}` } : {};
   const reportOf = report ? { ...(reportText ? { report: reportText } : {}), ...(!declared.summary && reportText ? { summary: reportText.slice(0, 2000) } : {}) } : {};
-  // Plugin API §16.1: an orchestrate agent's work is the agents it spawns. One that spawned none (its tools refused,
-  // or it gave up) did nothing that can land: it failed, with its own last words, never a silent "done". Not one whose
-  // turn ended because it asked a question that is still open (ADR-026 §4, ask and stop: a planner asking for its plan's
-  // approval before it spawns anyone): it hasn't given up, it waits for the answer, and ends as any agent that asked
-  // does (done, `result.asked`, its question open). Once the question is answered or withdrawn the rule applies again.
+  // Plugin API §16.1: an open question can end the turn. Otherwise require
+  // a child or an actual decision this attempt on explicitly inherited work.
   const orchestrate = (a.spec as { toolMode?: string } | null)?.toolMode === "orchestrate";
   const lastWords = typeof rec.resultText === "string" && rec.resultText.trim() ? rec.resultText.trim().slice(0, 2000) : null;
   const waiting = orchestrate && !limit ? (await s.getAgent({ agentId }))?.asked ?? null : null;
   const blocker = !limit && !review && !waiting ? declaredBlocker(declared) : null;
-  const blocked = blocker ?? (orchestrate && !limit && !waiting && !(await s.listAgents({})).some((x: ScopeAgent) => x.parent === agentId)
+  const blocked = blocker ?? (orchestrate && !limit && !waiting && !(await s.hasOrchestrated({ agentId, epoch: a.epoch }))
     ? { error: `${agentId} is an orchestrate agent and spawned no agents, so nothing it did can land${lastWords ? `. It said: ${lastWords.slice(0, 500)}` : ""}`, errorKind: "orchestrate_no_children" } : {});
   // An agent that declared no summary (`capcomd result --summary`) has its final message as one, so its parent reads
   // what it said it did (a reviewer's summary is its verdict: verdictOf).

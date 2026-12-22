@@ -2412,7 +2412,7 @@ tool limits (`src/config/project-setup.ts` `planProject`: `planner` has `childre
    scope events `check.started`, `check.passed`, `check.failed` (capcomd.v1 `CHECK_*`, additive; on the agent checked,
    else the agent that asked; the output stays on the record) and in the trace (`git.check`, `check.run`). A check
    is an op of the scope (`kind: "check"`): `capcomd await`/`capcomd_await {ops}` wait for it as for a verify.
-2. `children.allowSpawn` MUST be true (an orchestrator with no children can do nothing; `validate` refuses it).
+2. `children.allowSpawn` MUST be true (`validate` refuses a profile that cannot delegate).
 3. The kernel refuses `verify` and `merge` of such an agent's **own** ref (`ops.verifyRef`, `mergeRef`: `invalid`,
    relay.v1 code `usage` with reason `invalid`, "an orchestrate agent has no work of its own"), and the runner never
    commits or pushes its work, not even as a checkpoint (its supervisor makes none). **Writes fail it**, in the kernel
@@ -2424,14 +2424,20 @@ tool limits (`src/config/project-setup.ts` `planProject`: `planner` has `childre
    (`agent.orchestrate_failed: true`). An orchestrate agent that finishes having spawned no agents (its tools refused, or it
    gave up) ends `failed` (`result.errorKind: "orchestrate_no_children"`, with its last words), never a silent `done`:
    nothing it did can land, so a run whose planner did that doesn't report ok. Its final message is its `summary` when
-   it declared none. The exception is an agent whose turn ended because it asked a question that is still open
+   it declared none. One exception is an agent whose turn ended because it asked a question that is still open
    (`capcomd ask`, ADR-026 §4: ask and stop, e.g. a planner asking for its plan's approval before it spawns anyone): it
    has not given up, it waits for the answer, so it ends as any agent that asked does (`done`, `result.asked` the
    question's id, `Agent.asked` set, the question the user's approval of kind `question`), with no `agent.failed` and no
    `run.failed`, and its answer continues it. The rule applies again to the attempt that follows the answer (or after the
-   question is withdrawn): one that then ends with no children fails as above. An open question is not "nothing going"
+   question is withdrawn), subject to the inherited-work exception below. An open question is not "nothing going"
    either way: such an agent that also has agents of its own still working, or an op of its subtree running, is held as
    follows (its question stays open, and its wake or the answer continues it).
+   **Inherited work.** An orchestrate agent that owns a task through a confirmed `task transfer` MAY
+   finish without spawning a child if it commits an `accept`, `reject`, `respond` or `resolve` decision on
+   that task during the current attempt. The kernel checks the recorded decision against the agent ID and
+   epoch. A preview, receipt, read or replay MUST NOT satisfy this requirement. This exception affects only
+   `orchestrate_no_children`. The write, verification, merge and goal completion rules still apply.
+
    **An orchestrate agent whose attempt ends while work of its own is going is not finished** (held). Work going: an agent
    of its own that hasn't ended (a reviewer a verify started included; one that asked a question and stopped isn't), a
    verify, merge or check of its subtree (or one it asked for) that runs; a wake it armed on nothing that runs holds

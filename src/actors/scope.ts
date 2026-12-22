@@ -1,5 +1,6 @@
 import { dispatchBoard } from "./board-wakes";
 import { countBoard } from "./board-metrics";
+import { decisionKey } from "./board-transfer";
 import { BOARD_SQL, boardTx, type BoardCall } from "./board-work";
 import { goalState } from "../core/goal-state";
 import { countStatuses, reviewAgent, reviewOp, type ReviewSnapshot } from "../core/review";
@@ -2104,6 +2105,16 @@ export const scopeActor = actor({
       return rows.map(opRow).filter((o: ScopeOp) => (!params.state || o.state === params.state) && (!params.kind || o.kind === params.kind));
     },
 
+    // Indexed lookups keep the completion check independent of swarm size.
+    async hasOrchestrated(c, params: { agentId: string; epoch: number }) {
+      const rows = await c.db.execute(
+        `SELECT 1 WHERE EXISTS (SELECT 1 FROM agents_v2 WHERE parent=?)
+           OR EXISTS (SELECT 1 FROM scope_meta WHERE k=? AND json_extract(v,'$.epoch')=?)`,
+        params.agentId, decisionKey(params.agentId), params.epoch,
+      );
+      return rows.length > 0;
+    },
+
     async board(c, params: BoardCall) {
       let result: Record<string, unknown> = {};
       const notified: string[] = [];
@@ -2121,7 +2132,9 @@ export const scopeActor = actor({
             const live = await tx.execute("SELECT 1 AS n FROM agents_v2 WHERE agent_id=? AND status='running' AND asked IS NULL", to);
             if (!live.length) return;
             await putMessageTx(tx, { to, from:"board", key:"board-"+id,
-              body:"Board " + action + ". Read capcomd task show " + taskId + " before acting." });
+              body: action === "transfer"
+                ? `Board transfer. Read capcomd task history ${taskId} and task work --brief for tasks with transferId ${id}.`
+                : "Board " + action + ". Read capcomd task show " + taskId + " before acting." });
             notified.push(to);
           }, async () => { alarm = (await dispatchBoard(tx, addEvent)).schedule; });
       }, { name: "scopeBoard" }).catch(async error => {

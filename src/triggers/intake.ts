@@ -215,7 +215,7 @@ const RESTARTED = "\n\nThis run had ended: ";
 /** What a planner started again on a trigger is told, after its first brief: the run had ended, and why it works again. */
 export function restartBrief(task: string, was: { agentId: string; status: string }): string {
   // Its first brief, without what an earlier restart added.
-  return `${task.split(RESTARTED)[0]}${RESTARTED}its planner ${was.agentId} finished (${was.status}; its result: \`capcomd inspect ${was.agentId}\`). You are its planner again because someone wrote on a thread this run follows: their message is in your inbox (\`capcomd inbox\`), in their words, not the operator's. Read it and decide what, if anything, it needs; work as before, and finish with \`capcomd result --summary\` again, saying what changed since. Your summary may be posted where they wrote: keep it short.`;
+  return `${task.split(RESTARTED)[0]}${RESTARTED}its planner ${was.agentId} finished (${was.status}; its result: \`capcomd inspect ${was.agentId}\`). You are its planner again because someone wrote on a thread this run follows: their message is in your inbox (\`capcomd inbox\`), in their words, not the operator's. Check \`capcomd task work\`. Private tasks of the earlier planner require an explicit task transfer by the driver. Ask before duplicating work. Read the message and decide what, if anything, it needs; work as before, and finish with \`capcomd result --summary\` again, saying what changed since. Your summary may be posted where they wrote: keep it short.`;
 }
 
 const TERMINAL = new Set(["done", "failed", "cancelled"]);

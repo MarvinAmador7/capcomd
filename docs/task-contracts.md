@@ -124,6 +124,48 @@ capcomd task show "$R" wrk-ui --json
 
 The UI can now render the sample. Its integration still waits for a verified endpoint. A claim on the UI is allowed before the sample arrives. Use `after:["wrk-api"]` on the task if the entire API must be accepted before anyone starts. References must belong to the same owner. The plan commits as a unit and rejects missing links, duplicate IDs and cycles, including links added later through needs.
 
+## Transfer responsibility
+
+The task owner decides whether to accept work, request repairs or change assignments.
+Use `assign` to change workers. Use `transfer` to hand the owner’s decisions to another agent
+on the same run. This works for a single task, a flat team or a lead with helpers.
+
+1. Choose a pending or running agent that can take the work, or `driver`. The driver can recover
+   work from a finished owner. A sandbox owner can transfer to a descendant or back to the driver.
+   Paused agents, agents with a pending pause or open question, and finished agents cannot receive it.
+2. Preview the scope using any task in the group. Follow each `next.data` page by passing it as
+   `--data` on the same command. Inspect the task IDs, versions and statuses. Each page lists up
+   to 100 tasks. Use `task show` for details.
+3. Send the last page’s `confirm.data` with a fresh key. Retry that exact request with the same
+   key after an interruption. If the linked set or any task version changed, preview again.
+
+```sh
+capcomd task transfer "$R" wrk-api --data '{"to":"agt-next","reason":"Continue release review"}' --json
+capcomd task transfer "$R" wrk-api --data "$CONFIRM_DATA" --key release-review-1 --json
+```
+
+Replace `agt-next` with the recipient ID and set `CONFIRM_DATA` to the returned `confirm.data`
+object as JSON. In MCP use `action: "transfer"`, the same task and the same data. Omit the run ID
+in a sandbox. The caller needs authority at confirmation. A preview grants none.
+
+**Scope.** Every task connected through `after`, `requires` or a source need moves together,
+including completed inputs and other consumers. These dependencies share one owner. Unlinked
+tasks stay put. Each task records the same action ID, actor, previous and new owners, anchor
+and reason in `task history`. Look for that ID as `transferId` in `task work --brief` or
+`task show` to identify the group. A running recipient gets one pointer for the group. Check
+`task work` on startup and after a wake, then `task recover` for a pending verification.
+
+**What stays in place.** Workers keep their leases, epochs and checkpoints. Pending submissions,
+revisions, accepted evidence and verification requirements survive the handoff. A former owner
+retains any separate worker permissions. Unresolved questions addressed to that owner move to
+the successor. As with `route`, the old offers remain in history and need a fresh response.
+Questions addressed to peers stay with those peers. The handoff grants no new spawn, repository,
+verification or merge permissions. Ask the driver for checks outside your subtree.
+
+An orchestrate agent can finish a review without spawning a child when it records an `accept`,
+`reject`, `respond` or `resolve` decision as the new owner during this attempt. Receipt alone
+and replaying a prior decision do not qualify. Goal branches still require landed work.
+
 ## Take work or wait for it
 
 See [An event-driven workforce](event-driven-workforce.md) for the principles, workflow, recovery roadmap and measures.

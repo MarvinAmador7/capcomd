@@ -12,7 +12,11 @@ The unit of continuity is the work and its history. A model turn can end. The ru
 remember what is pending, resume an authorized agent when something changes, and spend no
 model turns on empty checks. Explicit cancellation must stop future work.
 
-Keep the decision close to the work. A lead creates and reviews its own tasks. Escalate changes
+Choose the team for the goal. A single worker can handle one coherent change. A flat swarm
+can finish small independent tasks quickly. Delegate local decisions to leads when review or
+integration is the bottleneck. A planner can mix these approaches and adapt as the work changes.
+
+Keep decisions close to the work. A lead can create and review its own tasks. Escalate changes
 to shared contracts, authority or budget. When a worker needs an answer, block only the dependent
 work. Keep dispatching independent tasks. Separate availability from acceptance. The planner
 can be ready for a new request while a previous outcome still needs verification.
@@ -54,17 +58,19 @@ work is running, idle or recovering. Several mechanisms contribute to that exper
 | An event arrives on a subscribed thread | [Trigger intake](../src/triggers/intake.ts) deduplicates the event and applies the source policy. An admitted message can reach a live planner or restart planning on an ended run. |
 | A check completes while the planner is away | The result belongs to its operation and verification subject. Read the record and compare it with current inputs before accepting anything. |
 
-A new planner on a previously ended run has a new agent ID. [Board ownership](../src/primitives/collaboration.ts)
-still belongs to the original creator. Having the same profile or the same run ID does not
-give the successor review authority. For example, a follow-up about a feature can reach its
-new planner even though that planner cannot decide a pending submission owned by its predecessor.
+### Durable responsibility
 
-For safe continuity, prefer resuming the same authorized agent where possible. If a replacement
-is necessary, the design should require a durable handoff of the specific responsibility,
-reject writes from the superseded owner, preserve the original evidence and recheck permissions.
-A duplicate trigger must never create two active owners. Keep the operator's stop and subscription
-expiry effective across restarts. A future handoff needs explicit authorization. The inbox alone
-never transfers ownership.
+Resume the same authorized agent when possible. A replacement planner gets a fresh ID, even
+on the same thread with the same profile. A trigger can restart planning. Only a confirmed
+[task transfer](task-contracts.md#transfer-responsibility) moves board authority. The driver can
+recover tasks from a finished planner, and a live owner can delegate within its subtree or
+return responsibility to the driver. Keep stop and subscription expiry effective across restarts.
+
+For example, a worker submits a change before its planner exits. A follow-up starts a new
+planner. The driver previews the connected tasks, confirms the handoff and retries with the
+same key if interrupted. The successor reads the submission, checks the evidence and decides.
+The original owner loses that decision. A duplicate trigger or a second confirmation cannot
+install another owner from the same snapshot. Other work continues independently.
 
 ### How to test the principle
 

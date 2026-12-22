@@ -9,6 +9,7 @@ const address = z.string().regex(/^wrk-[a-zA-Z0-9][a-zA-Z0-9_-]{0,59}\.[a-zA-Z0-
 const line = z.string().trim().min(1).max(2048);
 const principal = z.string().regex(/^(driver|agt-[a-zA-Z0-9_-]{1,80})$/);
 const members = z.array(principal).max(64);
+const snapshot = z.string().regex(/^[0-9a-f]{16}$/);
 const revision = z.number().int().positive();
 const epoch = revision;
 const leaseMs = z.number().int().min(100).max(MAX_LEASE_MS).default(DEFAULT_LEASE_MS);
@@ -111,6 +112,12 @@ export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("claim"), task, leaseMs }),
   z.strictObject({ action: z.literal("renew"), task, epoch, leaseMs }),
   z.strictObject({ action: z.literal("release"), task, epoch }),
+  z.strictObject({
+    action: z.literal("transfer"), task, to: principal, reason: line,
+    page: z.strictObject({ offset: z.number().int().positive(), snapshot }).optional(),
+    confirm: snapshot.optional(),
+  }).refine(c => !(c.page && c.confirm), "Use next.data or confirm.data separately")
+    .describe("Owner or driver: preview linked tasks with to and reason. Follow next.data, then send confirm.data to transfer ownership."),
   z.strictObject({ action: z.literal("assign"), task, version: revision, workers: members.min(1), peers: members.default([]) }),
   z.strictObject({ action: z.literal("checkpoint"), task, epoch, note: line, artifact: line.optional() }),
   z.strictObject({
@@ -246,6 +253,7 @@ export type Outcome = Plan["outcomes"][number] & {
 };
 export interface Work extends BoardTask {
   owner: string;
+  transferId?: string;
   workers: string[];
   peers: string[];
   outcomes: Outcome[];
@@ -397,6 +405,7 @@ export function briefWork(w: Work, inspection: ReturnType<typeof inspectWork>) {
     taskId: w.taskId,
     cursor: w.cursor,
     next: inspection.next,
+    ...(inspection.info && w.transferId ? { transferId: w.transferId } : {}),
     ...(inspection.info ? { title: w.title, status: w.status, ...(w.holder ? { leaseUntil: w.leaseUntil } : {}) } : {}),
   };
 }
@@ -458,6 +467,7 @@ export function project(board: Board, w: Work, who: string, now: number, detail 
     ...base,
     next,
     owner: w.owner,
+    ...(w.transferId ? { transferId: w.transferId } : {}),
     title: w.title,
     status: w.status,
     holder: w.holder,
@@ -699,6 +709,25 @@ export async function applyWork(
       w.status = "open";
       w.holder = null;
       w.leaseUntil = 0;
+    }
+  } else if (cmd.action === "transfer") {
+    requireOwner();
+    // prepareTransfer has checked the exact connected set and recipient in this transaction.
+    if (!cmd.confirm) return fail("usage", "Preview the transfer first");
+    const from = w.owner;
+    for (const linked of board.values()) {
+      if (linked.owner !== from) return fail("conflict", "Linked tasks must share one owner");
+      linked.owner = cmd.to;
+      linked.transferId = id;
+      for (const o of linked.outcomes)
+        for (const n of o.needs)
+          if (!n.resolution && n.to === from) {
+            // Same semantics as route. Previous offers stay in history and
+            // cannot be accepted as if they came from the new responder.
+            n.to = cmd.to;
+            n.offers = [];
+          }
+      mark(linked);
     }
   } else if (cmd.action === "assign") {
     requireOwner();

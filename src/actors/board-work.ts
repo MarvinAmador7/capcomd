@@ -22,6 +22,7 @@ import {
 import { ACTION_SQL, actionBoundary, actionPage, availableAction, indexActions, readers } from "./board-actions";
 import { boardStats, measureMutation, measureResponse, type Delta } from "./board-metrics";
 import { advertise, matchWorkers, REPORT_SQL, roster } from "./board-roster";
+import { prepareTransfer, recordInheritedDecision } from "./board-transfer";
 import { repairOptions } from "./board-options";
 import { recoveryContext } from "./board-recovery";
 import { paramsHash } from "../primitives/policy";
@@ -284,7 +285,7 @@ async function executeBoard(
   }
   const cursor = await head(tx);
   if ("since" in cmd && cmd.since > cursor) return fail("conflict", "Cursor ahead of this run");
-  const read = ["work", "wait", "show", "history", "recover", "match", "options"].includes(cmd.action);
+  const read = (cmd.action === "transfer" && !cmd.confirm) || ["work", "wait", "show", "history", "recover", "match", "options"].includes(cmd.action);
   const idem = !read && key ? JSON.stringify([who, key]) : null;
   if (idem) {
     const prior = (await tx.execute("SELECT hash,result FROM board_writes WHERE idem=?", idem))[0];
@@ -376,7 +377,14 @@ async function executeBoard(
       (cmd.workers.length !== task.workers.length || cmd.workers.some(id => !task!.workers.includes(id))))
     delta.reassignments = 1;
   const board: Board = new Map();
-  if (cmd.action === "plan") {
+  const from = cmd.action === "transfer" ? task!.owner : undefined;
+  if (cmd.action === "transfer") {
+    const group = await prepareTransfer(tx, task!, cmd, who, fail);
+    if (group.preview) return group.preview;
+    board.set(cmd.task, task!);
+    await loadTasks(tx, board, group.ids);
+    if (board.size !== group.ids.size) return fail("conflict", "Incomplete transfer group");
+  } else if (cmd.action === "plan") {
     // Load colliding IDs and external endpoints in batches. Existing edges
     // can never point back into this batch of previously unknown tasks.
     const ids = new Set<string>();
@@ -406,7 +414,7 @@ async function executeBoard(
   const changed = [];
   for (const taskId of dirty) {
     const w = board.get(taskId)!;
-    const direct = cmd.action === "plan" || cmd.task === taskId;
+    const direct = cmd.action === "plan" || cmd.action === "transfer" || cmd.task === taskId;
     const action = direct ? cmd.action : "input";
     await append(tx, "TASK_CHANGED", null, { taskId, action, version: w.version }, id + "-" + taskId);
     // Matching a wake can append more events in this transaction. The task's
@@ -415,7 +423,8 @@ async function executeBoard(
     await save(tx, w, cmd);
     const result = { taskId, version: w.version, epoch: w.epoch, status: w.status, leaseUntil: w.leaseUntil, cursor: w.cursor };
     if (direct) changed.push(result);
-    const data = cmd.action === "plan" ? cmd.tasks.find((t) => t.task === taskId) : direct ? cmd : { source: cmd.task };
+    const data = cmd.action === "transfer" ? { from, to: cmd.to, reason: cmd.reason, anchor: cmd.task }
+      : cmd.action === "plan" ? cmd.tasks.find((t) => t.task === taskId) : direct ? cmd : { source: cmd.task };
     const candidate = cmd.action === "submit" ? w.outcomes.find(o => o.id === cmd.outcome)?.candidate : undefined;
     const revisions = cmd.action === "revise" ? w.outcomes.map(o => ({id:o.id,revision:o.revision})) : undefined;
     const event = { ...result, id, at: now, by: who, action, data, candidate, revisions, ...(direct && proof ? { proof } : {}) };
@@ -441,15 +450,16 @@ async function executeBoard(
     await loadTasks(tx, board, missing);
     await indexActions(tx, board, touched, cmd.action === "plan");
   }
+  if (task?.transferId) await recordInheritedDecision(tx, task, who, cmd.action, id);
   await measureMutation(tx, delta, cmd, who, task, now);
   await afterIndex?.();
-  // Only new requests and decisions interrupt another agent. A waiting worker
+  // Requests, decisions and handoffs can interrupt another agent. A waiting worker
   // subscribes explicitly. Replays return before either delivery path.
   if (task) {
     const target =
       cmd.action === "need"
         ? (cmd.to ?? task.owner)
-        : cmd.action === "route"
+        : cmd.action === "route" || cmd.action === "transfer"
           ? cmd.to
           : cmd.action === "submit" || (cmd.action === "respond" && cmd.declined)
             ? task.owner
@@ -459,7 +469,9 @@ async function executeBoard(
   const result = {
     id,
     action: cmd.action,
-    ...(cmd.action === "plan" ? { tasks: changed } : changed[0]),
+    ...(cmd.action === "plan" ? { tasks: changed }
+      : cmd.action === "transfer" ? { ...changed.find(t => t.taskId === cmd.task), from, to: cmd.to, count: changed.length }
+      : changed[0]),
     ...(cmd.action === "need"
       ? { need: id }
       : cmd.action === "respond"

@@ -197,9 +197,12 @@ idle lifetime); at most 10 parked machines per place; planners and leads hiberna
 
 ### 8. Planner and lead guidance (from Board's swarm guide)
 
-Added to the orchestration skill and the planner's brief: write each brief for a stranger (the files it owns, what's
-out of scope, the command that proves it's done); more than three deliverables is two tasks; no two tasks change the
-same files; dependencies stated (`needs`); post milestones, not heartbeats; never wait inside a tool call.
+Write each brief for a stranger. Say which files it owns, what is out of scope and how to prove it is done.
+Give concurrent tasks separate files and state their dependencies. Report milestones and use a wake to wait.
+
+The [current guidance](event-driven-workforce.md#always-available-idle-between-decisions) supersedes the original
+deliverable count rule. Choose a single worker, a flat swarm, leads or a mix according to the goal, capacity and
+cost of coordinating decisions. Keep work together when it shares a check. Split it where independent progress helps.
 
 ### 9. Decided while drawing the states (owner, 2026-11-19)
 

@@ -570,7 +570,7 @@ export async function profiles() {
   const leads = profiles.filter((p) => p.canLead).map((p) => p.name);
   return {
     default: f.default ?? null, profiles,
-    next: leads.length ? `To give a part with two or more independent sub-parts a lead, spawn ${leads.join(" or ")} with children: {maxChildren: N, maxDepth: 1} (skill: Choose a team shape).`
+    next: leads.length ? `If local coordination and verification justify a lead, spawn ${leads.join(" or ")} with children: {maxChildren: N, maxDepth: 1} (skill: Choose a team shape).`
       : "No profile here can lead (spawn helpers): every agent does its task itself. Ask the user to run `capcomd setup project` again for a lead profile, or `capcomd profiles add lead …`.",
   };
 }
