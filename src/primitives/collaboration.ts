@@ -83,8 +83,12 @@ export const WorkCommand = z.discriminatedUnion("action", [
     .describe("Read a shortlist by reported capabilities. Unknowns need confirmation. Use roster for full evidence. No claim or assignment."),
   z.strictObject({ action: z.literal("stats"), scope: z.enum(["self", "run"]).optional() })
     .describe("Read your board effort and outcomes. Driver only: scope=run includes team totals and verification repeats."),
-  z.strictObject({ action: z.literal("recover"), task, outcome: id, vfy: id.optional() })
-    .describe("Owner only. Inspect a submitted outcome, its dependents and the next safe action. Omit vfy for the latest matching named check."),
+  z.strictObject({ action: z.literal("recover"), task, outcome: id.optional(), vfy: id.optional() })
+    .refine(q => !!(q.outcome || q.vfy), "Supply outcome or vfy.")
+    .meta({
+      anyOf: [{ required: ["outcome"] }, { required: ["vfy"] }],
+      description: "Owner only. Supply outcome for its latest check, vfy for an exact pending match, or both. On select_outcome choose an outcome explicitly.",
+    }),
   z.strictObject({ action: z.literal("history"), task, ...page }),
   z.strictObject({ action: z.literal("show"), task }),
   z.strictObject({
@@ -124,6 +128,8 @@ export const WorkCommand = z.discriminatedUnion("action", [
       action: z.literal("submit"),
       ...held,
       artifact: line,
+      repairOf: id.optional().describe("Copy from submit.data when the owner requested evidence. Identifies the rejected submission."),
+      evidenceRef: line.optional().describe("Only when required by submit.required. Reference the evidence requested in rejection.evidenceRequest. This cannot replace verification."),
       inputs: z
         .array(id)
         .max(2048)
@@ -151,6 +157,7 @@ export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("reject"), ...current, submission: id,
     reason: line.describe("Give the worker a sanitized failure example and expected behavior. The board retains the rejected artifact reference and commit."),
+    evidenceRequest: line.optional().describe("Ask for a specific evidence reference on the next submission. Verified outcomes also need a check started after this request."),
   }),
   z.strictObject({ action: z.literal("revise"), ...current, reason: line, replacement: requirement }),
 ]);
@@ -212,6 +219,7 @@ type Candidate = {
   epoch: number;
   artifact: string;
   commit?: string;
+  repair?: { submission: string; request: string; evidenceRef: string };
   resolutions: Array<{ need: string; offer?: string; by: string }>;
   inputs: Array<{ output: string; revision: number; submission: string }>;
 };
@@ -223,6 +231,7 @@ export type Outcome = Plan["outcomes"][number] & {
   accepted?: { by: string; reason?: string; receipt?: Receipt };
   rejection?: {
     by: string; reason: string; submission: string;
+    evidenceRequest?: string;
     // Older tasks have only the decision. Keep one bounded reference, never logs or a reusable proof.
     previous?: Pick<Candidate, "artifact" | "commit" | "by" | "epoch">;
   };
@@ -301,6 +310,7 @@ function submissionContract(board: Board, w: Work, o: Outcome) {
   const required = ["outcome", "revision", "artifact"];
   if (inputs.length) required.push("inputs");
   if (verified) required.push("commit");
+  if (o.rejection?.evidenceRequest) required.push("repairOf", "evidenceRef");
   return { inputs, required, verified, bindings: bindings.length === inputs.length ? bindings : null };
 }
 
@@ -314,6 +324,7 @@ function submissionDraft(contract: ReturnType<typeof submissionContract>, o: Out
       : {
           outcome: o.id,
           revision: o.revision,
+          ...(o.rejection?.evidenceRequest ? { repairOf: o.rejection.submission } : {}),
           ...(bindings.length ? { inputs: bindings.map((x) => x.submission) } : {}),
         };
   return { required, data };
@@ -771,6 +782,12 @@ export async function applyWork(
         if (o.candidate || pending(board, o).length) fail("conflict", "This outcome has a pending submission or unresolved input");
         const { bindings: inputs, verified } = submissionContract(board, w, o);
         if (verified && !cmd.commit) fail("usage", "A verified outcome needs the full candidate commit");
+        const rejection = o.rejection;
+        if (rejection?.evidenceRequest) {
+          if (!cmd.evidenceRef) return fail("usage", "Supply evidenceRef for this outcome's rejection.evidenceRequest.");
+          if (cmd.repairOf !== rejection.submission)
+            return fail("conflict", "Repair request changed or missing. Copy repairOf from the current submit.data.");
+        } else if (cmd.evidenceRef || cmd.repairOf) return fail("usage", "No evidence requested for this outcome. Omit evidenceRef and repairOf.");
         const supplied = new Set(cmd.inputs);
         if (!inputs || inputs.length !== cmd.inputs.length || inputs.some((x) => !supplied.has(x.submission)))
           return fail(
@@ -779,6 +796,8 @@ export async function applyWork(
           );
         const resolutions = o.needs.map((n) => ({ need: n.id, by: n.resolution!.by, offer: n.resolution!.offer }));
         o.candidate = { id, by: who, epoch: w.epoch, artifact: cmd.artifact, commit: cmd.commit, inputs, resolutions };
+        if (rejection?.evidenceRequest && cmd.evidenceRef)
+          o.candidate.repair = { submission: rejection.submission, request: rejection.evidenceRequest, evidenceRef: cmd.evidenceRef };
         delete o.rejection;
       } else if (cmd.action === "accept" || cmd.action === "reject") {
         requireOwner();
@@ -790,6 +809,11 @@ export async function applyWork(
             submission: c.id, reason: cmd.reason, by: who,
             previous: { artifact: c.artifact, commit: c.commit, by: c.by, epoch: c.epoch },
           };
+          if (cmd.evidenceRequest) {
+            o.rejection.evidenceRequest = cmd.evidenceRequest;
+            // A prior check cannot attest to a new evidence request, even at the same commit.
+            o.since = cursor;
+          }
           delete o.candidate;
         } else {
           if (o.verify) {

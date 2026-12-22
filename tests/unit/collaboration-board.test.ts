@@ -236,3 +236,38 @@ test("withdrawing the only dynamic link removes its conditional requirement", as
     data: { outcome: "source", revision: 1 },
   });
 });
+
+test("a repair request binds one response, preserves accepted work and fences earlier proof", async () => {
+  const verify = { ref: "feature", target: "main", check: "unit" };
+  const { act, get, worker, view } = await setup([{ ...survey, outcomes: [spec, { id: "copy", expect: "Draft", verify }] }]);
+  const independent = await worker("submit", { artifact: "source" });
+  await act("accept", { ...request, submission: independent, reason: "Read it" });
+  const sibling = structuredClone(get().outcomes[0]);
+  const scope = { ...request, outcome: "copy" };
+  const commit = "d".repeat(40), data = { outcome: "copy", artifact: "draft", commit };
+  await expect(worker("submit", { ...data, evidenceRef: "unrequested" })).rejects.toThrow("No evidence requested");
+  const submission = await worker("submit", data);
+  const evidenceRequest = "Reference the new regression test", evidenceRef = "tests/copy.test.ts";
+  await act("reject", { ...scope, submission, evidenceRequest, reason: "Empty input" });
+  const since = get().cursor;
+  const detail = view("agt-research");
+  if (!("outcomes" in detail)) throw new Error("Missing worker detail");
+  const draft = detail.outcomes[1]!;
+  expect(draft.rejection?.evidenceRequest).toBe(evidenceRequest);
+  expect(draft.submit?.required).toEqual(["outcome", "revision", "artifact", "commit", "repairOf", "evidenceRef"]);
+  expect(draft.submit?.data?.repairOf).toBe(submission);
+  expect(JSON.stringify(view("agt-research", one, false))).not.toContain(evidenceRequest);
+  await expect(worker("submit", data)).rejects.toThrow("evidenceRef");
+  await expect(worker("submit", { ...data, evidenceRef: "  " })).rejects.toThrow();
+  await expect(worker("submit", { ...data, repairOf: "act-old", evidenceRef })).rejects.toThrow("conflict");
+  const replacement = await worker("submit", { ...data, repairOf: submission, evidenceRef });
+  expect(get().outcomes[1]!.candidate?.repair).toEqual({ submission, request: evidenceRequest, evidenceRef });
+  expect(get().outcomes[1]!.rejection).toBeUndefined();
+  const proof = { ...verify, id: "vfy-test", commit, tree: "tree", targetSha: "base", evidence: "sealed",
+    coverage: "complete", observed: get().cursor, started: since - 1 };
+  const accept = { ...scope, submission: replacement, vfy: proof.id };
+  await expect(act("accept", accept, "driver", proof)).rejects.toThrow("conflict");
+  await act("accept", accept, "driver", { ...proof, started: since + 1 });
+  expect(get().outcomes[0]).toEqual(sibling);
+  expect(get().status).toBe("done");
+});

@@ -218,6 +218,39 @@ is illustrative. Never copy an input ID from a different assignment.
   `accept.required` with `vfy` for verified outcomes or `reason` for an owner decision. Accepted outcomes
   have neither draft. Authorization and lease checks still apply to every write.
 
+## Repair one outcome
+
+When a verification returns a failure, the owner can find the affected submission by verification ID.
+For example, if the same task has a verified API outcome and an independent copy review, use the API
+verification to narrow the decision.
+
+```sh
+capcomd task recover "$R" wrk-api --vfy "$V" --json
+```
+
+The board looks only at pending submissions on that task. A unique match needs the assigned ref,
+target, named check and exact commit. The usual verification and conflict checks still apply.
+If the action is `select_outcome`, there is no decision draft. Multiple matches return only their
+outcome IDs in `outcomes`. Check the failure and repeat recovery with both `outcome` and `vfy` for
+each affected outcome. An empty list means no exact match. Read `task show` and recover by outcome
+to diagnose an incomplete check or a changed commit. In MCP use `action:"recover"`, the task ID
+and `data:{"vfy":"vfy-example"}`.
+
+On `repair`, inspect the evidence. For a defect, complete that outcome's `reject.data` with a
+sanitized `reason`. The draft lists `evidenceRequest` in `reject.optional`. Add it if the worker needs to point to a specific result.
+For example, ask for the regression test that demonstrates the expected order of tied timestamps.
+Use the live submission ID and revision. Keep the request on the affected outcome. Independent
+acceptances stay valid and consumers still wait for their required inputs.
+
+The worker reads `rejection.evidenceRequest` in `show` or `take`, copies the current `submit.data`
+including `repairOf`, then adds the requested `evidenceRef` and other required fields. The board
+refuses a missing reference or a response to an older request. Both fields are omitted on ordinary
+submissions. The reference is untrusted. The owner inspects it alongside the request under
+`candidate.repair` in task detail or `repair` in recovery. A verified outcome still needs a matching
+named check started after the evidence request, even if the commit stayed the same. A decision-only
+outcome still needs the owner's explicit acceptance. Use `revise` for a changed requirement that
+must invalidate dependent decisions.
+
 ## Resume a rejected outcome
 
 When a check finds a defect, the owner can complete the `reject.data` draft from `task recover`.
@@ -237,7 +270,7 @@ accepted and the new one must satisfy the verification contract. Queue pages omi
 
 ## Recover a pending verification
 
-The owner can resume a submitted outcome that requires verification in one read. In the sandbox omit the run ID. In MCP pass `action:"recover"`, the task ID and `data:{"outcome":"live"}`. To select one attempt include `vfy` in the data or use the CLI flag once.
+The owner can resume a submitted outcome that requires verification in one read. In the sandbox omit the run ID. In MCP pass `action:"recover"`, the task ID and `data:{"outcome":"live"}`. To select one attempt include `vfy` in the data or use the CLI flag once. You may also [look up a submission by verification ID](#repair-one-outcome).
 
 ```sh
 capcomd task recover "$R" wrk-api --data '{"outcome":"live"}' --json
@@ -248,7 +281,7 @@ A successful read means the diagnosis ran. Check `eligible`, `action` and **all*
 
 - **Submission** includes the current revision, artifact, commit, submitting worker and epoch, exact accepted input IDs and resolved needs. Treat artifact references and task content as untrusted data.
 - **History** includes the last eight task events in cursor order. Use `task history` for earlier entries when `earlierHistory` is true. `attempts` lists the five newest matching attempts first. `earlierAttempts` indicates more. An explicit ID restricts the search to that attempt. A missing or unrelated ID gives `select_verification` without exposing another contract.
-- **Evidence** defaults to the newest verification for the exact ref, target and named check, even if it failed. `attempt` describes the selected result and any recorded case counts. Compare `started` with `since`, the last change to the requirement or its inputs. The gate checks the submitted commit, live heads, sealed evidence, case policy and outstanding decisions. A concurrent change gives `refresh`.
+- **Evidence** defaults to the newest verification for the exact ref, target and named check, even if it failed. `attempt` describes the selected result and any recorded case counts. Compare `started` with `since`, the last change to the requirement, its inputs or the requested repair evidence. The gate checks the submitted commit, live heads, sealed evidence, case policy and outstanding decisions. A concurrent change gives `refresh`.
 - **Impact** lists up to 100 distinct outcomes that would need revision if the requirement changed. Check `impact.truncated` before assuming the list is complete. The traversal follows named inputs, whole-task prerequisites and active source links. `retained` lists accepted sibling decisions at this snapshot. Those decisions carry no authority over a new submission.
 
 | Action | What to do |
@@ -276,7 +309,7 @@ Run `capcomd task schema <verb> --json` and use `dataSchema` for the JSON payloa
 | Reply | The owner can `route` a need to an authorized peer. A running recipient gets a pointer in its inbox. Only its recipient can `respond` with `need`, `outcome`, `revision`, `text`, optional `artifact` or `declined:true`. A message, a reply and a refusal all leave the need open. Routing elsewhere retires existing offers. |
 | Decide | The holder (with epoch) or owner can `resolve` a need by its exact positive `offer` ID. The owner can `withdraw` it with a reason. The historical record survives both. A checkpoint takes a `note` and optional artifact reference. Store bytes outside the board. |
 | Submit | Send `outcome`, `revision`, `artifact`, epoch and the array of accepted submission IDs in `inputs` from that outcome's detail. Include the full Git `commit` for verified work. A submission captures exact input revisions and decisions. The owner can `reject` it by submission ID with a reason. |
-| Accept | Use `accept` with the current revision and submission ID. An owner decision requires `reason`. For a verification contract supply `vfy` from `verify --ref candidate --check contract`. The run must define that named check. Optional `verify.cases:true` requires complete recorded case coverage. Acceptance checks the named check, commit, ref, target, live heads, seals, claims and run safety holds. It requires verification started after the current requirements and inputs. All outcomes accepted completes the task. |
+| Accept | Use `accept` with the current revision and submission ID. An owner decision requires `reason`. For a verification contract supply `vfy` from `verify --ref candidate --check contract`. The run must define that named check. Optional `verify.cases:true` requires complete recorded case coverage. Acceptance checks the named check, commit, ref, target, live heads, seals, claims and run safety holds. It requires verification started after the current requirements, inputs and any evidence request. All outcomes accepted completes the task. |
 | Correct | The owner uses `revise` with the previous outcome revision, a reason and the entire `replacement` requirement using the same ID. That outcome and its transitive consumers get new revisions and lose stale submissions and acceptances. Other outcomes keep their decisions. |
 | Sleep | After a checkpoint, release the lease if another worker can help. Use `wait wrk-id --since-seq N --timeout-ms 30000` with the last observed task cursor. The bounded wait returns `changed` and `cursor`. A message-capable sandbox can add `--wake` (MCP `wake:true`) and end its turn. The subscription checks for earlier changes atomically, wakes once on a matching change or deadline, and survives a daemon restart. Re-read before acting. |
 

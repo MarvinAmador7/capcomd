@@ -34,7 +34,27 @@ export async function recoveryContext(
   tx: RawAccess, w: Work, cmd: Extract<Command, { action: "recover" }>, who: string, cursor: number, fail: Fail,
 ) {
   if (!owns(w, who)) return fail("forbidden", "Only the owner may review a submission");
-  const o = w.outcomes.find(o => o.id === cmd.outcome);
+  // Resolve an attempt only within the owner's pending work. Never return
+  // another task's operation metadata, or guess between identical contracts.
+  let selected = cmd.outcome;
+  if (!selected) {
+    const [subject] = await tx.execute(
+      `SELECT COALESCE(json_extract(data,'$.agentId'),json_extract(data,'$.branch')) AS ref,
+              json_extract(data,'$.target') AS target, json_extract(data,'$.check') AS check_name,
+              json_extract(result,'$.subject.commit') AS sha
+       FROM ops WHERE kind='verify' AND op_id=?`, cmd.vfy!,
+    );
+    const matches = w.outcomes.filter(o => subject?.sha && o.candidate?.commit === subject.sha && !o.accepted &&
+      o.verify && o.verify.ref === subject.ref && o.verify.target === subject.target && o.verify.check === subject.check_name);
+    if (matches.length !== 1) return {
+      action: "select_outcome" as const, taskId: w.taskId, eligible: false, outcomes: matches.map(o => o.id),
+      blockers: [matches.length ? "ambiguous_outcome" : "no_matching_outcome"],
+      hint: matches.length ? "Choose a matching outcome and repeat recovery with both outcome and vfy."
+        : "No pending outcome matches this check and commit. Read task show and recover by outcome.",
+    };
+    selected = matches[0]!.id;
+  }
+  const o = w.outcomes.find(o => o.id === selected);
   if (!o) return fail("not_found", "Unknown outcome");
   if (!o.candidate || o.accepted || !o.verify || !o.candidate.commit)
     return fail("conflict", "Recovery needs a pending submission with a verification contract. Read task show.");
@@ -62,6 +82,7 @@ export async function recoveryContext(
     submission: o.candidate.id, commit: o.candidate.commit, contract: o.verify,
     by: o.candidate.by, epoch: o.candidate.epoch, artifact: o.candidate.artifact,
     inputs: o.candidate.inputs, resolutions: o.candidate.resolutions,
+    ...(o.candidate.repair ? { repair: o.candidate.repair } : {}),
     timeline, earlierHistory: history.length > timeline.length, untrusted: true,
     vfy: attempt ? String(attempt.op_id) : null, started: Number(attempt?.seq ?? 0),
     attempts: attempts.slice(0, 5).map(a => ({ vfy: String(a.op_id), state: String(a.state), started: Number(a.seq ?? 0) })),
@@ -73,4 +94,5 @@ export async function recoveryContext(
   };
 }
 
-export type RecoveryContext = Awaited<ReturnType<typeof recoveryContext>>;
+export type RecoveryResult = Awaited<ReturnType<typeof recoveryContext>>;
+export type RecoveryContext = Exclude<RecoveryResult, { action: "select_outcome" }>;
