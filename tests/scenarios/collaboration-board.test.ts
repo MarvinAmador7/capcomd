@@ -73,6 +73,9 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
   const r = await task("respond", { outcome: "live", revision: 1, need: n.id, text: "staging" });
   await task("submit", { outcome: "live", revision: 1, epoch: 1, artifact: "blocked" }, true);
   const sub = await task("submit", { ...current, epoch: 1, artifact: "fixture.json" });
+  const decisions = await cli(["task", "work", run, "--brief", "--next", "decision"]);
+  expect(decisions.tasks).toMatchObject([{ taskId: a.task, decisions: { count: 2, outcomes: 2 } }]);
+  expect(decisions.tasks[0].decisions.items).toContainEqual(expect.objectContaining({ submission: sub.id, required: "reason" }));
   await task("accept", { ...current, submission: sub.id, reason: "compared fields" });
   await cli(["task", "done", run, a.task, "--holder", "driver", "--epoch", "1"], true);
   const scope = async () => (await import("../../src/core/relay")).client().scope.getOrCreate([run]);
@@ -93,6 +96,12 @@ test("atomic plans, bounded resume, independent handoff, restart and revocation"
         env: { ...process.env, ...w.env } as Record<string, string>,
       }),
     );
+    const queue: any = await mcp.callTool({
+      name: "capcomd_task", arguments: { runId: run, action: "work", data: { brief: true, next: "decision" } },
+    });
+    expect(JSON.parse(queue.content[0].text).tasks).toMatchObject([{ taskId: a.task, decisions: {
+      count: 1, items: [{ actions: ["resolve"], need: n.id, offer: r.offer }],
+    } }]);
     const delta: any = await mcp.callTool({
       name: "capcomd_task",
       arguments: { runId: run, action: "work", data: { brief: true, next: "claim", since: brief.cursor } },
@@ -214,9 +223,15 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   await w.restart();
   expect(await cli(send)).toEqual(receipt);
   await decide(prior, ready.accept.data, true);
+  const pending = (agent: string) => cli(["task", "work", run, "--holder", agent, "--brief", "--next", "decision"]);
+  expect((await pending(prior)).tasks).toHaveLength(0);
+  expect((await pending(next)).tasks).toMatchObject([{ taskId: "wrk-schema", decisions: {
+    items: [{ submission: accept.submission, required: "vfy" }],
+  } }]);
   await decide(next, { ...accept, vfy: wrong }, true);
   expect((await cli(["task", "work", run, "--holder", next, "--next", "accept"])).tasks[0].taskId).toBe("wrk-schema");
   expect((await decide(next, ready.accept.data)).status).toBe("done");
+  expect((await pending(next)).tasks).toHaveLength(0);
   await task("recover", { outcome: "sample" }, true);
   expect((await task("show", {})).task.outcomes[0].accepted.receipt).toMatchObject({ commit, id: vfy, check: "unit" });
   await task("revise", { ...current, replacement: spec, reason: "recheck" });
@@ -297,7 +312,8 @@ capcomd result --summary "heard"
 set -e
 for i in $(seq 1 450); do test -f "$S/routed" && break; sleep .1; done
 capcomd inbox > "$S/inbox"
-capcomd task work > "$S/peer-read"
+capcomd task wait --next decision --wake --key peer-ready > "$S/peer-wake"
+capcomd task work --next decision > "$S/peer-read"
 need=$($S/jget tasks.0.requests.0.need < "$S/peer-read")
 capcomd task respond wrk-worker --key answer --data "$($S/json need="$need" revision=1 outcome=sample text=example)" > "$S/response"
 capcomd result --summary "offered"
@@ -327,6 +343,8 @@ capcomd result --summary "offered"
   writeFileSync(file("routed"), "ok");
   await waitAll(w, run, [agent, peer], 60000);
   expect(read("inbox").messages.filter((m: any) => m.from === "board")).toHaveLength(1);
+  expect(read("peer-wake").wakeState).toBe("fired");
+  expect(read("peer-read").tasks[0].decisions.items).toMatchObject([{ need, actions: ["respond"] }]);
   expect(read("peer-read").tasks[0].checkpoint).toBeUndefined();
   expect(read("peer-read").tasks[0].outcomes).toBeUndefined();
   const offer = read("response").offer;

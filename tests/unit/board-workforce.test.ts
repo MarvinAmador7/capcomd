@@ -306,3 +306,52 @@ test("an upgrade marks pre-existing work once and preserves the six original cou
     db.close();
   }
 });
+
+test("one decision subscription covers a burst of reviews and requests without taking authority", async () => {
+  const { db, arm, wakes, act } = fixture();
+  try {
+    const owner = "agt-lead", peer = "agt-peer", worker = "agt-worker";
+    const task = "wrk-choice";
+    await act("plan", { version: 2, tasks: [{ task, title: "private", workers: [worker], peers: [peer],
+      outcomes: ["api", "ui", "mail"].map(id => ({ id, expect: "private detail" })) }] }, owner);
+    await act("claim", { task }, worker);
+    const decisions = (who: string) => act("work", { next: "decision", brief: true }, who);
+    expect(await decisions(owner)).toMatchObject({ tasks: [] });
+    await arm(owner, "decision");
+    const api = { task, revision: 1, outcome: "api" };
+    const request = await act("need", { ...api, epoch: 1, to: peer, ask: "Timestamp?" }, worker) as any;
+    expect(wakes()).toHaveLength(0);
+    const addressed = await decisions(peer);
+    expect(addressed).toMatchObject({ tasks: [{ taskId: task, decisions: { count: 1, items: [
+      { actions: ["respond"], outcome: "api", revision: 1, need: request.need },
+    ] } }] });
+    expect(JSON.stringify(addressed)).not.toMatch(/private|Timestamp|agt-worker/);
+    await act("respond", { ...api, need: request.need, text: "unsure", declined: true }, peer);
+    const submitted = await act("submit", { task, epoch: 1, outcome: "ui", revision: 1, artifact: "private" }, worker) as any;
+    await act("need", { task, epoch: 1, outcome: "mail", revision: 1, ask: "Provider?" }, worker);
+    expect(wakes()).toHaveLength(1);
+    expect(await decisions(peer)).toMatchObject({ tasks: [] });
+    const page = await decisions(owner) as any;
+    expect(page.tasks).toHaveLength(1);
+    expect(page.tasks[0].decisions).toMatchObject({ count: 3, outcomes: 3, more: false, items: [
+      { actions: ["route", "withdraw"], need: request.need },
+      { actions: ["accept", "reject"], submission: submitted.submission, outcome: "ui", revision: 1 },
+      { actions: ["respond"], outcome: "mail" },
+    ] });
+    expect(page.tasks[0].decisions.oldestAt).toBeNumber();
+    expect(await act("wait", { next: "decision" }, owner)).toMatchObject({ changed: true, taskId: task });
+    const offer = await act("respond", { ...api, need: request.need, text: "UTC" }, peer) as any;
+    expect(await decisions(worker)).toMatchObject({ tasks: [{ decisions: { count: 1, items: [
+      { actions: ["resolve"], need: request.need, offer: offer.offer },
+    ] } }] });
+    await act("respond", { ...api, need: request.need, text: "local" }, peer);
+    const multiple = (await decisions(owner) as any).tasks[0].decisions;
+    expect(multiple.count).toBe(3);
+    expect(multiple.items[0]).toMatchObject({ actions: ["resolve", "route", "withdraw"], offerCount: 2 });
+    expect(multiple.items[0]).not.toHaveProperty("offer");
+    await act("resolve", { ...api, epoch: 1, need: request.need, offer: offer.offer }, worker);
+    expect(await decisions(worker)).toMatchObject({ tasks: [] });
+    expect(await act("wait", { next: "decision" }, worker)).toMatchObject({ changed: false });
+    expect((await decisions(owner) as any).tasks[0].decisions.count).toBe(2);
+  } finally { db.close(); }
+});
