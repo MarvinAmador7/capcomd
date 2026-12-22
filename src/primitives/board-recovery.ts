@@ -76,7 +76,7 @@ export function recoveryPlan(
         conflicts: proof.recovery.conflicts, conflictCount: proof.recovery.conflictCount,
       } : {}),
     } : {}),
-    ...(step.action === "accept" ? { accept: { data: { ...current, vfy } } } : {}),
+    ...(step.action === "accept" ? { accept: { data: { ...current, vfy }, ...(context.publishTo ? { required: ["ruling"] } : {}) } } : {}),
     ...(step.action === "verify" ? { verify: { ref: contract.ref, target: contract.target, check: contract.check } } : {}),
     ...(step.action === "repair" ? { reject: { data: current, required: ["reason"], optional: ["evidenceRequest"] } } : {}),
   };

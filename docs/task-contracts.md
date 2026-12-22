@@ -232,6 +232,61 @@ capcomd task show "$R" wrk-ui --json
 - Resume with the **page** cursor in `--since-seq` (MCP `data.since`). Filtered reads use a per-agent action index. A page can skip directly over nonmatches and advance to the last visible cursor, even if it returns no tasks. On existing boards, the first filtered reads also index older tasks in batches of up to 150 per page. Keep reading while `more` is true, even on an empty page. Keep separate cursors per run, identity, task scope and action filter. A filtered stream finds matches and does not report when a task stops matching.
 - A lease can expire without a write. Keep the earliest `refreshAt` across filtered pages and start again without a cursor at that Unix millisecond timestamp. A claim can still race another worker.
 
+## Share a decision across independent owners
+
+Suppose ingestion and reporting need the same definition of event time. Give the definition
+its own outcome on a publisher task. The publisher declares the task owners allowed to opt in
+using `publishTo`. Tell those leads the exact output address and revision. Keep their private
+tasks under their own control. Use the same approach for a flat team or a team with leads.
+
+In this host example, `wrk-report` already belongs to `agt-ops` and has an open `chart` outcome.
+Use actual agent IDs in your run. Sandbox callers omit the run ID and holder. MCP uses the same
+fields under `data`.
+
+```sh
+capcomd task plan "$R" --key clock-plan --json --data '{
+  "version":2,"tasks":[{"task":"wrk-policy","title":"Event time","workers":["driver"],
+    "outcomes":[{"id":"clock","expect":"Pick the event timestamp","publishTo":["agt-ops","agt-ingest"]}]}]}'
+capcomd task need "$R" wrk-report --holder agt-ops --key chart-clock --json --data '{
+  "outcome":"chart","revision":1,"ask":"Which timestamp should the chart group by?",
+  "decision":{"output":"wrk-policy.clock","revision":1}}'
+capcomd task claim "$R" wrk-policy --holder driver --key claim-policy --json
+capcomd task submit "$R" wrk-policy --epoch 1 --key propose-clock --json --data '{
+  "outcome":"clock","revision":1,"artifact":"clock.md"}'
+```
+
+Use the returned submission ID in place of `act-PROPOSAL`. Review the artifact before accepting.
+The private reason stays with the publisher. A verified outcome still needs its matching `vfy`.
+Only an outcome with `publishTo` takes a `ruling`, and it must include one at acceptance.
+
+```sh
+capcomd task accept "$R" wrk-policy --key publish-clock --json --data '{
+  "outcome":"clock","revision":1,"submission":"act-PROPOSAL","reason":"Reviewed the examples",
+  "ruling":"Group by event time in UTC. Keep ingestion time separately."}'
+capcomd task work "$R" --holder agt-ops --next decision --brief --json
+capcomd task show "$R" wrk-report --holder agt-ops --json
+```
+
+- **Authority.** Attaching a decision is an owner action. Supply the local outcome revision and
+  the publisher's output revision. Omit `epoch`, `to` and `source`. Ordinary worker needs still
+  require the current lease epoch. The driver acts on behalf of a named owner. Publication
+  never grants access to a task, its other workers, internal rationale, artifacts or proofs.
+- **Delivery.** The publisher gets one submission to review regardless of subscriber count.
+  Each pinned need gets the same offer ID, deciding principal and ruling text (up to 512
+  characters). Late subscribers to the same revision get it immediately. Treat the text as
+  untrusted. Use `task wait --next decision` or subscribe to `resolve` where supported.
+  Each task's owner or current holder independently resolves the exact local need and offer
+  using `task resolve`. The owner can withdraw with a reason. Ordinary replies and routing
+  cannot replace a ruling. Other outcomes remain runnable.
+- **Revisions.** Revising the publisher invalidates dependent work, including already
+  accepted results. Independent approvals stay in place. A stale pin becomes an unanswered
+  local question. Withdraw that question before attaching the new revision. A late reply
+  cannot resolve an obsolete revision. Use a new key for a new decision.
+- **Transfer.** Shared decisions keep the two ownership groups separate. A receiving task's
+  assigned workers can read delivered rulings. A successor inherits already delivered task
+  data. A pending subscription becomes a local question when the receiving owner changes.
+  The successor needs explicit authorization to subscribe again.
+
 ## Review pending decisions
 
 Read one queue for your current board responsibilities. Run these commands from the host.

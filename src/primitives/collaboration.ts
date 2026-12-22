@@ -19,6 +19,7 @@ const requirement = z.strictObject({
   expect: line,
   requires: z.array(address).max(64).default([]),
   verify: verify.optional(),
+  publishTo: members.min(1).optional().describe("Task owners who may attach this exact decision revision. Acceptance requires a public ruling."),
 });
 const plan = z.strictObject({
   task,
@@ -122,12 +123,16 @@ export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("checkpoint"), task, epoch, note: line, artifact: line.optional() }),
   z.strictObject({
     action: z.literal("need"),
-    ...held,
+    ...current,
+    epoch: epoch.optional().describe("Required for ordinary needs. Only the owner can attach a published decision."),
+    decision: z.strictObject({ output: address, revision }).optional()
+      .describe("Bind a local need to one published output revision, without to or source."),
     ask: line,
     to: principal.optional(),
     source: address.optional(),
     alternatives: z.array(line).max(8).optional(),
-  }),
+  }).refine(v => v.decision ? !v.to && !v.source && !v.epoch : !!v.epoch,
+    "Supply epoch for a worker need, or decision without epoch, to or source for an owner."),
   z.strictObject({ action: z.literal("route"), ...reply, to: principal }),
   z.strictObject({
     action: z.literal("respond"),
@@ -165,6 +170,7 @@ export const WorkCommand = z.discriminatedUnion("action", [
       action: z.literal("accept"),
       ...current,
       submission: id,
+      ruling: line.max(512).optional().describe("Only for publishTo outcomes. This text is shared. No artifact, reason or proof is forwarded."),
       vfy: id.optional().describe("Required for verified outcomes. Use the matching verification ID only at acceptance."),
       reason: line.optional().describe("Required for decision-only outcomes. Omit vfy for those outcomes."),
     })
@@ -219,6 +225,7 @@ export type Receipt = {
 };
 type Offer = { id: string; by: string; text: string; artifact?: string; declined: boolean };
 type Need = {
+  decision?: { output: string; revision: number };
   openedAt?: number;
   id: string;
   by: string;
@@ -245,7 +252,7 @@ export type Outcome = Plan["outcomes"][number] & {
   since: number;
   needs: Need[];
   candidate?: Candidate;
-  accepted?: { by: string; reason?: string; receipt?: Receipt };
+  accepted?: { by: string; reason?: string; receipt?: Receipt; ruling?: Offer };
   rejection?: {
     by: string; reason: string; submission: string;
     evidenceRequest?: string;
@@ -278,6 +285,17 @@ function output(board: Board, key: string) {
 export function sources(o: Outcome) {
   return [...new Set([...o.requires, ...o.needs.flatMap((n) => (n.source && !n.resolution?.reason ? [n.source] : []))])];
 }
+// Decision references participate in cycle checks and invalidation but never
+// in membership, private artifact hydration or transfer of ownership.
+function publishedInputs(o: Outcome) {
+  return o.needs.flatMap(n => n.decision && !n.resolution?.reason ? [n.decision.output] : []);
+}
+export function publishers(w: Work) {
+  return new Set(w.outcomes.flatMap(publishedInputs).map(key => key.split(".")[0]!));
+}
+function graphInputs(o: Outcome) {
+  return [...sources(o), ...publishedInputs(o)];
+}
 export function dependencies(w: Work) {
   return new Set([...(w.after ?? []), ...w.outcomes.flatMap(sources).map((key) => key.split(".")[0]!)]);
 }
@@ -285,7 +303,7 @@ export function dependencies(w: Work) {
 // requirement consumes just its own input, even on the same task.
 export function* dependentOutputs(task: Work, source: string, key: string) {
   const all = task.after?.includes(source);
-  for (const o of task.outcomes) if (all || sources(o).includes(key)) yield ref(task, o);
+  for (const o of task.outcomes) if (all || graphInputs(o).includes(key)) yield ref(task, o);
 }
 function prerequisites(board: Board, w: Work) {
   return (w.after ?? []).flatMap((t) => board.get(t)!.outcomes.map((o) => t + "." + o.id));
@@ -352,7 +370,7 @@ function submissionDraft(contract: ReturnType<typeof submissionContract>, o: Out
 // verbs on the wire: "decision" is a filter, never a write or an authority.
 export const decisionActions = ["respond", "accept", "resolve", "route"] as const;
 function canReply(n: Need, who: string) {
-  return n.to === who && !n.resolution && !n.offers.length;
+  return !n.decision && n.to === who && !n.resolution && !n.offers.length;
 }
 function sourceReady(board: Board, n: Need) {
   return !n.source || !!output(board, n.source)?.accepted;
@@ -420,7 +438,7 @@ export function decisionSummary(board: Board, w: Work, who: string) {
   const holder = w.status === "claimed" && w.holder === who;
   const items: Array<{
     outcome: string; revision: number; actions: NextAction[]; openedAt: number | null;
-    need?: string; offer?: string; offerCount?: number; submission?: string; required?: "vfy" | "reason";
+    need?: string; offer?: string; offerCount?: number; submission?: string; required?: "vfy" | "reason"; rulingRequired?: true;
   }> = [];
   let count = 0, outcomes = 0, oldestAt: number | null = null;
   function add(item: typeof items[number]) {
@@ -433,7 +451,7 @@ export function decisionSummary(board: Board, w: Work, who: string) {
     const ref = { outcome: o.id, revision: o.revision };
     if (owner && o.candidate && !o.accepted) {
       add({ ...ref, actions: ["accept", "reject"], submission: o.candidate.id,
-        required: o.verify ? "vfy" : "reason", openedAt: o.candidate.openedAt ?? null });
+        required: o.verify ? "vfy" : "reason", ...(o.publishTo ? { rulingRequired: true as const } : {}), openedAt: o.candidate.openedAt ?? null });
     }
     for (const n of o.needs) {
       if (n.resolution) continue;
@@ -469,7 +487,7 @@ export function project(board: Board, w: Work, who: string, now: number, detail 
   const base = { taskId: w.taskId, version: w.version, cursor: w.cursor, untrusted: true };
   const requests = w.outcomes.flatMap((o) =>
     o.needs
-      .filter((n) => n.to === who && !n.resolution)
+      .filter((n) => !n.decision && n.to === who && !n.resolution)
       .map((n) => ({
         outcome: o.id,
         revision: o.revision,
@@ -496,7 +514,7 @@ export function project(board: Board, w: Work, who: string, now: number, detail 
     const accept =
       owner && o.candidate && !o.accepted
         ? {
-            required: ["outcome", "revision", "submission", o.verify ? "vfy" : "reason"],
+            required: ["outcome", "revision", "submission", o.verify ? "vfy" : "reason", ...(o.publishTo ? ["ruling"] : [])],
             data: { outcome: o.id, revision: o.revision, submission: o.candidate.id },
           }
         : undefined;
@@ -576,6 +594,13 @@ async function checkNeed(
   if (!owns(w, who) && (!producer || producer.owner !== w.owner || !member(producer, who)))
     return fail("forbidden", "Ask the owner to declare this cross-task input");
 
+  // Only the first edge is proposed by this caller. Ancestors may include
+  // another owner's private inputs. Traverse them without projecting them.
+  checkSource(board, w, source, fail);
+  await checkCycle(board, reader, w, root, source, who, fail);
+}
+
+async function checkCycle(board: Board, reader: BoardReader, w: Work, root: string, source: string, who: string, fail: Fail) {
   const parent = new Map([[source, root]]);
   let layer = [source];
   while (layer.length) {
@@ -599,12 +624,13 @@ async function checkNeed(
       }
       if (!key.includes(".")) {
         const task = board.get(key);
-        if (!task || task.owner !== w.owner) return fail("usage", "Unknown or unauthorized prerequisite " + key);
+        if (!task) return fail("usage", "Missing prerequisite");
         for (const o of task.outcomes) add(ref(task, o), parent.get(key)!);
       } else {
-        const o = checkSource(board, w, key, fail);
+        const o = output(board, key);
+        if (!o) return fail("usage", "Missing input");
         const task = board.get(key.split(".")[0]!)!;
-        for (const input of sources(o)) add(input, key);
+        for (const input of graphInputs(o)) add(input, key);
         for (const id of task.after ?? []) add(id, key);
       }
     }
@@ -615,7 +641,7 @@ async function checkNeed(
 // Revisions must visit every dependent, even beyond the recovery preview.
 // Index each consumer once but retain its sibling links for later layers.
 // A replacement can only close a cycle by naming one of these dependents.
-async function revisionImpact(reader: BoardReader, w: Work, root: string, requires: string[], fail: Fail) {
+async function revisionImpact(reader: BoardReader, board: Board, who: string, root: string, requires: string[], fail: Fail) {
   const parent = new Map([[root, root]]);
   const expanded = new Set<string>();
   const consumers = new Map<string, Work[]>();
@@ -628,8 +654,7 @@ async function revisionImpact(reader: BoardReader, w: Work, root: string, requir
     }
     if (tasks.size) {
       for (const task of await reader.consumers(tasks)) {
-        if (task.owner !== w.owner) return fail("usage", "Unauthorized dependent");
-        for (const input of dependencies(task)) {
+        for (const input of new Set([...dependencies(task), ...publishers(task)])) {
           const list = consumers.get(input);
           if (list) list.push(task);
           else consumers.set(input, [task]);
@@ -659,6 +684,8 @@ async function revisionImpact(reader: BoardReader, w: Work, root: string, requir
     if (!parent.has(source)) continue;
     const path = [root];
     for (let key = source; key !== root; key = parent.get(key)!) path.push(key);
+    if (path.some(k => !member(board.get(k.split(".")[0]!)!, who)))
+      return fail("cycle", "Circular dependency. Check the proposed inputs.");
     return fail("cycle", "Circular dependency " + [...path, root].join(" → "));
   }
   return parent;
@@ -685,8 +712,15 @@ export async function applyWork(
     if (cmd.action === "accept") {
       const done = board.get(cmd.task)!.status === "done";
       const accepted = cmd.task + "." + cmd.outcome;
+      const publication = output(board, accepted)!;
+      const ruling = publication.accepted?.ruling;
       for (const w of board.values())
         for (const o of w.outcomes) {
+          if (ruling) for (const n of o.needs) {
+            if (n.resolution || n.decision?.output !== accepted || n.decision.revision !== publication.revision) continue;
+            n.offers = [ruling];
+            mark(w);
+          }
           if ((done && w.after?.includes(cmd.task)) || sources(o).includes(accepted)) {
             o.since = cursor;
             mark(w);
@@ -698,7 +732,11 @@ export async function applyWork(
       w.version++;
       // Keep space for resolving requests, reassigning and accepting submissions.
       const cap = ["plan", "need", "respond"].includes(cmd.action) ? 72 : 112;
-      if (Buffer.byteLength(JSON.stringify(w)) > cap * 1024) fail("too_large", "Task state too large. Reference artifacts by ID.");
+      // Reserve room for a 512-character ruling, even after JSON escaping.
+      // An oversized subscriber must never veto the publisher's acceptance.
+      const pendingOffers = w.outcomes.reduce((sum, o) =>
+        sum + o.needs.filter(n => n.decision && !n.resolution && !n.offers.length).length, 0);
+      if (Buffer.byteLength(JSON.stringify(w)) + 3584 * pendingOffers > cap * 1024) fail("too_large", "Task state too large. Reference artifacts by ID.");
     }
     return dirty;
   };
@@ -778,7 +816,8 @@ export async function applyWork(
             // Same semantics as route. Previous offers stay in history and
             // cannot be accepted as if they came from the new responder.
             n.to = cmd.to;
-            n.offers = [];
+            if (n.decision && !n.offers.length) delete n.decision;
+            if (!n.decision) n.offers = [];
           }
       mark(linked);
     }
@@ -812,7 +851,7 @@ export async function applyWork(
       const { requires } = cmd.replacement;
       await reader.load(new Set(requires.map(k => k.split(".")[0]!)));
       for (const input of requires) checkSource(board, w, input, fail);
-      const affected = await revisionImpact(reader, w, ref(w, o), requires, fail);
+      const affected = await revisionImpact(reader, board, who, ref(w, o), requires, fail);
       for (const key of affected.keys()) {
         const task = board.get(key.split(".")[0]!)!,
           prev = output(board, key)!;
@@ -822,12 +861,16 @@ export async function applyWork(
           expect: spec.expect,
           requires: spec.requires,
           verify: spec.verify,
+          publishTo: spec.publishTo,
           needs:
             prev === o
               ? []
-              : prev.needs.map((n) =>
-                  n.source && affected.has(n.source) && !n.resolution?.reason ? { ...n, offers: [], resolution: undefined } : n,
-                ),
+              : prev.needs.map((n) => {
+                  if (n.resolution?.reason) return n;
+                  if (n.decision && (affected.has(n.decision.output) || !n.resolution))
+                    return { ...n, decision: undefined, to: task.owner, offers: [], resolution: undefined };
+                  return n.source && affected.has(n.source) ? { ...n, offers: [], resolution: undefined } : n;
+                }),
           revision: prev.revision + 1,
           since: cursor,
         };
@@ -837,15 +880,31 @@ export async function applyWork(
     } else {
       if (o.accepted) fail("conflict", "Outcome already accepted. Revise it first.");
       if (cmd.action === "need") {
-        hold(cmd.epoch);
+        if (cmd.decision) requireOwner();
+        else hold(cmd.epoch);
         if (o.candidate) fail("conflict", "Submission is under review");
         const to = cmd.to ?? w.owner;
         if (to !== w.owner && !w.peers.includes(to)) fail("forbidden", "Ask the owner to route this request");
         if (cmd.source) await checkNeed(board, reader, w, ref(w, o), cmd.source, who, fail);
-        o.needs.push({ id, openedAt: now, by: who, ask: cmd.ask, alternatives: cmd.alternatives, source: cmd.source, to, offers: [] });
+        const offers: Offer[] = [];
+        if (cmd.decision) {
+          const { output: key, revision } = cmd.decision;
+          await reader.load(new Set([key.split(".")[0]!]));
+          const shared = output(board, key);
+          if (!shared || shared.revision !== revision || !shared.publishTo?.includes(w.owner))
+            return fail("forbidden", "Unknown or unauthorized decision revision");
+          if (o.needs.some(n => n.decision?.output === key && !n.resolution?.reason))
+            return fail("conflict", "This decision is already attached");
+          await checkCycle(board, reader, w, ref(w, o), key, who, fail);
+          if (shared.accepted?.ruling) offers.push(shared.accepted.ruling);
+        }
+        o.needs.push({ id, openedAt: now, by: who, ask: cmd.ask, alternatives: cmd.alternatives,
+          source: cmd.source, decision: cmd.decision, to, offers });
       } else if ("need" in cmd) {
         const n = o.needs.find((x) => x.id === cmd.need);
         if (!n || n.resolution) return fail("conflict", "Need is absent or already resolved");
+        if (n.decision && (cmd.action === "respond" || cmd.action === "route"))
+          return fail("forbidden", "Only a published ruling can answer a shared decision");
         if (cmd.action === "route") {
           requireOwner();
           if (cmd.to !== w.owner && !w.peers.includes(cmd.to)) fail("forbidden", "Add this peer to the task before routing");
@@ -861,7 +920,7 @@ export async function applyWork(
         } else {
           if (!owner) hold(cmd.epoch);
           const a = n.offers.find((x) => x.id === cmd.offer);
-          if (!a || a.declined || a.by !== n.to) fail("conflict", "Choose a current, positive offer");
+          if (!a || a.declined || (!n.decision && a.by !== n.to)) fail("conflict", "Choose a current, positive offer");
           if (n.source && !output(board, n.source)?.accepted) fail("blocked", "The requested source is not accepted");
           o.since = cursor;
           n.resolution = { by: who, offer: cmd.offer };
@@ -911,7 +970,10 @@ export async function applyWork(
                 proofProblems(o.verify, c.commit, o.since, proof).length)
               fail("conflict", "Fresh verification of the assigned subject and check is required. Use task recover with the outcome and vfy to diagnose.");
           } else if (cmd.vfy || !cmd.reason) fail("usage", "An owner decision needs a reason and no verification ID");
-          o.accepted = { by: who, reason: cmd.reason, receipt: proof };
+          if (!!o.publishTo !== !!cmd.ruling)
+            fail("usage", "Supply ruling exactly when this outcome declares publishTo");
+          const ruling = cmd.ruling ? { id, by: who, text: cmd.ruling, declined: false } : undefined;
+          o.accepted = { by: who, reason: cmd.reason, receipt: proof, ruling };
           if (w.outcomes.every((x) => x.accepted)) {
             w.status = "done";
             w.holder = null;

@@ -234,10 +234,10 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   expect((await pending(next)).tasks).toHaveLength(0);
   await task("recover", { outcome: "sample" }, true);
   expect((await task("show", {})).task.outcomes[0].accepted.receipt).toMatchObject({ commit, id: vfy, check: "unit" });
-  await task("revise", { ...current, replacement: spec, reason: "recheck" });
+  await task("revise", { ...current, replacement: { ...spec, publishTo: ["driver"] }, reason: "recheck" });
   await task("claim", {});
   const again = await task("submit", { ...current, revision: 2, epoch: 2, artifact: "schema.txt", commit });
-  await task("accept", { ...current, revision: 2, submission: again.id, vfy }, true);
+  await task("accept", { ...current, revision: 2, submission: again.id, vfy, ruling: "v2" }, true);
   expect(await recover()).toMatchObject({ action: "verify", blockers: ["stale_verification"] });
   await task("claim", {}, true);
   const stats = ["task", "stats", run, ...data({ scope: "run" })];
@@ -265,11 +265,13 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   const stale = await task("recover", { vfy: previous.vfy });
   expect(stale).toMatchObject({ action: "verify", blockers: ["stale_verification"], repair: { request: evidenceRequest, evidenceRef } });
   expect(stale.accept).toBeUndefined();
-  await task("accept", { ...current, revision: 2, submission: fixed.id, vfy: previous.vfy }, true);
+  await task("accept", { ...current, revision: 2, submission: fixed.id, vfy: previous.vfy, ruling: "v2" }, true);
   const fresh = await cli(["verify", run, "--ref", "schema", "--check", "unit", "--key", "after-request"]);
   const reviewed = await task("recover", { vfy: fresh.id });
   expect(reviewed).toMatchObject({ action: "accept", repair: { request: evidenceRequest, evidenceRef } });
-  expect((await task("accept", reviewed.accept.data)).status).toBe("done");
+  expect(reviewed.accept.required).toEqual(["ruling"]);
+  await task("accept", reviewed.accept.data, true);
+  expect((await task("accept", { ...reviewed.accept.data, ruling: "v2" })).status).toBe("done");
 }, 120000);
 
 test("sandbox worker can wait across a response, retain a checkpoint and cannot grant itself owner powers", async () => {
@@ -283,6 +285,8 @@ test("sandbox worker can wait across a response, retain a checkpoint and cannot 
       `
 set -e
 for i in $(seq 1 300); do test -f "$S/start" && break; sleep .1; done
+if capcomd task plan --data "$(printf '{"version":2,"tasks":[{"task":"wrk-intrusion","title":"out of scope","workers":["%s"],"outcomes":[{"id":"example","expect":"test","publishTo":["agt-stranger"]}]}]}' "$CAPCOMD_AGENT_ID")" > "$S/outside" 2>&1; then exit 4; fi
+grep -q 'published rulings' "$S/outside"
 capcomd task work --brief --next claim > "$S/discovery"
 capcomd task take --next claim --key mine --lease-ms 120000 > "$S/claim"
 capcomd task wait --next submit --wake --key mine-ready > "$S/available"
@@ -647,3 +651,41 @@ capcomd result --summary "busy"
   await waitAll(w, run, [worker, other]);
   expect((await roster()).workers.map((x: any) => x.agentId)).toEqual(["driver"]);
 }, 120000);
+
+test("one owner publishes a ruling after restart, a different owner's MCP client resolves its own need", async () => {
+  const run = await newRun(w);
+  const owner = "agt-policy";
+  const host = (verb: string, payload: object) =>
+    cli(["task", verb, run, "wrk-policy", "--holder", owner, ...data(payload)]);
+  const policy = { ...item("wrk-policy"), workers: [owner],
+    outcomes: [{ id: "sample", expect: "Choose time", publishTo: ["driver"] }] };
+  await cli(["task", "plan", run, "--holder", owner, ...data({version: 2, tasks: [policy]})]);
+  await cli(["task", "plan", run, ...data({version: 2, tasks: [item("wrk-report")]})]);
+  const decision = { output: "wrk-policy.sample", revision: 1 };
+  const local = await cli(["task", "need", run, "wrk-report", ...data({ ...current, ask: "Which clock?", decision })]);
+  await host("claim", {});
+  const proposal = await host("submit", { ...current, epoch: 1, artifact: "internal.md" });
+  await w.restart();
+  const result = await host("accept", { ...current, submission: proposal.id, reason: "see internal.md", ruling: "Use event time" });
+  const mcp = new Client({ name: "shared-decisions", version: "1" }, { capabilities: {} });
+  try {
+    await mcp.connect(new StdioClientTransport({
+      command: "bun", args: [join(import.meta.dir, "../../src/cli/index.ts"), "mcp"],
+      cwd: w.dir, stderr: "ignore", env: { ...process.env, ...w.env } as Record<string, string>,
+    }));
+    const tool = async (action: string, fields: object) => {
+      const resp: any = await mcp.callTool({name: "capcomd_task", arguments: {runId: run, action, ...fields}});
+      expect(resp.isError).not.toBe(true);
+      return JSON.parse(resp.content[0].text);
+    };
+    const task = "wrk-report";
+    expect(await tool("wait", { data: { next: "decision", timeoutMs: 500 } })).toMatchObject({ changed: true, taskId: task });
+    const detail = await tool("show", { task });
+    expect(JSON.stringify(detail)).not.toContain("internal.md");
+    expect(detail.task.outcomes[0].needs[0]).toMatchObject({ decision, offers: [{ id: result.id, text: "Use event time" }] });
+    await tool("resolve", {task, data: { ...current, need: local.need, offer: result.id }});
+    expect((await tool("show", {task})).task.outcomes[0].state).toBe("ready");
+    await host("revise", { ...current, replacement: policy.outcomes[0], reason: "New policy" });
+    expect((await tool("show", {task})).task.outcomes[0]).toMatchObject({state: "waiting", revision: 2});
+  } finally { await mcp.close(); }
+}, 90000);

@@ -349,8 +349,8 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
           const outcomes = cmd.action === "plan" ? cmd.tasks.flatMap(t => t.outcomes) : cmd.action === "revise" ? [cmd.replacement] : [];
           for (const id of [...plans.flatMap(t => t.workers), ...outcomes.flatMap(o => o.verify ? [o.verify.ref] : [])])
             if (!own.has(id)) deny("Workers and verification subjects must stay inside your subtree");
-          for (const id of plans.flatMap(t => t.peers))
-            if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests");
+          for (const id of [...plans.flatMap(t => t.peers), ...outcomes.flatMap(o => o.publishTo ?? [])])
+            if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests or published rulings");
         }
         const arm = cmd.action === "wait" && args.wake === true;
         if (cmd.action === "wait" && arm && cmd.next) return armWake(c,reqId,

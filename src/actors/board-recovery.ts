@@ -79,6 +79,7 @@ export async function recoveryContext(
   });
   return {
     cursor, taskId: w.taskId, outcome: o.id, revision: o.revision, since: o.since,
+    ...(o.publishTo ? { publishTo: o.publishTo } : {}),
     submission: o.candidate.id, commit: o.candidate.commit, contract: o.verify,
     by: o.candidate.by, epoch: o.candidate.epoch, artifact: o.candidate.artifact,
     inputs: o.candidate.inputs, resolutions: o.candidate.resolutions,

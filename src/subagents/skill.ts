@@ -362,6 +362,9 @@ ${o.orchestrate ? `- A blocking wait can return done=false with interrupted=inbo
   For a defect, add a reason and optional evidenceRequest to reject.data. The worker supplies evidenceRef when required.
   After rejection use task options ID --data '{"outcome":"OUTPUT","capabilities":["sql"]}' with your required labels.
   Decide whether to retry, reassign, ask for input or escalate. Check unknowns. Assignment replaces the whole task's worker list.
+  For one ruling across task owners, set publishTo on the publisher outcome. A named owner uses task need with
+  decision:{output:"wrk-policy.clock",revision:1} and no epoch. Supply ruling at acceptance. Only the ruling is shared.
+  Read each current offer before resolving locally. A revision can reopen accepted work.
   Inspect the artifact and any requested evidence before using accept.data. A reference cannot replace a named check.
 - Coordinate peers with \`capcomd kv cas\` (versioned) and \`capcomd task\` (leases with epochs).
 - Report milestones with \`capcomd heartbeat "<note>"\` (something decided, landed or blocked), not "still working".
