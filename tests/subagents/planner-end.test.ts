@@ -11,7 +11,7 @@
 // finishing an orchestrate agent does with agents, ops and wakes pending, with mail unread, and with nothing pending; what
 // a goal says when its planner ended with work not on the goal branch; and a cancel of the held agent.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
@@ -63,6 +63,8 @@ afterAll(async () => {
   const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => (dir && l.includes(dir)) || runs.some((r) => l.includes(`/${r}/`))).map((l) => Number(l.trim().split(/\s+/)[0]));
   for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   await engine?.stop();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (repo?.root) rmSync(repo.root, { recursive: true, force: true });
   for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
 });
 
@@ -396,3 +398,72 @@ test("an event wake sees a failed attempt while an agent wait follows its unread
     expect((await s.wakeList({ agentId: child }))[0]?.state).toBe("cancelled");
   } finally { await stop(run); }
 }, 60_000);
+
+test("an orchestration wait observes mailbox progress without consuming it or leaving an await edge", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const waiter = await spawn(run, "router", "orch"), child = await spawn(run, "slow", "lead", waiter);
+  const poll = { waiter, targets: [child], watchInbox: true };
+  try {
+    const start = await s.awaitBegin(poll);
+    expect(start).toMatchObject({ inboxAfter: 0 });
+    expect(await s.listAwaits({})).toHaveLength(1);
+    const { seq } = await s.sendMessage({ to: waiter, from: "operator", body: "change the priority" });
+    const interrupted = await s.awaitBegin(poll);
+    expect(interrupted).toMatchObject({ inbox: { after: 0, seq } });
+    expect(await s.listAwaits({})).toHaveLength(0);
+    expect(await s.pullMessages({ agentId: waiter })).toMatchObject([{ seq, body: "change the priority" }]);
+    await s.messagesDelivered({ agentId: waiter, seq });
+    // Delivery can race a running tool call. It must interrupt the old call once, but not the next one.
+    expect(await s.awaitBegin({ ...poll, inboxAfter: 0 })).toMatchObject({ inbox: { after: 0, seq } });
+    expect(await s.awaitBegin(poll)).toEqual({ ok: true, inboxAfter: seq });
+    const other = await spawn(run, "other", "lead", waiter);
+    await s.sendMessage({ to: other, from: waiter, body: "only for other" });
+    expect(await s.awaitBegin(poll)).toEqual({ ok: true, inboxAfter: seq });
+    // An ordinary worker and an older client retain their existing wait semantics.
+    expect(await s.awaitBegin({ waiter: other, targets: [child], watchInbox: true })).toEqual({ ok: true });
+    await s.sendMessage({ to: waiter, from: "operator", body: "later" });
+    expect(await s.awaitBegin({ waiter, targets: [child] })).toEqual({ ok: true });
+  } finally { await stop(run); }
+}, 120_000);
+
+test("a large inbox only acknowledges complete returned messages across byte and count boundaries", async () => {
+  const run = await newRun();
+  const s = await scope(run);
+  const agentId = await spawn(run, "burst", "orch");
+  const { mint, ALL_OPS } = await import("../../src/subagents/token");
+  const { handleRpc } = await import("../../src/subagents/rpc");
+  const { token } = mint({ run, sub: agentId, ops: [...ALL_OPS] });
+  try {
+    const sent = [];
+    for (let i = 0; i < 55; i++) {
+      const body = i < 20 ? "🍏".repeat(4000) : "small";
+      sent.push((await s.sendMessage({ to: agentId, from: "operator", body })).seq);
+    }
+    const received: number[] = [];
+    let after = 0;
+    for (let page = 0; page < 4; page++) {
+      const r = await handleRpc({ id: "burst-" + page, token, op: "inbox", args: { after } }, { runId: run, agentId });
+      if (!r.ok) throw new Error(r.error.message);
+      const result = r.result as { messages: { seq: number }[]; more?: boolean; after?: number };
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(256 * 1024);
+      if (page === 0) expect(result.messages.length).toBeLessThan(20);
+      if (page === 1) expect(result.messages).toHaveLength(32);
+      received.push(...result.messages.map(m => m.seq));
+      expect((await s.pullMessages({ agentId })).map(m => m.seq)).toEqual(sent.slice(received.length));
+      if (!result.more) break;
+      expect(result.after).toBe(received.at(-1));
+      after = result.after!;
+    }
+    expect(received).toEqual(sent);
+
+    const before = await s.sendMessage({ to: agentId, from: "operator", body: "read now" });
+    const deferred = await s.sendMessage({ to: agentId, from: "operator", body: "new model", model: "other" });
+    const later = await s.sendMessage({ to: agentId, from: "operator", body: "also later" });
+    const read = (cursor: number) => handleRpc({ id: "model-" + cursor, token, op: "inbox", args: { after: cursor } }, { runId: run, agentId });
+    expect(await read(sent.at(-1)!)).toMatchObject({ ok: true, result: { messages: [{ seq: before.seq }], nextTurn: true } });
+    expect(await read(later.seq)).toMatchObject({ ok: true, result: { messages: [], nextTurn: true } });
+    expect(await s.pullMessages({ agentId })).toMatchObject([{ seq: deferred.seq, nextTurn: true }]);
+    expect(await s.inbox({ agentId, after: before.seq })).toHaveLength(2);
+  } finally { await stop(run); }
+}, 120_000);

@@ -59,10 +59,13 @@ async function callOnce(id, op, args, timeoutMs) {
  */
 async function awaitLoop(op, args) {
   const deadline = Date.now() + Number(args.timeoutMs ?? 30 * 60000);
-  let seen = null, seenAsked = null;
+  let seen = null, seenAsked = null, inboxAfter;
   for (;;) {
-    const r = await call(op, args);
-    if (!r.ok || r.result.done) return r;
+    // Both VM transports use this loop. Keep the initial cursor private to this call.
+    const r = await call(op, { ...args, watchInbox: true, inboxAfter });
+    if (!r.ok || r.result.done || r.result.interrupted) return r;
+    inboxAfter = r.result.inboxAfter;
+    delete r.result.inboxAfter;
     const now = new Map((r.result.notices ?? []).map((n) => [n.agentId, n.at]));
     const fresh = seen ? (r.result.notices ?? []).filter((n) => seen.get(n.agentId) !== n.at) : [];
     seen = now;
@@ -152,8 +155,10 @@ export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is
         [--children.maxChildren=N --children.maxDepth=N --children.maxTotalDescendants=N
          --children.allowedChildProfiles=a,b --children.budgetShare=0.5] [--contract JSON]
   await <agt…> [--timeout-ms N]   wait-any <agt…> [--timeout-ms N]
+        Orchestrators can return done=false, interrupted=inbox. Read inbox --after <inbox.after> unless nextTurn is set.
   status [agt…]   tree [--root agt]   inspect <agt> [--tail N]   logs <agt> [--tail N]
   cancel <agt> [--reason R]   send <agt|parent> <text> [--key K]   inbox [--after N]
+        If inbox returns more=true, read again with --after <after>.
   handoff --task T [--profile P] [--context JSON]
   events [--follow] [--after N | --since-seq N] [--until TYPE] [--timeout-ms N]
   budget [show]   grant <agt> --budget usd=1,turns=20 [--key K]  (more for a child, from what you have left)   heartbeat [note]
@@ -395,13 +400,13 @@ const str = { type: "string" }, num = { type: "number" }, ids = { type: "array",
 export const TOOLS = [
   ["title", "Name your tab: 2-4 lowercase words for what you're working on (e.g. \"login redirect\"). Rename only when your focus really changes. `agent`: one of your children instead; `run: true` (the planner): the run.", S({ title: str, agent: str, run: { type: "boolean" }, key: str }, ["title"])],
   ["spawn", "Spawn a child agent under you. Set its fan-out with `children` (narrow-only, ≤ your own limits). `title`: its tab's name (2-4 lowercase words).", S({ task: str, title: str, profile: str, key: str, budget: str, check: str, report: { type: "boolean" }, continue: str, contract: { type: "object" }, children: S({ maxChildren: num, maxDepth: num, maxTotalDescendants: num, allowedChildProfiles: ids, budgetShare: num }) }, ["task"])],
-  ["await", "Wait until all given children finish; returns their structured results (fenced). wake: true (prefer it) answers at once and wakes you with a message when they have all ended: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
-  ["wait_any", "Wait until any given child finishes. wake: true (prefer it) answers at once and wakes you with a message when one ends: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
+  ["await", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until all given children finish; returns their structured results (fenced). wake: true (prefer it) answers at once and wakes you with a message when they have all ended: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
+  ["wait_any", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until any given child finishes. wake: true (prefer it) answers at once and wakes you with a message when one ends: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
   ["status", "Status of agents (default: you; to an agent that may spawn the consolidator, the run's lessons too).", S({ agents: ids })],
   ["tree", "Your subtree with cost/turn rollups and stuck flags.", S({ root: str })],
   ["cancel", "Cancel a descendant and its whole subtree (VMs torn down).", S({ agent: str, reason: str }, ["agent"])],
   ["send", "Message a descendant or your parent (to: agent id or \"parent\").", S({ to: str, body: str, key: str }, ["to", "body"])],
-  ["inbox", "Read messages sent to you (fenced).", S({ after: num })],
+  ["inbox", "Read fenced messages. When more=true, read again with the returned after cursor.", S({ after: num })],
   ["handoff", "Hand the rest of your task to a successor child; then stop.", S({ task: str, profile: str, context: { type: "object" } }, ["task"])],
   ["events", "Events in your visible tree after a cursor.", S({ after: num, until: str })],
   ["budget", "Your budget, spend, what is left to give children, and subtree rollup.", S({})],

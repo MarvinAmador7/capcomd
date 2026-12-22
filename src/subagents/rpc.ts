@@ -73,6 +73,10 @@ export async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<RpcRe
         const { task, ...receipt } = result as Record<string, unknown>;
         result = { ...receipt, truncated: [{ field: "task", bytes: Buffer.byteLength(JSON.stringify(task)), kept: 0 }],
           hint: "Lease granted. Inspect task work " + receipt.taskId + " or release it with the returned epoch." };
+      } else if ((req.op === "await" || req.op === "wait-any") && (result as any)?.interrupted === "inbox") {
+        // A large tree of fenced agent results must never hide the signal to leave the poll loop.
+        const { done, interrupted, inbox, hint } = result as Record<string, unknown>;
+        result = { done, interrupted, inbox, hint, truncated: [{ field: "agents", bytes, kept: 0 }] };
       } else result = { truncated: [{ field: "response", bytes, kept: 0 }], hint: "Response too large; narrow the query (e.g. --tail, --limit, a subtree root)." };
     }
     ctx.onCall?.(req.op, true);
@@ -186,13 +190,24 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const agents = await O.peekAgents(run, targets);
       const live = agents.filter((a) => !TERMINAL_AGENT.has(a.status)).map((a) => a.agentId);
       const doneNow = op === "wait-any" ? live.length < targets.length : live.length === 0;
+      const waiting = doneNow ? undefined : await s.awaitBegin({
+        waiter: c.sub, targets: live, watchInbox: args.watchInbox === true,
+        ...(Number.isSafeInteger(args.inboxAfter) ? { inboxAfter: args.inboxAfter } : {}),
+      }).catch(O.asRelay);
       if (doneNow) await s.awaitEnd({ waiter: c.sub });
-      else await s.awaitBegin({ waiter: c.sub, targets: live }).catch(O.asRelay);
       // ADR-019 §2: stuck notices on what's still running; the in-VM client returns on one raised while it waits.
       const notices = agents.filter((a) => a.status === "running" && a.notice).map((a) => ({ agentId: a.agentId, ...a.notice!, detail: fence(a.agentId, a.notice!.detail) }));
       // ADR-026 §4: and the questions they asked: the in-VM client returns on one asked while it waits.
       const asked = agents.filter((a) => a.asked).map((a) => askedView(a));
-      return { done: doneNow, agents: agents.map((a) => agentFor(c, a)), ...(notices.length ? { notices } : {}), ...(asked.length ? { asked } : {}) };
+      const inbox = waiting?.inbox;
+      return {
+        done: doneNow, agents: agents.map((a) => agentFor(c, a)), ...(notices.length ? { notices } : {}), ...(asked.length ? { asked } : {}),
+        ...(inbox ? {
+          interrupted: "inbox", inbox,
+          hint: inbox.nextTurn ? "End this turn for the queued model change."
+            : `Read capcomd inbox --after ${inbox.after}, handle pending decisions and recheck unfinished agents.`,
+        } : waiting?.inboxAfter !== undefined ? { inboxAfter: waiting.inboxAfter } : {}),
+      };
     }
     case "tree": {
       const root = args.root ? String(args.root) : c.sub;
@@ -217,13 +232,33 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       return { ...sent, ...(tr.length ? { truncated: tr } : {}), ...(note ? { note } : {}) };
     }
     case "inbox": {
-      const msgs = await s.inbox({ agentId: c.sub, after: Number(args.after ?? 0) });
-      // ADR-026 §1: what it read itself is read: the durable cursor moves past it, so its end doesn't continue it with
-      // the same messages again (a CLI that only reads its inbox, Codex, would otherwise be continued without end).
-      const last = Math.max(0, ...msgs.map((m: any) => Number(m.seq)));
+      // The transport discards oversized responses. Fit whole fenced messages before moving
+      // the delivery cursor so a burst cannot silently acknowledge the rest of the inbox.
+      const after = Number(args.after ?? 0);
+      if (!Number.isSafeInteger(after) || after < 0) throw new RelayError("usage", "inbox after must be a non-negative sequence", "Use the previous inbox page’s after value.");
+      const limit = 32;
+      const rows = await s.inbox({ agentId: c.sub, after, vmLimit: limit + 1 });
+      const messages = [];
+      let nextTurn = false;
+      let bytes = 256; // envelope, pagination fields and separators
+      for (const m of rows.slice(0, limit)) {
+        if ("nextTurn" in m) { nextTurn = true; break; }
+        const item = {
+          seq: m.seq, from: m.from, at: m.at, body: fence(m.from, withSkills(m.body, m.skills)),
+          ...(m.skills?.length ? { skills: m.skills.map((x: AttachedSkill) => x.name) } : {}),
+        };
+        bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+        if (bytes > RESPONSE_MAX_BYTES) break;
+        messages.push(item);
+      }
+      const last = messages.at(-1)?.seq;
+      if (!last && rows.length && !nextTurn) {
+        throw new RelayError("usage", "One inbox message exceeds the response limit. It remains unread.",
+          "End the turn so the runner can deliver the message.");
+      }
       if (last) await s.messagesDelivered({ agentId: c.sub, seq: last });
-      // Skills the sender attached come with the body, as a running agent gets them (runner messageText).
-      return { messages: msgs.map((m: any) => ({ seq: m.seq, from: m.from, at: m.at, body: fence(m.from, withSkills(m.body, m.skills)), ...(m.skills?.length ? { skills: m.skills.map((x: AttachedSkill) => x.name) } : {}) })) };
+      if (nextTurn) return { messages, nextTurn: true, hint: "End this turn for the queued model change." };
+      return { messages, ...(messages.length < rows.length ? { more: true, after: last } : {}) };
     }
     case "handoff": {
       // Hand the rest of my task to a successor child; my result becomes its result.
