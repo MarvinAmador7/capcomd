@@ -452,6 +452,13 @@ test("a failed check suggests repair and a later pass exposes the conflicting ev
   expect(rejected.candidate).toBeUndefined();
   expect(rejected.accept).toBeUndefined();
   expect(rejected.submit.required).toContain("evidenceRef");
+  const options = { outcome: "lint", capabilities: ["lint"] };
+  const choices = await cli(["task", "options", run, task, ...data(options)]);
+  expect(choices).toMatchObject({
+    state: "repair", retry: null, escalate: { via: "operator" },
+    recentChecks: [{ vfy: failed.id, state: "failed" }],
+    assignment: { holder: "driver", siblings: [{ outcome: "unit", state: "submitted" }] },
+  });
   const resubmit = { ...rejected.submit.data, epoch: 1, artifact: "recover.txt", commit };
   await cli(["task", "submit", run, task, ...data(resubmit)], true);
   const passed = await verify("unit");
@@ -472,6 +479,12 @@ test("a failed check suggests repair and a later pass exposes the conflicting ev
       name: "capcomd_task", arguments: { runId: run, task, action: "show" },
     });
     expect(JSON.parse(shown.content[0].text).task.outcomes[0]).toEqual(rejected);
+    const routed: any = await mcp.callTool({
+      name: "capcomd_task", arguments: { runId: run, task, action: "options", data: options },
+    });
+    // A later check on the same commit, but a different contract, is not an attempt on lint.
+    const throughMcp = JSON.parse(routed.content[0].text);
+    expect({ ...throughMcp, observedAt: choices.observedAt }).toEqual(choices);
     const blocked = JSON.parse(call.content[0].text);
     expect(blocked).toMatchObject({ outcome: "unit", action: "inspect_conflict", conflicts: [conflict], vfy: passed.id });
     expect(blocked.accept).toBeUndefined();

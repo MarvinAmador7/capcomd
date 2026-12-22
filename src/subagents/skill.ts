@@ -352,6 +352,8 @@ ${BRIEF_RULES}
   For a pending verification contract, task recover ID --data '{"outcome":"OUTPUT"}' gives the owner the attempts,
   dependents and next action. Use task recover ID --vfy VFY to locate the matching outcome. On select_outcome choose explicitly.
   For a defect, add a reason and optional evidenceRequest to reject.data. The worker supplies evidenceRef when required.
+  After rejection use task options ID --data '{"outcome":"OUTPUT","capabilities":["sql"]}' with your required labels.
+  Decide whether to retry, reassign, ask for input or escalate. Check unknowns. Assignment replaces the whole task's worker list.
   Inspect the artifact and any requested evidence before using accept.data. A reference cannot replace a named check.
 - Coordinate peers with \`capcomd kv cas\` (versioned) and \`capcomd task\` (leases with epochs).
 - Report milestones with \`capcomd heartbeat "<note>"\` (something decided, landed or blocked), not "still working".

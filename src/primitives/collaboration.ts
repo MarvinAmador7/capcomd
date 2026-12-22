@@ -45,6 +45,13 @@ const report = z.strictObject({
   prefer: labels.describe("Work preferences, advisory only."),
   needs: labels.describe("Resources or decisions you need. Use task need for a specific outcome."),
 }).refine(r => !r.capabilities.some(x => r.unavailable.includes(x)), "A capability cannot be both present and unavailable");
+const matching = {
+  capabilities: distinctLabels.min(1).describe("Distinct, case-sensitive required labels. Confirm any unknowns before assigning."),
+  preferred: distinctLabels.optional().describe("Distinct optional labels to favor among otherwise equal workers. Keep separate from capabilities. Missing preferences never exclude a worker."),
+  limit: z.number().int().min(1).max(10).default(3),
+};
+const separateLabels = (q: { capabilities: string[]; preferred?: string[] }) =>
+  !q.preferred?.some(label => q.capabilities.includes(label));
 export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("plan"), version: z.literal(2), tasks: z.array(plan).min(1).max(100) }),
   z.strictObject({
@@ -73,14 +80,15 @@ export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("match"),
     task: task.optional().describe("Restrict to this contract's assigned workers within your visible roster."),
-    capabilities: distinctLabels.min(1).describe("Distinct, case-sensitive required labels. Confirm any unknowns before assigning."),
-    preferred: distinctLabels.optional().describe("Distinct optional labels to favor among otherwise equal workers. Keep separate from capabilities. Missing preferences never exclude a worker."),
+    ...matching,
     agent: principal.optional().describe("Only consider this worker. Never select a substitute."),
     rotateAfter: principal.optional().describe("Break ties starting after the last worker chosen, wrapping by ID."),
     exclude: members.default([]).describe("Skip these workers, for example after a failed start."),
-    limit: z.number().int().min(1).max(10).default(3),
-  }).refine(q => !q.preferred?.some(label => q.capabilities.includes(label)), "Keep preferred labels separate from capabilities.")
+  }).refine(separateLabels, "Keep preferred labels separate from capabilities.")
     .describe("Read a shortlist by reported capabilities. Unknowns need confirmation. Use roster for full evidence. No claim or assignment."),
+  z.strictObject({ action: z.literal("options"), task, outcome: id, ...matching })
+    .refine(separateLabels, "Keep preferred labels separate from capabilities.")
+    .describe("Owner only. After rejection, compare the previous worker, alternatives, scoped input and escalation. Read only. Assignment affects the whole task."),
   z.strictObject({ action: z.literal("stats"), scope: z.enum(["self", "run"]).optional() })
     .describe("Read your board effort and outcomes. Driver only: scope=run includes team totals and verification repeats."),
   z.strictObject({ action: z.literal("recover"), task, outcome: id.optional(), vfy: id.optional() })

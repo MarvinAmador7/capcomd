@@ -103,6 +103,10 @@ work, verify the artifacts, and compare the extra calls against the failed start
 
 ### How a project team could use matching
 
+The agent that plans a task owns its review. A feature lead can create its own tasks, handle local
+requests and [compare repair paths](task-contracts.md#choose-a-repair-path) after rejection.
+If the root creates every task, submissions still go to the root even when workers report to leads.
+
 Profiles describe candidates for a new spawn. The [run roster](task-contracts.md#discover-workers-before-assignment) describes existing workers. Two workers can share a profile and have different tools available right now. The planner chooses who should work on an outcome and records that assignment with real worker IDs.
 
 For a password reset feature, the planner could choose an API specialist, a UI specialist and a tester. Once the owner accepts an example error response, UI work can proceed while staging is unavailable. When the endpoint is ready, the planner could ask which authorized tester has a browser and spare capacity. An idle worker could ask the inverse question to prioritize work that unblocks a teammate.

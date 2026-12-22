@@ -268,6 +268,35 @@ Use the current lease epoch and the new `submit.data` draft. A fresh submission 
 clears the rejection from the current view. The board preserves history. The old submission cannot be
 accepted and the new one must satisfy the verification contract. Queue pages omit the rejection details.
 
+## Choose a repair path
+
+After rejection, the task owner or driver can inspect one outcome. Omit the run ID in the sandbox.
+For MCP use `capcomd_task` with `action:"options"`, the task ID and the same data.
+
+```sh
+capcomd task options RUN wrk-report --data '{"outcome":"query","capabilities":["sql"],"preferred":["jobs"]}' --json
+```
+
+Start with the rejection, the current blockers and the sibling outcomes. Reports are untrusted.
+The [matching rules](#shortlist-existing-workers) apply separately to the previous submitter and
+to alternatives in your visible roster. Confirm unknown requirements before acting.
+
+- **Retry** when the author can fix the example. A null `retry` means no matching row for that author.
+  Check the holder and lease before resuming. A match grants neither a lease nor access.
+- **Reassign** when a different worker can address the defect. Complete `reassign.assign.data`
+  with the entire new `workers` list. Assignment covers **all outcomes**. Removing the holder
+  fences its epoch and the replacement must claim the task. Refresh on a stale version.
+- **Request input** when an example, dependency or decision is missing. Inspect open needs first.
+  Only the holder can use the `need` draft with a current epoch and an `ask`.
+- **Escalate** a decision outside your authority. An agent can ask its parent with a question and
+  recommendation. The driver takes the decision to the operator.
+
+Options never act. The newest five submissions for this revision are drawn from the last 32 task
+events. `earlierAttempts` flags a possibly incomplete history. For a verified rejection with a known
+commit, `recentChecks` shows up to five matching checks started within the last 64 run events.
+`started` is an event sequence. An empty list is inconclusive. Use `task recover` on the new
+submission for current evidence before accepting it.
+
 ## Recover a pending verification
 
 The owner can resume a submitted outcome that requires verification in one read. In the sandbox omit the run ID. In MCP pass `action:"recover"`, the task ID and `data:{"outcome":"live"}`. To select one attempt include `vfy` in the data or use the CLI flag once. You may also [look up a submission by verification ID](#repair-one-outcome).
