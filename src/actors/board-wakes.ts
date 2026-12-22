@@ -2,6 +2,7 @@
 // TASK_CHANGED event that precedes its update. Dispatch after indexing.
 import type { RawAccess } from "rivetkit/db";
 import { countBoard } from "./board-metrics";
+import { decisionActions } from "../primitives/collaboration";
 import { availableAction } from "./board-actions";
 import { prepareActions } from "./board-work";
 import { fireWake, wakeRow, type AddEvent, type WakeRow } from "./wakes";
@@ -26,7 +27,9 @@ export async function dispatchBoard(
   }
   const waits = opts.arm ? [opts.arm] : (await tx.execute(
     `SELECT w.* FROM wakes w WHERE w.state='armed' AND w.board_action IS NOT NULL
-     AND EXISTS (SELECT 1 FROM board_actions q WHERE q.principal=w.agent_id AND q.action=w.board_action)
+     AND (EXISTS (SELECT 1 FROM board_actions q WHERE q.principal=w.agent_id AND q.action=w.board_action)
+       OR (w.board_action='decision' AND EXISTS (SELECT 1 FROM board_actions q
+         WHERE q.principal=w.agent_id AND q.action IN ('${decisionActions.join("','")}'))))
      ORDER BY w.created_at,w.wake_id`,
   )).map(wakeRow);
   const now = Date.now();

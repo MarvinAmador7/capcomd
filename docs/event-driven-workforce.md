@@ -58,6 +58,10 @@ work is running, idle or recovering. Several mechanisms contribute to that exper
 | An event arrives on a subscribed thread | [Trigger intake](../src/triggers/intake.ts) deduplicates the event and applies the source policy. An admitted message can reach a live planner or restart planning on an ended run. |
 | A check completes while the planner is away | The result belongs to its operation and verification subject. Read the record and compare it with current inputs before accepting anything. |
 
+A lead can [read pending board decisions](task-contracts.md#review-pending-decisions) together with
+`task work --brief --next decision`. Handle the work you can decide locally. Use `task show` to
+check the evidence before acting. The corresponding `task wait --next decision` watches the same set.
+
 ### Durable responsibility
 
 Resume the same authorized agent when possible. A replacement planner gets a fresh ID, even

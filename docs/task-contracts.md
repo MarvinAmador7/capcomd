@@ -232,6 +232,43 @@ capcomd task show "$R" wrk-ui --json
 - Resume with the **page** cursor in `--since-seq` (MCP `data.since`). Filtered reads use a per-agent action index. A page can skip directly over nonmatches and advance to the last visible cursor, even if it returns no tasks. On existing boards, the first filtered reads also index older tasks in batches of up to 150 per page. Keep reading while `more` is true, even on an empty page. Keep separate cursors per run, identity, task scope and action filter. A filtered stream finds matches and does not report when a task stops matching.
 - A lease can expire without a write. Keep the earliest `refreshAt` across filtered pages and start again without a cursor at that Unix millisecond timestamp. A claim can still race another worker.
 
+## Review pending decisions
+
+Read one queue for your current board responsibilities. Run these commands from the host.
+The sandbox uses the same commands without the run ID. In MCP use `capcomd_task` with
+`action: "work"` and `data: {"next":"decision","brief":true,"limit":10}`.
+
+```sh
+capcomd task work "$R" --brief --next decision --limit 10 --json
+capcomd task show "$R" wrk-api --json
+capcomd task wait "$R" --next decision --timeout-ms 10000 --json
+```
+
+Each task appears once per page even when several outcomes need attention. The filter combines
+four kinds of decision. The task's `next` still lists concrete actions. Check each item's
+`actions` before acting. A peer sees only requests addressed to it.
+
+| Situation | Action |
+| --- | --- |
+| A submission needs review | Check the artifact and proof, then accept or reject the exact submission. |
+| A question awaits your reply | Respond with an offer or decline. |
+| A positive offer is ready and its source is satisfied | The owner or holder may resolve the need with a current offer. |
+| A responder declined | The owner may route the question or withdraw it with a reason. |
+
+`decisions.count` counts submissions and unresolved needs you can act on, once each.
+`outcomes` counts the distinct affected outcomes on that task. `oldestAt` is the earliest known
+request or submission creation time in Unix milliseconds, even after transfer. Older records
+can lack timestamps. A null time means unknown. These signals help the agent decide what to
+handle first. Pages remain in cursor order. The first six references appear in `decisions.items`.
+If `decisions.more` is true, use `task show` for the rest. When several positive offers are eligible, the item reports
+`offerCount` instead of selecting an offer. Inspect them with `task show` before choosing.
+Use the **page** `more` and `cursor` to continue the queue. Start from zero to revisit unresolved
+decisions. Re-read current state before writing. Reading grants no authority and acknowledges nothing.
+
+Wait only after draining actionable work. On a wake-capable provider, `task wait --next decision --wake`
+arms one subscription. On wake, read the queue again and dispatch independent work. A wake promises
+no reservation. Normal inbox notices, separate agent questions and approvals keep their own delivery.
+
 ## Build a submission from the current outcome
 
 `task schema submit` describes the command across all tasks. Discover the actual requirements in the

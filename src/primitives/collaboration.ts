@@ -33,7 +33,7 @@ const held = { ...current, epoch };
 const reply = { ...current, need: id };
 const page = { since: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(50).default(20) };
 export const WORK_SCAN = 150;
-export const nextAction = z.enum(["respond", "accept", "reject", "submit", "claim", "resolve", "route", "withdraw", "release", "assign", "wait"]);
+export const nextAction = z.enum(["decision", "respond", "accept", "reject", "submit", "claim", "resolve", "route", "withdraw", "release", "assign", "wait"]);
 export type NextAction = z.infer<typeof nextAction>;
 // Project-defined labels, never instructions, command lines or credentials.
 const distinctLabels = z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:+/-]{0,63}$/)).max(16)
@@ -61,7 +61,7 @@ export const WorkCommand = z.discriminatedUnion("action", [
     since: page.since,
     limit: z.number().int().min(1).max(WORK_SCAN).optional().describe("Default 20, or 150 in brief mode. Follow more even on empty pages."),
     brief: z.boolean().optional().describe("Return task IDs, titles and next actions. Use show for the selected task."),
-    next: nextAction.optional().describe("Only tasks offering this action. Resume with the same filter. At the earliest refreshAt (Unix ms), restart with since=0."),
+    next: nextAction.optional().describe("Use decision for pending reviews, requests, offers or declines. Otherwise filter by an exact action. Resume with the same filter. At the earliest refreshAt (Unix ms), restart with since=0."),
   }),
   z.strictObject({ action: z.literal("take"), next: z.literal("claim").default("claim"), leaseMs })
     .describe("Atomically take the oldest claimable contract and return its current detail. Use a fresh key for each attempt."),
@@ -103,7 +103,7 @@ export const WorkCommand = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("wait"),
     task: task.optional(),
-    next: nextAction.optional().describe("Wait for current availability. Omit the task ID and since."),
+    next: nextAction.optional().describe("Wait for current availability, including decision for any pending board decision. Omit the task ID and since."),
     since: page.since,
     timeoutMs: z.number().int().min(1).max(90000).default(30000)
       .describe("Blocking default 30 seconds. An action wait with wake=true and no explicit timeout uses the configured wake horizon."),
@@ -219,6 +219,7 @@ export type Receipt = {
 };
 type Offer = { id: string; by: string; text: string; artifact?: string; declined: boolean };
 type Need = {
+  openedAt?: number;
   id: string;
   by: string;
   ask: string;
@@ -229,6 +230,7 @@ type Need = {
   resolution?: { by: string; offer?: string; reason?: string };
 };
 type Candidate = {
+  openedAt?: number;
   id: string;
   by: string;
   epoch: number;
@@ -346,11 +348,22 @@ function submissionDraft(contract: ReturnType<typeof submissionContract>, o: Out
   return { required, data };
 }
 
+// One indexed action represents each pair of alternatives. Keep the actual
+// verbs on the wire: "decision" is a filter, never a write or an authority.
+export const decisionActions = ["respond", "accept", "resolve", "route"] as const;
+function canReply(n: Need, who: string) {
+  return n.to === who && !n.resolution && !n.offers.length;
+}
+function sourceReady(board: Board, n: Need) {
+  return !n.source || !!output(board, n.source)?.accepted;
+}
+const declined = (n: Need) => n.offers.some(a => a.declined);
+
 // Derive routing once. Discovery and filtering stop here, before building
 // submission drafts, receipts, offers or request text for unselected tasks.
 export function inspectWork(board: Board, w: Work, who: string, now: number) {
   const next = new Set<NextAction>();
-  if (w.outcomes.some((o) => o.needs.some((n) => n.to === who && !n.resolution && !n.offers.length))) next.add("respond");
+  if (w.outcomes.some((o) => o.needs.some((n) => canReply(n, who)))) next.add("respond");
   if (!member(w, who)) {
     if (!next.size) next.add("wait");
     return { next: [...next] };
@@ -381,11 +394,11 @@ export function inspectWork(board: Board, w: Work, who: string, now: number) {
     }
     for (const n of o.needs)
       if (!n.resolution) {
-        if (n.offers.some((a) => !a.declined) && (!n.source || output(board, n.source)?.accepted)) {
+        if (n.offers.some(a => !a.declined) && sourceReady(board, n)) {
           if (holder || owner) next.add("resolve");
           else if (canTake) next.add("claim");
         }
-        if (owner && n.offers.some((a) => a.declined)) {
+        if (owner && declined(n)) {
           next.add("route");
           next.add("withdraw");
         }
@@ -398,6 +411,46 @@ export function inspectWork(board: Board, w: Work, who: string, now: number) {
     next.add("wait");
   }
   return { next: [...next], info: { waits, canTake, owner, outcomes } };
+}
+
+// Only for selected rows. Count a need once even when it has several
+// offers or several possible dispositions. A peer sees only its own requests.
+export function decisionSummary(board: Board, w: Work, who: string) {
+  const owner = owns(w, who);
+  const holder = w.status === "claimed" && w.holder === who;
+  const items: Array<{
+    outcome: string; revision: number; actions: NextAction[]; openedAt: number | null;
+    need?: string; offer?: string; offerCount?: number; submission?: string; required?: "vfy" | "reason";
+  }> = [];
+  let count = 0, outcomes = 0, oldestAt: number | null = null;
+  function add(item: typeof items[number]) {
+    count++;
+    if (item.openedAt !== null) oldestAt = Math.min(oldestAt ?? Infinity, item.openedAt);
+    if (items.length < 6) items.push(item);
+  }
+  for (const o of w.outcomes) {
+    const before = count;
+    const ref = { outcome: o.id, revision: o.revision };
+    if (owner && o.candidate && !o.accepted) {
+      add({ ...ref, actions: ["accept", "reject"], submission: o.candidate.id,
+        required: o.verify ? "vfy" : "reason", openedAt: o.candidate.openedAt ?? null });
+    }
+    for (const n of o.needs) {
+      if (n.resolution) continue;
+      const actions: NextAction[] = [];
+      if (canReply(n, who)) actions.push("respond");
+      // Never imply a preference when several valid offers compete.
+      const offers = (holder || owner) && sourceReady(board, n) ? n.offers.filter(a => !a.declined) : [];
+      if (offers.length) actions.push("resolve");
+      if (owner && declined(n)) actions.push("route", "withdraw");
+      if (actions.length) add({
+        ...ref, actions, need: n.id, openedAt: n.openedAt ?? null,
+        ...(offers.length === 1 ? { offer: offers[0]!.id } : offers.length ? { offerCount: offers.length } : {}),
+      });
+    }
+    if (count !== before) outcomes++;
+  }
+  return { count, outcomes, oldestAt, items, more: count > items.length };
 }
 
 export function briefWork(w: Work, inspection: ReturnType<typeof inspectWork>) {
@@ -789,7 +842,7 @@ export async function applyWork(
         const to = cmd.to ?? w.owner;
         if (to !== w.owner && !w.peers.includes(to)) fail("forbidden", "Ask the owner to route this request");
         if (cmd.source) await checkNeed(board, reader, w, ref(w, o), cmd.source, who, fail);
-        o.needs.push({ id, by: who, ask: cmd.ask, alternatives: cmd.alternatives, source: cmd.source, to, offers: [] });
+        o.needs.push({ id, openedAt: now, by: who, ask: cmd.ask, alternatives: cmd.alternatives, source: cmd.source, to, offers: [] });
       } else if ("need" in cmd) {
         const n = o.needs.find((x) => x.id === cmd.need);
         if (!n || n.resolution) return fail("conflict", "Need is absent or already resolved");
@@ -832,7 +885,7 @@ export async function applyWork(
             "Inputs changed or missing. Read task show and copy this outcome's submit.data.inputs after checking the artifacts.",
           );
         const resolutions = o.needs.map((n) => ({ need: n.id, by: n.resolution!.by, offer: n.resolution!.offer }));
-        o.candidate = { id, by: who, epoch: w.epoch, artifact: cmd.artifact, commit: cmd.commit, inputs, resolutions };
+        o.candidate = { id, openedAt: now, by: who, epoch: w.epoch, artifact: cmd.artifact, commit: cmd.commit, inputs, resolutions };
         if (rejection?.evidenceRequest && cmd.evidenceRef)
           o.candidate.repair = { submission: rejection.submission, request: rejection.evidenceRequest, evidenceRef: cmd.evidenceRef };
         delete o.rejection;

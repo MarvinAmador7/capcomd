@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import {
   applyWork,
   briefWork,
+  decisionActions,
+  decisionSummary,
   dependencies,
   inspectWork,
   WORK_SCAN,
@@ -216,8 +218,10 @@ async function workPage(
         continue;
       }
       const inspection = inspectWork(board, w, who, now);
-      if (!cmd.next || inspection.next.includes(cmd.next)) {
-        const item = cmd.brief ? briefWork(w, inspection) : project(board, w, who, now, false, inspection);
+      const decision = cmd.next === "decision";
+      if (!cmd.next || (decision ? decisionActions.some(a => inspection.next.includes(a)) : inspection.next.includes(cmd.next))) {
+        const view = cmd.brief ? briefWork(w, inspection) : project(board, w, who, now, false, inspection);
+        const item = decision ? { ...view, decisions: decisionSummary(board, w, who) } : view;
         bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
         if (tasks.length && bytes > 16 * 1024) {
           more = true;

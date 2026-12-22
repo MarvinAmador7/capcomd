@@ -721,3 +721,33 @@ test("large handoffs page the same snapshot and reject a changed member or a for
     db.close();
   }
 });
+
+test("decision pages merge sparse actions once per cursor, resume through upgrades and survive retries", async () => {
+  const { db, stats, plan, run, work } = fixture();
+  try {
+    for (let batch = 0; batch < 2; batch++)
+      await plan(...Array.from({length: 100}, (_, i) => ({ ...item(batch * 100 + i), outcomes: [{ id: "api", expect: "Build" }] })));
+    for (const i of [87, 193]) {
+      const task = item(i).task;
+      await run("claim", { task });
+      for (let n = 0; n < 12; n++)
+        await run("need", { task, outcome: "api", revision: 1, epoch: 1, ask: "Q".repeat(2048) }, "driver", "q-" + i + "-" + n);
+    }
+    const filter = { next: "decision", limit: 1, brief: true };
+    stats.bodies = 0;
+    const first = await work(filter);
+    expect(first.tasks).toMatchObject([{ taskId: item(87).task, decisions: { count: 12, outcomes: 1, more: true } }]);
+    expect(stats.bodies).toBeLessThan(5);
+    expect(JSON.stringify(first).length).toBeLessThan(4096);
+    const last = await work({ ...filter, since: first.cursor });
+    expect(last.tasks).toMatchObject([{ taskId: item(193).task }]);
+    expect(last.more).toBe(false);
+    db.run("DROP TABLE board_actions");
+    for (const sql of BOARD_SQL) db.run(sql);
+    const recovered = await work(filter);
+    expect(recovered.more).toBe(true);
+    const resumed = await work({ ...filter, since: recovered.cursor });
+    expect([...recovered.tasks, ...resumed.tasks].map(t => t.taskId)).toEqual([item(87).task]);
+    expect((await work({ ...filter, since: resumed.cursor })).tasks).toMatchObject([{ taskId: item(193).task }]);
+  } finally { db.close(); }
+});

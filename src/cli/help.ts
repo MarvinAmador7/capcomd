@@ -140,6 +140,8 @@ Usage:
   capcomd task roster <runId> [--data '{"agent":"agt-ID"}'] [--limit N]   worker profiles, pinned skills and current reports
   capcomd task advertise <runId> --data '{"report":{"capabilities":["browser"],"capacity":1}}' --key K   report as driver
   capcomd task plan <runId> --data '{"version":2,"tasks":[…]}' [--key K]   ·   task work <runId> [--brief] [--next ACTION] [--since-seq N] [--limit N]
+  capcomd task work <runId> --brief --next decision   reviews, requests, offers and declines in one page
+  capcomd task wait <runId> --next decision   wait for any of these, then read work again
   Discover with work --brief --next claim, then show the chosen task. Follow more even on empty pages. Refresh at refreshAt.
   capcomd task take <runId> [--next claim] [--lease-ms MS] [--key K]   claim one ready contract with its full detail
   capcomd task wait <runId> --next ACTION [--timeout-ms MS]   ·   task stats <runId>   your effort and outcomes

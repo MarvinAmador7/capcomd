@@ -1,7 +1,7 @@
 // Derived routing only. The board remains authoritative for membership, drafts
 // and every write. A cursor identifies one immutable version of one task.
 import type { RawAccess } from "rivetkit/db";
-import { inspectWork, type Board, type Work } from "../primitives/collaboration";
+import { decisionActions, inspectWork, type Board, type Work } from "../primitives/collaboration";
 
 export const ACTION_SQL = [
   "CREATE TABLE IF NOT EXISTS board_signals (task_id TEXT PRIMARY KEY, cursor INTEGER NOT NULL, until_ms INTEGER NOT NULL)",
@@ -66,9 +66,25 @@ export async function indexActions(tx: RawAccess, board: Board, tasks: Work[], f
   await flush();
 }
 
+// Merge ordered index ranges by cursor before reading task bodies. UNION
+// removes a task offered by multiple actions. Existing boards need no reindex.
+const decisionRanges = decisionActions.map(action =>
+  `SELECT cursor FROM board_actions WHERE principal=? AND action='${action}' AND cursor>? AND starts<=? AND (ends=0 OR ends>?)`
+).join(" UNION ");
+const decisionArgs = (who: string, since: number, now: number) => decisionActions.flatMap(() => [who, since, now, now]);
+
 // Two ordered index ranges merge in cursor order. Avoid an IN + temporary
 // sort over an entire queue. Only load bodies for matches and legacy rows.
 export function actionPage(tx: RawAccess, who: string, action: string, since: number, now: number, limit: number) {
+  if (action === "decision") return tx.execute(
+    `SELECT d.cursor, 'decision' AS action, w.body FROM (${decisionRanges} ORDER BY 1 LIMIT ?) d
+       CROSS JOIN board_work w ON w.cursor=d.cursor
+     UNION ALL
+     SELECT q.cursor,q.action,w.body FROM board_actions q CROSS JOIN board_work w ON w.cursor=q.cursor
+       WHERE q.principal=? AND q.action='@pending' AND q.cursor>?
+     ORDER BY 1 LIMIT ?`,
+    ...decisionArgs(who, since, now), limit, who, since, limit,
+  );
   return tx.execute(
     `SELECT q.cursor,q.action,w.body FROM board_actions q CROSS JOIN board_work w ON w.cursor=q.cursor
        WHERE q.principal=? AND q.action=? AND q.cursor>? AND q.starts<=? AND (q.ends=0 OR q.ends>?)
@@ -98,6 +114,13 @@ export async function actionBoundary(tx: RawAccess, who: string, since: number, 
 // An armed claim wait gives another recipient time to act on its signal.
 // Explicit reads and takes ignore this delay. Never reserve work on a wake.
 export async function availableAction(tx: RawAccess, who: string, action: string, now: number, signal = false) {
+  if (action === "decision") {
+    const hit = (await tx.execute(
+      `SELECT w.task_id, d.cursor FROM (${decisionRanges} ORDER BY 1 LIMIT 1) d
+       CROSS JOIN board_work w ON w.cursor=d.cursor`, ...decisionArgs(who, 0, now),
+    ))[0];
+    return hit ? { taskId: String(hit.task_id), cursor: Number(hit.cursor) } : {};
+  }
   const stagger = signal && action === "claim";
   const start = stagger ? "MAX(q.starts,COALESCE(s.until_ms,0))" : "q.starts";
   const from = `FROM board_actions q CROSS JOIN board_work w ON w.cursor=q.cursor
