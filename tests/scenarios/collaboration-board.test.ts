@@ -518,10 +518,10 @@ capcomd result --summary "busy"
       agentId: worker, state: "current", version: 1, report: { capacity: 1, capabilities: ["browser"], needs: ["staging"] },
     }]);
     expect((await roster({ agent: other })).workers[0].report).toMatchObject({ capacity: 0, unavailable: ["browser"] });
-    const query = { capabilities: ["browser"] };
+    const query = { capabilities: ["browser"], preferred: ["login"] };
     const shortlist = await cli(["task", "match", run, ...data(query)]);
     expect(shortlist).toMatchObject({ untrusted: true, more: false, workers: [
-      { agentId: worker, reported: ["browser"], unknown: [], needs: ["staging"] },
+      { agentId: worker, reported: ["browser"], unknown: [], preferred: [], needs: ["staging"] },
     ] });
     const assigned = { ...item("wrk-match"), workers: [other] };
     await cli(["task", "plan", run, ...data({ version: 2, tasks: [assigned] })]);

@@ -267,3 +267,45 @@ test("a planner can rotate equal evidence without skipping a better match or wri
     expect(db.query("SELECT * FROM scope_events").all()).toHaveLength(0);
   } finally { db.close(); }
 });
+
+test("a preference cannot crowd a required capability off the shortlist or exclude a qualified fallback", async () => {
+  const { add, run, db } = fixture();
+  const clock = spyOn(Date, "now").mockReturnValue(1000);
+  try {
+    const offer = async (id: string, report: object) => {
+      add(id);
+      await run(id, { action: "advertise", report, ttlMs: 1000 });
+    };
+    for (const id of ["agt-a", "agt-b", "agt-c"])
+      await offer(id, { capabilities: ["analytics", "jobs"], capacity: 1 });
+    await offer("agt-d", { capabilities: ["sql"], unavailable: ["jobs"], prefer: ["analytics"], capacity: 1 });
+    await offer("agt-e", { capabilities: ["sql", "analytics"], capacity: 1 });
+    await offer("agt-f", { capabilities: ["sql", "analytics", "jobs"], capacity: 0 });
+    await offer("agt-g", { capabilities: ["analytics", "jobs"], unavailable: ["sql"], capacity: 1 });
+    await offer("agt-h", { capabilities: ["sql", "analytics", "jobs"], capacity: 1 });
+    const match = (query: object = {}) => run("driver", {
+      action: "match", capabilities: ["sql"], preferred: ["jobs", "analytics"], ...query,
+    });
+    expect((await match({ rotateAfter: "agt-h" })).workers).toMatchObject([
+      { agentId: "agt-h", reported: ["sql"], unknown: [], preferred: ["jobs", "analytics"] },
+      { agentId: "agt-e", reported: ["sql"], unknown: [], preferred: ["analytics"] },
+      { agentId: "agt-d", reported: ["sql"], unknown: [], preferred: [] },
+    ]);
+    expect((await match({ exclude: ["agt-h", "agt-e"], limit: 1 })).workers)
+      .toMatchObject([{ agentId: "agt-d", preferred: [] }]);
+    expect((await match({ agent: "agt-a" })).workers)
+      .toMatchObject([{ agentId: "agt-a", reported: [], unknown: ["sql"], preferred: ["jobs", "analytics"] }]);
+    for (const agent of ["agt-f", "agt-g"]) expect((await match({ agent })).workers).toEqual([]);
+    expect((await run("driver", { action: "match", capabilities: ["sql"], agent: "agt-e" })).workers)
+      .toEqual([expect.not.objectContaining({ preferred: expect.anything() })]);
+    clock.mockReturnValue(2000);
+    expect((await match({ agent: "agt-h" })).workers).toEqual([
+      { agentId: "agt-h", profile: "qa", reported: [], unknown: ["sql"], preferred: [] },
+    ]);
+  } finally { clock.mockRestore(); db.close(); }
+});
+
+test("preferred labels are bounded, distinct and disjoint from requirements", () => {
+  for (const preferred of [["sql"], ["x", "x"], ["bad label"], Array.from({ length: 17 }, (_, i) => "p" + i)])
+    expect(WorkCommand.safeParse({ action: "match", capabilities: ["sql"], preferred }).success).toBe(false);
+});
