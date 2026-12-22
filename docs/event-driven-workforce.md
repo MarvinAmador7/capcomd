@@ -10,7 +10,7 @@ The goal is a shorter path from intent to a **verified, reusable outcome**. A us
 2. **Acquire.** Take an eligible assignment in one transaction or inspect the board and claim a specific task. Keep the lease epoch.
 3. **Execute.** Read the agreement, checkpoint, current inputs and open questions. Continue independent work while a dependency waits. Checkpoint before releasing a lease.
 4. **Submit.** Identify the outcome revision, artifact and exact input submissions consumed. Include the candidate commit for a verification contract.
-5. **Decide.** An authorized owner checks the evidence. When the contract requires a verifier, a decision needs a matching fresh receipt. Acceptance releases dependent work. Rejection returns a reason for repair.
+5. **Decide.** An authorized owner checks the evidence. When the contract requires a verifier, a decision needs a matching fresh receipt. Acceptance releases dependent work. Rejection preserves the owner’s reason and [the rejected artifact reference](task-contracts.md#resume-a-rejected-outcome) for the next worker.
 6. **Continue or sleep.** Take another assignment, answer a request, review a submission or arm a wait and end the turn. On a wake, check current eligibility again. A notification never grants a lease.
 
 If verification is blocked, the owner uses [task recover](task-contracts.md#recover-a-pending-verification) to identify the affected outcome, its inputs, downstream dependents and the next decision. Return to step 3 for a defect. If the runner timed out, investigate the interruption before asking anyone to rewrite code. If nobody authorized can make progress, surface the missing decision to the owner. Publication is a separate operation with its own gate.
@@ -40,6 +40,7 @@ Use domain language in the contract. An API sample, an approved asset and a cite
 | “I discovered a missing input.” | Open a `need` with alternatives and an optional source. The owner can `route` it. | The recipient can `respond`. The holder or owner can `resolve` a positive offer. The owner can also `withdraw` the need with a reason. |
 | “I can hand this over.” | `checkpoint` progress, then `release` | A new holder gets a new epoch and can read the checkpoint |
 | “I finished one output.” | Fill the missing fields in `submit.data` according to `submit.required`. Pass the epoch separately. | The owner can `accept` with a reason or required verification, or `reject` with a repair request |
+| “I picked up a repair.” | Read the reason and `rejection.previous` on the affected outcome in `take` or `show`. Check the rejected version against the current inputs. | Use the new lease and current submission draft. A verified outcome still needs fresh proof. |
 | “The requirement changed.” | `revise` the affected outcome | Read the new revision and its current inputs. Dependent outcomes also lose obsolete approvals. |
 | “I have no useful action now.” | `wait` for an action, or for a specific task to change | Re-read after a message, a matching change or a deadline |
 
