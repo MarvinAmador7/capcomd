@@ -138,6 +138,13 @@ test("recovery never prepares acceptance when the snapshot, contract, coverage o
   }
   const failure = { ...reviewOp(op), id: "private", check: "fail", evidence: "ev-private" };
   const proof = review({ operations: [failure, ...snap().operations] }).verification;
+  const failed = { ...current, op: { ...current.op, check: "fail" as const }, proof: { ...current.proof!, verified: false, blockers: ["check_failed"] } };
+  expect(recoveryPlan(context, "driver", failed)).toMatchObject({
+    action: "repair", reject: { required: ["reason"], optional: ["evidenceRequest"] },
+  });
+  const outdated = recoveryPlan({ ...context, started: context.since }, "driver", failed);
+  expect(outdated).toMatchObject({ action: "verify", eligible: false });
+  expect(outdated).not.toHaveProperty("reject");
   const restricted = recoveryPlan(context, "agt-owner", { ...current, proof });
   expect(restricted.action).toBe("inspect_conflict");
   expect(JSON.stringify(restricted)).not.toContain("private");

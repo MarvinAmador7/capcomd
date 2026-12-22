@@ -535,3 +535,36 @@ test("a replacement takes the rejected artifact at its submitted commit without 
     expect(JSON.stringify(await view())).not.toContain("Check recovery");
   } finally { db.close(); }
 });
+
+test("a verification identifies only pending outcomes on its exact subject, never an arbitrary sibling", async () => {
+  const { db, run, plan } = fixture();
+  try {
+    db.run("CREATE TABLE ops(op_id TEXT PRIMARY KEY, kind TEXT, state TEXT, data TEXT, result TEXT)");
+    const task = "wrk-proof", verify = { ref: "agt-worker", target: "main", check: "sql" };
+    const commit = "a".repeat(40);
+    await plan({ task, title: "Report", workers: ["driver", "agt-helper"], outcomes:
+      ["one", "two", "old", "other"].map(id => ({ id, expect: id, verify: id === "other" ? { ...verify, check: "lint" } : verify })) });
+    await run("claim", { task });
+    for (const outcome of ["one", "two", "old", "other"])
+      await run("submit", { task, outcome, revision: 1, epoch: 1, artifact: "private", commit: outcome === "old" ? "b".repeat(40) : commit });
+    const attempt = (id: string, target: string, sha?: string) =>
+      db.run("INSERT INTO ops VALUES (?, 'verify', 'failed', ?, ?)", [id,
+        JSON.stringify({ agentId: verify.ref, branch: "topic", target, check: verify.check }),
+        JSON.stringify({ subject: { commit: sha }, output: "private log" })]);
+    attempt("vfy-test", "main", commit);
+    attempt("vfy-moved", "trunk", commit);
+    attempt("vfy-unknown", "main");
+    const lookup = { task, vfy: "vfy-test" };
+    await expect(run("recover", lookup, "agt-helper")).rejects.toThrow("forbidden");
+    const ambiguous = await run("recover", lookup);
+    expect(ambiguous).toMatchObject({ action: "select_outcome", eligible: false, outcomes: ["one", "two"] });
+    expect(ambiguous).not.toHaveProperty("reject");
+    expect(JSON.stringify(ambiguous)).not.toContain("private");
+    for (const vfy of ["vfy-moved", "vfy-unknown", "vfy-missing"])
+      expect(await run("recover", { task, vfy })).toMatchObject({ action: "select_outcome", outcomes: [], eligible: false });
+    const explicit = await run("recover", { ...lookup, outcome: "one" });
+    await run("reject", { task, outcome: "one", revision: 1, submission: explicit.submission, reason: "Fix" });
+    expect(await run("recover", lookup)).toMatchObject({ taskId: task, outcome: "two", vfy: lookup.vfy });
+    expect(WorkCommand.safeParse({ action: "recover", task }).success).toBe(false);
+  } finally { db.close(); }
+});

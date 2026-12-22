@@ -26,6 +26,8 @@ export function recoveryStep(blockers: readonly string[], op?: Op) {
     return { action: "restore_refs", hint: "Restore access to the candidate and target, then review this same verification." };
   if (has("target_moved"))
     return { action: "verify", hint: "Verify against the current target. The previous integration tree is stale." };
+  if (has("stale_verification"))
+    return { action: "verify", hint: "Run the assigned check after the latest requirement, input or evidence request with a fresh key." };
   if (op?.check === "fail" || op?.claims.some(c => c.binding && c.outcome === "fail"))
     return { action: "repair", hint: "Inspect the failing evidence. Correct the affected work before verifying a new candidate." };
   if (has("inconclusive") || op?.check === "inconclusive") {
@@ -35,7 +37,7 @@ export function recoveryStep(blockers: readonly string[], op?: Op) {
       return { action: "restore_runner", hint: "Restore the runner and dependencies before repeating the affected check." };
     return { action: "inspect_inconclusive", hint: "Inspect the cause and restore the check prerequisites. Preserve the required coverage." };
   }
-  if (has("missing_verification", "stale_verification"))
+  if (has("missing_verification"))
     return { action: "verify", hint: "Run the assigned check after the current revision and inputs, using a fresh key." };
   if (has("case_coverage_unknown", "incomplete_case_coverage"))
     return { action: "inspect_cases", hint: "Inspect the case report. Supply complete recorded cases for the required check." };

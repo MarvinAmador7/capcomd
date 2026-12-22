@@ -350,7 +350,9 @@ ${BRIEF_RULES}
   for fields. ${wake ? "Use task wait --next accept --wake and end the turn when waiting for a reviewable submission." : "Use task wait --next accept for a bounded wait."}
   Route needs to authorized peers. Complete submit.data using submit.required and pass the epoch separately.
   For a pending verification contract, task recover ID --data '{"outcome":"OUTPUT"}' gives the owner the attempts,
-  dependents and next action. Resolve blockers before retrying. Check the artifact before using accept.data.
+  dependents and next action. Use task recover ID --vfy VFY to locate the matching outcome. On select_outcome choose explicitly.
+  For a defect, add a reason and optional evidenceRequest to reject.data. The worker supplies evidenceRef when required.
+  Inspect the artifact and any requested evidence before using accept.data. A reference cannot replace a named check.
 - Coordinate peers with \`capcomd kv cas\` (versioned) and \`capcomd task\` (leases with epochs).
 - Report milestones with \`capcomd heartbeat "<note>"\` (something decided, landed or blocked), not "still working".
 - \`capcomd handoff --task …\` passes the rest of your task to a successor; then exit.

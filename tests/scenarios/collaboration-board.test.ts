@@ -220,6 +220,24 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   expect(summary.effort.recoveryContextBytes).toBeGreaterThan(0);
   await cli(["verify", run, "--ref", "schema", "--check", "unit", "--key", "recheck"]);
   expect((await cli(stats)).verification).toMatchObject({ attempts: 3, repeats: 1, repeatPasses: 1 });
+
+  // Same commit, new evidence requirement. Even a previously valid pass is too old.
+  const previous = await recover();
+  expect(previous.action).toBe("accept");
+  const evidenceRequest = "Show the schema fixture";
+  await task("reject", { ...current, revision: 2, submission: again.id, reason: "Missing example", evidenceRequest });
+  const evidenceRef = "schema.txt";
+  const repairDraft = (await task("show", {})).task.outcomes[0].submit.data;
+  expect(repairDraft.repairOf).toBe(again.id);
+  const fixed = await task("submit", { ...repairDraft, epoch: 2, artifact: "schema.txt", commit, evidenceRef });
+  const stale = await task("recover", { vfy: previous.vfy });
+  expect(stale).toMatchObject({ action: "verify", blockers: ["stale_verification"], repair: { request: evidenceRequest, evidenceRef } });
+  expect(stale.accept).toBeUndefined();
+  await task("accept", { ...current, revision: 2, submission: fixed.id, vfy: previous.vfy }, true);
+  const fresh = await cli(["verify", run, "--ref", "schema", "--check", "unit", "--key", "after-request"]);
+  const reviewed = await task("recover", { vfy: fresh.id });
+  expect(reviewed).toMatchObject({ action: "accept", repair: { request: evidenceRequest, evidenceRef } });
+  expect((await task("accept", reviewed.accept.data)).status).toBe("done");
 }, 120000);
 
 test("sandbox worker can wait across a response, retain a checkpoint and cannot grant itself owner powers", async () => {
@@ -418,18 +436,24 @@ test("a failed check suggests repair and a later pass exposes the conflicting ev
   })]);
   const verify = (name: string, fail = false) => cli(["verify", run, "--ref", ref, "--check", name, "--key", name], fail);
   const failed = await verify("lint", true);
-  const repair = await cli(["task", "recover", run, task, ...data({ outcome: "lint" })]);
-  expect(repair).toMatchObject({ action: "repair", vfy: failed.id, reject: { required: ["reason"] } });
+  const repair = await cli(["task", "recover", run, task, "--vfy", failed.id]);
+  expect(repair.outcome).toBe("lint");
+  expect(repair).toEqual(await cli(["task", "recover", run, task, ...data({ outcome: "lint" })]));
+  expect(repair).toMatchObject({ action: "repair", vfy: failed.id, reject: { required: ["reason"], optional: ["evidenceRequest"] } });
   expect(repair.accept).toBeUndefined();
   const reason = "The lint check failed on the submitted file.";
-  await cli(["task", "reject", run, task, ...data({ ...repair.reject.data, reason })]);
+  const evidenceRequest = "Reference the lint regression test.";
+  await cli(["task", "reject", run, task, ...data({ ...repair.reject.data, reason, evidenceRequest })]);
   const rejected = (await cli(["task", "show", run, task])).task.outcomes[0];
   expect(rejected).toMatchObject({
     state: "repair", verify: { check: "lint" },
-    rejection: { submission: repair.submission, reason, previous: { artifact: "recover.txt", commit, by: "driver", epoch: 1 } },
+    rejection: { submission: repair.submission, reason, evidenceRequest, previous: { artifact: "recover.txt", commit, by: "driver", epoch: 1 } },
   });
   expect(rejected.candidate).toBeUndefined();
   expect(rejected.accept).toBeUndefined();
+  expect(rejected.submit.required).toContain("evidenceRef");
+  const resubmit = { ...rejected.submit.data, epoch: 1, artifact: "recover.txt", commit };
+  await cli(["task", "submit", run, task, ...data(resubmit)], true);
   const passed = await verify("unit");
   const conflict = { vfy: failed.id, check: "lint", evidence: failed.result.checks.evidence.evidenceId };
   const review = await cli(["run", "review", run, "--brief", "--vfy", passed.id, "--require-verified"], true);
@@ -442,14 +466,14 @@ test("a failed check suggests repair and a later pass exposes the conflicting ev
       cwd: w.dir, stderr: "ignore", env: { ...process.env, ...w.env } as Record<string, string>,
     }));
     const call: any = await mcp.callTool({
-      name: "capcomd_task", arguments: { runId: run, task, action: "recover", data: { outcome: "unit" } },
+      name: "capcomd_task", arguments: { runId: run, task, action: "recover", data: { vfy: passed.id } },
     });
     const shown: any = await mcp.callTool({
       name: "capcomd_task", arguments: { runId: run, task, action: "show" },
     });
     expect(JSON.parse(shown.content[0].text).task.outcomes[0]).toEqual(rejected);
     const blocked = JSON.parse(call.content[0].text);
-    expect(blocked).toMatchObject({ action: "inspect_conflict", conflicts: [conflict], vfy: passed.id });
+    expect(blocked).toMatchObject({ outcome: "unit", action: "inspect_conflict", conflicts: [conflict], vfy: passed.id });
     expect(blocked.accept).toBeUndefined();
     expect(blocked.verify).toBeUndefined();
     await cli(["task", "accept", run, task, ...data({

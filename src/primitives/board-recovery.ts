@@ -78,6 +78,6 @@ export function recoveryPlan(
     } : {}),
     ...(step.action === "accept" ? { accept: { data: { ...current, vfy } } } : {}),
     ...(step.action === "verify" ? { verify: { ref: contract.ref, target: contract.target, check: contract.check } } : {}),
-    ...(step.action === "repair" ? { reject: { data: current, required: ["reason"] } } : {}),
+    ...(step.action === "repair" ? { reject: { data: current, required: ["reason"], optional: ["evidenceRequest"] } } : {}),
   };
 }

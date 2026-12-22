@@ -133,7 +133,8 @@ export async function boardWork(runId: string, who: string, cmd: Command, key?: 
   const read = () => s.board(request).catch(asRelay);
   let result = await read();
   if (cmd.action === "recover") {
-    const context = result as import("../actors/board-recovery").RecoveryContext;
+    const context = result as import("../actors/board-recovery").RecoveryResult;
+    if (context.action === "select_outcome") return context;
     const {recoverSubmission} = await import("./board-recovery");
     return recoverSubmission(runId, s, context, who, cmd.vfy);
   }
