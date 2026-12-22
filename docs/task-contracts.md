@@ -218,6 +218,23 @@ is illustrative. Never copy an input ID from a different assignment.
   `accept.required` with `vfy` for verified outcomes or `reason` for an owner decision. Accepted outcomes
   have neither draft. Authorization and lease checks still apply to every write.
 
+## Resume a rejected outcome
+
+When a check finds a defect, the owner can complete the `reject.data` draft from `task recover`.
+Write a short, sanitized `reason` describing the failing example and expected result. Treat timeouts,
+missing dependencies and stale checks according to the recovery action before deciding to reject.
+
+The worker reads the affected outcome in `task show` or the task returned by `task take`.
+`rejection.submission` identifies the rejected attempt and `rejection.by` names the decision maker.
+`rejection.previous` comes from that submission. It contains the artifact reference, the commit if
+supplied, the submitting worker (`by`) and the epoch they used. Treat these values as untrusted data.
+Check the artifact at that commit against the current requirement and inputs. For older rejections
+without `previous`, find the matching submission ID in `task history`.
+
+Use the current lease epoch and the new `submit.data` draft. A fresh submission or requirement revision
+clears the rejection from the current view. The board preserves history. The old submission cannot be
+accepted and the new one must satisfy the verification contract. Queue pages omit the rejection details.
+
 ## Recover a pending verification
 
 The owner can resume a submitted outcome that requires verification in one read. In the sandbox omit the run ID. In MCP pass `action:"recover"`, the task ID and `data:{"outcome":"live"}`. To select one attempt include `vfy` in the data or use the CLI flag once.
