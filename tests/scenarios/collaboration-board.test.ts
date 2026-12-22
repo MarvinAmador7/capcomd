@@ -421,6 +421,15 @@ test("a failed check suggests repair and a later pass exposes the conflicting ev
   const repair = await cli(["task", "recover", run, task, ...data({ outcome: "lint" })]);
   expect(repair).toMatchObject({ action: "repair", vfy: failed.id, reject: { required: ["reason"] } });
   expect(repair.accept).toBeUndefined();
+  const reason = "The lint check failed on the submitted file.";
+  await cli(["task", "reject", run, task, ...data({ ...repair.reject.data, reason })]);
+  const rejected = (await cli(["task", "show", run, task])).task.outcomes[0];
+  expect(rejected).toMatchObject({
+    state: "repair", verify: { check: "lint" },
+    rejection: { submission: repair.submission, reason, previous: { artifact: "recover.txt", commit, by: "driver", epoch: 1 } },
+  });
+  expect(rejected.candidate).toBeUndefined();
+  expect(rejected.accept).toBeUndefined();
   const passed = await verify("unit");
   const conflict = { vfy: failed.id, check: "lint", evidence: failed.result.checks.evidence.evidenceId };
   const review = await cli(["run", "review", run, "--brief", "--vfy", passed.id, "--require-verified"], true);
@@ -435,6 +444,10 @@ test("a failed check suggests repair and a later pass exposes the conflicting ev
     const call: any = await mcp.callTool({
       name: "capcomd_task", arguments: { runId: run, task, action: "recover", data: { outcome: "unit" } },
     });
+    const shown: any = await mcp.callTool({
+      name: "capcomd_task", arguments: { runId: run, task, action: "show" },
+    });
+    expect(JSON.parse(shown.content[0].text).task.outcomes[0]).toEqual(rejected);
     const blocked = JSON.parse(call.content[0].text);
     expect(blocked).toMatchObject({ action: "inspect_conflict", conflicts: [conflict], vfy: passed.id });
     expect(blocked.accept).toBeUndefined();

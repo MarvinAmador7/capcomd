@@ -148,7 +148,10 @@ export const WorkCommand = z.discriminatedUnion("action", [
       reason: line.optional().describe("Required for decision-only outcomes. Omit vfy for those outcomes."),
     })
     .describe("The owner completes accept.data using accept.required from task work or task show."),
-  z.strictObject({ action: z.literal("reject"), ...current, submission: id, reason: line }),
+  z.strictObject({
+    action: z.literal("reject"), ...current, submission: id,
+    reason: line.describe("Give the worker a sanitized failure example and expected behavior. The board retains the rejected artifact reference and commit."),
+  }),
   z.strictObject({ action: z.literal("revise"), ...current, reason: line, replacement: requirement }),
 ]);
 export type Command = z.infer<typeof WorkCommand>;
@@ -218,7 +221,11 @@ export type Outcome = Plan["outcomes"][number] & {
   needs: Need[];
   candidate?: Candidate;
   accepted?: { by: string; reason?: string; receipt?: Receipt };
-  rejection?: { by: string; reason: string; submission: string };
+  rejection?: {
+    by: string; reason: string; submission: string;
+    // Older tasks have only the decision. Keep one bounded reference, never logs or a reusable proof.
+    previous?: Pick<Candidate, "artifact" | "commit" | "by" | "epoch">;
+  };
 };
 export interface Work extends BoardTask {
   owner: string;
@@ -779,7 +786,10 @@ export async function applyWork(
         const c = o.candidate;
         if (!c || cmd.submission !== c.id) return fail("conflict", "The submission changed or is missing");
         if (cmd.action === "reject") {
-          o.rejection = { submission: c.id, reason: cmd.reason, by: who };
+          o.rejection = {
+            submission: c.id, reason: cmd.reason, by: who,
+            previous: { artifact: c.artifact, commit: c.commit, by: c.by, epoch: c.epoch },
+          };
           delete o.candidate;
         } else {
           if (o.verify) {

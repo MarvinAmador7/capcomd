@@ -494,3 +494,44 @@ test("a worker can learn that a dependency is circular without seeing private in
     db.close();
   }
 });
+
+test("a replacement takes the rejected artifact at its submitted commit without reopening the decision", async () => {
+  const { db, run, plan } = fixture();
+  try {
+    const task = "wrk-report", author = "agt-author", next = "agt-next", peer = "agt-peer";
+    const current = { task, outcome: "report", revision: 1 };
+    const verify = { ref: "candidate", target: "main", check: "sql" };
+    const commit = "a".repeat(40), artifact = "reports/jobs.sql";
+    const reason = "Equal timestamps must choose the failure.";
+    await plan({ task, title: "Reports", workers: [author, next], peers: [peer], outcomes: [
+      { id: "report", expect: "Show the latest job status", verify },
+      { id: "other", expect: "Separate question" },
+    ] });
+    const { epoch } = await run("claim", { task }, author);
+    await run("need", { task, outcome: "other", revision: 1, epoch, to: peer, ask: "Which interval?" }, author);
+    const { id: submission } = await run("submit", { ...current, epoch, commit, artifact }, author);
+    const reject = { ...current, submission, reason };
+    await expect(run("reject", reject, author)).rejects.toThrow("forbidden");
+    expect(WorkCommand.safeParse({ action: "reject", ...reject, previous: { artifact: "fake" } }).success).toBe(false);
+    await run("reject", reject);
+    await run("release", { task, epoch }, author);
+    const previous = { artifact, commit, by: author, epoch };
+    const repair = { state: "repair", verify, rejection: { submission, by: "driver", reason, previous } };
+    const view = () => run("show", { task }, next);
+    expect(await view()).toMatchObject({ task: { outcomes: [repair, { id: "other" }] } });
+    for (const page of [await run("show", { task }, peer), await run("work", {}, next), await run("work", { brief: true }, next)]) {
+      for (const privateField of [artifact, commit, reason]) expect(JSON.stringify(page)).not.toContain(privateField);
+    }
+    const take = await run("take", {}, next);
+    expect(take).toMatchObject({ taken: true, epoch: 2, task: { outcomes: [repair, { id: "other" }] } });
+    await expect(run("accept", { ...current, submission, reason: "try again" })).rejects.toThrow("conflict");
+    await expect(run("submit", { ...current, epoch, commit, artifact }, author)).rejects.toThrow("lease_lost");
+    const changed = await run("submit", { ...current, epoch: take.epoch, commit: "b".repeat(40), artifact }, next);
+    await expect(run("reject", reject)).rejects.toThrow("conflict");
+    expect(JSON.stringify(await view())).not.toContain(reason);
+    await run("reject", { ...reject, submission: changed.id, reason: "Check recovery" });
+    expect(JSON.stringify(await view())).not.toContain(commit);
+    await run("revise", { ...current, reason: "New contract", replacement: { id: "report", expect: "Count jobs", verify } });
+    expect(JSON.stringify(await view())).not.toContain("Check recovery");
+  } finally { db.close(); }
+});
