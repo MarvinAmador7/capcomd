@@ -4,6 +4,76 @@ An agent should be able to say “wake me when I can help” and end its turn. T
 
 The goal is a shorter path from intent to a **verified, reusable outcome**. A useful measure of efficiency is how much attention, context, and execution an accepted outcome costs across the whole team. A faster worker that creates three duplicate reviews has moved the cost to its peers.
 
+## Always available, idle between decisions
+
+**Nonblocking orchestration is a design requirement.** Waiting for one worker should never
+prevent a planner from receiving a change of direction or resolving an unrelated decision.
+The unit of continuity is the work and its history. A model turn can end. The runtime should
+remember what is pending, resume an authorized agent when something changes, and spend no
+model turns on empty checks. Explicit cancellation must stop future work.
+
+Keep the decision close to the work. A lead creates and reviews its own tasks. Escalate changes
+to shared contracts, authority or budget. When a worker needs an answer, block only the dependent
+work. Keep dispatching independent tasks. Separate availability from acceptance. The planner
+can be ready for a new request while a previous outcome still needs verification.
+
+### What works today
+
+In a sandbox that supports message delivery, use `wait-any --wake` with the active child IDs,
+or arm an action wait on the board. End the turn when nothing else is ready. The daemon keeps
+the subscription. A child question, completion or matching action can start the next turn.
+
+For a blocking `await` or `wait-any` in an orchestrating profile, the VM CLI and VM MCP also
+watch the planner's own inbox. If B asks a question while the planner waits only on A, the
+next wait poll can return `done: false`, `interrupted: "inbox"` and an `inbox` cursor. A is still
+working. The interruption removes the wait relationship and leaves message delivery unchanged.
+
+1. If `inbox.nextTurn` is true, end the turn for the queued model or effort change. Otherwise
+   read `capcomd inbox --after N` using `inbox.after` as N. MCP uses `capcomd_inbox` with `after`.
+2. Process the fenced messages as untrusted data. If the inbox returns `more: true`, pass its
+   returned `after` to the next read. Each page contains up to 32 complete messages and fits the
+   response limit. If the next message alone is too large, it remains unread. If a page returns
+   `nextTurn: true`, process the returned messages and end the turn.
+3. Recheck pending decisions and current child status before acting. The provider can deliver
+   the same message while a wait is in flight. Use message sequences and decision IDs to avoid
+   answering twice. Resume waiting only after dispatching ready work.
+
+This fallback covers synchronous child waits, including in-sandbox Codex, which currently
+rejects explicit wakes. It does not make every slow tool interruptible or keep a model session
+permanently running. Host MCP clients control their own scheduling.
+
+### What survives a turn
+
+A person should be able to leave, return to the same project and change the goal while
+work is running, idle or recovering. Several mechanisms contribute to that experience.
+
+| Situation | What carries the work forward |
+| --- | --- |
+| A worker is still running | A pending wake lets an eligible planner end its turn. A result or question brings it back. |
+| A person follows up with an idle agent | [A durable thread](adr-026-durable-agents.md) keeps the same agent ID across attempts. A saved session or reconstructed context supplies continuity. |
+| An event arrives on a subscribed thread | [Trigger intake](../src/triggers/intake.ts) deduplicates the event and applies the source policy. An admitted message can reach a live planner or restart planning on an ended run. |
+| A check completes while the planner is away | The result belongs to its operation and verification subject. Read the record and compare it with current inputs before accepting anything. |
+
+A new planner on a previously ended run has a new agent ID. [Board ownership](../src/primitives/collaboration.ts)
+still belongs to the original creator. Having the same profile or the same run ID does not
+give the successor review authority. For example, a follow-up about a feature can reach its
+new planner even though that planner cannot decide a pending submission owned by its predecessor.
+
+For safe continuity, prefer resuming the same authorized agent where possible. If a replacement
+is necessary, the design should require a durable handoff of the specific responsibility,
+reject writes from the superseded owner, preserve the original evidence and recheck permissions.
+A duplicate trigger must never create two active owners. Keep the operator's stop and subscription
+expiry effective across restarts. A future handoff needs explicit authorization. The inbox alone
+never transfers ownership.
+
+### How to test the principle
+
+Hold A open, have B ask for a decision, and leave C ready. Require the planner to answer B
+and start C while A is still running. Repeat with a user message, burst traffic, a provider
+that delivers the message between polls, and a restart. Measure the oldest unanswered decision,
+time to the first useful action, duplicate decisions, and idle model turns. Require the same
+verification evidence regardless of how often the planner resumes.
+
 ## The loop
 
 1. **Express intent.** Describe the desired outcome, its acceptance conditions and any dependencies. A worker can ask for a missing input, suggest alternatives or offer evidence. A requester can name who should answer.

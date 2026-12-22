@@ -769,6 +769,7 @@ export const scopeActor = actor({
       await database.execute(`CREATE TABLE IF NOT EXISTS awaits (waiter TEXT NOT NULL, target TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (waiter, target))`);
       await database.execute(`CREATE TABLE IF NOT EXISTS revoked (jti TEXT PRIMARY KEY, reason TEXT, at INTEGER NOT NULL)`);
       await database.execute(`CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY, to_agent TEXT NOT NULL, from_agent TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, idem_key TEXT UNIQUE)`);
+      await database.execute("CREATE INDEX IF NOT EXISTS messages_recipient_seq ON messages(to_agent, seq)");
       // Skills the sender attached ([{name, content}] JSON): the agent reads each SKILL.md with the message.
       await addColumn(database, "messages", "skills", "TEXT");
       await database.execute(`CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, media_type TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL)`);
@@ -1496,11 +1497,14 @@ export const scopeActor = actor({
      * Register that `waiter` is blocked on `targets`. Refuses (code deadlock) when a target is
      * (transitively) waiting on the waiter, or is the waiter's ancestor: neither can ever finish.
      */
-    async awaitBegin(c, params: { waiter: string; targets: string[] }) {
-      const all: ScopeAgent[] = (await c.db.execute("SELECT * FROM agents_v2")).map(rowToAgent);
-      const byId = new Map(all.map((a) => [a.agentId, a]));
+    async awaitBegin(c, params: { waiter: string; targets: string[]; watchInbox?: boolean; inboxAfter?: number }) {
+      // This runs on every wait poll. The graph needs no contracts, logs, prompts or results.
+      const all: { agent_id: string; parent: string | null; status: string; delivered_seq: number | null; mode: string | null }[] =
+        await c.db.execute(`SELECT agent_id, parent, status, delivered_seq,
+        CASE WHEN agent_id = ? THEN json_extract(spec, '$.toolMode') END AS mode FROM agents_v2`, params.waiter);
+      const byId = new Map(all.map(a => [a.agent_id, a]));
       const live = (id: string) => { const a = byId.get(id); return !!a && !TERMINAL_AGENT.has(a.status); };
-      for (let p = byId.get(params.waiter)?.parent; p; p = byId.get(p)?.parent ?? null)
+      for (let p = byId.get(params.waiter)?.parent; p; p = byId.get(p)?.parent)
         if (params.targets.includes(p) && live(p)) fail("deadlock", `deadlock: ${params.waiter} awaits its ancestor ${p}, which cannot finish before its descendants`);
       const edges = new Map<string, string[]>();
       for (const r of (await c.db.execute("SELECT waiter, target FROM awaits")) as any[]) {
@@ -1516,11 +1520,28 @@ export const scopeActor = actor({
           fail("deadlock", `deadlock: await cycle ${[params.waiter, ...path].join(" → ")}`);
         }
       }
+      // Pin the start of the wait to the delivery cursor. Even if the provider takes a message
+      // between polls, its current tool call must yield. Only an actual read advances delivery.
+      const waiter = byId.get(params.waiter);
+      const delivered = Number(waiter?.delivered_seq ?? 0);
+      const inboxAfter = params.watchInbox && waiter?.mode === "orchestrate"
+        ? Math.min(delivered, Math.max(0, params.inboxAfter ?? delivered)) : undefined;
+      let inbox: { after: number; seq: number; nextTurn?: true } | undefined;
       await txn(c, async (tx: RawAccess) => {
         await tx.execute("DELETE FROM awaits WHERE waiter = ?", params.waiter);
+        if (inboxAfter !== undefined) {
+          const [first] = await tx.execute(
+            "SELECT seq, next_turn IS NOT NULL AS deferred FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq LIMIT 1",
+            params.waiter, inboxAfter,
+          );
+          if (first) {
+            inbox = { after: inboxAfter, seq: Number(first.seq), ...(first.deferred ? { nextTurn: true } : {}) };
+            return; // No stale edges while the planner handles the interruption.
+          }
+        }
         for (const t of params.targets) await tx.execute("INSERT OR REPLACE INTO awaits (waiter, target, since) VALUES (?, ?, ?)", params.waiter, t, Date.now());
       }, { name: "scopeAwaitBegin" });
-      return { ok: true };
+      return { ok: true, ...(inboxAfter !== undefined ? { inboxAfter } : {}), ...(inbox ? { inbox } : {}) };
     },
     async awaitEnd(c, params: { waiter: string }) {
       await c.db.execute("DELETE FROM awaits WHERE waiter = ?", params.waiter);
@@ -1778,9 +1799,31 @@ export const scopeActor = actor({
       const r = (await c.db.execute("SELECT * FROM attachments WHERE id = ?", params.id)) as any[];
       return r.length ? { id: r[0].id as string, sha256: r[0].sha256 as string, bytes: Number(r[0].bytes), mediaType: r[0].media_type as string, body: r[0].body as string } : null;
     },
-    async inbox(c, params: { agentId: string; after?: number }) {
-      return ((await c.db.execute("SELECT * FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq", params.agentId, params.after ?? 0)) as any[])
-        .map((r) => ({ seq: Number(r.seq), from: r.from_agent as string, body: r.body as string, at: Number(r.at), skills: skillsOf(r.skills) }));
+    async inbox(c, params: { agentId: string; after?: number; vmLimit?: number }) {
+      // A VM read must not acknowledge a pending model change or anything queued behind
+      // it. Even a client-supplied cursor past that boundary cannot skip the next turn.
+      // Operator and plugin history reads have no such restriction.
+      let after = params.after ?? 0;
+      let boundary: number | undefined;
+      if (params.vmLimit !== undefined) {
+        const [first] = await c.db.execute(
+          `SELECT m.seq FROM agents_v2 a JOIN messages m ON m.to_agent = a.agent_id
+           WHERE a.agent_id = ? AND a.next_turn IS NOT NULL AND m.seq > COALESCE(a.delivered_seq,0)
+             AND m.next_turn IS NOT NULL ORDER BY m.seq LIMIT 1`, params.agentId,
+        );
+        if (first) {
+          boundary = Number(first.seq);
+          after = Math.min(after, boundary - 1);
+        }
+      }
+      const rows: Record<string, unknown>[] = await c.db.execute(
+        "SELECT * FROM messages WHERE to_agent = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?",
+        params.agentId, after, boundary ?? Number.MAX_SAFE_INTEGER, params.vmLimit ?? -1,
+      );
+      return rows.map(r => ({
+        seq: Number(r.seq), from: String(r.from_agent), at: Number(r.at),
+        ...(Number(r.seq) === boundary ? { nextTurn: true, body: "", skills: [] } : { body: String(r.body), skills: skillsOf(r.skills) }),
+      }));
     },
 
     async appendLog(c, params: { agentId: string; stream: string; lines: string[] }) {

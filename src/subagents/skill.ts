@@ -333,7 +333,10 @@ ${BRIEF_RULES}
   \`result.branch\`: continue instead of starting over, with \`capcomd spawn --continue <agt> --task …\` (give it
   more budget if a budget stopped it): the new child starts from that branch. A child that failed or was cancelled
   without a branch may still have a \`checkpoint\` (in \`capcomd inspect\`); \`--continue\` starts from it then.
-- \`await\` and \`wait-any\` also return early with \`notices\` (with --wake: wake you) when a child looks stuck while you wait: idle (no
+${o.orchestrate ? `- A blocking wait can return done=false with interrupted=inbox for messages from anyone, even outside the wait list.
+  Follow its hint. If inbox returns more=true, continue with --after and the returned after cursor.
+  Handle the decision and check remaining work again. A message never proves completion.
+` : ""}- \`await\` and \`wait-any\` also return early with \`notices\` (with --wake: wake you) when a child looks stuck while you wait: idle (no
   output), spinning (the same tool call again and again) or failing (the same error again and again). It is still
   running (it is stopped, work kept, only if its profile sets a stuck window). Decide: \`capcomd send <agt> "<hint>"\` (a Claude
   child reads it within seconds, at its next step; a Codex child can't read messages while it runs), cancel it and
