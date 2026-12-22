@@ -5,6 +5,14 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.16.0-alpha.5 (2026-12-22)
+
+<!-- kinds: match-preferences=feature -->
+
+Alpha 5 lets planners rank qualified workers by optional skills. Existing matches keep their order unless you specify preferences.
+
+- Use `task match` with `{"capabilities":["duckdb"],"preferred":["job-health"]}` to favor workers with relevant experience while keeping qualified alternatives in the shortlist. The optional `preferred` field in each result lists the preferences the worker reported.
+
 ## 0.16.0-alpha.4 (2026-12-21)
 
 <!-- kinds: capability-match=feature -->
