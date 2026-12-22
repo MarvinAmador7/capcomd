@@ -97,3 +97,25 @@ The five cases vary the worker IDs across 30 seeds. They test crowded shortlists
 a fallback that explicitly lacks the preferred capability, unavailable workers and a team without any
 qualified worker. These counts measure access to the right candidates. They do not measure model
 choices or verified outcomes and do not alter the frozen reference.
+
+## Compare repair decisions on paired attempts
+
+Run `bun evals/workforce/delegation.ts ROW_DIRECTORY` on one JSON file per frozen rejection.
+Choose the action from the rejection and the owner's options before seeing either result.
+Use the same starting artifact, diagnostic, worker budget and independent check for each arm.
+Complete both arms on isolated tasks even when the planner defers. Randomize execution order.
+Keep raw prompts, project data and receipts outside the repository.
+
+Each row contains a unique failure `key`, the `run`, initial failed verification ID `failed`,
+`choice` (retry, reassign, input, escalate or invalid), `planner` usage and two attempts named
+`retry` and `reassign`. Each attempt supplies `profile`, `commit`, a fresh `vfy`, `verified`,
+an acceptance `receipt` ID or null, `boardMs` and worker `usage`. Usage contains `ms` and `usd`.
+The scorer checks row consistency. Validate proofs and receipts against the daemon when collecting data.
+
+Fixed policies pay for one worker. The adaptive policy pays for the planner and the selected
+worker, if any. Input, escalation and malformed answers stay unresolved for this one-step metric.
+Report these separately before drawing conclusions about decisions that require another turn.
+Median recovery time sums selected model and board times for accepted cases only. Costs include
+failed attempts and exclude shared setup and the initial failure. A transfer counts as avoidable
+if the original worker also had a passing retry available. Compare wins and losses against retry
+on the same cases. These are estimates for a fixed set of attempts, not live scheduling latency.

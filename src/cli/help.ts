@@ -144,6 +144,7 @@ Usage:
   capcomd task take <runId> [--next claim] [--lease-ms MS] [--key K]   claim one ready contract with its full detail
   capcomd task wait <runId> --next ACTION [--timeout-ms MS]   ·   task stats <runId>   your effort and outcomes
   capcomd task stats <runId> --data '{"scope":"run"}' --json   driver only, team effort per accepted outcome
+  capcomd task options <runId> <wrk-id> --data '{"outcome":"ID","capabilities":["sql"]}'   owner compares repair paths without acting
   capcomd task recover <runId> <wrk-id> [--data '{"outcome":"ID"}'] [--vfy ID]   owner supplies outcome, verification or both
   capcomd task reject <runId> <wrk-id> --data JSON   add reason and optional evidenceRequest to reject.data. Supply evidenceRef on resubmission if requested.
   capcomd task show|history|wait <runId> <wrk-id>   (history/wait resume with --since-seq N)

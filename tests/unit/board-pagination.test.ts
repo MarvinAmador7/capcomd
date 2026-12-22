@@ -568,3 +568,52 @@ test("a verification identifies only pending outcomes on its exact subject, neve
     expect(WorkCommand.safeParse({ action: "recover", task }).success).toBe(false);
   } finally { db.close(); }
 });
+
+test("repair options compare the last author separately, preserve reach and never route a worker", async () => {
+  const { db, run } = fixture();
+  try {
+    db.run("CREATE TABLE agents_v2(agent_id TEXT PRIMARY KEY,parent TEXT,status TEXT,epoch INTEGER,profile TEXT,asked TEXT,pause_requested TEXT)");
+    const lead = "agt-lead", author = "agt-author", alternate = "agt-alt", peer = "agt-peer", task = "wrk-report";
+    const query = { task, outcome: "query", capabilities: ["sql"], preferred: ["jobs"], limit: 1 };
+    const current = { task, outcome: "query", revision: 1 };
+    for (const id of [lead, author, alternate, "agt-unrelated", "agt-busy", "agt-missing"]) {
+      db.run("INSERT INTO agents_v2 VALUES (?,?, 'running', 1, 'qa', NULL, NULL)",
+        [id, id === lead || id === "agt-unrelated" ? null : lead]);
+      await run("advertise", { report: { capabilities: id === author ? ["sql"] : ["sql","jobs"], capacity: id === "agt-busy" ? 0 : 1 } }, id);
+    }
+    await run("plan", { version: 2, tasks: [{ task, title: "Report", workers: [author], peers: [peer],
+      outcomes: [{ id: "query", expect: "SQL" }, { id: "copy", expect: "Private sibling" }] }] }, lead);
+    const { epoch } = await run("claim", { task }, author);
+    const options = () => run("options", query, lead);
+    await expect(options()).rejects.toThrow("conflict");
+    const copy = { task, outcome: "copy", revision: 1 };
+    const accepted = await run("submit", { ...copy, epoch, artifact: "private-file" }, author);
+    await run("accept", { ...copy, submission: accepted.id, reason: "private-review" }, lead);
+    for (let i = 0; i < 7; i++) {
+      const { submission } = await run("submit", { ...current, epoch, artifact: "query-" + i }, author);
+      await run("reject", { ...current, submission, reason: "Bad join " + i }, lead);
+    }
+    await expect(run("options", query, author)).rejects.toThrow("forbidden");
+    const before = await run("show", { task }, lead);
+    const decision = await options();
+    expect(decision).toMatchObject({
+      untrusted: true, rejection: { reason: "Bad join 6" }, earlierAttempts: true,
+      assignment: { scope: "task", workers: [author], holder: author, epoch, siblings: [{ outcome: "copy", state: "accepted" }] },
+      retry: { agentId: author, reported: ["sql"], preferred: [] },
+      reassign: { workers: [{ agentId: alternate, preferred: ["jobs"] }], more: true, assign: { data: { peers: [peer] } } },
+      requestInput: { holder: author, need: { data: { outcome: "query", revision: 1 } } },
+      escalate: { owner: lead },
+    });
+    expect(decision.attempts).toHaveLength(5);
+    expect(JSON.stringify(decision)).not.toMatch(/private-|Private sibling|agt-unrelated|agt-busy/);
+    expect(await run("show", { task }, lead)).toEqual(before);
+    await run("need", { ...current, epoch, ask: "date range?", to: peer }, author);
+    expect(await options()).toMatchObject({ state: "waiting", requestInput: { open: [{ to: peer }] } });
+    const draft = (decision.reassign as { assign: { data: object } }).assign.data;
+    await expect(run("assign", { task, ...draft, workers: [alternate] }, lead)).rejects.toThrow("conflict");
+    db.run("UPDATE agents_v2 SET status='done' WHERE agent_id=?", [author]);
+    expect((await options()).retry).toBeNull();
+    db.run("INSERT INTO scope_meta VALUES ('ended','true')");
+    await expect(options()).rejects.toThrow("conflict");
+  } finally { db.close(); }
+});
