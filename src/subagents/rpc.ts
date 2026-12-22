@@ -340,6 +340,7 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       if (action === "schema") return S.boardSchema(args.task);
       if (S.isWorkAction(action,args.task)) {
         const cmd = S.boardCommand({...args,action});
+        if (cmd.action === "transfer" && cmd.to !== "driver") await assertWritable(c, cmd.to, true);
         if (cmd.action === "plan" || cmd.action === "assign" || cmd.action === "revise") {
           const agents = await scopeAgents(run);
           const own = subtree(agents, c.sub);

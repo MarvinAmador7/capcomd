@@ -16,7 +16,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { world, newRun, spawnRoot, waitAll, WORKER, type World } from "./harness";
+import { PROFILES, world, newRun, spawnRoot, waitAll, WORKER, type World } from "./harness";
 import { fakeGitHub } from "../merge/fake-github";
 
 const FIXTURE = join(import.meta.dir, "..", "plugins", "fixtures", "trigger-source");
@@ -31,7 +31,12 @@ beforeAll(async () => {
   tlog = join(dir, "source.ndjson");
   settings = join(dir, "triggers.json");
   resetSettings();
+  const profiles = join(dir, "trigger-agents.json");
+  writeFileSync(profiles, JSON.stringify({ ...PROFILES, agents: {
+    ...PROFILES.agents, router: { ...PROFILES.agents.planner, toolMode: "orchestrate" },
+  } }));
   w = await world("triggers", {
+    CAPCOMD_AGENTS_FILE: profiles,
     // The run a trigger starts has no planner agent on the fake sandbox: the recipe-hierarchical plugin's, off unless on.
     CAPCOMD_PLUGIN_RECIPE_HIERARCHICAL_ENABLED: "true",
     CAPCOMD_TEST_PLUGINS: FIXTURE, CAPCOMD_TEST_TRIGGER_INBOX: inbox, CAPCOMD_TEST_TRIGGER_LOG: tlog, CAPCOMD_TRIGGERS_FILE: settings, CAPCOMD_TRIGGERS_SWEEP_MS: "300", NODE_ENV: "test",
@@ -57,7 +62,10 @@ afterAll(async () => {
     }
     if (!["completed", "failed", "cancelled"].includes(state)) await w.cj(["cancel", id]);
   }
-  try { await w?.stop(); } finally { gh?.stop(); if (dir) rmSync(dir, { recursive: true, force: true }); }
+  try { await w?.stop(); } finally {
+    gh?.stop();
+    for (const path of [dir, w?.repo.root, w?.dir]) if (path) rmSync(path, { recursive: true, force: true });
+  }
 }, 120_000);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -279,3 +287,51 @@ test("a goal branch's pull request is followed once open: a reviewer's comment s
   expect(daemonEvents().filter((e) => e.type === "trigger.received" && e.data.source === "github").map((e) => [e.data.thread, e.data.decision])).toEqual([["acme/widgets#1", "continued"]]);
   expect(daemonEvents().filter((e) => e.type === "trigger.replied" && e.data.runId === run).map((e) => e.data)).toEqual([{ source: "github", thread: "acme/widgets#1", runId: run, id: received.data.id, url: reply.html_url }]);
 }, 300_000);
+
+test("a restarted planner reviews a predecessor's work only after an explicit transfer, without spawning another child", async () => {
+  const run = await newRun(w);
+  const thread = "issue/transfer";
+  started.push(run);
+  const worker = w.script("submit", `
+set -e
+capcomd task wait --next claim --timeout-ms 45000 >/dev/null
+capcomd task claim wrk-notes >/dev/null
+capcomd task submit wrk-notes --epoch 1 --data '{"outcome":"copy","revision":1,"artifact":"draft"}' >/dev/null
+capcomd result --summary "draft submitted" >/dev/null`);
+  const script = w.script("pass-review", `
+set -e
+case "$(capcomd inbox)" in
+  *REVIEW-DRAFT*)
+    capcomd task wait --next accept --timeout-ms 45000 >/dev/null
+    sub=$(capcomd task show wrk-notes | $S/jget task.outcomes.0.submission)
+    capcomd task accept wrk-notes --data "$($S/json outcome=copy revision=1 submission=$sub reason=reviewed)" >/dev/null
+    capcomd result --summary "reviewed existing draft" >/dev/null;;
+  *)
+    child=$(capcomd spawn --profile worker --task "draft notes" --key draft --contract "$($S/json script=${JSON.stringify(worker)})" | $S/jget agentId)
+    capcomd task plan --data '{"version":2,"tasks":[{"task":"wrk-notes","title":"Notes","workers":["'"$child"'"],"outcomes":[{"id":"copy","expect":"Draft"}]}]}' >/dev/null
+    capcomd await "$child" >/dev/null
+    capcomd result --summary "draft ready for review" >/dev/null;;
+esac`);
+  const first = await spawnRoot(w, run, "router", script, { args: ["--key", "planner"] });
+  send({ op: "subscribe", tag: "sub-review", sub: { runId: run, source: "fixture", thread } });
+  expect((await answer("sub-review")).sub).toMatchObject({ runId: run, thread });
+  expect((await awaitAgent(run, first)).status).toBe("done");
+  await until("first pass ended", async () => (await runPhase(run)) === "ended");
+  const trigger = { thread, text: { text: "REVIEW-DRAFT", untrusted: true, by: "fixture" } };
+  const next = (await emit("review-draft", trigger)).decision.restarted;
+  expect(next).toMatch(/^agt-/);
+  expect(next).not.toBe(first);
+  expect((await emit("review-draft", trigger)).decision.kind).toBe("deduped");
+  const show = ["task", "show", run, "wrk-notes"];
+  const original = (await w.cj(show)).j.task;
+  expect(original.owner).toBe(first);
+  expect(original.next).toContain("accept");
+  expect((await w.cj([...show, "--holder", next])).j.error.reason).toBe("board_not_found");
+  const transfer = async (data: object) => (await w.cj(["task", "transfer", run, "wrk-notes", "--data", JSON.stringify(data)])).j;
+  const preview = await transfer({ to: next, reason: "Follow-up review" });
+  expect(await transfer(preview.confirm.data)).toMatchObject({ from: first, to: next, count: 1 });
+  const successor = await awaitAgent(run, next);
+  if (successor.status !== "done") console.log(successor.result, (await w.cj(["logs", run, next])).j.lines);
+  expect(successor.status).toBe("done");
+  expect((await w.cj(show)).j.task).toMatchObject({ owner: next, status: "done", outcomes: [{ accepted: { by: next } }] });
+}, 180_000);

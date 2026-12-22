@@ -176,7 +176,9 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   const commit = (await g.ok(["rev-parse", "HEAD"])).trim();
   const task = (action: string, fields: unknown, fail = false) => cli(["task", action, run, "wrk-schema", ...data(fields)], fail);
   const spec = { id: "sample", expect: "Schema", verify: { ref: "schema", target: "trunk", check: "unit" } };
-  await cli(["task", "plan", run, ...data({ version: 2, tasks: [{ ...item("wrk-schema"), outcomes: [spec] }] })]);
+  const prior = await spawnRoot(w, run, "planner", w.script("prior", 'capcomd result --summary "prepared"'));
+  await waitAll(w, run, [prior]);
+  await cli(["task", "plan", run, "--holder", prior, ...data({ version: 2, tasks: [{ ...item("wrk-schema"), outcomes: [spec] }] })]);
   await task("claim", {});
   const draft = (await task("work", {})).tasks[0].outcomes[0].submit;
   expect(draft.required).toEqual(["outcome", "revision", "artifact", "commit"]);
@@ -199,7 +201,22 @@ test("acceptance checks a live named receipt, the full commit and requirement re
   const ready = await recover();
   expect(ready).toMatchObject({ action: "accept", vfy, commit, blockers: [], accept: { data: { ...accept, vfy } } });
   expect(ready.timeline.at(-1).action).toBe("submit");
-  expect((await task("accept", ready.accept.data)).status).toBe("done");
+  // A new planner with exactly the same profile starts without the previous
+  // owner's authority. Transfer after verification and restart before review.
+  const next = await spawnRoot(w, run, "planner", w.script("next", "exit 0"), { args: ["--no-start"] });
+  const decide = (holder: string, fields: unknown, fail = false) =>
+    cli(["task", "accept", run, "wrk-schema", "--holder", holder, ...data(fields)], fail);
+  await decide(next, ready.accept.data, true);
+  const preview = await task("transfer", { to: next, reason: "Continue review" });
+  expect(preview).toMatchObject({ preview: true, from: prior, to: next, count: 1 });
+  const send = ["task", "transfer", run, "wrk-schema", ...data(preview.confirm.data), "--key", "handoff"];
+  const receipt = await cli(send);
+  await w.restart();
+  expect(await cli(send)).toEqual(receipt);
+  await decide(prior, ready.accept.data, true);
+  await decide(next, { ...accept, vfy: wrong }, true);
+  expect((await cli(["task", "work", run, "--holder", next, "--next", "accept"])).tasks[0].taskId).toBe("wrk-schema");
+  expect((await decide(next, ready.accept.data)).status).toBe("done");
   await task("recover", { outcome: "sample" }, true);
   expect((await task("show", {})).task.outcomes[0].accepted.receipt).toMatchObject({ commit, id: vfy, check: "unit" });
   await task("revise", { ...current, replacement: spec, reason: "recheck" });

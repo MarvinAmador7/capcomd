@@ -175,7 +175,7 @@ export function consolidatorRule(mcp: boolean): string {
  */
 export const BRIEF_RULES = `- Write each child's task for a stranger: it knows nothing you know. Say the files it owns, what is out of scope, the
   acceptance (what done looks like) and the command that proves it is done (e.g. \`bun test tests/login.test.ts\`).
-- More than three deliverables is two tasks: split it.
+- Keep related deliverables together when they share a check. Split work where independent progress helps.
 - No two children change the same files: split by file or module, or land the shared part first (a contract child).
 - State dependencies: a child that needs another's work is spawned after that work landed, and its task says what it
   builds on (the branch, the interface).
@@ -288,13 +288,12 @@ ${o.orchestrate ? "" : `  capcomd job start -- <command>                        
 ${BRIEF_RULES}
 
 ## Sizing fan-out (you decide per child, at spawn time)
-- Split your task into parts that can run at once, and spawn them together (wait-any, verify each as it finishes):
-  parts that share an interface get a tiny contract child first, then everything else starts against it.
+- Choose and adapt to the goal. Use one worker for a coherent change or a flat swarm for quick independent work.
+  Land shared interfaces first where needed. Mix in leads where local decisions and verification reduce coordination.
 - A child whose profile can't spawn is a leaf (--children.maxChildren=0 is harmless; more is refused, since it
   would do nothing). A leaf has capcomd too: it runs long commands (the whole test suite, a build) as background
   jobs when its profile lets it run commands, keeps notes, proposes lessons and ends with \`capcomd result
-  --summary\`, so a task may ask it to run the suite and report what passed. Grant fan-out only to a child of a profile that can spawn whose task is
-  itself two or more independent parts, and only as much as it needs:
+  --summary\`, so a task may ask it to run the suite and report what passed. Grant only the fan-out a child needs, within its profile limits:
   --children.maxChildren=N --children.maxDepth=1 [--children.maxTotalDescendants=M --children.allowedChildProfiles=a,b --children.budgetShare=0.5]
 - A grant above your own limits is refused (not clamped). Split by independent files/modules so siblings
   don't conflict. A child spawned without --budget reserves nothing: its spend counts against yours as it
@@ -352,6 +351,10 @@ ${o.orchestrate ? `- A blocking wait can return done=false with interrupted=inbo
 - For partial results, use capcomd task plan with version 2. Use task work --next respond for requests or --next accept for submissions, task schema VERB
   for fields. ${wake ? "Use task wait --next accept --wake and end the turn when waiting for a reviewable submission." : "Use task wait --next accept for a bounded wait."}
   Route needs to authorized peers. Complete submit.data using submit.required and pass the epoch separately.
+  To hand off ownership, preview task transfer ID --data '{"to":"driver","reason":"…"}' (driver or a descendant).
+  Review linked tasks with next.data, then resend with confirm.data and a key. A new planner needs explicit authority.
+  Look for transferId in task work --brief. An inherited accept, reject, respond or resolve decision this attempt
+  can complete orchestration without spawning another child. Verification and merge rules still apply.
   For a pending verification contract, task recover ID --data '{"outcome":"OUTPUT"}' gives the owner the attempts,
   dependents and next action. Use task recover ID --vfy VFY to locate the matching outcome. On select_outcome choose explicitly.
   For a defect, add a reason and optional evidenceRequest to reject.data. The worker supplies evidenceRef when required.

@@ -27,12 +27,12 @@ function fixture() {
       return rows;
     },
   } as Parameters<typeof boardTx>[0];
-  async function run(action: string, args: object, who = "driver") {
+  async function run(action: string, args: object, who = "driver", key?: string) {
     const cmd = WorkCommand.parse({ action, ...args });
     db.run("BEGIN");
     try {
       const result = await boardTx(
-        tx, { cmd, who },
+        tx, { cmd, who, key },
         (code, message) => { throw new Error(code + " " + message); },
         async (_, type, _agent, _data, key) => { db.run("INSERT INTO scope_events(type,idem_key) VALUES (?,?)", [type, key]); },
         false, async () => {},
@@ -616,4 +616,108 @@ test("repair options compare the last author separately, preserve reach and neve
     db.run("INSERT INTO scope_meta VALUES ('ended','true')");
     await expect(options()).rejects.toThrow("conflict");
   } finally { db.close(); }
+});
+
+test("transfer follows both directions, fences owner decisions and preserves independent leases and evidence", async () => {
+  const { db, run } = fixture();
+  try {
+    const from = "agt-first", to = "agt-next", worker = "agt-assistant";
+    db.run("CREATE TABLE agents_v2(agent_id TEXT PRIMARY KEY, status TEXT, epoch INTEGER, asked TEXT, pause_requested TEXT)");
+    db.run("INSERT INTO agents_v2 VALUES (?, 'running', 3, NULL, NULL)", [to]);
+    const task = item(0).task, anchor = item(1).task;
+    const single = (task: string) => ({ ...item(0), task });
+    await run("plan", { version: 2, tasks: [
+      { ...item(0), workers: [from, worker] }, item(1),
+      { ...single("wrk-after"), after: [task] }, single("wrk-input"), single("wrk-other"),
+    ] }, from);
+    const request = { task: anchor, to, reason: "Take over review" };
+    const preview = async () => await run("transfer", request, from) as any;
+    await expect(run("transfer", request, worker)).rejects.toThrow("forbidden");
+    await expect(run("transfer", { ...request, to: from }, from)).rejects.toThrow("already owns");
+    await expect(run("transfer", { ...request, to: "agt-absent" }, from)).rejects.toThrow("conflict");
+    const lease = await run("claim", { task }, worker);
+    const before = await preview();
+    expect(before.count).toBe(3);
+    const question = { task, outcome: "independent", revision: 1 };
+    const need = await run("need", { ...question, epoch: lease.epoch, ask: "Input?", source: "wrk-input.source" }, worker);
+    const reply = { ...question, need: need.id, text: "ready" };
+    await run("respond", reply, from);
+    const submitted = await run("submit", { task, epoch: lease.epoch, outcome: "source", revision: 1, artifact: "schema" }, worker);
+    const decision = { task, outcome: "source", revision: 1, submission: submitted.id, reason: "checked" };
+    const confirm = (data: object, as = from) => run("transfer", { task: anchor, ...data }, as, "handoff");
+    await expect(confirm(before.confirm.data)).rejects.toThrow("Preview again");
+    const history = () => run("history", { task });
+    const prior = await history();
+    const ready = await preview();
+    expect(ready).toMatchObject({ preview: true, from, to, count: 4, more: false });
+    expect(await history()).toEqual(prior);
+    await expect(confirm(ready.confirm.data, "driver")).rejects.toThrow("Preview again");
+    await expect(confirm({ ...ready.confirm.data, reason: "different" })).rejects.toThrow("Preview again");
+    db.run("UPDATE agents_v2 SET status='done'");
+    await expect(confirm(ready.confirm.data)).rejects.toThrow("conflict");
+    db.run("UPDATE agents_v2 SET status='running'");
+    const receipt = await confirm(ready.confirm.data);
+    expect(receipt).toMatchObject({ taskId: anchor, from, to, count: 4 });
+    expect(await confirm(ready.confirm.data)).toEqual(receipt);
+    expect((await history() as any).events.at(-1)).toMatchObject({
+      id: receipt.id, by: from, action: "transfer", data: { anchor, from, to, reason: request.reason },
+    });
+    expect((await run("show", { task: "wrk-other" }) as any).task.owner).toBe(from);
+    await expect(run("show", { task: anchor }, from)).rejects.toThrow("not_found");
+    expect((await run("work", { next: "accept" }, from)).tasks).toEqual([]);
+    expect((await run("work", { next: "respond", brief: true }, to)).tasks).toMatchObject([
+      { taskId: task, transferId: receipt.id },
+    ]);
+    await expect(run("respond", reply, from)).rejects.toThrow("forbidden");
+    await expect(run("accept", decision, from)).rejects.toThrow("forbidden");
+    expect((await run("show", { task }, to) as any).task).toMatchObject({
+      owner: to, transferId: receipt.id, epoch: lease.epoch, holder: worker, leaseUntil: lease.leaseUntil,
+      outcomes: [{ candidate: { id: submitted.id, by: worker } }, { needs: [{ to, offers: [] }] }],
+    });
+    await run("respond", reply, to, "answer");
+    await run("accept", decision, to, "approve");
+    const evidence = () => db.query("SELECT v FROM scope_meta WHERE k=?").get("board_decision:" + to) as { v: string };
+    expect(JSON.parse(evidence().v)).toMatchObject({ epoch: 3, transfer: receipt.id });
+    db.run("UPDATE agents_v2 SET epoch=4");
+    await run("accept", decision, to, "approve");
+    expect(JSON.parse(evidence().v).epoch).toBe(3);
+    await run("checkpoint", { task, epoch: lease.epoch, note: "Still held" }, worker);
+    const back = await run("transfer", { ...request, to: "driver" }, to) as any;
+    await run("transfer", { task: anchor, ...back.confirm.data }, to);
+    expect(await confirm(ready.confirm.data)).toEqual(receipt);
+    expect((await run("show", { task }) as any).task).toMatchObject({ owner: "driver", outcomes: [
+      { accepted: { by: to } }, { needs: [{ to: "driver" }] },
+    ] });
+  } finally {
+    db.close();
+  }
+});
+
+test("large handoffs page the same snapshot and reject a changed member or a forged continuation", async () => {
+  const { db, run } = fixture();
+  try {
+    const owner = "agt-retired";
+    await run("plan", { version: 2, tasks: Array.from({ length: 100 }, (_, i) => item(i)) }, owner);
+    await run("plan", { version: 2, tasks: [item(100)] }, owner);
+    const task = item(57).task;
+    const transfer = async (data: object = { to: "driver", reason: "Recover" }) =>
+      await run("transfer", { task, ...data }) as any;
+    const first = await transfer();
+    expect(first).toMatchObject({ count: 101, more: true });
+    expect(first.tasks).toHaveLength(100);
+    expect(first.confirm).toBeUndefined();
+    const { page, ...data } = first.next.data;
+    await expect(transfer({ ...data, confirm: page.snapshot })).rejects.toThrow("Preview again");
+    await expect(transfer({ ...data, page: { ...page, offset: 99 } })).rejects.toThrow("Preview again");
+    const last = await transfer(first.next.data);
+    expect(last.tasks).toHaveLength(1);
+    await run("claim", { task: item(0).task });
+    await expect(transfer(first.next.data)).rejects.toThrow("Preview again");
+    await expect(transfer(last.confirm.data)).rejects.toThrow("Preview again");
+    const final = await transfer((await transfer()).next.data);
+    expect((await transfer(final.confirm.data)).count).toBe(101);
+    expect((await run("work", {}, owner)).tasks).toEqual([]);
+  } finally {
+    db.close();
+  }
 });

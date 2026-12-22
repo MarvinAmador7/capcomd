@@ -22,6 +22,9 @@ Keep existing `tsk-` queues on their original protocol. Always use `--json`, kee
   page cursor. Keep separate cursors per run, identity, task and filter. Restart at the earliest `refreshAt`. Inspect a task with
   `capcomd task show R wrk-ID --json` and use `task history` for earlier decisions. Check the current holder,
   epoch, checkpoint and outstanding requests before acting. Refresh without a cursor when a lease expires.
+- Ownership stays with the agent ID across turns. To replace an owner, the owner or driver previews
+  `capcomd task transfer R wrk-ID --data '{"to":"agt-ID","reason":"…"}' --json`. Review all linked tasks
+  with `next.data`, then send `confirm.data` with a key. Only the driver can transfer across separate roots.
 - On a pending verified submission, the owner uses `capcomd task recover R wrk-ID --data '{"outcome":"OUTPUT"}' --json`.
   Inspect the attempted check, inputs, recent history and dependent outcomes. Honor the returned blockers. A timeout
   calls for inspecting the runner. A conflicting failure needs investigation even if the latest check passed.
@@ -113,7 +116,7 @@ Keep the contract child tiny. Start the consumers **right away**, against the st
 don't wait for a provider to land. Pin each a check it passes alone (its own tests, or the contract's type check).
 Merge providers first; verify a consumer's integration check only after its provider landed (see pattern 7).
 
-**4. Leads with helpers.** A part with two or more independent sub-parts gets a lead.
+**4. Leads with helpers.** A lead can own local decisions and verification for one part.
 ```
 driver
 ├─ lead: parser       (profile "lead", children {maxChildren: 3, maxDepth: 1})
@@ -152,7 +155,9 @@ reviewer's is review-verdict@1, `{passed, findings}` (each finding with its seve
 them), and its summary starts with its verdict (**Approve** or **Changes needed**). Read the fields, not the prose. So
 a worker's task can say "run the whole suite and say what passed". It can't spawn, verify or merge.
 
-Shapes combine: contract first, then wide with a lead on each big part, is the usual shape for "build me X".
+These are examples. Combine them and adapt as the goal, dependencies, review load and available budget change.
+For example, let one lead integrate a subsystem while other workers report directly to the planner. Keep quick
+independent tasks flat when the planner can decide them cheaply. A task count alone never requires a lead.
 
 Each `capcomd_profiles` entry says what the profile is `fit` for (one line capcomd writes from its settings), its
 `cost` (its model's list price: low, medium or high) and its `capacity` (how many of it can start now). When two
@@ -163,8 +168,9 @@ waits for its login's usage limit to reset, so plan around it rather than spawni
 
 | They say | Shape |
 |---|---|
-| "as parallel as possible", "split the work", "a team", "a swarm" | go wide: fan-out, or contract first, then wide |
-| a part with two or more independent sub-parts | give that part a lead (shape 4) |
+| "as parallel as possible", "split the work", "a team", "a swarm" | parallelize ready work within the available capacity |
+| quick independent tasks | consider a flat swarm (shape 2) |
+| repeated local decisions or a separate integration check | consider a lead for that part (shape 4) |
 | "get the shared pieces in first", parts that call each other | contract first, then wide |
 | "review X carefully" | pin X's check and verify with `acceptance`; add a critic round (pattern 4) |
 | "one coherent change", "a small fix", one file | single loop |
@@ -180,7 +186,7 @@ waits for its login's usage limit to reset, so plan around it rather than spawni
 ### Writing each agent's task
 - Write it for a stranger: the agent knows nothing you know. Say the files it owns, what is out of scope, the
   acceptance, and the command that proves it is done (e.g. `bun test tests/login.test.ts`).
-- More than three deliverables is two tasks: split it.
+- Keep related deliverables together when they share a check. Split work where independent progress helps.
 - No two tasks change the same files: split by file or module, or land the shared part first (shape 3).
 - State dependencies: a task that builds on another's work says what it builds on, and starts once that work landed.
 - Ask for milestones, not heartbeats: something decided, landed or blocked, never "still working".
@@ -417,7 +423,7 @@ The profile/operator limits are a ceiling; a parent narrows them for each child 
 (`children: {…}` on `capcomd_spawn`).
 - Only a profile that can spawn uses them (`capcomd_profiles` `canSpawn`/`canLead`). A `worker` is a leaf already:
   `--children.maxChildren=0` on it is harmless, and fan-out for it is refused (`reason: "cannot_spawn"`): it would do nothing.
-- Give a lead as much as its part needs: one helper per independent sub-part, `maxDepth=1` (e.g. a module lead:
+- Grant only the capacity a lead needs within the profile limits (e.g. a module lead:
   `maxChildren=3 maxDepth=1`). Keep a child a leaf when its task is one piece.
 - A grant above your own ceiling is **refused**, not clamped: fix the number rather than retrying.
 - Hitting `maxChildren` while children run returns `error.reason: "backpressure"` (in a VM: exit 75): `wait-any`,

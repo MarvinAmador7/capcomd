@@ -181,9 +181,8 @@ export function planProject(a: ProjectAnswers): ProjectPlan {
     ...a.agents.map((x, i) => v2(workers[i]!, { harness: { provider: x, auth: a.authOf(x) }, context: PROJECT_MEMORY })),
     // Reads and runs the check, never edits; it may answer as a report (permissions.report).
     v2("reviewer", { extends: "worker", tags: ["review"], tools: { allowed: ["Read", "Glob", "Grep", "LS", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(cat:*)", "Bash(ls:*)", ...testTools(a.check, a.dir)] }, permissions: { report: true } }),
-    // A module lead: up to 3 worker helpers at once, one level down. The driver spawns it for a part with two or more
-    // independent sub-parts; it verifies and merges its helpers' work itself (capcomd verify runs the checks). It
-    // orchestrates (plugin API §16.1): it sees everything and runs nothing; its helpers do and check the work.
+    // A module lead: up to 3 worker helpers at once, one level down. It verifies and merges its helpers' work.
+    // It orchestrates (plugin API §16.1): it sees everything and runs nothing; its helpers do and check the work.
     v2("lead", { extends: "worker", description: LEAD_DESCRIPTION, tools: { mode: "orchestrate" }, children: { allowSpawn: true, maxChildren: 3, maxDepth: 1, allowedChildProfiles: workers } }),
     // ADR-025 §5.2: the planner's last child, when the run's agents proposed lessons. Its own harness, not the worker's:
     // no model (it runs on the run's strongest, D6) whatever the worker's is. Read-only (codex: a read-only sandbox),
