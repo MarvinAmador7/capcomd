@@ -13,7 +13,18 @@ const snapshot = z.string().regex(/^[0-9a-f]{16}$/);
 const revision = z.number().int().positive();
 const epoch = revision;
 const leaseMs = z.number().int().min(100).max(MAX_LEASE_MS).default(DEFAULT_LEASE_MS);
-const verify = z.strictObject({ ref: line, check: id, target: line, cases: z.boolean().default(false) });
+const pin = z.strictObject({ output: address, revision });
+const handback = z.strictObject({
+  output: address, check: id,
+  decisions: z.array(pin).min(1).max(8).optional().describe("Published revisions the child must have resolved."),
+});
+const verify = z.strictObject({
+  ref: line, check: id, target: line, cases: z.boolean().default(false),
+  handbacks: z.array(handback).min(1).max(16)
+    .refine(xs => new Set(xs.map(x => x.output)).size === xs.length, "Duplicate handback output")
+    .optional().describe("Require these accepted child outputs and checks before fresh integration verification."),
+});
+const binding = pin.extend({ submission: id });
 const requirement = z.strictObject({
   id,
   expect: line,
@@ -125,7 +136,7 @@ export const WorkCommand = z.discriminatedUnion("action", [
     action: z.literal("need"),
     ...current,
     epoch: epoch.optional().describe("Required for ordinary needs. Only the owner can attach a published decision."),
-    decision: z.strictObject({ output: address, revision }).optional()
+    decision: pin.optional()
       .describe("Bind a local need to one published output revision, without to or source."),
     ask: line,
     to: principal.optional(),
@@ -148,6 +159,8 @@ export const WorkCommand = z.discriminatedUnion("action", [
       action: z.literal("submit"),
       ...held,
       artifact: line,
+      handbacks: z.array(binding).min(1).max(16).optional()
+        .describe("Only for verify.handbacks. Supply each accepted output, revision and submission as its task owner."),
       repairOf: id.optional().describe("Copy from submit.data when the owner requested evidence. Identifies the rejected submission."),
       evidenceRef: line.optional().describe("Only when required by submit.required. Reference the evidence requested in rejection.evidenceRequest. This cannot replace verification."),
       inputs: z
@@ -222,6 +235,13 @@ export type Receipt = {
   coverage: string;
   observed: number;
   started: number;
+  handbackSubmission?: string;
+};
+// A derived receipt is safe to share with the parent task. Never embed the
+// child's candidate, verification logs, private inputs or nested receipts.
+export type Handback = z.infer<typeof binding> & {
+  acceptedBy: string; vfy: string; check: string; commit: string; tree: string; targetSha: string; evidence: string;
+  decisions?: Array<z.infer<typeof pin> & { offer: string }>;
 };
 type Offer = { id: string; by: string; text: string; artifact?: string; declined: boolean };
 type Need = {
@@ -246,6 +266,7 @@ type Candidate = {
   repair?: { submission: string; request: string; evidenceRef: string };
   resolutions: Array<{ need: string; offer?: string; by: string }>;
   inputs: Array<{ output: string; revision: number; submission: string }>;
+  handbacks?: Handback[];
 };
 export type Outcome = Plan["outcomes"][number] & {
   revision: number;
@@ -285,10 +306,13 @@ function output(board: Board, key: string) {
 export function sources(o: Outcome) {
   return [...new Set([...o.requires, ...o.needs.flatMap((n) => (n.source && !n.resolution?.reason ? [n.source] : []))])];
 }
-// Decision references participate in cycle checks and invalidation but never
+// Decision and handback references participate in cycle checks and invalidation but never
 // in membership, private artifact hydration or transfer of ownership.
 function publishedInputs(o: Outcome) {
-  return o.needs.flatMap(n => n.decision && !n.resolution?.reason ? [n.decision.output] : []);
+  return [
+    ...o.needs.flatMap(n => n.decision && !n.resolution?.reason ? [n.decision.output] : []),
+    ...(o.candidate?.handbacks ?? []).map(h => h.output),
+  ];
 }
 export function publishers(w: Work) {
   return new Set(w.outcomes.flatMap(publishedInputs).map(key => key.split(".")[0]!));
@@ -346,6 +370,7 @@ function submissionContract(board: Board, w: Work, o: Outcome) {
   const required = ["outcome", "revision", "artifact"];
   if (inputs.length) required.push("inputs");
   if (verified) required.push("commit");
+  if (o.verify?.handbacks) required.push("handbacks");
   if (o.rejection?.evidenceRequest) required.push("repairOf", "evidenceRef");
   return { inputs, required, verified, bindings: bindings.length === inputs.length ? bindings : null };
 }
@@ -363,7 +388,7 @@ function submissionDraft(contract: ReturnType<typeof submissionContract>, o: Out
           ...(o.rejection?.evidenceRequest ? { repairOf: o.rejection.submission } : {}),
           ...(bindings.length ? { inputs: bindings.map((x) => x.submission) } : {}),
         };
-  return { required, data };
+  return { required, data, ...(o.verify?.handbacks ? { handbacks: o.verify.handbacks } : {}) };
 }
 
 // One indexed action represents each pair of alternatives. Keep the actual
@@ -691,6 +716,34 @@ async function revisionImpact(reader: BoardReader, board: Board, who: string, ro
   return parent;
 }
 
+// The holder explicitly exports accepted receipts from tasks it owns. An
+// accepted outcome cannot depend on the still-unsubmitted parent. Later
+// revisions traverse these edges without joining the two ownership groups.
+async function bindHandbacks(board: Board, reader: BoardReader, o: Outcome, who: string,
+  pins: z.infer<typeof binding>[] | undefined, fail: Fail): Promise<Handback[]> {
+  const expected = o.verify?.handbacks;
+  const supplied = new Map(pins?.map(pin => [pin.output, pin]));
+  if (!expected || expected.length !== pins?.length || supplied.size !== expected.length ||
+      expected.some(h => !supplied.has(h.output)))
+    return fail("usage", "Supply exactly the handbacks in submit.handbacks");
+  await reader.load(new Set(expected.map(h => h.output.split(".")[0]!)));
+  return expected.map(h => {
+    const pin = supplied.get(h.output)!;
+    const child = output(board, h.output);
+    const receipt = child?.accepted?.receipt;
+    if (board.get(h.output.split(".")[0]!)?.owner !== who || !child?.accepted || !receipt ||
+        child.revision !== pin.revision || child.candidate?.id !== pin.submission || receipt.check !== h.check)
+      return fail("conflict", "Each handback must match an accepted verified output you own and its required check");
+    const decisions = h.decisions?.map(d => {
+      const need = child.needs.find(n => n.decision?.output === d.output && n.decision.revision === d.revision && n.resolution?.offer);
+      if (!need?.resolution?.offer) return fail("conflict", "The handback lacks a required shared decision revision");
+      return { ...d, offer: need.resolution.offer };
+    });
+    return { ...pin, acceptedBy: child.accepted.by, vfy: receipt.id, check: receipt.check, commit: receipt.commit,
+      tree: receipt.tree, targetSha: receipt.targetSha, evidence: receipt.evidence, ...(decisions ? { decisions } : {}) };
+  });
+}
+
 export async function applyWork(
   board: Board,
   cmd: Command,
@@ -945,6 +998,14 @@ export async function applyWork(
           );
         const resolutions = o.needs.map((n) => ({ need: n.id, by: n.resolution!.by, offer: n.resolution!.offer }));
         o.candidate = { id, openedAt: now, by: who, epoch: w.epoch, artifact: cmd.artifact, commit: cmd.commit, inputs, resolutions };
+        const handbacks = o.verify?.handbacks || cmd.handbacks
+          ? await bindHandbacks(board, reader, o, who, cmd.handbacks, fail)
+          : undefined;
+        if (handbacks) {
+          o.candidate.handbacks = handbacks;
+          // The assembled subject needs its own check after all inputs were pinned.
+          o.since = cursor;
+        }
         if (rejection?.evidenceRequest && cmd.evidenceRef)
           o.candidate.repair = { submission: rejection.submission, request: rejection.evidenceRequest, evidenceRef: cmd.evidenceRef };
         delete o.rejection;
@@ -970,6 +1031,8 @@ export async function applyWork(
                 proofProblems(o.verify, c.commit, o.since, proof).length)
               fail("conflict", "Fresh verification of the assigned subject and check is required. Use task recover with the outcome and vfy to diagnose.");
           } else if (cmd.vfy || !cmd.reason) fail("usage", "An owner decision needs a reason and no verification ID");
+          if (c.handbacks && proof?.handbackSubmission !== c.id)
+            fail("conflict", "Verify the accepted handbacks against this integration submission");
           if (!!o.publishTo !== !!cmd.ruling)
             fail("usage", "Supply ruling exactly when this outcome declares publishTo");
           const ruling = cmd.ruling ? { id, by: who, text: cmd.ruling, declined: false } : undefined;

@@ -17,11 +17,13 @@ export async function recoverSubmission(
       pending: (p?.pendingQuestions ?? 0) + (p?.pendingApprovals ?? 0),
     }, requested);
   }
-  const { review, snap } = await readReview(runId, scope, context.vfy, context.contract.cases, context.contract);
+  const { review, snap, handbackIssues } = await readReview(runId, scope, context.vfy,
+    context.contract.cases, context.contract, context.handbacks);
+  const op = snap.operations.find(o => o.kind === "verify" && o.id === context.vfy);
   return recoveryPlan(context, who, {
     revision: review.revision, state: review.state, running: review.running.length,
     pending: review.questions.length + review.approvals.length, proof: review.verification,
-    op: snap.operations.find(o => o.kind === "verify" && o.id === context.vfy),
+    op, handbackIssues,
   }, requested);
 }
 
@@ -32,6 +34,7 @@ type Review = Awaited<ReturnType<typeof readReview>>;
 export function recoveryPlan(
   context: RecoveryContext, who: string, review: {
     revision: number; state: string; running: number; pending: number;
+    handbackIssues?: Review["handbackIssues"];
     proof?: Review["review"]["verification"]; op?: Review["snap"]["operations"][number];
   }, requested?: string,
 ) {
@@ -59,6 +62,7 @@ export function recoveryPlan(
       })) blockers.add(code);
     }
   }
+  for (const issue of review.handbackIssues ?? []) blockers.add(issue.blocker);
   const codes = [...blockers];
   const step = codes.length ? recoveryStep(codes, op) : { action: "accept", hint: "Review the artifact before accepting the current submission." };
   const current = { outcome, revision, submission };
@@ -66,6 +70,7 @@ export function recoveryPlan(
   // evidence IDs, questions or operation identities from a run-wide review.
   return {
     ...context, ...step, blockers: codes, eligible: !codes.length,
+    ...(review.handbackIssues?.length ? { handbackIssues: review.handbackIssues } : {}),
     ...(review.pending || review.running ? { pendingDecisions: review.pending, runningOps: review.running } : {}),
     ...(op && proof ? {
       attempt: {

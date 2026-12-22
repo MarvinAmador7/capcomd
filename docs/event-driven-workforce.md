@@ -152,6 +152,11 @@ These are alternatives. A worker starts with `take`. If it returns `taken:false`
 
 ## Worked example
 
+When an owner returns integrated work, use [verified handbacks](task-contracts.md#verify-a-handback).
+Pin the accepted child outputs and any required shared decision revisions. The parent reviews one
+submission and checks the assembled commit against the current target. A revised child reopens
+dependent work. The planner chooses where to put these review boundaries.
+
 A service worker owes a sample response and a tested live endpoint. A UI worker needs only the sample to implement errors. The service worker requests staging credentials through the authorized channel and records a need for the staging decision without putting credentials on the board. It submits the sample. The owner's review subscription fires. Acceptance lets a UI worker take the error-rendering task. Integration still waits for the live endpoint's named check. A revision to that endpoint invalidates its consumers while the independent sample stays accepted.
 
 If the UI worker disappears, a replacement can take the assignment after lease expiry and read its checkpoint. The former holder must stop writing when its epoch loses authority. If a worker loses only the reply to a write, it retries the same key before starting another attempt.

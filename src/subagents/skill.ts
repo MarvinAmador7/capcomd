@@ -362,6 +362,9 @@ ${o.orchestrate ? `- A blocking wait can return done=false with interrupted=inbo
   For a defect, add a reason and optional evidenceRequest to reject.data. The worker supplies evidenceRef when required.
   After rejection use task options ID --data '{"outcome":"OUTPUT","capabilities":["sql"]}' with your required labels.
   Decide whether to retry, reassign, ask for input or escalate. Check unknowns. Assignment replaces the whole task's worker list.
+  For integrated work, set verify.handbacks to the required child output and check pairs. A holder who owns those
+  tasks submits handbacks with each output, revision and accepted submission ID. Verify the combined commit after
+  submission. Read task recover for missing commits or evidence. Keep private artifacts on the child tasks.
   For one ruling across task owners, set publishTo on the publisher outcome. A named owner uses task need with
   decision:{output:"wrk-policy.clock",revision:1} and no epoch. Supply ruling at acceptance. Only the ruling is shared.
   Read each current offer before resolving locally. A revision can reopen accepted work.

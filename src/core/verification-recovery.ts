@@ -28,6 +28,12 @@ export function recoveryStep(blockers: readonly string[], op?: Op) {
     return { action: "verify", hint: "Verify against the current target. The previous integration tree is stale." };
   if (has("stale_verification"))
     return { action: "verify", hint: "Run the assigned check after the latest requirement, input or evidence request with a fresh key." };
+  if (has("invalid_handback_evidence"))
+    return { action: "inspect_evidence", hint: "Inspect the named child receipts. Restore sealed evidence or revise and verify the affected output." };
+  if (has("handback_history_unavailable"))
+    return { action: "verify", hint: "Reverify the integration with a fresh key to restore the local commit history." };
+  if (has("handback_not_integrated"))
+    return { action: "repair", hint: "Include the missing child commits in the integration branch before resubmitting and verifying." };
   if (op?.check === "fail" || op?.claims.some(c => c.binding && c.outcome === "fail"))
     return { action: "repair", hint: "Inspect the failing evidence. Correct the affected work before verifying a new candidate." };
   if (has("inconclusive") || op?.check === "inconclusive") {

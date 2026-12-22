@@ -689,3 +689,107 @@ test("one owner publishes a ruling after restart, a different owner's MCP client
     expect((await tool("show", {task})).task.outcomes[0]).toMatchObject({state: "waiting", revision: 2});
   } finally { await mcp.close(); }
 }, 90000);
+
+test("a green integration must include the handback, even after restart, repair and replay", async () => {
+  const run = (
+    await cli([
+      "run",
+      "new",
+      "--key",
+      "handbacks",
+      "--checks-set",
+      "local=test -f part.txt",
+      "--checks-set",
+      "integration=test -f assembled.txt",
+    ])
+  ).runId;
+  const g = w.repo.seed;
+  async function push(branch: string) {
+    await g.ok(["push", "-q", "origin", branch]);
+    return (await g.ok(["rev-parse", "HEAD"])).trim();
+  }
+  async function make(branch: string, file: string) {
+    await g.ok(["checkout", "-q", "-B", branch, "main"]);
+    writeFileSync(join(g.cwd, file), "ok");
+    await g.ok(["add", file]);
+    await g.ok(["commit", "-qm", file]);
+    return push(branch);
+  }
+  const child = await make("part", "part.txt");
+  const incomplete = await make("assembled", "assembled.txt");
+  const lead = "agt-local",
+    output = "wrk-part.sample";
+  const task = (id: string, verb: string, fields: object, who = lead, fail = false, key?: string) =>
+    cli(
+      [
+        "task",
+        verb,
+        run,
+        ...(verb === "plan" ? [] : [id]),
+        "--holder",
+        who,
+        ...data(fields),
+        ...(key ? ["--key", key] : []),
+      ],
+      fail,
+    );
+  const verify = (ref: string, check: string, key: string) =>
+    cli(["verify", run, "--ref", ref, "--target", "trunk", "--check", check, "--key", key]);
+  const parent = "wrk-integration",
+    part = "wrk-part";
+  for (const [id, owner, ref, check] of [
+    [part, lead, "part", "local"],
+    [parent, "driver", "assembled", "integration"],
+  ] as const) {
+    const contract = { ref, target: "trunk", check, ...(id === parent ? { handbacks: [{ output, check: "local" }] } : {}) };
+    await task(
+      id,
+      "plan",
+      {
+        version: 2,
+        tasks: [{ ...item(id), workers: [lead], outcomes: [{ id: "sample", expect: ref, verify: contract }] }],
+      },
+      owner,
+    );
+    await task(id, "claim", {});
+  }
+  const local = await task(part, "submit", { ...current, epoch: 1, artifact: "private notes", commit: child });
+  const approval = await verify("part", "local", "child");
+  await task(part, "accept", { ...current, submission: local.id, vfy: approval.id });
+  const handbacks = [{ output, revision: 1, submission: local.id }];
+  const submit = (commit: string) =>
+    task(parent, "submit", { ...current, epoch: 1, artifact: "combined", handbacks, commit }, lead, false, commit);
+  const first = await submit(incomplete);
+  const wrong = await verify("assembled", "integration", "incomplete");
+  expect(wrong.state).toBe("passed");
+  await w.restart();
+  const recover = (vfy: string) => task(parent, "recover", { outcome: "sample", vfy }, "driver");
+  const blocked = await recover(wrong.id);
+  expect(blocked).toMatchObject({
+    eligible: false,
+    action: "repair",
+    handbackIssues: [{ output, blocker: "handback_not_integrated" }],
+  });
+  await task(parent, "accept", { ...current, submission: first.id, vfy: wrong.id }, "driver", true);
+  await task(parent, "reject", { ...blocked.reject.data, reason: "include child" }, "driver");
+  await g.ok(["merge", "-q", "--no-edit", "part"]);
+  const full = await push("assembled");
+  const complete = await submit(full);
+  expect(await submit(full)).toEqual(complete);
+  const fresh = await verify("assembled", "integration", "complete");
+  const ready = await recover(fresh.id);
+  expect(ready).toMatchObject({
+    eligible: true,
+    accept: { data: { submission: complete.id } },
+    handbacks: [{ output, commit: child, vfy: approval.id, submission: local.id }],
+  });
+  expect(JSON.stringify(ready)).not.toContain("private notes");
+  const accept = () => task(parent, "accept", ready.accept.data, "driver", false, "approved");
+  const result = await accept();
+  expect(result.status).toBe("done");
+  expect(await accept()).toEqual(result);
+  await task(part, "revise", { ...current, reason: "new contract", replacement: { id: "sample", expect: "different" } });
+  const reopened = (await task(parent, "show", {}, "driver")).task;
+  expect(reopened).toMatchObject({ status: "open", outcomes: [{ revision: 2 }] });
+  expect(reopened.outcomes[0].accepted).toBeUndefined();
+}, 150000);

@@ -154,12 +154,16 @@ export async function boardWork(runId: string, who: string, cmd: Command, key?: 
     // A replay returns above, even when refs subsequently moved. Fresh acceptance
     // requires a sealed receipt and a compare-and-swap on the run snapshot.
     const {readReview} = await import("../core/read-review");
-    const {review,snap} = await readReview(runId,s,cmd.vfy,false,{});
+    const handbacks = result.handbacks as import("./collaboration").Handback[] | undefined;
+    const {review,snap,handbackIssues} = await readReview(runId,s,cmd.vfy,false,{},handbacks);
     const op = snap.operations.find(o => o.id === cmd.vfy);
     const receipt = review.verification;
     if (!receipt?.verified || !op?.namedCheck || !op.evidence || !op.combinedTree || !op.commit || !op.targetSha || !op.target || !op.branch)
       throw new RelayError("conflict","Verification ineligible for acceptance","Use task recover on this task with its outcome and verification ID to inspect the blockers.", {code:"board_verification"});
-    return s.board({...request,proof:{id:cmd.vfy,ref:op.agent ?? op.branch,target:op.target,check:op.namedCheck,commit:op.commit,
+    if (handbacks && handbackIssues?.length !== 0)
+      throw new RelayError("conflict","Child evidence or integration is incomplete",
+        "Use task recover with this outcome and verification ID.",{code:"board_handback"});
+    return s.board({...request,proof:{...(handbacks ? {handbackSubmission:cmd.submission} : {}),id:cmd.vfy,ref:op.agent ?? op.branch,target:op.target,check:op.namedCheck,commit:op.commit,
       tree:op.combinedTree,targetSha:op.targetSha,evidence:op.evidence,coverage:receipt.caseCoverage,observed:review.revision}}).catch(asRelay);
   }
   return result;
