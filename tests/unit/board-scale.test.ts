@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { startDaemon, type Daemon } from "../../evals/board-scale/daemon";
+import { askedSandbox } from "../../src/config/sandbox";
+import { SANDBOX, startDaemon, type Daemon } from "../../evals/board-scale/daemon";
 import { invariants, recoveryInvariants } from "../../evals/board-scale/invariants";
 import { recovery } from "../../evals/board-scale/recovery";
 import { scenario } from "../../evals/board-scale/scenario";
@@ -26,4 +27,22 @@ test("identical asks stay distinct and a replaced lead loses no pending decision
   const r = await recovery(d, { perLead: 2, restart: false });
   recoveryInvariants(r, { restarted: false });
   expect(r).toMatchObject({ lostDecisions: 0, duplicateDecisions: 0, transfer: { formerOwnerDecisions: 0 } });
+}, 60_000);
+
+test("the benchmark's runs need no host sandbox: run creation passes where This Mac is refused (simulated linux)", async () => {
+  // The check `run new --sandbox` makes before a run exists (src/config/sandbox.ts askedSandbox) reads process.platform.
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+  try {
+    await expect(askedSandbox("host")).rejects.toThrow("This Mac runs agents on macOS only (this is linux)");
+    expect(await askedSandbox(SANDBOX)).toBe("fake");
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+  expect(process.platform).toBe(platform.value);
+  // On the daemon: the run records the portable sandbox (newRun asserts it) and the replacement lead is a pending,
+  // never-started record with no contract at all.
+  const run = await d.newRun(`board-scale-portable-${Date.now()}`);
+  const a = await d.agent(run, await d.spawnPending(run, "Replacement lead"));
+  expect(a).toMatchObject({ status: "pending", contract: null });
 }, 60_000);

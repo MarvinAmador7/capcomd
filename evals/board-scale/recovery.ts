@@ -168,6 +168,8 @@ export async function recovery(d: Daemon, o: { perLead?: number; crash?: boolean
   await all([leads[0]!, successor], who => drain(who));
   await all(consumers, c => submitReady(c));
   await all([leads[0]!, successor], who => drain(who));
+  // The successor's board work was all done in its name: its agent record never started (and survived the restart).
+  assert.equal((await d.agent(run, successor))?.status, "pending", "the replacement lead's record started or is gone");
 
   // Records.
   const histories = new Map(await Promise.all([POLICY, ...consumers.map(c => c.task)].map(async t => [t, await history(t)] as const)));

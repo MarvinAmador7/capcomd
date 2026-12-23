@@ -26,8 +26,11 @@ exits non-zero if an invariant fails. It starts its own daemon (`capcomd serve` 
 block, a temporary data dir, home and harness socket), never the user's, and removes it at the end.
 Board calls go through the same scope actor call as `capcomd task ... --holder WHO --data ... --key ...`
 (`src/primitives/state.ts` `boardWork`), in-process, so a bun process start per call is not measured.
-Runs are created with `capcomd run new`. The recovery case's replacement lead is a real agent record
-(`capcomd spawn --no-start`), because `task transfer` accepts only a pending or running agent.
+Runs are created with `capcomd run new --sandbox fake`: the built-in in-memory test sandbox, which works on
+macOS and Linux (This Mac, `host`, is macOS only) and in which nothing runs. The recovery case's replacement lead
+is a real agent record created with `capcomd spawn --no-start` and no contract, because `task transfer` accepts
+only a pending or running agent. It stays pending for the whole case (checked after the restart): no agent
+process is ever started; its board calls are made in its name like every other principal's.
 
 The committed result of a full run is [baselines/full-20-consumers.json](baselines/full-20-consumers.json).
 
