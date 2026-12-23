@@ -245,7 +245,7 @@ export function toCall(argv) {
       if (fl.wake !== undefined) return { op: cmd, args: { agents: pos, wake: true, ...wakeArgs(fl) }, wake: true };
       return { op: cmd, args: { agents: pos, timeoutMs }, loop: true };
     case "wake": {
-      if (fl.cancel) return { op: "wake", args: { cancel: fl.cancel } };
+      if (fl.cancel) return { op: "wake", args: { cancel: fl.cancel }, wake: true };
       if (fl.list !== undefined) return { op: "wake", args: { list: true } };
       const a = { ...(fl.op ? { op: fl.op } : {}), ...(fl.agents ? { agents: arr(fl.agents).join(",").split(",").filter(Boolean) } : pos.length ? { agents: pos } : {}), ...(fl.all !== undefined ? { all: true } : {}),
         ...(fl.events ? { events: arr(fl.events).join(",").split(",").filter(Boolean), ...(fl.agent ? { agent: fl.agent } : {}), after: Number(fl.after ?? fl["since-seq"] ?? 0) } : {}), ...wakeArgs(fl), ...(key !== undefined ? { key } : {}) };
