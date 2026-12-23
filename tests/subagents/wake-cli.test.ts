@@ -273,8 +273,10 @@ for (const profile of ["promptonly", "planner"]) test(`a protected merge stays p
     expect(await rpc(run, parent, "merge", { ...args, wake: true })).toMatchObject({ ok: false, error: { code: "usage" } });
     expect(await events(run, "MERGE_AWAITING_APPROVAL")).toHaveLength(0);
   }
-  const first = await rpc(run, parent, "merge", args) as any;
+  const replies = await Promise.all([rpc(run, parent, "merge", args), rpc(run, parent, "merge", args)]) as any[];
+  const first = replies.find((r) => r.result?.state === "running");
   expect(first).toMatchObject({ ok: true, result: profile === "planner" ? { wakeState: "fired" } : { deferred: true, key: args.key } });
+  for (const reply of replies) expect(reply).toMatchObject({ ok: true, result: { id: first.result.id } });
   expect(await rpc(run, parent, "merge", args)).toMatchObject({ ok: true, result: { id: first.result.id, state: "awaiting_approval" } });
   expect(await events(run, "MERGE_AWAITING_APPROVAL")).toHaveLength(1);
   expect(await wakeMessages(run)).toHaveLength(profile === "planner" ? 1 : 0);

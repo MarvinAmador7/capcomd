@@ -526,7 +526,7 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       if (wake) {
         // The scope coalesces matching armed filters and checks for completion inside wakeArm.
         // A new request can rearm after a cancelled wake, deadline or approval.
-        return armWake(c, reqId, { kind: "op", op: id }, { note: args.note }, pending);
+        return armWake(c, reqId, { kind: "op", op: id }, { note: args.note }, pending, true);
       }
       return holdOperation(done, pending, ctx.holdMs);
     }
@@ -699,7 +699,7 @@ function wakeView(w: import("../actors/wakes").WakeRow) {
  * message reaches it as its next turn. `in` (a duration) or `at` (an ISO time or epoch ms) is the time (a check-in),
  * or an event wake's deadline (default and most WAKE_MAX_MS).
  */
-async function armWake(c: Claims, reqId: string, filter: Record<string, any>, args: Record<string, any>, extra: Record<string, unknown>) {
+async function armWake(c: Claims, reqId: string, filter: Record<string, any>, args: Record<string, any>, extra: Record<string, unknown>, oncePerEnd = false) {
   await assertWakeable(c);
   const inMs = args.inMs !== undefined ? Number(args.inMs) : args.in !== undefined ? parseDuration(args.in) : undefined;
   if (inMs === null || (inMs !== undefined && !(Number.isFinite(inMs) && inMs >= 0))) throw new RelayError("usage", `--in ${String(args.in).slice(0, 40)}: not a duration`, "e.g. --in 10m, --in 90s, --in 2h.");
@@ -715,7 +715,7 @@ async function armWake(c: Claims, reqId: string, filter: Record<string, any>, ar
   // Idempotent: a retried call (the CLI retries a transient failure with the same request id) arms one wake; the same
   // wait armed again while it still waits is that wake (scope wakeArm).
   const key = args.key !== undefined ? `wake:${String(args.key)}` : `req:${reqId}`;
-  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}) }).catch(O.asRelay);
+  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, oncePerEnd, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}) }).catch(O.asRelay);
   const w = r.wake;
   // An op it waits on is restarted when the daemon starts again (src/primitives/wake-sweep.ts): nobody polls it.
   if (filter.kind === "op" && w.state === "armed") noteOpWake(c.run);

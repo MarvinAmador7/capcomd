@@ -2361,7 +2361,7 @@ export const scopeActor = actor({
      * check-in; with a filter, its deadline). Idempotent by `key` (per agent). Already satisfied: it fires now, in this
      * transaction (no lost wakeup between looking and subscribing). An agent that has ended can't arm one.
      */
-    async wakeArm(c, params: { agentId: string; filter: unknown; at?: number | null; note?: string | null; key?: string }) {
+    async wakeArm(c, params: { agentId: string; filter: unknown; oncePerEnd?: boolean; at?: number | null; note?: string | null; key?: string }) {
       const filter = (() => { try { return parseFilter(params.filter); } catch (e) { return fail("usage", (e as Error).message); } })();
       const at = params.at != null && Number.isFinite(Number(params.at)) ? Math.ceil(Number(params.at)) : null;
       if (filter.kind === "timer" && at === null) fail("usage", "a timer wake needs `at`");
@@ -2380,6 +2380,16 @@ export const scopeActor = actor({
       if (filter.kind === "events" && filter.workId) {
         const hit = (await c.db.execute("SELECT * FROM wakes WHERE agent_id=? AND filter=? AND state='fired' AND fired_seq IS NOT NULL LIMIT 1",
           params.agentId, JSON.stringify(filter)))[0];
+        if (hit) return { wake: wakeRow(hit), replayed: true };
+      }
+      // Concurrent starts can both observe a running merge and arm after it has
+      // parked. Reuse the notification for this exact event, never a deadline,
+      // cancellation or a previous approval request on a now-running operation.
+      if (filter.kind === "op" && params.oncePerEnd) {
+        const hit = (await c.db.execute(
+          `SELECT w.* FROM op_ends e JOIN ops o ON o.op_id=e.op_id JOIN wakes w ON w.fired_seq=e.seq
+           WHERE e.op_id=? AND o.state!='running' AND w.agent_id=? AND w.filter=? AND w.state='fired' LIMIT 1`,
+          filter.op, params.agentId, JSON.stringify(filter)))[0];
         if (hit) return { wake: wakeRow(hit), replayed: true };
       }
       // The same wait armed again while it still waits (`await --wake` in a turn another message started): that one.
