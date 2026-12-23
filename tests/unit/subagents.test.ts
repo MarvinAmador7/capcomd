@@ -91,6 +91,8 @@ test("MCP tools/list shows the tools the token allows; without a token, all", as
   const { toolsFor, TOOLS } = await import(CLI);
   const names = (t: string) => toolsFor(t).map((x: { name: string }) => x.name);
   const leaf = mint({ run: "run-1", sub: "agt-w", ops: opsFor({ allowSpawn: false }) }, key).token;
+  expect(TOOLS.find((t: { name: string }) => t.name === "capcomd_merge")?.inputSchema.properties)
+    .toMatchObject({ wake: { type: "boolean" }, note: { type: "string" } });
   expect(names(leaf)).toContain("capcomd_job_start");
   expect(names(leaf)).toContain("capcomd_result");
   expect(names(leaf)).toContain("capcomd_kv");
@@ -238,6 +240,11 @@ test("in-VM CLI argv → op mapping (incl. parent-set children grants)", async (
   // ADR-026 §3: waits between turns. --wake answers at once (no loop); `wake` takes what to wait for or a time.
   expect(toCall(["verify", "--ref", "agt-1", "--wake", "--note", "merge it"])).toMatchObject({ op: "verify", args: { ref: "agt-1", wake: true, note: "merge it" }, wake: true });
   expect(toCall(["verify", "--ref", "agt-1", "--wake"]).verifyLoop).toBeUndefined();
+  const merge = ["merge", "--ref", "agt-1", "--require", "vfy-1", "--key", "land"];
+  expect(toCall(merge).args.wake).toBeUndefined();
+  expect(toCall([...merge, "--wake", "--note", "ship"])).toMatchObject({ op: "merge", args: { ref: "agt-1", require: "vfy-1", key: "land", wake: true, note: "ship" } });
+  expect(toCall([...merge, "--wait"]).args.wake).toBe(false);
+  expect(() => toCall([...merge, "--wake", "--wait"])).toThrow(/choose/);
   expect(toCall(["check", "--wake"])).toMatchObject({ op: "check", args: { wake: true }, wake: true });
   expect(toCall(["await", "agt-1", "agt-2", "--wake"])).toMatchObject({ op: "await", args: { agents: ["agt-1", "agt-2"], wake: true }, wake: true });
   expect(toCall(["wake", "--in", "10m", "--note", "look again"])).toMatchObject({ op: "wake", args: { in: "10m", note: "look again" }, wake: true });

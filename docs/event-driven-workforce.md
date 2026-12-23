@@ -27,6 +27,18 @@ In a sandbox that supports message delivery, use `wait-any --wake` with the acti
 or arm an action wait on the board. End the turn when nothing else is ready. The daemon keeps
 the subscription. A child question, completion or matching action can start the next turn.
 
+The agent CLI and MCP can also wake a planner for a merge. After verification, run
+`capcomd merge --ref <agt> --require <vfy> --key land-1 --wake` or call `capcomd_merge`
+with `wake: true`. Save the merge ID. A running receipt means the request was recorded.
+Only a merged result means the change landed. End the turn when ready. A message reports
+success, failure or a request for operator approval. Reuse the key to check that request
+after approval or a lost response. A wake deadline means to recheck the merge.
+
+Claude orchestrators with wake permission do this by default. On providers such as Codex
+that cannot resume from a message, omit `--wake`. An orchestrator receiving `deferred: true`
+should keep its turn open, handle other work and repeat the same request with the returned
+key. Use `--wait` or `wake: false` when a synchronous answer is required.
+
 For a blocking `await` or `wait-any` in an orchestrating profile, the VM CLI and VM MCP also
 watch the planner's own inbox. If B asks a question while the planner waits only on A, the
 next wait poll can return `done: false`, `interrupted: "inbox"` and an `inbox` cursor. A is still
