@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import type { Git } from "./git";
 import type { ManagedCheck } from "../verification/bun-recovery";
-import { asHostGit, hostGit } from "./host-git";
+import { asHostGit, copyCheckCommit, hostGit } from "./host-git";
 import { realSandbox } from "../providers/registry";
 import { HOST_CHECK_DROP_NAMES, hostCheckDropPrefixes } from "../plugins/env-families";
 
@@ -131,7 +131,7 @@ export function execTimedOut(e: unknown): boolean {
  * only the run/task/target ids in its env, and the VM always destroyed.
  *
  * This Mac (the host sandbox, ADR-028) has no VM: its checks run as its agents do (src/agents/runner.ts), with the
- * user's own HOME and PATH, in a real git checkout of that tree (a worktree of the run's clone, so the project's own
+ * user's own HOME and PATH, in a real git checkout of that tree (a private Git repository, so the project's own
  * git commands work), removed afterwards. Nothing is installed for them but the branch's dependencies, with the
  * package manager the user has.
  */
@@ -208,7 +208,8 @@ async function runInVm(git: Git, command: string, env: Record<string, string>, s
   // This Mac: who its agents run as (the runner's own rule), and what its messages call the place.
   const user = typeof (provider as HostAware).hostUser === "function" ? await (provider as HostAware).hostUser!() : null;
   const tag = user ? "checks on This Mac" : "checks VM";
-  const tree = (await git.ok(["rev-parse", "HEAD^{tree}"])).trim();
+  const commit = (await git.ok(["rev-parse", "HEAD"])).trim();
+  const tree = (await git.ok(["rev-parse", commit + "^{tree}"])).trim();
   const workspaceId = randomUUID().replaceAll("-", "");
   let W = `${cfg.workdir}/checks-${workspaceId}`;
   let allocation: ReturnType<typeof allocateCheck> | undefined;
@@ -241,19 +242,24 @@ async function runInVm(git: Git, command: string, env: Record<string, string>, s
     }
     const tarFile = allocation?.archive ?? join(tmpdir(), `capcomd-checks-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.tar`);
     try {
-      const archive = await asHostGit(git).run(["archive", "--format=tar", "-o", tarFile, "HEAD"]);
+      const archive = await asHostGit(git).run(["archive", "--format=tar", "-o", tarFile, commit]);
       if (archive.code !== 0) return { passed: false, stage: "setup", output: `${tag}: git archive failed: ${archive.stderr.slice(-500)}` };
       if (!allocation) await provider.upload(id, `${W}.tar`, new Uint8Array(readFileSync(tarFile)));
     } finally { if (!allocation) rmSync(tarFile, { force: true }); }
     // The env image may carry the context bundles of the project it was built for (`capcomd env build`: its mapped
     // brains, ADR-025 step 4), and this image is every project's: the tree under test is agent-written code, so they go
     // before it runs (an agent's runner does the same for the bundles its brief doesn't cite).
-    // This Mac: the same files in a worktree of the run's clone at the tree's commit, its index set to it (`git status`
-    // is clean there). The context folder stays: it is this Mac's agents', which run beside the checks.
-    if (user) {
-      const add = await asHostGit(git).run(["worktree", "add", "--detach", "--no-checkout", W, "HEAD"]);
-      if (add.code !== 0) return { passed: false, stage: "setup", output: `${tag}: making the checkout failed: ${(add.stderr || add.stdout).slice(-500)}` };
-      allocation!.registered();
+    // Linked worktrees share the merge repository's config, refs and hooks. A dependency's postinstall
+    // can change those with ordinary git commands. Give checks their own Git directory and history,
+    // with no origin or shared object files. Only the local checkout supplies objects, never a URL.
+    if (allocation) {
+      const local = hostGit(W);
+      const init = await local.run(["init", "-q", "--template=", "--object-format=" + (commit.length === 64 ? "sha256" : "sha1")]);
+      if (init.code !== 0) return { passed: false, stage: "setup", output: `${tag}: initializing the check repository failed: ${init.stderr.slice(-500)}` };
+      const fetch = await copyCheckCommit(git, local, commit);
+      if (fetch.code !== 0) return { passed: false, stage: "setup", output: `${tag}: copying the check commit failed: ${fetch.stderr.slice(-500)}` };
+      const head = await local.run(["update-ref", "--no-deref", "HEAD", commit]);
+      if (head.code !== 0) return { passed: false, stage: "setup", output: `${tag}: setting the check commit failed: ${head.stderr.slice(-500)}` };
     }
     const unpack = await sh(allocation ? `tar -xf ${sq(tarFile)} -C ${sq(W)}` : `rm -rf ${sq(`${cfg.workdir}/context`)} ${sq(W)} && mkdir -p ${sq(W)} && tar -xf ${sq(`${W}.tar`)} -C ${sq(W)} && rm -f ${sq(`${W}.tar`)}`);
     if (unpack.code !== 0) return { passed: false, stage: "setup", output: `${tag}: unpacking the tree failed: ${(unpack.stderr || unpack.stdout).slice(-500)}` };
@@ -321,7 +327,7 @@ echo "deps: install $F"`);
     // This Mac's machine is its folders and processes: the processes first (destroy), then the checkout.
     try {
       await provider.destroy(id);
-      await allocation?.retire(git);
+      allocation?.retire();
     } catch (err) {
       console.warn(`Check workspace ${workspaceId} retained after cleanup error: ${String(err)}`);
     } finally { release(); }

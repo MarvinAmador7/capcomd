@@ -130,6 +130,14 @@ export function hostGit(dir: string, extraEnv: Record<string, string> = {}): Git
   return new Git(dir, extraEnv, HOST_POLICY);
 }
 
+/** Copy one commit and its history into an empty check repository. This is a local
+ * transfer between daemon-owned paths. Never enable the network or load credentials. */
+export function copyCheckCommit(source: Git, checkout: Git, commit: string): Promise<GitResult> {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error("Expected a full check commit ID");
+  return asHostGit(checkout).run(["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--", realpathSync(source.cwd), commit],
+    { env: { GIT_ALLOW_PROTOCOL: "file" }, timeoutMs: 120_000 });
+}
+
 /** `git` under HOST_POLICY: itself when it is, else the same repository with it. */
 export function asHostGit(git: Git): Git {
   return git.policy === HOST_POLICY ? git : hostGit(git.cwd, git.extraEnv);
