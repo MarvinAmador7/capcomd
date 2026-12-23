@@ -2361,7 +2361,7 @@ export const scopeActor = actor({
      * check-in; with a filter, its deadline). Idempotent by `key` (per agent). Already satisfied: it fires now, in this
      * transaction (no lost wakeup between looking and subscribing). An agent that has ended can't arm one.
      */
-    async wakeArm(c, params: { agentId: string; filter: unknown; at?: number | null; note?: string | null; key?: string }) {
+    async wakeArm(c, params: { agentId: string; filter: unknown; oncePerEnd?: boolean; at?: number | null; note?: string | null; key?: string }) {
       const filter = (() => { try { return parseFilter(params.filter); } catch (e) { return fail("usage", (e as Error).message); } })();
       const at = params.at != null && Number.isFinite(Number(params.at)) ? Math.ceil(Number(params.at)) : null;
       if (filter.kind === "timer" && at === null) fail("usage", "a timer wake needs `at`");
@@ -2392,7 +2392,19 @@ export const scopeActor = actor({
       let fired: number | null = null;
       let alarm: number | undefined;
       const action = filter.kind === "events" ? filter.boardAction : undefined;
+      let replay: WakeRow | undefined;
       await txn(c, async (tx: RawAccess) => {
+        // Two merge starts can both miss the early lookup. Check under the same
+        // transaction as insertion, including when the merge already parked.
+        // An earlier approval, cancellation or deadline must allow a new wait.
+        if (filter.kind === "op" && params.oncePerEnd) {
+          const hit = (await tx.execute(
+            `SELECT * FROM wakes WHERE agent_id=? AND filter=? AND
+             (state='armed' OR (state='fired' AND fired_seq=(
+               SELECT e.seq FROM op_ends e JOIN ops o ON o.op_id=e.op_id WHERE e.op_id=? AND o.state!='running'
+             ))) LIMIT 1`, params.agentId, JSON.stringify(filter), filter.op))[0];
+          if (hit) { replay = wakeRow(hit); return; }
+        }
         if (action && (await archivedOf(tx) || (await tx.execute("SELECT 1 FROM scope_meta WHERE k='ended'")).length))
           fail("conflict", "Cannot subscribe to a closed board");
         if (filter.kind === "events" && filter.workId &&
@@ -2414,6 +2426,7 @@ export const scopeActor = actor({
         const done = await alreadySatisfied(tx, filter);
         if (done) fired = await fireWake(tx, w, done.why, done.seq, addEvent as AddEvent);
       }, { name: "scopeWakeArm" });
+      if (replay) return { wake: replay, replayed: true };
       if (alarm !== undefined) await c.schedule.at(alarm, "boardAlarm", { at: alarm });
       // The time (a check-in, or a filter's deadline): a durable alarm; wakeTimer finds a wake that fired already.
       if (fired === null && at !== null) await c.schedule.at(at, "wakeTimer", { wakeId });
