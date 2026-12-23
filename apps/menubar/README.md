@@ -61,6 +61,17 @@ The window and the menu bar panel are two views of one app, on the session's one
 
 Notifications come from the panel's model (one banner per notice).
 
+## Run board
+
+Click the checklist on a Home card, in the tab bar or at the foot of the sidebar. **Run history** (the clock)
+also finds earlier runs by title or ID, including runs created from the CLI with no agents. **Tasks** shows the
+owner, current holder, revisions and blockers. **Decisions** filters to work awaiting a decision by the driver.
+**Evidence** lists verification attempts and exhibits. An exhibit alone doesn't establish that a check passed.
+
+Use **Load More** for the next page or ⌘R to reload from the beginning. The board is read-only. Use
+`capcomd task show RUN TASK --json` or the MCP task tool for details before acting on a decision. Sections
+appear when the daemon advertises `runs.board` or `evidence`.
+
 ## Run it while developing
 
 ```sh

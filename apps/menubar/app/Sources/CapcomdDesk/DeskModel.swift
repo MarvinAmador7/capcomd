@@ -124,6 +124,8 @@ package final class DeskModel {
   package private(set) var unreachable = false { didSet { if !unreachable { session?.reachable() } } }
   /// The daemon's version (`GET /v1/health`), for the version check.
   package private(set) var daemonVersion: String?
+  package private(set) var recovery: String?
+  package private(set) var workSections: [WorkSection] = []
   /// The daemon has answered: until then an empty title bar means "not read yet", not "nothing running".
   package private(set) var loaded = false
   /// Every project with something to show, oldest first (never reordered by activity).
@@ -339,6 +341,9 @@ package final class DeskModel {
       }
       // The row's capability arrived after Home opened (the daemon was still starting): ask now, not at the next keystroke.
       if branchesOffered != newProjectBranches { branchesOffered = newProjectBranches; syncBranches() }
+      if recovery != store.recovery { recovery = store.recovery }
+      let sections = WorkSection.available(store.capabilities)
+      if workSections != sections { workSections = sections }
       if daemonVersion != store.daemonVersion { daemonVersion = store.daemonVersion }
       if !loaded, store.daemonLoaded { loaded = true }
       actionsRevision &+= 1

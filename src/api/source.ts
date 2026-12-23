@@ -3,6 +3,7 @@
 import { HARNESS_MODELS } from "../config/models";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { BoardPage } from "./contract";
 import type { Agent, AgentStatus, Attachment, BrainProposal, BrainProposalOutcome, BrainProposals, BrainProposalsSent, Decision, Environment, GoalPullRequestResult, GoalView, Login, Message, ProfileWork, Profiles, Project, Run, RunOptions, ServiceStatus, Skill, Span, ThreadItem, TranscriptItem } from "./contract";
 import type { Principal } from "../../packages/plugin/src/shapes";
 import type { WorkspaceFile } from "./run-files";
@@ -72,6 +73,7 @@ export interface HarnessSource {
 	version: string;
 	runs(): Promise<O<typeof Run>[]>;
 	projects(): Promise<O<typeof Project>[]>;
+	board(runId: string, since: number, next?: "decision"): Promise<O<typeof BoardPage> | null>;
 	agents(runId: string): Promise<O<typeof Agent>[] | null>;
 	/** Durable events of a run scope after `after` (legacy names; the server maps them to envelopes). */
 	events(runId: string, after: number): Promise<RawEvent[]>;
@@ -520,6 +522,7 @@ export function memorySource(seed: Partial<{
 			return runs as O<typeof Run>[];
 		},
 		projects: async () => [],
+		board: async (r, since) => seed.runs?.some((x) => x.id === r) ? { tasks: [], cursor: since, more: false } : null,
 		agents: async (r) => (seed.agents?.[r] ? nameAgents(r, seed.agents[r]) : seed.runs?.some((x) => x.id === r) ? [] : null),
 		events: async (r, after) => (events[r] ?? []).filter((e) => e.seq > after),
 		transcript: async () => [],

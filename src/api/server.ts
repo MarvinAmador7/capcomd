@@ -49,7 +49,7 @@ export function servedType(bytes: Uint8Array, hint: string | null): { type: stri
 	try { if (text) { text.decode(bytes); return { type: "text/plain; charset=utf-8", inline: true }; } } catch { /* not UTF-8 */ }
 	return { type: "application/octet-stream", inline: false };
 }
-const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "already_decided", 422: "invalid" };
+const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict", 422: "invalid", 503: "unavailable" };
 /** POST routes that need the configure scope (projects.setup, projects.git). */
 const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish"]);
 /** POST …/brain-proposals/send (capability context.brain_proposals): the configure scope too (drafts in the caller's name). */
@@ -305,6 +305,16 @@ export function harnessApp(o: ServerOptions) {
 		runs: {
 			list: os.runs.list.handler(() => src.runs()),
 			get: os.runs.get.handler(async ({ input }) => (await src.runs()).find((r) => r.id === input.runId) ?? (() => { throw nf(input.runId); })()),
+			board: os.runs.board.handler(async ({ input }) => {
+				const page = await src.board(input.runId, input.since ?? 0, input.next).catch((error) => {
+					const { code } = toRelayError(error);
+					if (code === "conflict") throw new ORPCError("CONFLICT", { message: "Board cursor ahead of this run. Refresh from zero." });
+					if (code === "engine_recovering" || code === "engine_unreachable") throw new ORPCError("SERVICE_UNAVAILABLE", { message: "Board temporarily unavailable." });
+					throw error;
+				});
+				if (!page) throw nf(input.runId);
+				return page;
+			}),
 			trace: os.runs.trace.handler(({ input }) => src.trace(input.runId)),
 			messages: os.runs.messages.handler(async ({ input }) => messagesOf(await src.events(input.runId, 0)).filter((m) => m.seq > (input.after ?? 0))),
 			lifecycle: os.runs.lifecycle.handler(async ({ input }) => {

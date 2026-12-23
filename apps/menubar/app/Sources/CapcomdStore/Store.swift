@@ -66,6 +66,8 @@ public final class CapcomdStore {
   public internal(set) var skills: Fetched<[SkillInfo]>?
   /// The daemon feed can't connect (the daemon is down or restarting); it keeps retrying.
   public internal(set) var daemonUnreachable = false
+  package internal(set) var recovery: String?
+  var recoveryCheck: Task<Void, Never>?
   /// Who can drive a new run and where it can run (`runs.options`); empty when the daemon can't be asked.
   public internal(set) var runOptions = RunOptions()
   /// capcomd's projects with whether each is an Apple one (`projects.known`), for the composer's Local (This Mac).
@@ -311,7 +313,10 @@ public final class CapcomdStore {
     let scope = id.hasPrefix("run-") ? id : "run-\(id)"
     subs.removeValue(forKey: scope)?.cancel(); openRunId = nil; changed()
   }
-  public func stop() { subs.values.forEach { $0.cancel() }; subs = [:] }
+  public func stop() {
+    recoveryCheck?.cancel()
+    subs.values.forEach { $0.cancel() }; subs = [:]
+  }
 
   /// Badge and notifications come from each run's lifecycle feed (`?feed=lifecycle`): one per known, unfinished run.
   func syncLifecycleFeeds() {
@@ -350,6 +355,9 @@ public final class CapcomdStore {
       lastSeq[scope] = top
       apply(e)
       if Self.lifecycleRun(scope) != nil { notify(e) }
+      if scope == "daemon", ["daemon.resumed", "engine.restarted", "engine.ready"].contains(e.type) {
+        checkRecovery()
+      }
       if scope == "daemon" || e.type == "run.created" { syncLifecycleFeeds() }
     case .cursor(let n):
       cursor[scope] = n; return
@@ -371,6 +379,7 @@ public final class CapcomdStore {
       if up, capabilities.isEmpty, !daemonUnreachable { Task { await refreshDaemonInfo() } }
       guard daemonUnreachable == up else { return }
       daemonUnreachable = !up
+      if !up { recoveryCheck?.cancel(); recovery = nil }
       // Back: what the daemon can do and offers may have changed (a restart, an upgrade), and a first read made while it
       // was down got nothing, which hid the composer's Local/VM and driver row until the app was restarted.
       if up { Task { await refreshDaemonInfo() } }

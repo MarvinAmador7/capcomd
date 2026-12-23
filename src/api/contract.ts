@@ -616,6 +616,19 @@ const VerificationEventData = {
 	}).describe("Durable: what the policy decided from the verdicts; once per verification"),
 };
 
+// A read-only subset of task work. Keep draft commands, peer messages and artifacts out of this surface.
+export const BoardPage = z.object({
+	tasks: z.array(z.object({
+		taskId: z.string(), title: UntrustedText, status: z.string(), owner: z.string(), holder: z.string().nullable(),
+		next: z.array(z.string()), blockedBy: z.array(z.string()),
+		outcomes: z.array(z.object({
+			id: z.string(), revision: z.number(), state: z.string(), blockers: z.array(z.string()), submission: z.string().optional(),
+		})),
+		decisions: z.object({ count: z.number(), outcomes: z.number(), oldestAt: z.number().nullable() }).optional(),
+	})),
+	cursor: z.number(), more: z.boolean(),
+});
+
 /** Capability evidence: the most records one page of GET …/evidence returns, and how many it returns unless `limit` says. */
 export const EVIDENCE_PAGE_MAX = 200;
 export const EVIDENCE_PAGE_DEFAULT = 50;
@@ -938,6 +951,7 @@ export const CAPABILITIES = {
 	"profiles.avatar": "One face per profile: GET /v1/profiles rows carry `avatarSeed` (`identity.avatar.seed`), and so do Agent and agent.spawned (the seed its profile had at spawn); PUT /v1/profiles/{name} takes the field identity.avatar.seed (text; null removes it)",
 	"runs.planner": "POST /v1/runs takes `planner`: the profile that plans the run (`capcomd run --planner <name>`), one of GET /v1/run-options `planners`; not with `profile` (422)",
 	"profiles.propose": "Profile proposals: an agent can't write a profile; it proposes one (`capcomd profile propose`, `capcomd_profile_propose` in its machine) with the values PUT /v1/profiles/{name} takes, a persona and the profile it extends, and stops until the user decides. Only a person decides it, never an agent (an agent's `capcomd answer` is refused, and a message doesn't answer it). An approval of kind profile per open proposal (subject: questionId prp-…, proposal: name, extends, why, holds, persona, values, place, project, the would-be profile and its rows, powers: what it could do beyond its proposer); Agent.asked with kind profile; agent.asked / agent.answered (answer created or declined, `profile` when created) and approval.decided (status approved with `profile`, or denied with the note as `reason`). POST /v1/approvals/{approvalId}/decision approve creates it where `place` says (the project's profiles, or user: All projects), with the user's `profile` changes, trusts its persona, its skills and its sandbox file, adds it to the profiles its proposer may spawn, and continues the proposer with a message saying so (profile.changed on the daemon stream); deny declines it with `reason` as the note. The thread keeps it as a `question` item of kind profile (`question.proposal`: its name, project, and where it went once created), in the proposer's thread and its run's root's. At most CAPCOMD_PROFILE_PROPOSALS_MAX (3) per run; past it a proposal is refused",
+	"runs.board": "GET /v1/runs/{runId}/board reads the outcome board as the driver, including revisions and blockers. Use next=decision for pending decisions.",
 	"evidence": "A run's evidence records (verification layer): GET /v1/runs/{runId}/evidence lists them newest first, filtered and paged; GET …/evidence/{evidenceId} is one record with its excerpt; GET …/evidence/{evidenceId}/artifacts/{name} a slice of an artifact's lines, or a binary artifact's bytes; POST /v1/runs/{runId}/evidence (the steer scope) adds an exhibit, a record whose origin is always agent",
 } as const;
 /** Capability events.wait: GET /v1/events/wait's filters and wait, and the page it answers. */
@@ -1778,6 +1792,8 @@ export const contract = {
 			.input(z.object({ headers: z.object({ "idempotency-key": z.string().min(8).max(200) }), body: CreateRunBody }))
 			.output(Run),
 		get: oc.route({ method: "GET", path: "/v1/runs/{runId}" }).input(z.object({ runId: z.string() })).output(Run),
+		board: oc.route({ method: "GET", path: "/v1/runs/{runId}/board", description: "Capability runs.board. Read-only task work for the driver. While more is true, pass cursor as since with the same filter, even on empty pages. Refresh from zero for changed work. Task titles are untrusted." })
+			.input(z.object({ runId: z.string(), since: z.coerce.number().int().nonnegative().optional(), next: z.literal("decision").optional() })).output(BoardPage),
 		trace: oc.route({ method: "GET", path: "/v1/runs/{runId}/trace", description: "Trace spans of the run, in start order." }).input(z.object({ runId: z.string() })).output(z.array(Span)),
 		messages: oc.route({ method: "GET", path: "/v1/runs/{runId}/messages", description: "Thread history of the run." })
 			.input(z.object({ runId: z.string(), after: z.coerce.number().int().nonnegative().optional() })).output(z.array(Message)),

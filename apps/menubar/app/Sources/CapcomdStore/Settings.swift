@@ -11,7 +11,10 @@ import Foundation
 public struct DaemonHealth: Sendable, Hashable {
   public var version: String?
   public var capabilities: Set<String>
-  public init(version: String? = nil, capabilities: Set<String> = []) { self.version = version; self.capabilities = capabilities }
+  public var recovery: String?
+  public init(version: String? = nil, capabilities: Set<String> = [], recovery: String? = nil) {
+    self.version = version; self.capabilities = capabilities; self.recovery = recovery
+  }
 }
 
 /// `GET /v1/logins` entry (capability `logins`): one AI's login in one place agents run.
@@ -75,7 +78,9 @@ public enum SettingsWire {
   /// `{version?, capabilities?}`; a daemon from before capabilities sends none (an empty set).
   public static func health(_ data: Data) -> DaemonHealth {
     let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-    return DaemonHealth(version: o?["version"] as? String, capabilities: Set(o?["capabilities"] as? [String] ?? []))
+    let recovery = (o?["recovery"] as? [String: Any])?["text"] as? String
+    return DaemonHealth(version: o?["version"] as? String, capabilities: Set(o?["capabilities"] as? [String] ?? []),
+                        recovery: recovery.map { UntrustedText($0).firstLine })
   }
 }
 

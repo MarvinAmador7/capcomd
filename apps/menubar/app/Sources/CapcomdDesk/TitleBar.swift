@@ -27,6 +27,7 @@ struct TitleBar: View {
       .modifier(KeepBracketInView())
       Spacer(minLength: 0)
       OfflineBadge()
+      RunWorkButton()
       FollowButton()
       TabBarPlaces()
     }

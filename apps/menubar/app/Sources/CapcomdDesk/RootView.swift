@@ -55,6 +55,14 @@ package struct RootView: View {
     // Opened: the sidebar and the pane, into the title bar's band (the pane's header is the top line).
     .overlay { if model.link == .ready { OpenedLayer().ignoresSafeArea(.container, edges: .top) } }
     .overlay(alignment: .bottom) { if model.link == .ready { VersionNotice().padding(.bottom, opened ? 0 : bottom) } }
+    .overlay(alignment: .top) {
+      if model.link == .ready, !model.unreachable, let text = model.recovery {
+        Label { Text(verbatim: "capcomd " + text) } icon: { Image(systemName: "arrow.clockwise") }
+          .font(.callout).padding(.horizontal, 12).padding(.vertical, 6)
+          .background(.regularMaterial, in: Capsule()).padding(.top, 8)
+          .allowsHitTesting(false)
+      }
+    }
     .background { SidebarAlias() }
     .overlayPreferenceValue(ProjectGroupBounds.self) { a in
       DeskOverlays(group: a).allowsHitTesting(model.menuOpen || model.paletteOpen)

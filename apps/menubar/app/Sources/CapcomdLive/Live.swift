@@ -314,7 +314,7 @@ public struct LiveDaemonInfo: DaemonInfoFetching {
   public func capabilities() async throws -> Set<String> { try await health().capabilities }
   public func health() async throws -> DaemonHealth {
     let (s, d) = try await transport.get("/v1/health")
-    guard s == 200 else { return DaemonHealth() }
+    guard s == 200 else { throw HTTPStatusError(status: s) }
     return SettingsWire.health(d)
   }
   /// `GET /v1/logins` (capability `logins`).
