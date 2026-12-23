@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -14,6 +14,7 @@ import { codexAdapter } from "../../src/agents/adapters";
 import { taskBranch } from "../../src/merge/config";
 import { getFinishedSpans, resetSpans } from "../../src/utils/tracing-simple";
 import { stubFx } from "../helpers/fx-stub";
+import { leakyHostPath, type LeakyPath } from "../helpers/leaky-path";
 
 const sh = (p: string, body: string) => { writeFileSync(p, `#!/bin/bash\n${body}\n`); chmodSync(p, 0o755); };
 
@@ -374,3 +375,33 @@ describe("the project's brains in the env image (ADR-025 step 4)", () => {
   }, 90_000);
 });
 
+
+describe("hidden tools stay hidden on a host whose node shares a directory with codex (Homebrew)", () => {
+  let leak: LeakyPath;
+  const dirs: string[] = [];
+  beforeEach(() => { leak = leakyHostPath(["codex", "hermes"]); });
+  afterEach(() => {
+    leak.restore();
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  test("env build installs codex, and doctor finds none, though the host's node directory has one", async () => {
+    expect(Bun.which("node", { PATH: process.env.PATH })).toBe(join(leak.dir, "node")); // the fallback node directory is the one with codex in it
+    const f = await fixture();
+    dirs.push(f.workdir, f.r.root);
+    const logs: string[] = [];
+    const res = await envBuild(f.provider, { repoUrl: f.r.bare, cfg: f.cfg, ledgerPath: f.ledger, log: (l) => logs.push(l), pollMs: 1 });
+    expect(res.record.versions.codex).toEqual({ version: CODEX_VERSION, source: "installed" });
+    // The image's own tool (named by its image, not hidden) is still found.
+    expect(res.record.versions.claude).toEqual({ version: "2.1.290", source: "image" });
+    expect(logs.join("\n")).not.toContain("9.9.9");
+
+    rmSync(join(f.home, "npm/bin/codex"), { force: true }); // what the build installed: doctor's image has no codex
+    const curl = join(f.workdir, "curl");
+    sh(curl, "printf 401");
+    const rep = await doctor(f.provider, { cfg: f.cfg, snapshot: "capcomd-env-abc", source: {}, curlBin: curl });
+    expect(rep.agents.find((a) => a.agent === "codex")).toMatchObject({ cli: { ok: false } });
+    expect(rep.agents.find((a) => a.agent === "claude-code")).toMatchObject({ cli: { ok: true, version: "2.1.290" } });
+    expect(JSON.stringify(rep)).not.toContain("9.9.9");
+  }, 60_000);
+});

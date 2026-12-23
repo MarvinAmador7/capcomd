@@ -6,13 +6,14 @@
 // always the checkout's origin, never a URL the client sends.
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
 	githubRepoOf, gitRoot, httpsRemote, isUserConfigDir, originHead, originUrl, planProject, budgetCap, projectValues, ProjectWriteError,
 	remoteBranches, suggestCheck, writeProject, type ProjectValues,
 } from "../config/project-setup";
 import { isAppleProject } from "../config/apple-project";
+import { accountHome } from "../config/account-home";
 import { addProject, nameFor, readProjects, samePath } from "../config/projects";
 import { projectConfigPath, readConfig } from "../config/store";
 import * as G from "../merge/goal";
@@ -69,7 +70,14 @@ export function knownProjects(deps: Pick<ProjectDeps, "env">): KnownProject[] {
 
 export const tilde = (p: string, env: Env) => { const h = resolve(env.HOME ?? homedir()); return p === h ? "~" : p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p; };
 /** The home directory: capcomd's own settings live there, so it's never a project. */
-export const isHome = (p: string, env: Env) => samePath(p, env.HOME ?? homedir()) || samePath(p, userInfo().homedir) || isUserConfigDir(p, env);
+/** The home directory (HOME's or the account's own, from the account database: Bun's userInfo follows HOME): capcomd's
+ *  own settings live there, so it's never a project. When the account's home can't be found, any folder might be it,
+ *  so every folder counts as one (fail closed). */
+export const isHome = (p: string, env: Env, account: () => string | null = accountHome) => {
+	if (samePath(p, env.HOME ?? homedir()) || isUserConfigDir(p, env)) return true;
+	const a = account();
+	return a === null || samePath(p, a);
+};
 
 /** How each agent would log in (a plan login anywhere wins, as GET /v1/logins says), and where it has a login. */
 function agentsFrom(logins: LoginState[]): ProjectAgent[] {

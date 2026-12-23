@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir, userInfo } from "os";
 import { join } from "path";
 import { applyConfig, projectConfigPath, readConfig, runDefaults, userConfigPath, writeConfig } from "../../src/config/store";
@@ -55,6 +55,23 @@ describe("persisted config", () => {
     expect(projectConfigPath(sub, { HOME: tmp(), CAPCOMD_HOME: join(u, ".capcomd") })).toBeNull();
     // A scratch HOME (tests, agents) never lets the walk reach the account's real ~/.capcomd/config.json.
     expect(projectConfigPath(userInfo().homedir, { HOME: tmp(), CAPCOMD_HOME: tmp() })).toBeNull();
+  });
+
+  test("a project config that links to HOME's user config is no project (it's the user's)", () => {
+    const t = realpathSync(tmp());
+    try {
+      const home = join(t, "home"), project = join(home, "project");
+      mkdirSync(join(project, ".capcomd"), { recursive: true });
+      writeConfig(join(home, ".capcomd", "config.json"), { env: { CAPCOMD_SANDBOX: "boxd" } });
+      symlinkSync(join(home, ".capcomd", "config.json"), join(project, ".capcomd", "config.json"));
+      const env = { HOME: home, CAPCOMD_HOME: join(t, "scratch") };
+      const elsewhere = join(t, "account"); // the account's home is somewhere else
+      expect(projectConfigPath(project, env, () => elsewhere)).toBeNull();
+      // A regular project config there is found.
+      const real = join(home, "real");
+      writeConfig(join(real, ".capcomd", "config.json"), { run: { checks: { unit: "true" } } });
+      expect(projectConfigPath(real, env, () => elsewhere)).toBe(join(real, ".capcomd", "config.json"));
+    } finally { rmSync(t, { recursive: true, force: true }); }
   });
 });
 

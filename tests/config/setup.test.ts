@@ -1,19 +1,23 @@
 // capcomd setup: the parts that need no network (project, agent integration, check), driven non-interactively.
-import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { githubRepoOf, httpsRemote, projectStep, suggestCheck, watchdogCheck, watchdogStep } from "../../src/cli/commands/setup";
 import { LEAD_DESCRIPTION } from "../../src/config/project-setup";
 import { readProfiles } from "../../src/profiles";
+import { leakyHostPath, type LeakyPath } from "../helpers/leaky-path";
 
 // The test projects' remotes are made-up GitHub ones: setup asks them for their default branch (`git ls-remote`), which
 // must fail at once here rather than try a real SSH connection (seconds on a machine with an SSH key).
 process.env.GIT_SSH_COMMAND = "false";
 
 const CLI = new URL("../../src/cli/index.ts", import.meta.url).pathname;
+// The child inherits this process's env: a Hermes on the inherited PATH (~/.local/bin, Homebrew) or a HERMES_HOME
+// would be the host's real one. Nothing here finds a host's agent CLI unless a test names one.
+const NO_HOST_AGENTS = { CAPCOMD_HERMES_CLI: "/nonexistent/hermes", HERMES_HOME: "", CAPCOMD_CLAUDE_CLI: "/nonexistent/claude", CAPCOMD_CODEX_CLI: "/nonexistent/codex" };
 const run = (args: string[], o: { cwd: string; env: Record<string, string> }) => {
-  const p = Bun.spawnSync([process.execPath, CLI, ...args], { cwd: o.cwd, env: { ...process.env, ...o.env }, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawnSync([process.execPath, CLI, ...args], { cwd: o.cwd, env: { ...process.env, ...NO_HOST_AGENTS, ...o.env }, stdout: "pipe", stderr: "pipe" });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 };
 const json = (s: string) => JSON.parse(s.trim().split("\n").pop()!);
@@ -276,4 +280,37 @@ describe("setup steps (non-interactive)", () => {
     expect(await check()).toMatchObject({ ok: true, advice: true, detail: `on, but ${why}`, hint: expect.stringContaining("stalledAfterMs to 60000 or more") });
     expect(step()).toMatchObject({ ok: true, advice: true, detail: "on: an agent whose work hasn't changed for 30 s gets a stalled notice, and is stopped after 45 min", hint: expect.stringContaining(why) });
   }, 60_000);
+});
+
+describe("setup agent on a host whose PATH has codex, claude and hermes (beside node, as Homebrew has them)", () => {
+  let leak: LeakyPath;
+  let home: string;
+  let repo: string;
+  beforeEach(() => {
+    leak = leakyHostPath();
+    home = mkdtempSync(join(tmpdir(), "capcomd-setup-leak-home-"));
+    repo = mkdtempSync(join(tmpdir(), "capcomd-setup-leak-repo-"));
+    Bun.spawnSync(["git", "init", "-q", "-b", "main"], { cwd: repo });
+  });
+  afterEach(() => {
+    leak.restore();
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  test("the inherited tools are not found; one named explicitly is", () => {
+    expect(Bun.which("hermes", { PATH: process.env.PATH })).toBe(join(leak.dir, "hermes")); // the leak is real: the child inherits this PATH
+    const env = { HOME: home, CAPCOMD_HOME: join(home, ".capcomd") };
+    const r = json(run(["setup", "agent", "--yes", "--json"], { cwd: repo, env }).out);
+    expect(r.ok).toBe(true);
+    const names = r.steps.map((s: any) => s.step);
+    expect(names).not.toContain("hermes");
+    expect(names).not.toContain("claude plugin");
+    expect(names).not.toContain("codex plugin");
+    expect(JSON.stringify(r)).not.toContain(leak.dir);
+    expect(r.steps.find((s: any) => s.step === "agent skill").detail).toContain("claude mcp add capcomd -- capcomd mcp");
+    // Named explicitly, the same hermes is found (and not set up yet: there's no Hermes home here).
+    const named = json(run(["setup", "agent", "--yes", "--json"], { cwd: repo, env: { ...env, CAPCOMD_HERMES_CLI: join(leak.dir, "hermes") } }).out);
+    expect(named.steps.find((s: any) => s.step === "hermes")).toMatchObject({ ok: false, detail: expect.stringContaining(join(leak.dir, "hermes")) });
+  });
 });

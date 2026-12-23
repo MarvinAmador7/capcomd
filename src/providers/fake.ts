@@ -81,15 +81,16 @@ function hidePathTools(env: Record<string, string>, hide: string[] | undefined):
   return { ...env, PATH: env.PATH.split(":").map((dir) => visibleDir(dir, hide)).join(":") };
 }
 function withHostShims(env: Record<string, string>, hide?: string[]): Record<string, string> {
-  env = hidePathTools(env, hide);
   const d = hostShimDir();
-  if (!d) return env;
+  if (!d) return hidePathTools(env, hide);
   // VM scripts call node (and npm next to it); the host's may live outside the minimal PATH (Homebrew, nvm):
-  // add its real directory, never a link to it (scripts derive npm from `dirname $(command -v node)`).
-  const node = Bun.which("node");
+  // add its directory, never a link to node alone (scripts derive npm from `dirname $(command -v node)`).
+  const node = Bun.which("node", { PATH: process.env.PATH ?? "" });
   const nodeDir = node ? dirname(node) : null;
-  // Last, as a fallback only: a script's own node (e.g. a VM image's) must win.
-  return { ...env, PATH: [d, env.PATH ?? process.env.PATH ?? "/usr/bin:/bin", nodeDir].filter(Boolean).join(":") };
+  // Last, as a fallback only: a script's own node (e.g. a VM image's) must win. The hide list applies to the whole
+  // PATH, this fallback included: Homebrew's node shares /opt/homebrew/bin with codex, bun and the rest, so adding
+  // that directory back as it is would bring a hidden tool back.
+  return hidePathTools({ ...env, PATH: [d, env.PATH ?? process.env.PATH ?? "/usr/bin:/bin", nodeDir].filter(Boolean).join(":") }, hide);
 }
 
 interface FakeVm {

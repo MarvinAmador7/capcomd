@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { homedir, userInfo } from "os";
+import { accountHome } from "./account-home";
 import { capcomdHome, withProcessHome } from "../utils/home";
 
 export interface CapcomdConfig {
@@ -83,12 +84,20 @@ export const userConfigPath = (source: Source = process.env) => join(capcomdHome
 const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
 
 /**
- * The nearest .capcomd/config.json from `cwd` upward. Stops at $HOME and at the account's own home folder (a scratch
- * HOME must not let the walk reach the real ~/.capcomd), or the filesystem root; capcomd's user config (this one's, or
- * the account's) is never a project's.
+ * The nearest .capcomd/config.json from `cwd` upward. Stops at $HOME (env's and this process's) and at the account's own
+ * home folder, wherever they lie (a scratch HOME, `/` included, must not let the walk reach the real ~/.capcomd), or the filesystem root.
+ * capcomd's user configs (HOME's, CAPCOMD_HOME's and the account home's, by real path, so links to them too) are passed
+ * over, never a project's. A home's .capcomd/config.json is never looked at.
+ *
+ * `account` is the account's home from the account database (not HOME, which Bun's userInfo follows): asked once per
+ * call, before anything is looked at (`accountHome` itself looks up once per process). When it can't say (null), no
+ * folder is known not to be that home, so nothing is a project's (fail closed).
  */
-export function projectConfigPath(cwd = process.cwd(), env: Source = process.env): string | null {
-  const homes = new Set([env.HOME || homedir(), userInfo().homedir].map(real));
+export function projectConfigPath(cwd = process.cwd(), env: Source = process.env, account: () => string | null = accountHome): string | null {
+  const a = account();
+  if (a === null) return null;
+  // This process's own home too (under Bun its HOME, which `env` may not be): its config is a user's as well.
+  const homes = new Set([env.HOME || homedir(), a, processHome()].filter((h): h is string => !!h).map(real));
   const userConfigs = new Set([userConfigPath(env), ...[...homes].map((h) => join(h, ".capcomd", "config.json"))].map(real));
   for (let d = resolve(cwd); ; d = dirname(d)) {
     // At a home the walk ends without looking: its .capcomd/config.json is the user's, never a project's.
@@ -98,6 +107,8 @@ export function projectConfigPath(cwd = process.cwd(), env: Source = process.env
     if (dirname(d) === d) return null;
   }
 }
+
+const processHome = () => { try { return userInfo().homedir; } catch { return null; } };
 
 export function readConfig(path: string | null): CapcomdConfig {
   if (!path || !existsSync(path)) return {};
