@@ -27,6 +27,59 @@ final class ProjectSetupFlowTests: XCTestCase {
 
   // MARK: picking a folder
 
+  func testAutomaticPickUsesPreferencesAndDoesNotReconfigureAnExistingProject() async {
+    var i = ready
+    i.agents[0].auth = "apikey"
+    i.agents[0].places = [.init(sandbox: "docker", loggedIn: true, how: "api_key"), .init(sandbox: "boxd", loggedIn: false)]
+    let r = await rig([i])
+    r.store.prefs.newProjectBudget = "20.00"
+    r.store.prefs.gitignoreCapcomd = true
+    let used = await r.flow.pick(i.path, automatic: true)
+    XCTAssertTrue(used)
+    XCTAssertNil(r.flow.screen(goal: "", sandbox: nil))
+    XCTAssertEqual(r.store.prefs.startRepo, i.root)
+    XCTAssertEqual(r.daemon.setups.first?.request, ProjectSetupRequest(path: i.path, mode: "pr", target: "main", agents: ["claude"],
+                                                                       budgetUsd: 20, expectRepo: i.repo, gitignore: r.store.projectGitSupported))
+    i.configured = true
+    r.daemon.inspections[i.path] = i
+    _ = await r.flow.pick(i.path, automatic: true)
+    XCTAssertEqual(r.daemon.setups.count, 1)
+  }
+
+  func testAutomaticPickNeedsKnownBranchAndNeverWritesOnLoginRefresh() async {
+    var i = ready
+    i.defaultBranch = nil
+    i.ghReady = false
+    let r = await rig([i])
+    let used = await r.flow.pick(i.path, automatic: true)
+    XCTAssertFalse(used)
+    XCTAssertTrue(r.flow.waitingForGitHub)
+    XCTAssertEqual(r.flow.screen(goal: "", sandbox: nil)?.phase, .form)
+    r.daemon.inspections[i.path] = ready
+    await r.flow.refresh()
+    XCTAssertFalse(r.flow.waitingForGitHub)
+    XCTAssertTrue(r.daemon.setups.isEmpty)
+  }
+
+  func testAutomaticPickShowsARefusalWithoutRetryingOrStarting() async {
+    let r = await rig()
+    r.daemon.setupAnswers = [ProjectSetupRefused.invalid("Choose a different branch.", field: "target")]
+    let used = await r.flow.pick(ready.path, automatic: true)
+    XCTAssertFalse(used)
+    XCTAssertEqual(r.daemon.setups.count, 1)
+    XCTAssertEqual(r.flow.screen(goal: "", sandbox: nil)?.rows.first { $0.id == "target" }?.note?.text, "Choose a different branch.")
+    XCTAssertEqual(r.store.prefs.startRepo, "/Users/me/src/old")
+  }
+
+  func testLoginRefreshFailureKeepsTheOriginGuard() async {
+    let r = await rig()
+    await r.flow.pick(ready.path)
+    r.daemon.inspectAnswers = [URLError(.timedOut)]
+    await r.flow.refresh()
+    _ = await r.flow.submit(goal: "") { _ in false }
+    XCTAssertEqual(r.daemon.setups.first?.request.expectRepo, ready.repo)
+  }
+
   func testASetUpProjectBecomesWhereRunsGoAtOnce() async {
     var configured = ready; configured.path = "/Users/me/src/app/src"; configured.root = "/Users/me/src/app"; configured.configured = true
     let r = await rig([configured])

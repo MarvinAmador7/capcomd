@@ -117,10 +117,43 @@ extension CapcomdStore {
 
   public func discardSteer(agentId: String, id: String) { outbox[agentId]?.removeAll { $0.id == id }; changed() }
 
+  /// Wake events can be replayed. Ask health for the current state instead of replaying
+  /// old banners. The engine becoming ready can still leave actors recovering.
+  func checkRecovery() {
+    guard let daemonInfo else { return }
+    recoveryCheck?.cancel()
+    recoveryCheck = Task { [weak self] in
+      while !Task.isCancelled {
+        let health = try? await daemonInfo.health()
+        guard let self, !Task.isCancelled, !self.daemonUnreachable else { return }
+        if let health {
+          let previous = self.recovery
+          self.recovery = health.recovery
+          if previous != self.recovery { self.changed() }
+          if self.recovery == nil {
+            if previous != nil {
+              self.rereadThreads(runs: self.threadStreamRuns)
+              await self.refreshRunOptions()
+            }
+            return
+          }
+        }
+        try? await Task.sleep(for: .seconds(3))
+      }
+    }
+  }
+
   /// Capabilities and skills, read once per daemon connection (cheap; the view asks when the thread opens).
   public func refreshDaemonInfo() async {
     guard let daemonInfo else { return }
-    if let h = try? await daemonInfo.health() { capabilities = h.capabilities; daemonVersion = h.version }
+    if let h = try? await daemonInfo.health() {
+      capabilities = h.capabilities; daemonVersion = h.version
+      if let text = h.recovery, !daemonUnreachable {
+        recovery = text
+        checkRecovery()
+      }
+      changed()
+    }
     do { skills = .loaded(try await daemonInfo.skills()) }
     catch { skills = .unavailable(error as? DetailUnavailable ?? .failed("Couldn't reach capcomd")) }
     await refreshRunOptions()

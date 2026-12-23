@@ -484,11 +484,16 @@ private struct ProjectScreen: View {
           .environment(\.colorScheme, .dark)
           .rise(0)
       }
-      Text("Agents work on branches of their own. Nothing reaches your main branch unless you merge it.")
+      Text("New projects use pull requests when the GitHub CLI is signed in, or direct pushes otherwise.")
         .font(OnboardType.text(13)).foregroundStyle(OnboardColor.muted).padding(.top, 18).enter(3)
     }
     .frame(width: 680, alignment: .leading)
     .offset(x: 260, y: 104)
+    .onChange(of: model.app.setup.isOpen) { _, open in
+      guard !open, !model.projectChecking, let picked = model.flow.project,
+            model.app.startRepo == picked else { return }
+      model.flow.projectReady = true
+    }
   }
 }
 

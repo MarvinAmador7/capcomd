@@ -199,7 +199,7 @@ extension DeskModel {
     var state = await store.startRun(goal: goal, store.newRunChoice(goalSetup: np.form.goalSetup))
     if case .needsRepo = state, let folder = await chooseFolder() {
       // A folder that isn't set up shows its next steps (the goal stays: Set Up and Start); a set-up one takes the run.
-      if await setupFlow.pick(folder) {
+      if await setupFlow.pick(folder, automatic: true) {
         syncBranches()
         state = await store.startRun(goal: goal, store.newRunChoice(goalSetup: nil))
       } else { state = .idle }
@@ -224,16 +224,15 @@ extension DeskModel {
     if let planner = columns.first { scroll(to: planner, animated: false) }
   }
 
-  /// + › Choose Project Folder…, and Choose Another Folder… on the setup: a set-up project becomes where new runs go;
-  /// any other folder shows its next steps in the tool row's place.
-  package func chooseProjectFolder() {
+  /// The normal picker applies the defaults. The optional setup command lets the person review them first.
+  package func chooseProjectFolder(automatic: Bool = true) {
     Task { [weak self] in
       guard let self, let f = await self.chooseFolder() else { return }
-      await self.pickFolder(f)
+      await self.pickFolder(f, automatic: automatic)
     }
   }
-  package func pickFolder(_ path: String) async {
-    _ = await setupFlow.pick(path)
+  package func pickFolder(_ path: String, automatic: Bool = true) async {
+    if await setupFlow.pick(path, automatic: automatic) { newProject?.focusSerial += 1 }
     syncBranches()
     newProjectChanged()
   }

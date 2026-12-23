@@ -125,6 +125,10 @@ package final class SettingsModel {
     set { store.prefs.gitignoreCapcomd = newValue; bump() }
   }
   package var gitignoreSupported: Bool { _ = revision; return store.projectGitSupported }
+  package var newProjectBudget: String {
+    get { _ = revision; return store.prefs.newProjectBudget }
+    set { store.prefs.newProjectBudget = newValue; bump() }
+  }
   package var botFaces: Bool {
     get { _ = revision; return store.prefs.botFaces }
     set { store.prefs.botFaces = newValue; bump() }

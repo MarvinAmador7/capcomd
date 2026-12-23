@@ -88,6 +88,7 @@ struct SidebarFooter: View {
     HStack(spacing: 2) {
       HomePlaceButton()
       Spacer(minLength: 0)
+      RunWorkButton()
       TeamButton()
       HistoryButton(size: Theme.Desk.Side.button)
       SettingsButton(size: Theme.Desk.Side.button)
@@ -135,10 +136,19 @@ struct NeedsHand: View {
   }
 }
 
-/// History: no screen yet, so it's there but disabled (RexNotes keeps its place in the footer and the rail).
+/// Older daemons have no board or evidence routes.
 struct HistoryButton: View {
+  @Environment(DeskModel.self) private var model
   let size: CGFloat
   var body: some View {
+    if !model.workSections.isEmpty, model.store.workSource != nil {
+      BoardHistoryButton(size: size)
+    } else {
+      placeholder
+    }
+  }
+
+  private var placeholder: some View {
     Button {} label: {
       Image(systemName: "clock.arrow.circlepath").font(.system(size: 14)).foregroundStyle(Theme.Desk.tertiary)
         .frame(width: size, height: size)

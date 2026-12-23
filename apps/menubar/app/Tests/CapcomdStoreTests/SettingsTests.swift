@@ -6,6 +6,7 @@ import Foundation
 final class FakeSettingsDaemon: DaemonInfoFetching, @unchecked Sendable {
   var caps: Set<String> = [Capability.runsOptions, Capability.runsOptionsSandbox, Capability.logins, Capability.environments, Capability.service]
   var version: String? = "0.6.0"
+  var recovery: String?
   var down = false
   var rejects = false
   var loginList: [LoginInfo] = []
@@ -13,7 +14,7 @@ final class FakeSettingsDaemon: DaemonInfoFetching, @unchecked Sendable {
   var svc = ServiceInfo(installed: true, loaded: true)
   var options = RunOptions()
   func capabilities() async throws -> Set<String> { caps }
-  func health() async throws -> DaemonHealth { if down { throw Boom() }; return DaemonHealth(version: version, capabilities: caps) }
+  func health() async throws -> DaemonHealth { if down { throw Boom() }; return DaemonHealth(version: version, capabilities: caps, recovery: recovery) }
   func skills() async throws -> [SkillInfo] { [] }
   func runOptions(repo: String?) async throws -> RunOptions { if down { throw Boom() }; return options }
   func logins() async throws -> [LoginInfo] { try check(); return loginList }

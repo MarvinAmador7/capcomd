@@ -6,6 +6,10 @@ import Foundation
 // so the view only draws. Platform-neutral, like the rest of the store.
 
 extension UIPreferences {
+  public var newProjectBudget: String {
+    get { store.string(forKey: "newProjectBudget") ?? SetupAnswers.defaultBudget }
+    set { store.set(newValue, forKey: "newProjectBudget") }
+  }
   /// Settings › General › New projects: add `.capcomd/` to a project's .gitignore when the app sets it up. Off by
   /// default (commit it, so everyone on the project shares the setup).
   public var gitignoreCapcomd: Bool {
@@ -164,6 +168,7 @@ public enum SetupOutcome: Sendable, Hashable {
 public final class ProjectSetupFlow {
   struct Session {
     let id: Int
+    var automatic = false
     var path: String
     /// The project new runs went to before the first pick: Cancel goes back to it.
     let previousRepo: String?
@@ -193,18 +198,23 @@ public final class ProjectSetupFlow {
   public var isOpen: Bool { session != nil }
   /// The folder being set up.
   public var path: String? { session?.path }
+  /// A negative GitHub status can outlive a successful Terminal login by the daemon's 30 s cache interval.
+  package var waitingForGitHub: Bool {
+    guard let i = session?.inspection else { return false }
+    if Self.problem(i) == ProjectProblem.noOrigin { return store.projectPublishOptions?.ghReady == false }
+    return i.github != nil && !i.ghReady
+  }
   public var answers: SetupAnswers? { session?.answers }
   public var publishAnswers: PublishAnswers? { session?.publish }
 
   /// The person picked `path` (the + menu's Choose Project Folder…, Choose Another Folder…, or the folder asked for when
-  /// capcomd has no default project). A set-up project becomes where new runs go at once; any other folder shows its
-  /// next steps. An older capcomd (no `projects.setup`) takes the folder as before. Returns true when new runs now go
-  /// to it.
+  /// capcomd has no default project). A configured project becomes where new runs go. Automatic picks apply
+  /// defaults once, falling back to the card when a decision is needed. Returns true when new runs go here.
   @discardableResult
-  public func pick(_ path: String) async -> Bool {
+  public func pick(_ path: String, automatic: Bool = false) async -> Bool {
     nextId += 1
     let id = nextId
-    session = Session(id: id, path: path, previousRepo: session?.previousRepo ?? store.prefs.startRepo)
+    session = Session(id: id, automatic: automatic, path: path, previousRepo: session?.previousRepo ?? store.prefs.startRepo)
     store.clearStart()
     changed()
     await store.inspectProject(path: path)
@@ -216,6 +226,14 @@ public final class ProjectSetupFlow {
       return await use(i.root ?? path)
     case .loaded(let i):
       await take(i)
+      guard session?.id == id else { return false }
+      // Only an explicit folder pick may write defaults. Refreshes and retries never write.
+      if automatic, !i.configured, i.github != nil, i.repo != nil, let a = session?.answers,
+         primaryEnabled(i, a, sandbox: nil) {
+        let result = await submit(goal: "") { _ in false }
+        if result == .setUp { return true }
+      }
+      if session?.id == id { session?.automatic = false }
     default: break
     }
     changed()
@@ -232,9 +250,9 @@ public final class ProjectSetupFlow {
 
   /// Looks at the folder again (back from Terminal after a GitHub CLI login): the answers stay where they still apply.
   public func refresh() async {
-    guard let s = session, s.inspection != nil, !isSaving, !isPublishing else { return }
+    guard let s = session, s.inspection != nil, !isSaving, !isPublishing, !store.initializingGit else { return }
     await store.inspectProject(path: s.path)
-    guard session?.id == s.id, case .loaded(let i) = store.projectInspect else { changed(); return }
+    guard session?.id == s.id, !isSaving, !isPublishing, case .loaded(let i) = store.projectInspect else { changed(); return }
     // Set up in Terminal meanwhile (Open in Terminal): it's the project now.
     if i.configured && i.canSetUp { _ = await use(i.root ?? s.path); return }
     await take(i)
@@ -274,10 +292,10 @@ public final class ProjectSetupFlow {
   public func submit(goal: String, start: (String) async -> Bool) async -> SetupOutcome {
     guard let s = session, let i = s.inspection, let a = s.answers, primaryEnabled(i, a, sandbox: nil) else { return .showing }
     let budget: Double?
-    if spendCapShown(i, a, sandbox: store.startSandbox?.name), case .amount(let v) = a.budgetValue { budget = v } else { budget = nil }
+    if needsBudget(i, a, sandbox: nil), case .amount(let v) = a.budgetValue { budget = v } else { budget = nil }
     changed()
     await store.setUpProject(path: s.path, mode: a.mode, target: a.target, agents: a.agents, budgetUsd: budget,
-                             gitignore: store.projectGitSupported && store.prefs.gitignoreCapcomd)
+                             gitignore: store.projectGitSupported && store.prefs.gitignoreCapcomd, inspection: i)
     guard session?.id == s.id else {
       // Cancelled while it was on its way: it may have been set up, but new runs go back to the previous project.
       if case .done = store.projectSetup { store.prefs.startRepo = s.previousRepo; store.resetProjectSetup(); await store.refreshRunOptions() }
@@ -344,6 +362,7 @@ public final class ProjectSetupFlow {
   private func sync(_ i: ProjectInspection) {
     guard let touched = session?.touched else { return }
     var fresh = SetupAnswers(i)
+    fresh.budget = store.prefs.newProjectBudget
     if let before = session?.answers {
       if touched.contains("target"), Self.targets(i).contains(before.target) { fresh.target = before.target }
       if touched.contains("mode"), before.mode == "direct" || i.pullRequestsAvailable { fresh.mode = before.mode }
@@ -400,12 +419,17 @@ public final class ProjectSetupFlow {
         && (sandbox == nil || !ag.places.contains { $0.sandbox == sandbox } || ag.places.contains { $0.sandbox == sandbox && $0.how == "api_key" })
     }
   }
-  func spendCapShown(_ i: ProjectInspection, _ a: SetupAnswers, sandbox: String?) -> Bool { !Self.billing(i, a, sandbox: sandbox).isEmpty }
+  private func needsBudget(_ i: ProjectInspection, _ a: SetupAnswers, sandbox: String?) -> Bool {
+    // Automatic setup writes a project-wide cap before the new project's run options are loaded.
+    // A place selected for the previous project must not suppress it.
+    if session?.automatic == true { return i.budgetAsked(for: a.agents) }
+    return !Self.billing(i, a, sandbox: sandbox ?? store.startSandbox?.name).isEmpty
+  }
 
   func primaryEnabled(_ i: ProjectInspection, _ a: SetupAnswers, sandbox: String?) -> Bool {
     guard i.canSetUp, !a.agents.isEmpty, !a.target.trimmingCharacters(in: .whitespaces).isEmpty, !isSaving else { return false }
     if a.mode == "pr" && !i.pullRequestsAvailable { return false }
-    if spendCapShown(i, a, sandbox: sandbox ?? store.startSandbox?.name), a.budgetValue == .invalid { return false }
+    if needsBudget(i, a, sandbox: sandbox), a.budgetValue == .invalid { return false }
     return true
   }
 
@@ -416,7 +440,7 @@ public final class ProjectSetupFlow {
   public func screen(goal: String, sandbox: String?) -> SetupScreen? {
     guard let s = session else { return nil }
     let fallbackName = (s.path as NSString).lastPathComponent
-    guard let i = s.inspection else {
+    guard let i = s.inspection, !s.automatic else {
       if case .failed(let m) = store.projectInspect {
         return SetupScreen(phase: .attention, name: fallbackName, header: "\(fallbackName) couldn't be checked.", callout: [SetupSpan(m)],
                            chooseAnother: true, primary: SetupButton("Try Again", .tryAgain))

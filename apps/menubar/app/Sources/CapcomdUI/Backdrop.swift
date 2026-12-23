@@ -1,11 +1,23 @@
 #if canImport(SwiftUI) && os(macOS)
 import AppKit
+import SwiftUI
 import CoreGraphics
 import CapcomdStore
 
 // The AppKit half of BackdropMode (CapcomdStore/Backdrop.swift): what the call sites that bring a window forward do
 // instead when the app is launched `-capcomd.backdrop YES` (the e2e harness's test copy). Without the flag each of these is
 // exactly the call it replaced.
+
+/// The harness copy uses its own HOME and daemon. Terminal login commands still run in the user's shell.
+package struct PreviewAccountNotice: View {
+  package init() {}
+  package var body: some View {
+    if Bundle.main.bundleIdentifier == "dev.capcomd.app.e2e" {
+      Label("Preview uses test accounts. Terminal logins apply to the regular app.", systemImage: "info.circle")
+        .font(.callout).foregroundStyle(.secondary)
+    }
+  }
+}
 
 package extension BackdropMode {
   /// One below a normal window's level: under every other app's windows (they are all at `.normal` or above), yet not a

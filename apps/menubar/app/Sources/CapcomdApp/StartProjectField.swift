@@ -83,8 +83,6 @@ struct StartProjectField: View {
       // AppKit makes the first text field first responder whenever the panel window becomes key; undo that on open.
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
         DispatchQueue.main.async { if goal.isEmpty { focused = false; NSApp.keyWindow?.makeFirstResponder(nil) } }
-        // Back from Terminal (a GitHub CLI login, `capcomd setup project`): look at the folder again.
-        if model.setup.isOpen { Task { await model.setup.refresh() } }
       }
       line(state, branches: showBranches)
     }
@@ -180,6 +178,7 @@ struct StartProjectField: View {
   private var addMenu: some View {
     ComposerAddMenu {
       Button("Choose Project Folder…") { model.chooseProjectFolder() }
+      Button("Set Up with Options…") { model.chooseProjectFolder(automatic: false) }
       if model.startRepo != nil { Button("Use the Default Project") { model.startRepo = nil } }
       Divider()
       Button("Settings…") { SettingsWindow.open(openSettings, host: model.settings.host) }

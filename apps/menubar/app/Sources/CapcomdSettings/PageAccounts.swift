@@ -14,6 +14,7 @@ struct AccountsPage: View {
     let live = model.connection.live
     let rows = model.loginRows
     SPage {
+      PreviewAccountNotice()
       ForEach(model.accountProviders, id: \.self) { provider in
         let mine = rows.filter { $0.provider == provider }
         if !mine.isEmpty {

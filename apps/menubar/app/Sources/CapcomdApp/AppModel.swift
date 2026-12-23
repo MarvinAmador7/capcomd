@@ -195,7 +195,7 @@ final class AppModel {
     if case .needsRepo = state, let folder = await ProjectFolderPicker.choose() {
       // A folder that isn't set up yet shows its next steps in the composer (the goal stays: Set Up and Start). A set-up
       // one takes the run, with the project's own drivers (the daemon's, without a project, may have had none to offer).
-      guard await setup.pick(folder) else { return false }
+      guard await setup.pick(folder, automatic: true) else { return false }
       choice = store.newRunChoice(goalSetup: nil)
       state = await store.startRun(goal: goal, choice)
     }

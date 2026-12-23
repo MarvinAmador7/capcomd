@@ -1,3 +1,4 @@
+import { BoardPage } from "./contract";
 import { goalState } from "../core/goal-state";
 // HarnessSource over the Rivet scope actors: what `capcomd serve` exposes on the harness socket.
 import { existsSync, readFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { basename } from "node:path";
 import { client, existingActor, generateRunId } from "../core/relay";
 import { redactShapes } from "../agents/redact";
 import { listSkills, readSkill } from "../agents/skills";
-import { archiveRun, cancelAny, decideMerge, pauseAgents, recentRuns, restoreRun, resumeAgents, sendToAgent, TARGET_KV } from "../primitives/ops";
+import { archiveRun, asRelay, cancelAny, decideMerge, pauseAgents, recentRuns, restoreRun, resumeAgents, sendToAgent, TARGET_KV } from "../primitives/ops";
 import { mergeConfigFor } from "../merge/run-config";
 import { tracePath } from "../utils/tracing-simple";
 import { VERSION } from "../utils/self";
@@ -370,6 +371,13 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 				by.set(r.projectId, p);
 			}
 			return [...by.values()];
+		},
+		board: async (runId, since, next) => {
+			const s = await existingScope(runId);
+			if (!s) return null;
+			const page = BoardPage.parse(await s.board({ who: "driver", cmd: { action: "work", since, next } }).catch(asRelay));
+			for (const task of page.tasks) task.title = redactShapes(task.title);
+			return page;
 		},
 		agents: async (runId) => {
 			const indexed = runsIndex().some((r) => r.runId === runId);

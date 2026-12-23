@@ -398,13 +398,15 @@ extension CapcomdStore {
   /// lost answer reuses its Idempotency-Key, so it is set up once.
   /// `check` nil: not sent (the project's current check, else the one the daemon suggests; needs `projects.git`).
   /// `gitignore`: make sure git ignores `.capcomd/` in the checkout (`projects.git`).
-  public func setUpProject(path: String, mode: String, target: String, check: String? = nil, agents: [String], budgetUsd: Double? = nil, gitignore: Bool = false) async {
+  public func setUpProject(path: String, mode: String, target: String, check: String? = nil, agents: [String], budgetUsd: Double? = nil, gitignore: Bool = false, inspection: ProjectInspection? = nil) async {
     await ensureCapabilities()
     guard let projectSetter, projectSetupSupported else { projectSetup = .refused(message: Self.projectSetupNeedsUpdate, field: nil); changed(); return }
     if configureDenied { projectSetup = .refused(message: Self.projectSetupNeedsConfigure, field: nil); changed(); return }
     if case .saving = projectSetup { return }
     var expect: String?, check = check
-    if case .loaded(let i) = projectInspect, i.path == path || i.root == path {
+    // A background login check can be in flight. Pin the request to the origin the user actually saw.
+    let shown = inspection ?? { if case .loaded(let i) = projectInspect { return i }; return nil }()
+    if let i = shown, i.path == path || i.root == path {
       expect = i.repo
       // A daemon from before projects.git needs a check: the one it would have used.
       if check == nil, !projectGitSupported { check = i.values?.check ?? i.suggestedCheck }
