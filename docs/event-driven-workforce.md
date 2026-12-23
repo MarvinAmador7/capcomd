@@ -62,6 +62,10 @@ A lead can [read pending board decisions](task-contracts.md#review-pending-decis
 `task work --brief --next decision`. Handle the work you can decide locally. Use `task show` to
 check the evidence before acting. The corresponding `task wait --next decision` watches the same set.
 
+When several owners need the same ruling, [publish one outcome](task-contracts.md#share-a-decision-across-independent-owners)
+with `publishTo`. Each lead pins the exact revision using `task need` with `decision`. A single
+accepted ruling reaches each lead as a local offer. Local resolution and checks still apply.
+
 ### Durable responsibility
 
 Resume the same authorized agent when possible. A replacement planner gets a fresh ID, even

@@ -8,6 +8,7 @@ import {
   decisionActions,
   decisionSummary,
   dependencies,
+  publishers,
   inspectWork,
   WORK_SCAN,
   member,
@@ -36,6 +37,9 @@ export const BOARD_SQL = [
   "CREATE INDEX IF NOT EXISTS board_inbox ON board_access(principal,cursor)",
   "CREATE TABLE IF NOT EXISTS board_links (source TEXT, consumer TEXT, PRIMARY KEY(source,consumer))",
   "CREATE INDEX IF NOT EXISTS board_reverse ON board_links(consumer)",
+  // Shared rulings invalidate pinned revisions but never link ownership groups.
+  "CREATE TABLE IF NOT EXISTS board_publications (source TEXT, consumer TEXT, PRIMARY KEY(source,consumer))",
+  "CREATE INDEX IF NOT EXISTS board_publication_consumer ON board_publications(consumer)",
   "CREATE TABLE IF NOT EXISTS board_history (seq INTEGER PRIMARY KEY, task_id TEXT, body TEXT NOT NULL)",
   "CREATE INDEX IF NOT EXISTS board_thread ON board_history(task_id,seq)",
   "CREATE TABLE IF NOT EXISTS board_writes (idem TEXT PRIMARY KEY, hash TEXT, result TEXT)",
@@ -60,6 +64,12 @@ async function save(tx: RawAccess, w: Work, cmd: Command) {
       await tx.execute("INSERT INTO board_links VALUES " + batch.map(() => "(?,?)").join(","),
         ...batch.flatMap((source) => [source, w.taskId]));
     }
+  }
+  if (cmd.action === "revise" || cmd.action === "transfer" || cmd.action === "withdraw" ||
+      (cmd.action === "need" && cmd.decision)) {
+    await tx.execute("DELETE FROM board_publications WHERE consumer=?", w.taskId);
+    for (const source of publishers(w))
+      await tx.execute("INSERT INTO board_publications VALUES (?,?)", source, w.taskId);
   }
   // A lease, offer, checkpoint or decision only moves existing readers'
   // cursors. Rebuild membership when workers or addressed requests can change.
@@ -133,8 +143,9 @@ function graphReader(tx: RawAccess, board: Board): BoardReader {
       for (let i = 0; i < sources.length; i += 100) {
         const batch = sources.slice(i, i + 100);
         for (const row of await tx.execute(
-          "SELECT DISTINCT consumer FROM board_links WHERE source IN (" + batch.map(() => "?").join(",") + ")",
-          ...batch,
+          "SELECT consumer FROM board_links WHERE source IN (" + batch.map(() => "?").join(",") + ")" +
+          " UNION SELECT consumer FROM board_publications WHERE source IN (" + batch.map(() => "?").join(",") + ")",
+          ...batch, ...batch,
         )) {
           const id = String(row.consumer);
           if (!indexed.has(id)) consumers.add(id);
@@ -404,8 +415,10 @@ async function executeBoard(
     } else board.set(task.taskId, task);
     if (cmd.action === "accept") {
       for (const row of await tx.execute(
-        "SELECT w.body FROM board_links l JOIN board_work w ON w.task_id=l.consumer WHERE l.source=?",
-        task.taskId,
+        `SELECT body FROM board_work WHERE task_id IN (
+           SELECT consumer FROM board_links WHERE source=?
+           UNION SELECT consumer FROM board_publications WHERE source=?
+         )`, task.taskId, task.taskId,
       )) {
         const consumer = decode(row);
         board.set(consumer.taskId, consumer);
@@ -428,10 +441,10 @@ async function executeBoard(
     const result = { taskId, version: w.version, epoch: w.epoch, status: w.status, leaseUntil: w.leaseUntil, cursor: w.cursor };
     if (direct) changed.push(result);
     const data = cmd.action === "transfer" ? { from, to: cmd.to, reason: cmd.reason, anchor: cmd.task }
-      : cmd.action === "plan" ? cmd.tasks.find((t) => t.task === taskId) : direct ? cmd : { source: cmd.task };
+      : cmd.action === "plan" ? cmd.tasks.find((t) => t.task === taskId) : direct ? cmd : task?.owner === w.owner ? { source: cmd.task } : { shared: true };
     const candidate = cmd.action === "submit" ? w.outcomes.find(o => o.id === cmd.outcome)?.candidate : undefined;
     const revisions = cmd.action === "revise" ? w.outcomes.map(o => ({id:o.id,revision:o.revision})) : undefined;
-    const event = { ...result, id, at: now, by: who, action, data, candidate, revisions, ...(direct && proof ? { proof } : {}) };
+    const event = { ...result, id, at: now, by: direct || task?.owner === w.owner ? who : undefined, action, data, candidate, revisions, ...(direct && proof ? { proof } : {}) };
     await tx.execute("INSERT INTO board_history VALUES (?,?,?)", w.cursor, taskId, JSON.stringify(event));
   }
   if (cmd.action === "checkpoint" || cmd.action === "renew") {
@@ -462,7 +475,7 @@ async function executeBoard(
   if (task) {
     const target =
       cmd.action === "need"
-        ? (cmd.to ?? task.owner)
+        ? (cmd.decision ? null : cmd.to ?? task.owner)
         : cmd.action === "route" || cmd.action === "transfer"
           ? cmd.to
           : cmd.action === "submit" || (cmd.action === "respond" && cmd.declined)
