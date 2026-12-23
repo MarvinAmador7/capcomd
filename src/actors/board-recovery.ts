@@ -83,6 +83,7 @@ export async function recoveryContext(
     submission: o.candidate.id, commit: o.candidate.commit, contract: o.verify,
     by: o.candidate.by, epoch: o.candidate.epoch, artifact: o.candidate.artifact,
     inputs: o.candidate.inputs, resolutions: o.candidate.resolutions,
+    ...(o.candidate.handbacks ? { handbacks: o.candidate.handbacks } : {}),
     ...(o.candidate.repair ? { repair: o.candidate.repair } : {}),
     timeline, earlierHistory: history.length > timeline.length, untrusted: true,
     vfy: attempt ? String(attempt.op_id) : null, started: Number(attempt?.seq ?? 0),

@@ -145,6 +145,7 @@ Usage:
   Discover with work --brief --next claim, then show the chosen task. Follow more even on empty pages. Refresh at refreshAt.
   capcomd task take <runId> [--next claim] [--lease-ms MS] [--key K]   claim one ready contract with its full detail
   capcomd task wait <runId> --next ACTION [--timeout-ms MS]   ·   task stats <runId>   your effort and outcomes
+  For verify.handbacks, submit handbacks with each owned child output, revision and submission. Then verify the integration.
   Shared ruling: plan an outcome with publishTo, pin its output and revision with need.data.decision, then accept with ruling.
   capcomd task stats <runId> --data '{"scope":"run"}' --json   driver only, team effort per accepted outcome
   capcomd task options <runId> <wrk-id> --data '{"outcome":"ID","capabilities":["sql"]}'   owner compares repair paths without acting

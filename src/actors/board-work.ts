@@ -37,7 +37,7 @@ export const BOARD_SQL = [
   "CREATE INDEX IF NOT EXISTS board_inbox ON board_access(principal,cursor)",
   "CREATE TABLE IF NOT EXISTS board_links (source TEXT, consumer TEXT, PRIMARY KEY(source,consumer))",
   "CREATE INDEX IF NOT EXISTS board_reverse ON board_links(consumer)",
-  // Shared rulings invalidate pinned revisions but never link ownership groups.
+  // Shared rulings and submitted handbacks invalidate pins without joining ownership groups.
   "CREATE TABLE IF NOT EXISTS board_publications (source TEXT, consumer TEXT, PRIMARY KEY(source,consumer))",
   "CREATE INDEX IF NOT EXISTS board_publication_consumer ON board_publications(consumer)",
   "CREATE TABLE IF NOT EXISTS board_history (seq INTEGER PRIMARY KEY, task_id TEXT, body TEXT NOT NULL)",
@@ -66,7 +66,8 @@ async function save(tx: RawAccess, w: Work, cmd: Command) {
     }
   }
   if (cmd.action === "revise" || cmd.action === "transfer" || cmd.action === "withdraw" ||
-      (cmd.action === "need" && cmd.decision)) {
+      (cmd.action === "need" && cmd.decision) || (cmd.action === "submit" && cmd.handbacks) ||
+      (cmd.action === "reject" && w.outcomes.some(o => o.id === cmd.outcome && o.verify?.handbacks))) {
     await tx.execute("DELETE FROM board_publications WHERE consumer=?", w.taskId);
     for (const source of publishers(w))
       await tx.execute("INSERT INTO board_publications VALUES (?,?)", source, w.taskId);
@@ -381,7 +382,8 @@ async function executeBoard(
     if (!owns(task!, who)) return fail("forbidden", "Only the owner can accept a submission");
     if (!outcome?.verify || outcome.revision !== cmd.revision || outcome.candidate?.id !== cmd.submission)
       return fail("conflict", "No matching verification contract and submission");
-    if (!p.proof) return { pendingProof: true };
+    if (!p.proof) return { pendingProof: true,
+      ...(outcome.candidate.handbacks ? { handbacks: outcome.candidate.handbacks } : {}) };
     const event = (
       await tx.execute("SELECT seq FROM scope_events WHERE type='VERIFY_STARTED' AND idem_key=?", "start-" + cmd.vfy)
     )[0];

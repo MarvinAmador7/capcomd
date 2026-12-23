@@ -352,6 +352,75 @@ is illustrative. Never copy an input ID from a different assignment.
   `accept.required` with `vfy` for verified outcomes or `reason` for an owner decision. Accepted outcomes
   have neither draft. Authorization and lease checks still apply to every write.
 
+## Verify a handback
+
+A planner can request an integrated outcome from any holder who owns the contributing
+tasks. This works for a single owner too. Use one parent outcome per independently
+owned group. Each parent outcome can itself be handed back to the next owner.
+
+In the parent outcome, name the integration subject and the child outputs that must
+have passed their own checks. The optional `decisions` require the child to have
+resolved those exact shared revisions. A withdrawn question cannot satisfy one.
+
+```json
+{
+  "id": "report",
+  "expect": "Integrate ingestion and reports",
+  "verify": {
+    "ref": "assembled", "target": "trunk", "check": "integration",
+    "handbacks": [
+      {"output": "wrk-ingest.events", "check": "unit",
+       "decisions": [{"output": "wrk-policy.clock", "revision": 1}]},
+      {"output": "wrk-query.chart", "check": "query"}
+    ]
+  }
+}
+```
+
+1. Use actual branch names on the host. In a sandbox the verification subject must be
+   an authorized worker. Choose the worker producing the integrated commit. An
+   orchestrating lead can hold the parent task without producing a branch.
+2. The lead checks `submit.handbacks` on the parent. Read each child with `task show`
+   and copy its accepted output address, revision and submission ID. Complete the
+   parent's `submit.data` with the integrated commit, artifact and these pins.
+   Supply the current lease epoch separately. For example, the additional field is
+
+   ```json
+   {"handbacks": [
+     {"output": "wrk-ingest.events", "revision": 2, "submission": "act-INGEST"},
+     {"output": "wrk-query.chart", "revision": 1, "submission": "act-QUERY"}
+   ]}
+   ```
+
+3. Run the parent's named check **after submission**. The owner reads `task recover`
+   with the outcome and verification ID. Inspect `handbacks` and the integration
+   attempt before using `accept.data`. Acceptance repeats the checks. Use the
+   same key to retry a lost reply. A summary or a typed agent result grants no approval.
+
+The holder explicitly shares the listed child receipts with the parent task's readers.
+Each includes the child submission, revision, approving principal, commit, named check,
+verification and evidence IDs, original target SHA, combined tree and required decision
+offer IDs. The candidate identifies the submitting lead. The child's private artifacts,
+other inputs, rationale and logs stay on its task. A parent may request up to 16 distinct
+outputs and 8 decision pins per output, subject to the normal task size limits.
+
+The owner can inspect `handbackIssues` for each affected output.
+
+- `handback_not_integrated` means the accepted commit is absent from both the candidate's
+  and target's ancestry. Reject, integrate the missing commit, resubmit and verify.
+  A rewritten or squashed child commit needs a new child receipt. Ancestry establishes
+  provenance. The integration check must still exercise the behavior.
+- `handback_history_unavailable` means the verifier's local history could not establish
+  inclusion. Verify again with a fresh key to rebuild the local history.
+- `invalid_handback_evidence` means the recorded approval no longer has matching sealed
+  evidence or a conflicting result exists. Restore the evidence or revise the affected child.
+
+A moving target requires a fresh parent check. Existing local receipts retain their
+original subjects. Revising a bound child or one of its consumed decisions invalidates
+the parent submission, including an accepted one. Independent outcomes remain accepted.
+Transfer of review responsibility preserves submitted receipts and leaves child ownership
+intact. Rejection detaches the rejected submission's pins. A repair must submit current pins.
+
 ## Repair one outcome
 
 When a verification returns a failure, the owner can find the affected submission by verification ID.
