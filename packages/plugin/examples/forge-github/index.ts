@@ -53,10 +53,12 @@ class GitHubForge implements Forge {
       }
       return { status: "failed", reason: r.stderr.trim() || `git push exited ${r.code}`, retryable: /could not resolve host|timed out/i.test(r.stderr) };
     }
-    // PR mode: the branch is pushed; find or create the PR, then merge it at exactly the head the kernel checked.
-    const pr = (await this.findPullRequest({ remote: req.remote, head: req.branch, base: req.target }, c))
-      ?? (await this.openPullRequest({ remote: req.remote, head: req.branch, base: req.target, title: req.subject, body: req.body }, c));
-    if (pr.state === "merged") return { status: "merged", sha: pr.mergeSha ?? req.sha, already: true, how: "pr", pr: pr.number };
+    // PR mode: the branch is pushed; find or create the PR, then merge it at exactly the head the kernel checked. A merged
+    // PR is this landing only when it merged this very head: one of another head is earlier work, and this head gets its own.
+    const head = req.branchSha ?? req.sha;
+    const found = await this.findPullRequest({ remote: req.remote, head: req.branch, base: req.target }, c);
+    if (found?.state === "merged" && found.headSha === head) return { status: "merged", sha: found.mergeSha ?? req.sha, already: true, how: "pr", pr: found.number };
+    const pr = found?.state === "open" ? found : await this.openPullRequest({ remote: req.remote, head: req.branch, base: req.target, title: req.subject, body: req.body }, c);
     const deadline = Date.parse(c.deadline);
     while (Date.now() < deadline && !c.signal.aborted) {
       const m = await this.req<{ merged?: boolean; sha?: string; message?: string }>("PUT", `/repos/${repo}/pulls/${pr.number}/merge`, c, { merge_method: req.strategy, sha: req.branchSha ?? req.sha, commit_title: req.subject, commit_message: req.body });
@@ -82,10 +84,11 @@ class GitHubForge implements Forge {
     const repo = repoOf(input.remote);
     if (!repo) return null;
     const owner = repo.split("/")[0];
-    const r = await this.req<Array<{ number: number; html_url?: string; state: "open" | "closed"; merged_at: string | null; merge_commit_sha?: string | null }>>("GET", `/repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${input.head}`)}&base=${encodeURIComponent(input.base)}&per_page=10`, c);
+    const r = await this.req<Array<{ number: number; html_url?: string; state: "open" | "closed"; merged_at: string | null; merge_commit_sha?: string | null; head?: { sha?: string } }>>("GET", `/repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${input.head}`)}&base=${encodeURIComponent(input.base)}&per_page=10`, c);
     if (r.status !== 200 || !r.json) throw new GitHubHttpError(r.status, r.text, false);
-    const pick = r.json.find((p) => p.merged_at) ?? r.json.find((p) => p.state === "open");
-    return pick ? { number: pick.number, url: pick.html_url ?? null, state: pick.merged_at ? "merged" : pick.state, head: input.head, base: input.base, mergeSha: pick.merged_at ? pick.merge_commit_sha ?? null : null } : null;
+    // An open PR first (it has the branch's head now), then the latest merged one (a replay), with the head it has.
+    const pick = r.json.find((p) => p.state === "open") ?? r.json.find((p) => p.merged_at);
+    return pick ? { number: pick.number, url: pick.html_url ?? null, state: pick.merged_at ? "merged" : pick.state, head: input.head, base: input.base, mergeSha: pick.merged_at ? pick.merge_commit_sha ?? null : null, headSha: pick.head?.sha ?? null } : null;
   }
 
   async publishRepository(input: { path: string; owner: string | null; name: string; visibility: "private" | "public" }, c: SeamCall) {

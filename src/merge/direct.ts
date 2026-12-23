@@ -6,7 +6,7 @@ import type { MergeConfig } from "./config";
 import { taskKey, withRepoFile } from "./config";
 import type { Git } from "./git";
 import { hostGit } from "./host-git";
-import { cloneDir, findExistingMerge, openClone, withCloneLock, withWorktree } from "./repo";
+import { HEAD_TRAILER, cloneDir, landingFor, openClone, withCloneLock, withWorktree } from "./repo";
 import { integrate as integrateBranch } from "./integrate";
 import { checksFailReason, checksFailure, runTests, type ChecksResult } from "./verify";
 import type { Integration, MergeOutcome, MergeRequest, MergeTimings } from "./types";
@@ -27,12 +27,12 @@ const span = <T>(name: string, req: MergeRequest, fn: () => Promise<T>) =>
 /** The forge's direct land of `sha` onto the target (docs/spec/plugin-api.md §7.4): a CAS on `targetSha`, and with
  *  `branchSha` the branch leased at it in the same atomic push. Serialized with the clone's other git work. A land that
  *  rejects (cancelled at its deadline, or a forge's error) is a failed push, as a push git refused was before. */
-async function landDirect(forge: Forge, cfg: MergeConfig, req: MergeRequest, cloneName: string, git: Git, o: { sha: string; targetSha: string; branchSha?: string; subject?: string }): Promise<LandOutcome> {
+async function landDirect(forge: Forge, cfg: MergeConfig, req: MergeRequest, cloneName: string, git: Git, o: { sha: string; targetSha: string; head: string; branchSha?: string; subject?: string }): Promise<LandOutcome> {
   const key = taskKey(req.runId, req.taskId);
   const r: LandRequest = {
     runId: req.runId, mrgId: req.gate?.merge.mrgId ?? key, remote: cfg.remote, repo: cfg.github.repo, branch: req.branch, target: req.target,
     sha: o.sha, targetSha: o.targetSha, ...(o.branchSha ? { branchSha: o.branchSha, leaseBranch: true } : {}), mode: "direct", strategy: cfg.strategy,
-    subject: o.subject ?? `capcomd ${key}`, body: "", trailers: { "Capcomd-Task": key }, workdir: git.cwd,
+    subject: o.subject ?? `capcomd ${key}`, body: "", trailers: { "Capcomd-Task": key, [HEAD_TRAILER]: o.head }, workdir: git.cwd,
   };
   return withCloneLock(cfg, cloneName, () => span("merge.push", req, () => land(forge, r, { merge: cfg }, LAND_MS)
     .catch((e): LandOutcome => ({ status: "failed", reason: (e as Error)?.message ?? String(e), retryable: false }))));
@@ -85,11 +85,14 @@ export async function integrate(baseCfg: MergeConfig, req: MergeRequest, cloneNa
       // The worktree is at the target as this fetch saw it (a later fetch by another verify moves only the shared refs).
       const targetSha = (await git.ok(["rev-parse", "HEAD"])).trim();
       const taskSha = await git.revParse(`refs/remotes/origin/${req.branch}`);
-      const existing = await findExistingMerge(git, targetSha, taskSha, key);
-      if (existing) return { ok: false, outcome: { status: "merged", sha: existing.sha, already: true, how: existing.how, strategy: baseCfg.strategy, mode: "direct", attempts: 0 } };
+      // The head asked for first: a landing of another head never answers for this one.
+      if (taskSha && req.expectSha && taskSha !== req.expectSha) return { ok: false, outcome: { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` } };
+      const landed = await landingFor(git, targetSha, taskSha, key, req.expectSha);
+      if (landed && "refused" in landed) return { ok: false, outcome: { status: "failed", reason: `task branch ${req.branch} is gone and ${landed.refused}` } };
+      if (landed) return { ok: false, outcome: { status: "merged", sha: landed.existing.sha, already: true, how: landed.existing.how, strategy: baseCfg.strategy, mode: "direct", attempts: 0 } };
       if (!taskSha) return { ok: false, outcome: { status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}` } };
-      if (req.expectSha && taskSha !== req.expectSha) return { ok: false, outcome: { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` } };
       const { cfg, merged } = await integrateOn(git, baseCfg, req, targetSha, taskSha, t);
+      if (!merged.ok && merged.refused) return { ok: false, outcome: { status: "failed", reason: merged.refused } };
       if (!merged.ok) return { ok: false, conflictFiles: merged.files, targetSha, taskSha, outcome: { status: "conflict", files: merged.files, targetSha, taskSha } };
       const tree = (await git.ok(["rev-parse", "HEAD^{tree}"])).trim();
       // Handed to the caller: this callback, and so the worktree, lasts until it is released.
@@ -150,10 +153,15 @@ async function landVerified(baseCfg: MergeConfig, req: MergeRequest, cloneName: 
   const git = hostGit(dir);
   if ((await git.run(["cat-file", "-e", `${v.sha}^{commit}`])).code !== 0) return { fallback: "the verified commit isn't in the clone" };
   if (!(await git.isAncestor(v.targetSha, v.sha))) return { fallback: "the verified commit isn't on the target it was verified on" };
+  // A squash or merge commit the verify made records the head it integrated: it must be the head asked for.
+  if (v.sha !== req.expectSha && (v.how === "squash" || v.how === "merge-commit")) {
+    const recorded = (await git.run(["log", "-1", `--format=%(trailers:key=${HEAD_TRAILER},valueonly,separator=%x1d)`, v.sha])).stdout.trim().split("\x1d").map((x) => x.trim()).filter(Boolean);
+    if (!recorded.includes(req.expectSha)) return { fallback: "the verified commit isn't of the branch commit asked for" };
+  }
   killpoint("merge.before_cas");
   if (testHooks.beforeFastPush) await testHooks.beforeFastPush();
   const p0 = Date.now();
-  const out = await landDirect(forge, baseCfg, req, cloneName, git, { sha: v.sha, targetSha: v.targetSha, branchSha: req.expectSha });
+  const out = await landDirect(forge, baseCfg, req, cloneName, git, { sha: v.sha, targetSha: v.targetSha, head: req.expectSha, branchSha: req.expectSha });
   t.pushMs = since(p0);
   if (out.status === "conflict") return { fallback: "the target or the branch moved since the verify" };
   if (out.status === "failed") return { fallback: `push failed: ${out.reason.slice(-300)}` };
@@ -201,14 +209,16 @@ export async function directMerge(baseCfg: MergeConfig, req: MergeRequest, clone
     fetch = true;
     if (!targetSha) return done({ status: "failed", reason: `target branch ${req.target} not found on ${baseCfg.remote}` });
 
-    const existing = await findExistingMerge(git, targetRef, taskSha, key);
-    if (existing) {
-      return done({ status: "merged", sha: existing.sha, already: true, how: existing.how, strategy: baseCfg.strategy, mode: "direct", attempts });
+    // The head asked for first: a landing of another head never answers for this one.
+    if (taskSha && req.expectSha && taskSha !== req.expectSha) return done({ status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` });
+    const landed = await landingFor(git, targetRef, taskSha, key, req.expectSha);
+    if (landed && "refused" in landed) return done({ status: "failed", reason: `task branch ${req.branch} is gone and ${landed.refused}` });
+    if (landed) {
+      return done({ status: "merged", sha: landed.existing.sha, already: true, how: landed.existing.how, strategy: baseCfg.strategy, mode: "direct", attempts });
     }
     if (!taskSha) return done({ status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}` });
-
-    if (req.expectSha && taskSha !== req.expectSha) return done({ status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` });
     const { cfg, merged } = await integrateOn(git, baseCfg, req, targetSha, taskSha, t);
+    if (!merged.ok && merged.refused) return done({ status: "failed", reason: merged.refused });
     if (!merged.ok) return done({ status: "conflict", files: merged.files, targetSha, taskSha });
     const tests = await checkOn(git, cfg, req, t);
     if (!tests.passed) return done({ status: "failed", reason: checksFailReason(tests), output: tests.output });
@@ -220,7 +230,7 @@ export async function directMerge(baseCfg: MergeConfig, req: MergeRequest, clone
     if (testHooks.beforePush) await testHooks.beforePush(attempts);
     // The forge lands it (no hook runs: host-git.ts HOST_POLICY); the lease is a compare-and-swap on the remote ref.
     const p0 = Date.now();
-    const out = await landDirect(f, cfg, req, cloneName, git, { sha: merged.head, targetSha, ...(leaseBranch ? { branchSha: req.expectSha } : {}) });
+    const out = await landDirect(f, cfg, req, cloneName, git, { sha: merged.head, targetSha, head: taskSha, ...(leaseBranch ? { branchSha: req.expectSha } : {}) });
     t.pushMs = (t.pushMs ?? 0) + since(p0);
     if (out.status === "merged") {
       killpoint("merge.after_cas.before_event");

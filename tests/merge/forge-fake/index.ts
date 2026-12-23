@@ -58,7 +58,7 @@ export const fake = {
 /** A failure the fake forge says is worth trying again. */
 export class FlakyError extends Error { constructor() { super("the fake service hiccupped"); this.name = "FlakyError"; } }
 
-const ref = (p: Pull): PullRequestRef => ({ number: p.number, url: p.url, state: p.state, head: p.head, base: p.base, mergeSha: p.mergeSha ?? null });
+const ref = (p: Pull): PullRequestRef => ({ number: p.number, url: p.url, state: p.state, head: p.head, base: p.base, mergeSha: p.mergeSha ?? null, ...(p.headSha ? { headSha: p.headSha } : {}) });
 
 /** The CAS push: `sha` onto `target` only while the remote still has `targetSha` there. */
 async function push(req: LandRequest, c: SeamCall): Promise<{ ok: true; already: boolean } | { ok: false; text: string }> {
@@ -87,15 +87,16 @@ class FakeForge implements Forge {
       const r = await push(req, c);
       return r.ok ? { status: "merged", sha: req.sha, already: r.already, how: "push", pr: null } : { status: "conflict", targetSha: "", detail: r.text };
     }
-    // Idempotent by mrgId: the pull request this merge already merged.
-    const done = fake.pulls.find((p) => p.mrgId === req.mrgId && p.state === "merged");
+    // Idempotent by (mrgId, head): the pull request this merge already merged at this head.
+    const head = req.branchSha ?? req.sha;
+    const done = fake.pulls.find((p) => p.mrgId === req.mrgId && p.state === "merged" && p.headSha === head);
     if (done) return { status: "merged", sha: done.mergeSha!, already: true, how: "pr-fake", pr: done.number };
     const pr = fake.pulls.find((p) => p.remote === req.remote && p.head === req.branch && p.base === req.target && p.state === "open")
       ?? (await this.openPullRequest({ remote: req.remote, head: req.branch, base: req.target, title: req.subject, body: req.body }, c), fake.pulls.at(-1)!);
     pr.mrgId = req.mrgId;
     const r = await push(req, c);
     if (!r.ok) return { status: "conflict", targetSha: "", detail: r.text };
-    Object.assign(pr, { state: "merged", mergeSha: req.sha });
+    Object.assign(pr, { state: "merged", mergeSha: req.sha, headSha: head });
     return { status: "merged", sha: req.sha, already: false, how: "pr-fake", pr: pr.number };
   }
 

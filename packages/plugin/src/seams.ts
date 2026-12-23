@@ -347,6 +347,10 @@ export interface PullRequestRef {
   number: number; url: string | null; state: "open" | "closed" | "merged"; head: string; base: string;
   /** The commit the merge made on the base, once merged: a replay records it without merging again. */
   mergeSha?: string | null;
+  /** The pull request's head commit (once merged: the head it merged). A merged pull request is the landing of a task
+   *  only when this is the task's head now; absent or null (a forge that doesn't say): a merged pull request alone is
+   *  not proof while the branch exists, and the kernel asks git instead. */
+  headSha?: string | null;
   /** The pull request's conversation as a trigger source names it (§16.3.6): a goal branch's run follows it once the
    *  pull request is open, so what people write there reaches the run's planner. Absent or null: no source reads it. */
   thread?: { source: string; thread: string } | null;
