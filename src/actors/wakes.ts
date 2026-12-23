@@ -178,7 +178,7 @@ async function nextHint(tx: RawAccess, f: WakeFilter, why: Why): Promise<string>
   const agt = typeof d.agentId === "string" ? d.agentId : typeof d.ref === "string" && d.ref.startsWith("agt-") ? d.ref : null;
   if (!agt) return "";
   return opKindOf(f.op) === "verify"
-    ? `\`capcomd status ${agt}\` shows it on the agent's result (verification). When it passed: \`capcomd merge --ref ${agt} --require ${f.op}\`.`
+    ? `\`capcomd status ${agt}\` shows it on the agent's result (verification). When it passed: \`capcomd merge --ref ${agt} --require ${f.op} --wake\`.`
     : `\`capcomd status ${agt}\` shows it on the agent's result (merge).`;
 }
 

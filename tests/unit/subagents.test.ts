@@ -1,7 +1,7 @@
 // ADR-017 unit tests: tokens, fencing/caps/rollups, in-VM CLI parsing, MCP server, VmSpool. The skill injection into a
 // (fake) Claude Code agent is in tests/subagents/skill-injection.test.ts.
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { mint, verifyToken, opsFor, mayRunCommands, mayRunJobs } from "../../src/subagents/token";
@@ -91,6 +91,8 @@ test("MCP tools/list shows the tools the token allows; without a token, all", as
   const { toolsFor, TOOLS } = await import(CLI);
   const names = (t: string) => toolsFor(t).map((x: { name: string }) => x.name);
   const leaf = mint({ run: "run-1", sub: "agt-w", ops: opsFor({ allowSpawn: false }) }, key).token;
+  expect(TOOLS.find((t: { name: string }) => t.name === "capcomd_merge")?.inputSchema.properties)
+    .toMatchObject({ wake: { type: "boolean" }, note: { type: "string" } });
   expect(names(leaf)).toContain("capcomd_job_start");
   expect(names(leaf)).toContain("capcomd_result");
   expect(names(leaf)).toContain("capcomd_kv");
@@ -238,6 +240,11 @@ test("in-VM CLI argv → op mapping (incl. parent-set children grants)", async (
   // ADR-026 §3: waits between turns. --wake answers at once (no loop); `wake` takes what to wait for or a time.
   expect(toCall(["verify", "--ref", "agt-1", "--wake", "--note", "merge it"])).toMatchObject({ op: "verify", args: { ref: "agt-1", wake: true, note: "merge it" }, wake: true });
   expect(toCall(["verify", "--ref", "agt-1", "--wake"]).verifyLoop).toBeUndefined();
+  const merge = ["merge", "--ref", "agt-1", "--require", "vfy-1", "--key", "land"];
+  expect(toCall(merge).args.wake).toBeUndefined();
+  expect(toCall([...merge, "--wake", "--note", "ship"])).toMatchObject({ op: "merge", args: { ref: "agt-1", require: "vfy-1", key: "land", wake: true, note: "ship" } });
+  expect(toCall([...merge, "--wait"]).args.wake).toBe(false);
+  expect(() => toCall([...merge, "--wake", "--wait"])).toThrow(/choose/);
   expect(toCall(["check", "--wake"])).toMatchObject({ op: "check", args: { wake: true }, wake: true });
   expect(toCall(["await", "agt-1", "agt-2", "--wake"])).toMatchObject({ op: "await", args: { agents: ["agt-1", "agt-2"], wake: true }, wake: true });
   expect(toCall(["wake", "--in", "10m", "--note", "look again"])).toMatchObject({ op: "wake", args: { in: "10m", note: "look again" }, wake: true });
@@ -264,6 +271,31 @@ test("in-VM CLI argv → op mapping (incl. parent-set children grants)", async (
 function echoPump(spool: LocalSpool | VmSpool) {
   return startPump({ spool, intervalMs: 30, mintToken: () => "tok", handle: async (req) => ({ id: req.id, ok: true, result: { echo: req.op, args: req.args, token: req.token } }) });
 }
+
+test("a merge wake keeps the supervisor open only until the CLI cancels it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "capcomd-merge-marker-"));
+  const wake = "wk-merge";
+  const marker = join(dir, "wakes", wake);
+  const pump = startPump({ spool: new LocalSpool(dir), intervalMs: 30, mintToken: () => "tok",
+    handle: async (req) => ({ id: req.id, ok: true, result: req.op === "merge"
+      ? { id: "mrg-one", state: "running", wake, wakeState: "armed", wakeKind: "op" }
+      : { wake: { wake, state: "cancelled" } } }) });
+  const cli = async (...args: string[]) => {
+    const p = Bun.spawn(["node", CLI, ...args], { env: { PATH: process.env.PATH!, CAPCOMD_RPC_DIR: dir, CAPCOMD_RPC_TIMEOUT_MS: "3000" }, stdout: "pipe" });
+    const output = await new Response(p.stdout).text();
+    expect(await p.exited).toBe(0);
+    return JSON.parse(output);
+  };
+  try {
+    expect(await cli("merge", "--ref", "agt-one", "--require", "vfy-one", "--wake")).toMatchObject({ id: "mrg-one", wake });
+    expect(JSON.parse(readFileSync(marker, "utf8")).kind).toBe("op");
+    expect(await cli("wake", "--cancel", wake)).toMatchObject({ wake: { state: "cancelled" } });
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    await pump.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("MCP server: initialize, tools/list, tools/call round-trips over the spool", async () => {
   const dir = mkdtempSync(join(tmpdir(), "capcomd-mcp-"));

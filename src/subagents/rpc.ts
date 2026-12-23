@@ -24,7 +24,7 @@ import { noteOpWake } from "../primitives/wake-sweep";
 import { env } from "../utils/env";
 
 /** `holdMs`: how long the caller still waits for this answer, less a margin for the spool's round trip (the CLI sends it;
- *  a verify or check is held no longer than that, so a retry with little time left isn't answered after it gave up). */
+ *  a verify, merge or check is held no longer than that, so a retry with little time left isn't answered after it gave up). */
 export interface RpcRequest { id: string; token: string; op: string; args?: Record<string, any>; holdMs?: number }
 export type RpcResponse = { id: string; ok: true; result: unknown } | { id: string; ok: false; error: { code: string; reason?: string; message: string; hint?: string; retryable?: boolean } };
 
@@ -45,7 +45,7 @@ export interface RpcContext {
   upload?: (path: string, data: Uint8Array) => Promise<void>;
   /** The caller's machine as its background jobs run in it (plugin API §16.2; src/jobs/service.ts). */
   jobs?: JobMachine;
-  /** How long a verify or check is held before it answers "running": VERIFY_HOLD_MS, or less when the caller says so. */
+  /** How long a verify, merge or check is held before it answers "running": VERIFY_HOLD_MS, or less when the caller says so. */
   holdMs?: number;
 }
 
@@ -400,8 +400,7 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       if (wake) {
         return armWake(c, reqId, { kind: "op", op: id }, { ...args, key: undefined }, { id, kind: "verify", state: "running", ref });
       }
-      const held = await Promise.race([p.catch((e) => { if (transportTimeout(e)) return null; throw e; }), new Promise((r) => setTimeout(() => r(null), ctx.holdMs ?? VERIFY_HOLD_MS))]);
-      return held ?? { id, kind: "verify", state: "running", ref };
+      return holdOperation(p, { id, kind: "verify", state: "running", ref }, ctx.holdMs);
     }
     case "fetch": return fetchInto(ctx, args);
     case "job.start": case "job.output": case "job.list": case "job.kill": return jobOp(c, op, args, ctx);
@@ -496,8 +495,45 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       if (!ref.startsWith("agt-")) deny("in-VM merge takes a child agent id, not a branch");
       await assertWritable(c, ref, true);
       if (!args.require) throw new RelayError("usage", "merge needs --require <vfyId>", "Verify the child first: capcomd verify --ref <agt>.");
-      // A protected target parks the merge (awaiting_approval) for the operator; merge again with the same key to check.
-      return O.mergeRef({ runId: run, ref, require: String(args.require), operator: false, requestApproval: true, askedBy: c.sub, key: args.key ? `${c.sub}:${args.key}` : undefined });
+      // A planner can finish its turn while a slow landing is in flight. Older, synchronous
+      // callers and providers without wake support still get bounded round trips on one key.
+      // A tool mode describes permissions. Only the registered planner owns the run's
+      // continuation. Standalone routers and leads may consume the final result inline.
+      const registered = args.wake === undefined ? await s.kvGet({ k: O.PLANNER_KV }) : null;
+      const me = (registered?.value as { agentId?: string } | undefined)?.agentId === c.sub
+        ? await O.getAgentOrThrow(run, c.sub) : null;
+      const spec = me?.spec as { provider?: string; toolMode?: string } | null;
+      const planner = spec?.toolMode === "orchestrate";
+      const wake = args.wake === undefined
+        ? planner && c.ops.includes("wake") && spec.provider === "claude"
+        : isWake(args);
+      if (wake) {
+        if (!c.ops.includes("wake")) deny("this token cannot arm wakes");
+        await assertWakeable(c);
+      }
+      const key = `${c.sub}:${args.key}`;
+      const id = await O.mergeIdFor(run, ref, key);
+      const request = { runId: run, id, ref, require: String(args.require), operator: false, requestApproval: true, askedBy: c.sub, key };
+      const defer = planner && !wake;
+      const existing = wake || defer ? await s.getOp({ opId: id }) : null;
+      const done = O.mergeRef(request);
+      // Never announce work until the scope can recover it. whenRecorded also checks the
+      // verification ID on a concurrent retry. An already-settled operation returns its receipt.
+      await O.whenRecorded(run, id, done, request);
+      const pending = { id, kind: "merge", state: "running", ref };
+      if (existing && existing.state !== "running") return done;
+      if (defer) {
+        // A prompt-only provider cannot resume after its turn. Return control to the planner
+        // with the same key so it can handle its inbox and join this operation later.
+        return { ...pending, key: args.key, deferred: true,
+          hint: "No automatic wake. Keep your turn open, handle other work and repeat merge with the same ref, require and key to read the result." };
+      }
+      if (wake) {
+        // The scope coalesces matching armed filters and checks for completion inside wakeArm.
+        // A new request can rearm after a cancelled wake, deadline or approval.
+        return armWake(c, reqId, { kind: "op", op: id }, { note: args.note }, pending, true);
+      }
+      return holdOperation(done, pending, ctx.holdMs);
     }
   }
   throw new RelayError("usage", `unknown op ${op}`, "See `capcomd help` inside the VM.");
@@ -577,7 +613,7 @@ export function parseDuration(v: unknown): number | null {
 async function assertWakeable(c: Claims) {
   const me = await O.getAgentOrThrow(c.run, c.sub);
   if ((me.spec as { provider?: string } | null)?.provider === "codex")
-    throw new RelayError("usage", "a Codex agent can't be woken: it reads no message after its prompt, so its turn ending ends it", "Wait without --wake (capcomd await, verify, check), or poll capcomd inbox.");
+    throw new RelayError("usage", "a Codex agent can't be woken: it reads no message after its prompt, so its turn ending ends it", "Wait without --wake (capcomd await, verify, merge, check), or poll capcomd inbox.");
 }
 
 /** An op the agent may wait on: one it asked for, or one about an agent it may see. */
@@ -668,7 +704,7 @@ function wakeView(w: import("../actors/wakes").WakeRow) {
  * message reaches it as its next turn. `in` (a duration) or `at` (an ISO time or epoch ms) is the time (a check-in),
  * or an event wake's deadline (default and most WAKE_MAX_MS).
  */
-async function armWake(c: Claims, reqId: string, filter: Record<string, any>, args: Record<string, any>, extra: Record<string, unknown>) {
+async function armWake(c: Claims, reqId: string, filter: Record<string, any>, args: Record<string, any>, extra: Record<string, unknown>, oncePerEnd = false) {
   await assertWakeable(c);
   const inMs = args.inMs !== undefined ? Number(args.inMs) : args.in !== undefined ? parseDuration(args.in) : undefined;
   if (inMs === null || (inMs !== undefined && !(Number.isFinite(inMs) && inMs >= 0))) throw new RelayError("usage", `--in ${String(args.in).slice(0, 40)}: not a duration`, "e.g. --in 10m, --in 90s, --in 2h.");
@@ -684,7 +720,7 @@ async function armWake(c: Claims, reqId: string, filter: Record<string, any>, ar
   // Idempotent: a retried call (the CLI retries a transient failure with the same request id) arms one wake; the same
   // wait armed again while it still waits is that wake (scope wakeArm).
   const key = args.key !== undefined ? `wake:${String(args.key)}` : `req:${reqId}`;
-  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}) }).catch(O.asRelay);
+  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, oncePerEnd, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}) }).catch(O.asRelay);
   const w = r.wake;
   // An op it waits on is restarted when the daemon starts again (src/primitives/wake-sweep.ts): nobody polls it.
   if (filter.kind === "op" && w.state === "armed") noteOpWake(c.run);
@@ -697,9 +733,17 @@ async function armWake(c: Claims, reqId: string, filter: Record<string, any>, ar
 
 /** A check takes as long as the checks: answer "running" (with its id, which the CLI polls) after VERIFY_HOLD_MS. */
 async function holdCheck(id: string, done: Promise<any>, holdMs = VERIFY_HOLD_MS) {
-  done.catch(() => {}); // a later poll gets the error
-  const held = await Promise.race([done.catch((e) => { if (transportTimeout(e)) return null; throw e; }), new Promise((r) => setTimeout(() => r(null), holdMs))]);
-  return held ?? { id, kind: "check", state: "running" };
+  return holdOperation(done, { id, kind: "check", state: "running" }, holdMs);
+}
+
+async function holdOperation(done: Promise<unknown>, pending: { id: string; kind: string; state: string; ref?: string }, holdMs = VERIFY_HOLD_MS) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      done.catch((e) => { if (transportTimeout(e)) return pending; throw e; }),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(pending), holdMs); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 const FETCH_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;

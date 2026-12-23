@@ -10,7 +10,7 @@
 // a wake's deadline, a time wake that survives an engine restart, what an agent may wait on (its subtree's), an agent's
 // end cancelling its wakes, the durable delivery cursor, and the daemon's start-up sweep restarting a waited-on check.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
@@ -30,6 +30,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "capcomd-wake-cli-"));
   const agentsFile = join(dir, "agents.json");
   writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: {
+    promptonly: { provider: "codex", auth: "apikey", toolMode: "orchestrate", maxTurns: 20, children: { allowSpawn: true, maxDepth: 2, maxChildren: 2, allowedChildProfiles: ["lead"] } },
+    planner: { provider: "claude", auth: "apikey", toolMode: "orchestrate", maxTurns: 20, children: { allowSpawn: true, maxDepth: 2, maxChildren: 2, allowedChildProfiles: ["lead"] } },
     lead: { provider: "claude", auth: "apikey", maxTurns: 20, children: { allowSpawn: true, maxDepth: 1, maxChildren: 1, allowedChildProfiles: ["lead"] } },
   } }));
   env = {
@@ -62,6 +64,8 @@ afterAll(async () => {
   const mine = Bun.spawnSync(["ps", "-A", "-o", "pid=,command="]).stdout.toString().split("\n").filter((l) => (dir && l.includes(dir)) || runs.some((r) => l.includes(`/${r}/`))).map((l) => Number(l.trim().split(/\s+/)[0]));
   for (const pid of mine) if (pid > 1 && pid !== process.pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   await engine?.stop();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+  if (repo) rmSync(repo.root, { recursive: true, force: true });
   for (const k of Object.keys(env ?? {})) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
 });
 
@@ -197,11 +201,11 @@ test("a time wake survives an engine restart (a durable alarm)", async () => {
 
 // ── what an agent may wait on, its end, its delivery cursor (the RPC and the scope, in-process) ──────
 const O = () => import("../../src/primitives/ops");
-const rpc = async (run: string, agentId: string, op: string, args: Record<string, unknown>) => {
+const rpc = async (run: string, agentId: string, op: string, args: Record<string, unknown>, holdMs?: number) => {
   const { mint, ALL_OPS } = await import("../../src/subagents/token");
   const { handleRpc } = await import("../../src/subagents/rpc");
   const { token } = mint({ run, sub: agentId, ops: [...ALL_OPS] });
-  return handleRpc({ id: `t-${Math.random().toString(36).slice(2)}`, token, op, args }, { runId: run, agentId });
+  return handleRpc({ id: `t-${Math.random().toString(36).slice(2)}`, token, op, args, holdMs }, { runId: run, agentId });
 };
 /** Two planners' trees, none started: A with its child A1, B with its child B1. */
 const trees = async (run: string) => {
@@ -209,6 +213,77 @@ const trees = async (run: string) => {
   const A = await sp("A"), B = await sp("B");
   return { A, B, A1: await sp("A1", A), B1: await sp("B1", B) };
 };
+
+test("a planner gets a durable merge ID before checks finish, with one wake across retries", async () => {
+  const ops = await O();
+  const goal = "feat/wake-" + crypto.randomUUID();
+  const { runId: run } = await ops.runNew({ budget: {}, goalBranch: goal, base: "main" });
+  runs.push(run);
+  const s = await scope(run);
+  const parent = (await ops.spawnAgent({ runId: run, profile: "planner", task: "plan", start: false })).agentId;
+  await (await import("../../src/primitives/state")).kvWrite(run, { k: ops.PLANNER_KV, value: { agentId: parent }, writer: "operator" });
+  const child = (await ops.spawnAgent({ runId: run, profile: "lead", task: "deliver", parent, start: false })).agentId;
+  const branch = "capcomd/" + run + "/" + child;
+  const { Git } = await import("../../src/merge/git");
+  const seed = new Git(mkdtempSync(join(dir, "merge-")));
+  await seed.ok(["clone", "-q", repo.bare, "."]);
+  const changed = "wake-" + run + ".txt";
+  writeFileSync(join(seed.cwd, changed), "verified");
+  await seed.ok(["add", changed]);
+  await seed.ok(["commit", "-qm", "change"]);
+  await seed.ok(["push", "-q", "origin", "HEAD:" + branch]);
+  await s.finish({ agentId: child, status: "done", result: { branch, commit: await repo.sha(branch) } });
+  const v = await ops.verifyRef({ runId: run, ref: child, checks: "sleep 3; test -f " + changed });
+  expect(v.state).toBe("passed");
+  // Force fresh integration rather than the already-tested fast path.
+  const moved = (await seed.ok(["commit-tree", "origin/main^{tree}", "-p", "origin/main", "-m", "move goal"])).trim();
+  await seed.ok(["push", "-q", "origin", moved + ":refs/heads/" + goal]);
+  const args = { ref: child, require: v.id, key: "land", note: "continue with the next feature" };
+  const first = await rpc(run, parent, "merge", args) as any;
+  expect(first).toMatchObject({ ok: true, result: { state: "running", wakeState: "armed", wakeKind: "op" } });
+  const { id, wake } = first.result;
+  expect(id).toMatch(/^mrg-/);
+  expect(await s.getOp({ opId: id })).toMatchObject({ state: "running", kind: "merge" });
+  expect(await rpc(run, parent, "merge", { ...args, wake: true })).toMatchObject({ ok: true, result: { id, wake } });
+  expect(await rpc(run, parent, "merge", { ...args, require: "vfy-wrong" })).toMatchObject({ ok: false, error: { code: "conflict" } });
+  expect(await rpc(run, child, "merge", { ...args, wake: true })).toMatchObject({ ok: false });
+  expect(await rpc(run, parent, "merge", { ...args, wake: false }, 0)).toMatchObject({ ok: true, result: { id, state: "running" } });
+  expect(await rpc(run, parent, "merge", { ...args, wake: false })).toMatchObject({ ok: true, result: { id, state: "merged" } });
+  expect(await rpc(run, parent, "merge", args)).toMatchObject({ ok: true, result: { id, state: "merged" } });
+  expect(await events(run, "MERGE_STARTED")).toHaveLength(1);
+  expect(await events(run, "MERGED")).toHaveLength(1);
+  expect(await wakeMessages(run)).toHaveLength(1);
+  expect((await s.inbox({ agentId: parent })).map((m: any) => m.body).join(" ")).toContain("continue with the next feature");
+  expect(await repo.show(goal, changed)).toBe("verified");
+}, 90_000);
+
+for (const profile of ["promptonly", "planner"]) test(`a protected merge stays parked for ${profile} and can be rechecked by key`, async () => {
+  const ops = await O();
+  const run = await newRun();
+  const s = await scope(run);
+  const parent = (await ops.spawnAgent({ runId: run, profile, task: "plan", start: false })).agentId;
+  await (await import("../../src/primitives/state")).kvWrite(run, { k: ops.PLANNER_KV, value: { agentId: parent }, writer: "operator" });
+  const child = (await ops.spawnAgent({ runId: run, profile: "lead", task: "deliver", parent, start: false })).agentId;
+  const branch = "capcomd/" + run + "/" + child;
+  const before = await repo.sha("main");
+  await repo.seed.ok(["push", "-q", "origin", "main:" + branch]);
+  await s.finish({ agentId: child, status: "done", result: { branch, commit: before } });
+  const v = await ops.verifyRef({ runId: run, ref: child, checks: "true" });
+  expect(v.state).toBe("passed");
+  const args = { ref: child, require: v.id, key: "park" };
+  if (profile === "promptonly") {
+    expect(await rpc(run, parent, "merge", { ...args, wake: true })).toMatchObject({ ok: false, error: { code: "usage" } });
+    expect(await events(run, "MERGE_AWAITING_APPROVAL")).toHaveLength(0);
+  }
+  const replies = await Promise.all([rpc(run, parent, "merge", args), rpc(run, parent, "merge", args)]) as any[];
+  const first = replies.find((r) => r.result?.state === "running");
+  expect(first).toMatchObject({ ok: true, result: profile === "planner" ? { wakeState: "fired" } : { deferred: true, key: args.key } });
+  for (const reply of replies) expect(reply).toMatchObject({ ok: true, result: { id: first.result.id } });
+  expect(await rpc(run, parent, "merge", args)).toMatchObject({ ok: true, result: { id: first.result.id, state: "awaiting_approval" } });
+  expect(await events(run, "MERGE_AWAITING_APPROVAL")).toHaveLength(1);
+  expect(await wakeMessages(run)).toHaveLength(profile === "planner" ? 1 : 0);
+  expect(await repo.sha("main")).toBe(before);
+}, 60_000);
 
 test("an agent waits only on what it may see: ops, agents and events of its subtree and its siblings'", async () => {
   const run = await newRun();
