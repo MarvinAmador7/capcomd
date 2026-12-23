@@ -2382,7 +2382,7 @@ export const scopeActor = actor({
      * check-in; with a filter, its deadline). Idempotent by `key` (per agent). Already satisfied: it fires now, in this
      * transaction (no lost wakeup between looking and subscribing). An agent that has ended can't arm one.
      */
-    async wakeArm(c, params: { agentId: string; filter: unknown; oncePerEnd?: boolean; at?: number | null; note?: string | null; key?: string }) {
+    async wakeArm(c, params: { agentId: string; filter: unknown; oncePerEnd?: boolean; at?: number | null; note?: string | null; key?: string; retime?: boolean }) {
       const filter = (() => { try { return parseFilter(params.filter); } catch (e) { return fail("usage", (e as Error).message); } })();
       const at = params.at != null && Number.isFinite(Number(params.at)) ? Math.ceil(Number(params.at)) : null;
       if (filter.kind === "timer" && at === null) fail("usage", "a timer wake needs `at`");
@@ -2407,6 +2407,15 @@ export const scopeActor = actor({
       // Once it fired (or was cancelled), the same wait is a new wake. A check-in is its own each time.
       if (filter.kind !== "timer") {
         const same = ((await c.db.execute("SELECT * FROM wakes WHERE agent_id = ? AND state = 'armed' AND filter = ?", params.agentId, JSON.stringify(filter))) as any[])[0];
+        // A job's wake asked again with a time (`wake --job J --in X`): the same wake takes the new deadline (and note).
+        // The old alarm stays booked; wakeTimer skips a job wake whose deadline moved later.
+        const note = params.note ? String(params.note).slice(0, 2000) : null;
+        if (same && params.retime && filter.kind === "job" && at !== null && (Number(same.at) !== at || (note !== null && note !== same.note))) {
+          const moved = (await c.db.execute("UPDATE wakes SET at = ?, note = COALESCE(?, note) WHERE wake_id = ? AND state = 'armed' RETURNING *", at, note, same.wake_id)) as any[];
+          if (moved.length) { await c.schedule.at(at, "wakeTimer", { wakeId: same.wake_id }); return { wake: wakeRow(moved[0]), retimed: true }; }
+          const now = ((await c.db.execute("SELECT * FROM wakes WHERE wake_id = ?", same.wake_id)) as any[])[0];
+          return { wake: wakeRow(now ?? same), replayed: true };
+        }
         if (same) return { wake: wakeRow(same), replayed: true };
       }
       const wakeId = stableId("job", `${params.agentId}:wake`, idem ?? undefined).replace(/^job-/, "wk-");
@@ -2460,6 +2469,8 @@ export const scopeActor = actor({
         const r = (await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", params.wakeId)) as any[];
         if (!r.length || r[0].state !== "armed") return;
         const w: WakeRow = wakeRow(r[0]);
+        // A job wake's deadline moved later (wakeArm retime): this is the old alarm; the new one fires it.
+        if (w.filter.kind === "job" && w.at !== null && w.at > Date.now() + 1000) return;
         // ADR-026 §3 schedules: a recurring one fires its due slot and books the next.
         if (recurring(w.filter)) { const before = w.slot; next = await fireSlot(tx, w, addEvent as AddEvent); seq = wakeRow(((await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", w.wakeId)) as any[])[0]).slot > before ? 1 : null; return; }
         seq = await fireWake(tx, w, w.filter.kind === "timer" ? { text: "its check-in time came", by: "time" }

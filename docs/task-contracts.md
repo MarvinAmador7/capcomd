@@ -140,7 +140,8 @@ capcomd spawn --profile worker --key login-api --task "Build the login API (src/
   ]}'
 ```
 
-- **One key for the pair.** `--work` requires a non-empty `--key`. The child's ID comes from the spawn key, and
+- **One key for the pair.** `--work` requires a non-empty `--key` (MCP `key`): a spawn with work and no key is a
+  usage error that names `--key`, and nothing is spawned or planned. The child's ID comes from the spawn key, and
   the plan's key comes from the same key. A retry must reuse that exact `--key` (`--key login-api` above). It
   returns the same child and the same task, with that child as its one worker. This holds even after the spawn
   succeeded and the plan did not. A retry does not start a child that is already running. Reusing the key with

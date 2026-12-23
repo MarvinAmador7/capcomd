@@ -57,7 +57,8 @@ working. The interruption removes the wait relationship and leaves message deliv
 
 A worker's long command is a background job, and its result arrives as a message by itself.
 A fallback deadline belongs to that same wait: `capcomd job start --deadline 40m -- <cmd>`, or
-`capcomd wake --job <id> --in 40m` for a job already running. The result is the one message.
+`capcomd wake --job <id> --in 40m` for a job already running (asked again with a new time, the same wake moves
+to it). The result is the one message.
 If the deadline comes first, a message says the job still runs, and the result still comes
 later. Never arm a separate `wake --in` as a safety timer for a job: the supervisor keeps the
 agent open while any wake is pending, so that timer would hold the finished agent and its

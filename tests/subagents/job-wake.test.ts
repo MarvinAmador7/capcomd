@@ -203,6 +203,38 @@ test("a deadline that comes first says the job still runs; its later end still d
   expect((await events(run, "AGENT_WOKEN")).filter((e) => e.data.wakeId === r.result.wake).map((e) => e.data.by)).toEqual(["deadline"]);
 }, 60_000);
 
+test("wake --job with a new time retimes the armed job wake: one wake, its new deadline and note, one deadline message", async () => {
+  const run = await newRun();
+  const A = await spawn(run, "A");
+  const go = join(dir, `go-${run}`);
+  const r = await rpc(run, A, "job.start", { cmd: [gated(go, "moved-ok")], label: "moved", foregroundMs: 0, deadline: "2s", note: "old note" });
+  expect(r.result).toMatchObject({ state: "running", wakeState: "armed" });
+  // Later: the same wake takes the new deadline and note; the old alarm (2s) fires nothing.
+  const later = await rpc(run, A, "wake", { job: r.result.jobId, in: "5s", note: "new note" });
+  expect(later.result).toMatchObject({ wake: r.result.wake, wakeState: "armed", wakeJob: r.result.jobId, retimed: true });
+  expect(later.result.wakeAt - Date.now()).toBeGreaterThan(4000);
+  expect((await wakesOf(run, A)).filter((w) => w.state === "armed")).toMatchObject([{ wakeId: r.result.wake, at: later.result.wakeAt, note: "new note" }]);
+  await Bun.sleep(3000);
+  expect(await inbox(run, A)).toHaveLength(0);
+  const m = await until(async () => { const x = await inbox(run, A); return x.length ? x : null; });
+  expect(m).toMatchObject([{ from: `wake-${r.result.wake}` }]);
+  expect(m[0]!.body).toContain(`your deadline for job ${r.result.jobId} came`);
+  expect(m[0]!.body).toContain("new note");
+  // Without a time it stays the wait it was; an earlier time moves it sooner.
+  const k = await rpc(run, A, "job.start", { cmd: [gated(go + "-2", "soon-ok")], label: "soon", foregroundMs: 0, deadline: "10m" });
+  expect((await rpc(run, A, "wake", { job: k.result.jobId })).result).toMatchObject({ wake: k.result.wake, wakeAt: k.result.wakeAt });
+  const sooner = await rpc(run, A, "wake", { job: k.result.jobId, in: "1s" });
+  expect(sooner.result).toMatchObject({ wake: k.result.wake, retimed: true });
+  const n = await until(async () => { const x = await inbox(run, A); return x.length >= 2 ? x : null; });
+  expect(n[1]).toMatchObject({ from: `wake-${k.result.wake}` });
+  writeFileSync(go, ""); writeFileSync(go + "-2", "");
+  const all = await until(async () => { const x = await inbox(run, A); return x.length >= 4 ? x : null; });
+  expect(all.slice(2).map((x) => x.from).sort()).toEqual([k.result.jobId, r.result.jobId].sort());
+  await Bun.sleep(800);
+  expect(await inbox(run, A)).toHaveLength(4);
+  expect((await events(run, "AGENT_WOKEN")).filter((e) => [r.result.wake, k.result.wake].includes(e.data.wakeId)).map((e) => e.data.by)).toEqual(["deadline", "deadline"]);
+}, 60_000);
+
 test("wake --cancel takes the wait back (the job's own message still comes); job kill retires it with no message", async () => {
   const run = await newRun();
   const A = await spawn(run, "A");

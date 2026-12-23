@@ -103,15 +103,19 @@ test("spawn with work: one child, one task with it as the only worker, across re
     expect(await tasks()).toEqual(["wrk-api"]);
     expect(await S.boardCheck(run, lead, workPlan({ ...work, task: "wrk-ui" }, childOf("x")), "probe")).toEqual({ checked: true });
 
-    // An empty key is a usage error and spawns nothing; with no key the CLI's per-request default key still delegates,
-    // and a transport retry of that request (the same request id) gives the same child and task.
+    // Work needs the caller's own key: with none (the CLI's per-request default would give a retry after a lost reply
+    // a new child and a conflicting task) or an empty one, it's a usage error naming --key, and nothing is spawned or planned.
+    const agents = async () => ((await scope.listAgents({})) as any[]).length;
+    const before = await agents();
     expect(await spawn({ key: "", work: { ...work, task: "wrk-empty" } })).toMatchObject({ ok: false, error: { code: "usage" } });
-    expect(await tasks()).toEqual(["wrk-api"]);
     const byRequest = (id: string) => handleRpc({ id, token, op: "spawn", args: { profile: "worker", task: "Build the form", work: { ...work, task: "wrk-form" } } }, { runId: run, agentId: lead });
-    const viaDefault: any = await byRequest("req-form");
-    expect(viaDefault).toMatchObject({ ok: true, result: { agentId: childOf("r:req-form"), created: true, work: { task: "wrk-form", worker: childOf("r:req-form") } } });
-    expect(await byRequest("req-form")).toMatchObject({ ok: true, result: { agentId: childOf("r:req-form"), created: false } });
-    expect((await show("wrk-form")).task.workers).toEqual([childOf("r:req-form")]);
+    const keyless: any = await byRequest("req-form");
+    expect(keyless).toMatchObject({ ok: false, error: { code: "usage" } });
+    expect(keyless.error.message).toContain("--key");
+    expect(await scope.getAgent({ agentId: childOf("r:req-form") })).toBeNull();
+    expect(await tasks()).toEqual(["wrk-api"]);
+    expect(await agents()).toBe(before);
+    expect((await spawn({ key: "form", work: { ...work, task: "wrk-form" } }) as any).result).toMatchObject({ agentId: childOf("form"), work: { task: "wrk-form" } });
 
     // A plain spawn is unchanged: a child, no task, no board pointer in its prompt.
     const plain: any = await spawn({ key: "plain" });
@@ -122,6 +126,10 @@ test("spawn with work: one child, one task with it as the only worker, across re
 
     // On the host (capcomd_spawn with work) the driver owns the task.
     const D = await import("../../src/mcp/driver");
+    const hostBefore = await agents();
+    for (const key of [undefined, " "]) await expect(D.spawn({ runId: run, task: "Write the notes", profile: "worker", ...(key !== undefined ? { key } : {}), work: { ...work, task: "wrk-hostless" } })).rejects.toMatchObject({ code: "usage" });
+    expect(await agents()).toBe(hostBefore);
+    expect((await tasks()).sort()).toEqual(["wrk-api", "wrk-form"]);
     const host: any = await D.spawn({ runId: run, task: "Write the notes", profile: "worker", key: "host-1", work: { ...work, task: "wrk-notes" } });
     expect(host).toMatchObject({ agentId: O.rootAgentIdFor(run, "host-1"), work: { task: "wrk-notes", owner: "driver" } });
     expect((await show("wrk-notes")).task).toMatchObject({ owner: "driver", workers: [O.rootAgentIdFor(run, "host-1")] });

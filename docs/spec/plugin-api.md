@@ -2532,7 +2532,8 @@ Rules:
    **A job and its fallback deadline are one wait.** `capcomd job start --deadline 40m -- <cmd>` (MCP
    `capcomd_job_start` `deadline`) or `capcomd wake --job <id> [--in …|--at …]` (only one of the caller's own exec
    jobs) arms a job wake (ADR-026 §3, kind `job`; `agent.wake_armed` `job`) whose time is the deadline (default and at
-   most `CAPCOMD_WAKE_MAX_MS`, 6 h). The job's end fires it in the transaction that records the end (`job.ended`), and
+   most `CAPCOMD_WAKE_MAX_MS`, 6 h); `wake --job` with a time (`--in`/`--at`) for a job whose wake is still armed
+   moves that wake to the new deadline (and note) and answers `retimed: true`: still one wake, one message. The job's end fires it in the transaction that records the end (`job.ended`), and
    its message is the job's own (`from: <jobId>`, the same idempotency key as the normal delivery), so the agent gets
    exactly one message whichever way the end and the arming interleave: armed after the end, it fires at once onto
    that message. A deadline that comes first sends one message from the wake (`from: wake-<wk>`) saying the job still

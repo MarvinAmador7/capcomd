@@ -162,6 +162,8 @@ function ids(args: Record<string, any>, key = "agents"): string[] {
 
 async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: string, ctx: RpcContext): Promise<unknown> {
   const run = c.run;
+  // spawn --work is idempotent only under the caller's own key (a lost reply's retry is a new request): seen before the default.
+  const callerKey = args.key;
   // Writes are idempotent per request: the CLI retries a transient failure with the same id.
   if (args.key === undefined && ["spawn", "send", "verify", "merge", "task", "grant", "title", "job.start", "wake", "ask", "answer", "profile.propose"].includes(op)) args = { ...args, key: `r:${reqId}` };
   const s = client().scope.getOrCreate([run]);
@@ -182,9 +184,9 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       // Delegate with an outcome: the child is the task's only worker and the caller its owner, under the same
       // authority as the caller's own task plan (src/primitives/delegate.ts).
       if (args.work !== undefined) {
-        // The pair is idempotent only under a key: the CLI's per-request default (r:<id>) covers its own transport
-        // retries; an explicit --key, reused, covers a retry in a new request. An empty one is never a key.
-        if (typeof args.key !== "string" || !args.key.trim()) throw new RelayError("usage", "spawn --work needs a non-empty --key", "Pass --key <stable-name> and reuse it on a retry: the same key gives the same child and task.");
+        // The pair is idempotent only under the caller's key: a retry after a lost reply is a new request, so the
+        // per-request default (r:<id>) would give a new child and a conflicting task. No key, or an empty one, is refused.
+        if (typeof callerKey !== "string" || !callerKey.trim()) throw new RelayError("usage", "spawn --work needs --key", "Pass --key <stable-name> and reuse it on a retry: the same key gives the same child and task.");
         const { delegate } = await import("../primitives/delegate");
         const a = await delegate({ runId: run, owner: c.sub, parent: c.sub, key: key!, work: args.work, task: String(args.task ?? ""), contract,
           authorize: (cmd, child) => assertPlanAuthority(c, cmd, child), spawn: (x) => go(x.task, x.contract, false) });
@@ -765,12 +767,12 @@ async function armWake(c: Claims, reqId: string, filter: Record<string, any>, ar
   // Idempotent: a retried call (the CLI retries a transient failure with the same request id) arms one wake; the same
   // wait armed again while it still waits is that wake (scope wakeArm).
   const key = args.key !== undefined ? `wake:${String(args.key)}` : `req:${reqId}`;
-  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, oncePerEnd, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}) }).catch(O.asRelay);
+  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, oncePerEnd, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}), ...(filter.kind === "job" && asked !== undefined ? { retime: true } : {}) }).catch(O.asRelay);
   const w = r.wake;
   // An op it waits on is restarted when the daemon starts again (src/primitives/wake-sweep.ts): nobody polls it.
   if (filter.kind === "op" && w.state === "armed") noteOpWake(c.run);
   return {
-    ...extra, wake: w.wakeId, wakeState: w.state, wakeKind: w.filter.kind, wakeAt: w.at, ...(w.filter.kind === "job" ? { wakeJob: w.filter.job } : {}),
+    ...extra, wake: w.wakeId, wakeState: w.state, wakeKind: w.filter.kind, wakeAt: w.at, ...(w.filter.kind === "job" ? { wakeJob: w.filter.job } : {}), ...(r.retimed ? { retimed: true } : {}),
     hint: w.state === "fired" ? "It already happened: the wake-up message is in your inbox (capcomd inbox), and reaches you as your next message."
       : "End your turn now (don't poll, sleep or wait in a tool call): the wake-up comes to you as a message when it happens, or at its time.",
   };

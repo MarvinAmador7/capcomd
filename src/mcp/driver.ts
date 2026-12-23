@@ -207,8 +207,8 @@ export async function spawn(a: { runId: string; task: string; title?: string; pr
   const go = (task: string, key: string | undefined, contract?: Record<string, unknown>) => O.spawnAgent({ runId: a.runId, task, ...(a.title !== undefined ? { title: a.title } : {}), profile: a.profile, key, ...(budget ? { budget } : {}), ...(a.check ? { check: a.check } : {}), ...(a.report ? { report: true } : {}), ...(a.continue ? { continueFrom: a.continue } : {}), ...(a.children ? { grant: a.children as any } : {}), ...(contract ? { contract, start: false } : {}) });
   if (a.work !== undefined) {
     // Delegate with an outcome: the driver owns the task, the child is its worker (src/primitives/delegate.ts).
-    if (a.key !== undefined && !a.key.trim()) throw new RelayError("usage", "spawn with work needs a non-empty key", "Pass a key and reuse it on a retry: the same key gives the same child and task.");
-    const key = a.key ?? `work:${crypto.randomUUID()}`;
+    if (typeof a.key !== "string" || !a.key.trim()) throw new RelayError("usage", "spawn with work needs a key", "Pass a key and reuse it on a retry: the same key gives the same child and task.");
+    const key = a.key;
     const r = await (await import("../primitives/delegate")).delegate({ runId: a.runId, owner: "driver", key, work: a.work, task: a.task, spawn: (x) => go(x.task, key, x.contract) });
     return { ...agentView(r), work: r.work, ...skipped, next: `Wait with capcomd_await {runId: "${a.runId}", agents: ["${r.agentId}"]}; review its task with capcomd_task {action: "show", task: "${r.work.task}"}.` };
   }

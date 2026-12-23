@@ -81,11 +81,14 @@ ${o.jobs ? `
 A command that may take more than a minute (a whole test suite, a build, a benchmark) runs as a job, not in your shell
 tool (which cuts a long command off): \`capcomd job start -- <command>\`${tool("job_start")}, e.g.
 \`capcomd job start -- npm test\`. It answers with the result
-when the command ends within a minute; otherwise with state "running" and a job id, and you keep working: the result
+when the command ends within a minute; otherwise with state "running" and a job id, and you keep working: ${o.wake === false
+  ? `you can't be woken by a message, so look at a running job with \`capcomd job output <job>\` (it answers at once, with
+its output so far and its result once it ended) until it ends. \`capcomd job list\` shows your jobs, \`capcomd job kill <job>\` stops one.
+With \`--deadline 40m\` a start waits in the foreground (as long as one call may be held) before it answers "running".`
+  : `the result
 comes to you as a message from the job when it ends. \`capcomd job output <job>\` shows its output so far (and its
 result once it ended, if no message reached you), \`capcomd job list\` your jobs, \`capcomd job kill <job>\` stops one.
-${o.wake === false ? `You can't be woken by a message: with \`--deadline 40m\` a start waits in the foreground (as long as one call may be
-held), then look at a running job with \`capcomd job output <job>\` (it answers at once) until it ends.` : `For a fallback deadline, give it to the job: \`capcomd job start --deadline 40m -- <command>\` (or \`capcomd wake --job <job>
+For a fallback deadline, give it to the job: \`capcomd job start --deadline 40m -- <command>\` (or \`capcomd wake --job <job>
 --in 40m\`). It is one wait: the result is your one message; if the deadline comes first, a message says the job still
 runs and its result still comes after. Never arm a separate \`wake --in\` as a safety timer for a job: it keeps you
 open after the result, until it fires.`}
@@ -211,10 +214,11 @@ your own reply first (it shows in the thread as markdown), then ask a short ques
 above?"), and put the reasoning in --why.`;
 }
 
-// Only agents that can be woken by a message get these rules (orchestrationSkill's `wake`): an in-sandbox Codex agent
-// gets the synchronous lines instead (bounded await/verify/check, `merge --wait`, a job's `--deadline` as a foreground
-// wait then `job output`), so the cannot-be-woken path is said where that agent reads it, not here.
-export function wakeRules(mcp: boolean): string {
+// Only agents that can be woken by a message get these rules (orchestrationSkill's `wake`). An agent that can't (an
+// in-sandbox Codex agent) reads its own path elsewhere: workerSkill's jobs section (a job's `--deadline` as a foreground
+// wait, then `job output`), orchestrationSkill's Core loop (the blocking await/verify/merge/check forms and `job output`).
+// `jobs`: the agent may start jobs (not an orchestrate planner, whose job.start is refused): only then the job line.
+export function wakeRules(mcp: boolean, jobs = true): string {
   const t = (name: string) => (mcp ? ` (${name})` : "");
   return `
 ## Waiting: end your turn and be woken
@@ -226,9 +230,9 @@ Don't wait inside a tool call. Ask capcomd to wake you, then end your turn (say 
 - \`capcomd check [branch|agt] --wake\`${t("capcomd_check wake: true")}: answers at once with its chk- id; woken when the checks end.
 - \`capcomd wake --op <vfy|chk|mrg-id>\`, \`--agents a,b [--all]\`, \`--events agent.done,… [--agent agt]\`, or a check-in
   \`--in 10m\` / \`--at <ISO time>\`${t("capcomd_wake")}: the same for anything else. Add \`--note "<what you'll do then>"\`.
-- A background job: its result comes as a message by itself. For a fallback deadline, \`capcomd job start --deadline 40m
+${jobs ? `- A background job: its result comes as a message by itself. For a fallback deadline, \`capcomd job start --deadline 40m
   -- <cmd>\` or \`capcomd wake --job <job> --in 40m\`${t("capcomd_wake job")}: one wait, ended by its result; never a separate safety timer.
-The wake-up comes as a message ("Wake-up wk-…: verify vfy-… passed", with your note and where the full record is) that
+` : ""}The wake-up comes as a message ("Wake-up wk-…: verify vfy-… passed", with your note and where the full record is) that
 starts your next turn. Several wakes at once are fine: each comes in the order it happened. A wake waits at most 6
 hours, then wakes you saying so. \`capcomd wake --list\` shows yours, \`capcomd wake --cancel <wk>\` takes one back.
 Never sleep, poll in a loop, or run a blocking \`await\`, \`verify\`, \`merge\` or \`check\` without --wake: it holds your turn
@@ -297,8 +301,9 @@ ${wake ? `  capcomd await <agt…> --wake --note "<then what>"   |   wait-any <a
   capcomd check [branch|agt]                                            # the checks on that commit as it is (default: your target)`}
 ${o.root ? `  capcomd result --summary "<your hand-back: see below>"                # last thing before you exit` : `  capcomd result --handback '<JSON>'                                    # your hand-back (see below): last thing before you exit`}
 ${o.orchestrate ? "" : `  capcomd job start -- <command>                                        # a long command (tests, a build) in the background:
-                                                                        # "running" at once, its result comes as a message
-`}${wake ? wakeRules(o.mcp) : ""}
+${wake ? `                                                                        # "running" at once, its result comes as a message
+` : `                                                                        # "running" at once: capcomd job output <job> until it ends
+`}`}${wake ? wakeRules(o.mcp, !o.orchestrate) : ""}
 ## Tasks
 ${BRIEF_RULES}
 

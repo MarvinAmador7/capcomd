@@ -85,6 +85,28 @@ test("who gets the in-VM capcomd, and what a worker is told", async () => {
   expect(checkPayload("handback@1", JSON.parse(example!))).toMatchObject({ ok: true });
   expect(s).not.toContain("Orchestrating child agents");
   expect(workerSkill({ mcp: false, jobs: false })).not.toContain("job start");
+  // A worker that can't be woken (Codex) reads a running job with job output; it is never promised the job's message.
+  expect(s).toContain("comes to you as a message from the job");
+  const codex = workerSkill({ mcp: false, jobs: true, wake: false });
+  expect(codex).toContain("you can't be woken by a message, so look at a running job with `capcomd job output <job>`");
+  expect(codex).not.toMatch(/comes to you as a message from the job|if no message reached you/);
+});
+
+test("orchestration skill: the job lines go only to agents that can run jobs, and fit whether it can be woken", async () => {
+  const limits = { maxDepth: 1, maxChildren: 2, maxTotalDescendants: 2, allowedChildProfiles: ["worker"], budgetShare: 0.5, allowSpawn: true } as any;
+  const at = (o: Record<string, unknown>) => orchestrationSkill({ agentId: "agt-1", limits, budget: {}, mcp: false, ...o });
+  // An orchestrate planner can't start jobs (job.start is refused for it): no job start and no job deadline line.
+  const planner = at({ orchestrate: true });
+  expect(planner).toContain("## Waiting: end your turn and be woken");
+  expect(planner).not.toMatch(/job start|wake --job/);
+  // A lead that runs commands and can be woken: the job's result is its message, and the deadline line is there.
+  const lead = at({});
+  expect(lead).toContain("its result comes as a message");
+  expect(lead).toContain("capcomd job start --deadline 40m");
+  // A lead that can't be woken reads the job with job output, and gets no wake rules.
+  const codex = at({ wake: false });
+  expect(codex).toContain("capcomd job output <job> until it ends");
+  expect(codex).not.toMatch(/its result comes as a message|wake --job/);
 });
 
 test("MCP tools/list shows the tools the token allows; without a token, all", async () => {
