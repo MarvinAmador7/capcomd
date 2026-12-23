@@ -34,7 +34,8 @@ Only a merged result means the change landed. End the turn when ready. A message
 success, failure or a request for operator approval. Reuse the key to check that request
 after approval or a lost response. A wake deadline means to recheck the merge.
 
-Claude orchestrators with wake permission do this by default. On providers such as Codex
+The run's registered Claude planner does this by default in orchestrate mode with wake permission.
+Other agents retain synchronous calls unless they request a wake. On providers such as Codex
 that cannot resume from a message, omit `--wake`. An orchestrator receiving `deferred: true`
 should keep its turn open, handle other work and repeat the same request with the returned
 key. Use `--wait` or `wake: false` when a synchronous answer is required.

@@ -497,10 +497,15 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       if (!args.require) throw new RelayError("usage", "merge needs --require <vfyId>", "Verify the child first: capcomd verify --ref <agt>.");
       // A planner can finish its turn while a slow landing is in flight. Older, synchronous
       // callers and providers without wake support still get bounded round trips on one key.
-      const me = await O.getAgentOrThrow(run, c.sub);
-      const spec = me.spec as { provider?: string; toolMode?: string } | null;
+      // A tool mode describes permissions. Only the registered planner owns the run's
+      // continuation. Standalone routers and leads may consume the final result inline.
+      const registered = args.wake === undefined ? await s.kvGet({ k: O.PLANNER_KV }) : null;
+      const me = (registered?.value as { agentId?: string } | undefined)?.agentId === c.sub
+        ? await O.getAgentOrThrow(run, c.sub) : null;
+      const spec = me?.spec as { provider?: string; toolMode?: string } | null;
+      const planner = spec?.toolMode === "orchestrate";
       const wake = args.wake === undefined
-        ? c.ops.includes("wake") && spec?.toolMode === "orchestrate" && spec.provider === "claude"
+        ? planner && c.ops.includes("wake") && spec.provider === "claude"
         : isWake(args);
       if (wake) {
         if (!c.ops.includes("wake")) deny("this token cannot arm wakes");
@@ -509,7 +514,7 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const key = `${c.sub}:${args.key}`;
       const id = await O.mergeIdFor(run, ref, key);
       const request = { runId: run, id, ref, require: String(args.require), operator: false, requestApproval: true, askedBy: c.sub, key };
-      const defer = !wake && args.wake === undefined && spec?.toolMode === "orchestrate";
+      const defer = planner && !wake;
       const existing = wake || defer ? await s.getOp({ opId: id }) : null;
       const done = O.mergeRef(request);
       // Never announce work until the scope can recover it. whenRecorded also checks the

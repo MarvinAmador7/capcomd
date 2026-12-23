@@ -2382,16 +2382,6 @@ export const scopeActor = actor({
           params.agentId, JSON.stringify(filter)))[0];
         if (hit) return { wake: wakeRow(hit), replayed: true };
       }
-      // Concurrent starts can both observe a running merge and arm after it has
-      // parked. Reuse the notification for this exact event, never a deadline,
-      // cancellation or a previous approval request on a now-running operation.
-      if (filter.kind === "op" && params.oncePerEnd) {
-        const hit = (await c.db.execute(
-          `SELECT w.* FROM op_ends e JOIN ops o ON o.op_id=e.op_id JOIN wakes w ON w.fired_seq=e.seq
-           WHERE e.op_id=? AND o.state!='running' AND w.agent_id=? AND w.filter=? AND w.state='fired' LIMIT 1`,
-          filter.op, params.agentId, JSON.stringify(filter)))[0];
-        if (hit) return { wake: wakeRow(hit), replayed: true };
-      }
       // The same wait armed again while it still waits (`await --wake` in a turn another message started): that one.
       // Once it fired (or was cancelled), the same wait is a new wake. A check-in is its own each time.
       if (filter.kind !== "timer") {
@@ -2402,7 +2392,19 @@ export const scopeActor = actor({
       let fired: number | null = null;
       let alarm: number | undefined;
       const action = filter.kind === "events" ? filter.boardAction : undefined;
+      let replay: WakeRow | undefined;
       await txn(c, async (tx: RawAccess) => {
+        // Two merge starts can both miss the early lookup. Check under the same
+        // transaction as insertion, including when the merge already parked.
+        // An earlier approval, cancellation or deadline must allow a new wait.
+        if (filter.kind === "op" && params.oncePerEnd) {
+          const hit = (await tx.execute(
+            `SELECT * FROM wakes WHERE agent_id=? AND filter=? AND
+             (state='armed' OR (state='fired' AND fired_seq=(
+               SELECT e.seq FROM op_ends e JOIN ops o ON o.op_id=e.op_id WHERE e.op_id=? AND o.state!='running'
+             ))) LIMIT 1`, params.agentId, JSON.stringify(filter), filter.op))[0];
+          if (hit) { replay = wakeRow(hit); return; }
+        }
         if (action && (await archivedOf(tx) || (await tx.execute("SELECT 1 FROM scope_meta WHERE k='ended'")).length))
           fail("conflict", "Cannot subscribe to a closed board");
         if (filter.kind === "events" && filter.workId &&
@@ -2424,6 +2426,7 @@ export const scopeActor = actor({
         const done = await alreadySatisfied(tx, filter);
         if (done) fired = await fireWake(tx, w, done.why, done.seq, addEvent as AddEvent);
       }, { name: "scopeWakeArm" });
+      if (replay) return { wake: replay, replayed: true };
       if (alarm !== undefined) await c.schedule.at(alarm, "boardAlarm", { at: alarm });
       // The time (a check-in, or a filter's deadline): a durable alarm; wakeTimer finds a wake that fired already.
       if (fired === null && at !== null) await c.schedule.at(at, "wakeTimer", { wakeId });

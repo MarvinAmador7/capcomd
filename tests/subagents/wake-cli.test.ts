@@ -221,6 +221,7 @@ test("a planner gets a durable merge ID before checks finish, with one wake acro
   runs.push(run);
   const s = await scope(run);
   const parent = (await ops.spawnAgent({ runId: run, profile: "planner", task: "plan", start: false })).agentId;
+  await (await import("../../src/primitives/state")).kvWrite(run, { k: ops.PLANNER_KV, value: { agentId: parent }, writer: "operator" });
   const child = (await ops.spawnAgent({ runId: run, profile: "lead", task: "deliver", parent, start: false })).agentId;
   const branch = "capcomd/" + run + "/" + child;
   const { Git } = await import("../../src/merge/git");
@@ -261,6 +262,7 @@ for (const profile of ["promptonly", "planner"]) test(`a protected merge stays p
   const run = await newRun();
   const s = await scope(run);
   const parent = (await ops.spawnAgent({ runId: run, profile, task: "plan", start: false })).agentId;
+  await (await import("../../src/primitives/state")).kvWrite(run, { k: ops.PLANNER_KV, value: { agentId: parent }, writer: "operator" });
   const child = (await ops.spawnAgent({ runId: run, profile: "lead", task: "deliver", parent, start: false })).agentId;
   const branch = "capcomd/" + run + "/" + child;
   const before = await repo.sha("main");
