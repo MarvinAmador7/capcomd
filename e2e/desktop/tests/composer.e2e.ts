@@ -58,7 +58,8 @@ test('Return without Shift still sends the goal', { tags: ['composer'] }, async 
   // Start waits for the branch row's first answer (Return before it is ignored). The daemon's note about GitHub shows under the
   // row when it answers, so the text cannot tell a refusal from that note: the app's state does.
   await expect.poll(branchesLine).toMatch(/reading false base (?!-)\S+/);
-  expect(deskState()).toMatch(/new editing .* goal "say hello" /); // nothing was sent yet
+  // The branch response can precede the next half-second debug snapshot containing the typed goal.
+  await expect.poll(deskState).toMatch(/new editing .* goal "say hello" /); // nothing was sent yet
   await desktop.keyboard.press('Enter');
   // The goal went as typed (a line break would have shown in it) and the column is the run it started.
   await expect.poll(deskState).toMatch(/new started\(runId: "[^"]+"\) .* goal "say hello" /);

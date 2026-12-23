@@ -1,7 +1,7 @@
 // Helpers for two screens that need more than `openConnected`: the project setup card and the model menu.
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
-import { appWindow, openConnected, projects, TEST_DOMAIN, type AppFixture, type DesktopFixture, type Screen } from './support.ts';
+import { appWindow, GOAL_FIELD, openConnected, projects, TEST_DOMAIN, type AppFixture, type DesktopFixture, type Screen } from './support.ts';
 
 // ── the setup card ──────────────────────────────────────────────────────────────────────────
 
@@ -12,22 +12,30 @@ import { appWindow, openConnected, projects, TEST_DOMAIN, type AppFixture, type 
  * not open under logical input): the panel starts in the fixtures' folder because the copy's `NSNavLastRootDirectory` is set
  * to it before launch, and its rows and buttons are in the accessibility tree.
  */
-export async function chooseFolderInPanel(screen: Screen, desktop: DesktopFixture, name: 'plain' | 'apple' | 'unset'): Promise<void> {
+export async function chooseFolderInPanel(screen: Screen, desktop: DesktopFixture, name: 'plain' | 'apple' | 'unset', review = false): Promise<void> {
   const win = appWindow(screen);
   await win.getByRole('button', 'Add a project folder').tap();
-  await desktop.waitForWindow(() => win.getByRole('menuitem', /Choose Project Folder/).tap());
+  await desktop.waitForWindow(() => win.getByRole('menuitem', review ? /Set Up with Options/ : /Choose Project Folder/).tap());
   const panel = screen.getByTestId('open-panel');
   await panel.getByRole('treeitem', /Folder$/).first().waitFor();
   await panel.getByRole('cell', name).tap();
   await panel.getByRole('button', /^Use This Project$/).tap();
 }
 
-/** Launch, connect, and pick the `unset` fixture in the Open panel: the composer then shows the project's setup card. */
-export async function openSetupCard(app: AppFixture, screen: Screen, desktop: DesktopFixture): Promise<void> {
+/** The ordinary picker applies defaults. Set Up with Options opens the review card instead. */
+export async function pickUnset(app: AppFixture, screen: Screen, desktop: DesktopFixture, review = false): Promise<void> {
   execFileSync('defaults', ['write', TEST_DOMAIN, 'NSNavLastRootDirectory', dirname(projects.unset)]);
   await openConnected(app, screen);
-  await chooseFolderInPanel(screen, desktop, 'unset');
-  await appWindow(screen).getByRole('button', 'Set Up').waitFor();
+  await chooseFolderInPanel(screen, desktop, 'unset', review);
+}
+
+export async function openSetupCard(app: AppFixture, screen: Screen, desktop: DesktopFixture): Promise<void> {
+  await pickUnset(app, screen, desktop, true);
+  const win = appWindow(screen);
+  // These fixtures exercise setup alone. Ensure a stray character from the picker cannot start a run.
+  await win.getByRole('button', /^Set Up( and Start)?$/).waitFor();
+  if (await win.getByRole('button', /^Set Up and Start$/).count()) await win.getByRole('textbox', GOAL_FIELD).fill('');
+  await win.getByRole('button', /^Set Up$/).waitFor();
 }
 
 // ── Settings › Accounts ─────────────────────────────────────────────────────────────────────

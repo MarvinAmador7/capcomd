@@ -5,14 +5,54 @@ import { expect } from 'e2e';
 import { resetFixtures, setFxLogin } from '../harness/daemon.ts';
 import { medianColor, readPng } from '../harness/pixels.ts';
 import { readState } from '../harness/state.ts';
-import { openSetupCard } from './screens.ts';
+import { openSetupCard, pickUnset } from './screens.ts';
 import { appWindow, GOAL_FIELD, maybeShot, projects } from './support.ts';
 
 // The setup card: what the composer shows for a folder that is not set up (Repository, Target branch, Changes land as,
 // Agents, and the buttons Cancel and Set Up). The card appears only for a folder the user PICKS in the macOS Open panel:
 // `openSetupCard` drives that panel (the copy's own window) and picks the `unset` fixture. See screens.ts.
 
-test('a project that is not set up shows the setup card with its four rows and Set Up', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+test('Choose Project Folder applies defaults and returns to the composer without a setup form', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+  const session = readState()!.sessionDir;
+  resetFixtures(session);
+  setFxLogin(session, true);
+  try {
+    await pickUnset(app, screen, desktop);
+    const win = appWindow(screen);
+    const folder = join(projects.unset, '.capcomd');
+    await expect.poll(() => existsSync(join(folder, 'profiles', 'fx-worker.yaml'))).toBe(true);
+    const config = JSON.parse(readFileSync(join(folder, 'config.json'), 'utf8'));
+    expect(config.env.CAPCOMD_MERGE_TARGET).toBe('main');
+    expect(config.driver.maxRunBudget).toBe('usd=5');
+    await win.getByRole('textbox', GOAL_FIELD).fill('Add a README');
+    await expect(win.getByRole('button', 'Start the project')).toBeEnabled();
+    await expect(win.getByRole('button', 'Set Up')).toHaveCount(0);
+    await expect(win.getByText('Spend cap', { exact: true })).toHaveCount(0);
+    await maybeShot(app, 'auto-setup');
+    await win.getByRole('textbox', GOAL_FIELD).fill('');
+  } finally {
+    resetFixtures(session);
+  }
+});
+
+test('Refresh logins updates fx on the open card and keeps manual agent choices', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+  const session = readState()!.sessionDir;
+  await openSetupCard(app, screen, desktop);
+  const win = appWindow(screen);
+  await expect(win.getByRole('switch', 'fx')).toBeDisabled();
+  await win.getByRole('switch', 'Codex').tap();
+  setFxLogin(session, true);
+  try {
+    await win.getByRole('button', 'Refresh logins').tap();
+    await expect(win.getByRole('switch', 'fx')).toBeEnabled();
+    await expect(win.getByRole('switch', 'Codex')).not.toBeChecked();
+    await maybeShot(app, 'refreshed-logins');
+  } finally {
+    setFxLogin(session, false);
+  }
+});
+
+test('Set Up with Options shows the setup card with its four rows and Set Up', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
   await openSetupCard(app, screen, desktop);
   const win = appWindow(screen);
   await maybeShot(app, 'setup-card');

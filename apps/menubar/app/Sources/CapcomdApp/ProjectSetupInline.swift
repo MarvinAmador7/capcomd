@@ -14,8 +14,8 @@ extension AppModel {
   /// The card shows a folder's next steps (not just looking at it).
   var setupShowing: Bool { _ = revision; return setup.screen(goal: "", sandbox: nil).map { $0.phase != .loading } ?? false }
   /// The + menu's Choose Project Folder…, and Choose Another Folder… on the card.
-  func chooseProjectFolder() {
-    Task { if let f = await ProjectFolderPicker.choose(prompt: "Choose the project's folder.") { await setup.pick(f) } }
+  func chooseProjectFolder(automatic: Bool = true) {
+    Task { if let f = await ProjectFolderPicker.choose(prompt: "Choose the project's folder.") { await setup.pick(f, automatic: automatic) } }
   }
   func cancelSetup() { setup.cancel() }
   /// Settings › General › New projects.

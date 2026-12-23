@@ -326,7 +326,7 @@ final class OnboardingModel {
     let merged = RepoScan.merge(known: known, scanned: scanned, home: home)
     repos = merged
     reposLoaded = true
-    if flow.project == nil, let first = merged.first { await pick(first.path) }
+    // Picking can create project files. Scanning a folder never counts as choosing it.
   }
 
   /// The home the scan looks through (`-capcomd.onboarding.home` points it at another, for checks).
@@ -338,9 +338,9 @@ final class OnboardingModel {
   func pick(_ path: String) async {
     flow.project = path; flow.projectReady = false
     projectChecking = true
-    let ok = await app.setup.pick(path)
-    projectChecking = false
+    let ok = await app.setup.pick(path, automatic: true)
     guard flow.project == path else { return }
+    projectChecking = false
     flow.projectReady = ok
   }
 

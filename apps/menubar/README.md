@@ -61,6 +61,22 @@ The window and the menu bar panel are two views of one app, on the session's one
 
 Notifications come from the panel's model (one banner per notice).
 
+## Project defaults
+
+**+ → Choose Project Folder** sets up a new GitHub checkout when it has a known default branch and usable agents.
+It uses the daemon's suggested agents, check and delivery mode (pull requests with a GitHub CLI login, direct
+pushes otherwise). Choosing a folder alone never starts a run. **+ → Set Up with Options** lets you review
+the choices first. Missing information or a rejected setup brings up the relevant controls.
+
+Set the default API-key spend cap ($5 per run initially) and whether to ignore `.capcomd/` under
+**Settings → General → New projects**. Existing projects keep their settings. To adjust a project's own cap,
+choose **+ → Show Project Configuration in Finder** and edit `driver.maxRunBudget` in `.capcomd/config.json`
+(for example, `"usd=10"`).
+
+Returning from Terminal refreshes the setup card. **Refresh logins** also checks on demand.
+The daemon can cache GitHub CLI status for 30 seconds. The desktop test copy uses an isolated daemon
+with separate logins, even when a Terminal command signs in successfully on the Mac.
+
 ## Run board
 
 Click the checklist on a Home card, in the tab bar or at the foot of the sidebar. **Run history** (the clock)

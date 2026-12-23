@@ -47,8 +47,18 @@ struct GeneralPage: View {
           SSwitch(title: "Keep .capcomd out of git", isOn: $model.gitignoreCapcomd)
         }
         .disabled(!model.gitignoreSupported)
+        SSep()
+        SRow("Spend cap per run") {
+          Picker("Spend cap per run", selection: $model.newProjectBudget) {
+            ForEach([1, 5, 10, 20, 50, 100], id: \.self) { amount in
+              Text(verbatim: "$\(amount)").tag("\(amount).00")
+            }
+          }
+          .labelsHidden().pickerStyle(.menu).fixedSize()
+        }
       } foot: {
-        SFoot(verbatim: model.gitignoreSupported ? "Applies to projects you set up from now on." : "Applies to projects you set up from now on. Update capcomd to use this.")
+        SFoot(verbatim: "New projects use the default branch and signed-in agents. The cap applies to API keys. For an existing project, edit driver.maxRunBudget in .capcomd/config.json.")
+        if !model.gitignoreSupported { SFoot(verbatim: "Update capcomd to keep .capcomd/ out of git.") }
       }
 
       SGroup(id: "general.onboarding") {

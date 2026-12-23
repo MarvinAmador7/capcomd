@@ -1,5 +1,6 @@
 #if canImport(SwiftUI) && os(macOS)
 import SwiftUI
+import AppKit
 import CapcomdStore
 
 // The composer's inline project setup (design/setup/InlineSetup, InlineAttention, InlinePublish; setup-spec.md): a
@@ -10,6 +11,8 @@ import CapcomdStore
 /// The next steps under the goal (`.next`): a hairline across the card, the orange dot and what's needed, the rows or a
 /// callout, then the buttons.
 package struct InlineSetupSection: View {
+  @State private var refreshRequest = 0
+  @State private var refreshing = false
   let screen: SetupScreen
   /// The setup the rows edit.
   let flow: ProjectSetupFlow
@@ -55,6 +58,16 @@ package struct InlineSetupSection: View {
       }
       HStack(spacing: Theme.Setup.actionGap) {
         if screen.chooseAnother { Button("Choose Another Folder…") { onChooseAnother() }.buttonStyle(.bordered) }
+        if screen.phase == .form || screen.phase == .publish {
+          Button { refreshRequest &+= 1 } label: {
+            if refreshing { ProgressView().controlSize(.small) }
+            else { Image(systemName: "arrow.clockwise") }
+          }
+          .buttonStyle(.borderless)
+          .accessibilityLabel("Refresh logins")
+          .help("Check GitHub and agent logins again")
+          .disabled(refreshing || screen.primary?.busy == true)
+        }
         Spacer(minLength: 0)
         if screen.cancel {
           Button("Cancel") { onCancel() }.buttonStyle(.bordered)
@@ -74,6 +87,21 @@ package struct InlineSetupSection: View {
       .padding(.top, Theme.Setup.actionsTop)
     }
     .padding(.top, Theme.Setup.top)
+    // Both the desktop and the menu bar can return from Terminal with this card still open.
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+      if !refreshing { refreshRequest &+= 1 }
+    }
+    .task(id: refreshRequest) {
+      guard refreshRequest > 0, let path = flow.path else { return }
+      refreshing = true
+      await flow.refresh()
+      refreshing = false
+      guard flow.waitingForGitHub else { return }
+      // One trailing check for a cached gh auth status. A new request or closing the card cancels it.
+      do { try await Task.sleep(for: .seconds(31)) } catch { return }
+      guard flow.path == path, flow.waitingForGitHub else { return }
+      await flow.refresh()
+    }
     .frame(maxWidth: .infinity, alignment: .leading)
     // The hairline runs the card's whole width (`.next` margin 0 -12px).
     .overlay(alignment: .top) {

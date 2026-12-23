@@ -26,6 +26,7 @@ struct HomeView: View {
             .accessibilityAddTraits(.isHeader)
           Text("Describe it once. The planner splits it up and brings in a crew.")
             .font(Theme.Desk.Home.subtitle).foregroundStyle(Theme.Desk.tertiary)
+          PreviewAccountNotice()
         }
         .multilineTextAlignment(.center)
         .padding(.bottom, Theme.Desk.Home.titleGap)
@@ -195,7 +196,12 @@ struct HomeComposer: View {
     return HStack(spacing: Theme.Composer2.chipGap) {
       ComposerAddMenu(label: "Add a project folder") {
         Button("Choose Project Folder…") { model.chooseProjectFolder() }
-        if s.prefs.startRepo != nil { Button("Use the Default Project") { model.useDefaultProject() } }
+        Button("Set Up with Options…") { model.chooseProjectFolder(automatic: false) }
+        if let repo = s.prefs.startRepo {
+          let config = URL(fileURLWithPath: repo).appendingPathComponent(".capcomd/config.json")
+          Button("Show Project Configuration in Finder") { NSWorkspace.shared.activateFileViewerSelecting([config]) }
+          Button("Use the Default Project") { model.useDefaultProject() }
+        }
       }
       DeskPlaceSwitch(state: s.placeSwitch, store: s) { model.newProjectChanged() }
       Spacer(minLength: 0)
@@ -205,6 +211,9 @@ struct HomeComposer: View {
         .help(busy ? "Starting…" : "Start (Return)")
     }
     .frame(height: Theme.Desk.Home.toolRow)
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      if !model.setupFlow.isOpen { Task { await s.refreshRunOptions() } }
+    }
   }
 
   /// Under the goal: what the start is doing (it says so in words, then that it is slow), what it did, or why not. A
