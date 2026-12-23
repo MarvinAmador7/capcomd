@@ -9,6 +9,8 @@ class GitHubHttpError extends Error {
   constructor(readonly status: number, readonly body: string, readonly rateLimited: boolean) { super(`GitHub ${status}${rateLimited ? " (rate limited)" : ""}: ${body.slice(0, 300)}`); }
 }
 
+/** The landing's trailers (`Capcomd-Task:`, `Capcomd-Head:`) as commit message lines: the squash or merge commit records the head. */
+const trailerLines = (t: Record<string, string>) => Object.entries(t).map(([k, v]) => `${k}: ${v}`).join("\n");
 const repoOf = (remote: string): string | null => /github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/.exec(remote)?.[1] ?? null;
 
 class GitHubForge implements Forge {
@@ -61,7 +63,7 @@ class GitHubForge implements Forge {
     const pr = found?.state === "open" ? found : await this.openPullRequest({ remote: req.remote, head: req.branch, base: req.target, title: req.subject, body: req.body }, c);
     const deadline = Date.parse(c.deadline);
     while (Date.now() < deadline && !c.signal.aborted) {
-      const m = await this.req<{ merged?: boolean; sha?: string; message?: string }>("PUT", `/repos/${repo}/pulls/${pr.number}/merge`, c, { merge_method: req.strategy, sha: req.branchSha ?? req.sha, commit_title: req.subject, commit_message: req.body });
+      const m = await this.req<{ merged?: boolean; sha?: string; message?: string }>("PUT", `/repos/${repo}/pulls/${pr.number}/merge`, c, { merge_method: req.strategy, sha: req.branchSha ?? req.sha, commit_title: req.subject, commit_message: trailerLines(req.trailers) });
       if (m.status === 200 && m.json?.merged) return { status: "merged", sha: m.json.sha ?? req.sha, already: false, how: "pr", pr: pr.number };
       if (m.status === 409) { const head = await this.req<{ object: { sha: string } }>("GET", `/repos/${repo}/git/ref/heads/${req.target}`, c); return { status: "conflict", targetSha: head.json?.object.sha ?? "" }; }
       if (m.status !== 405) return { status: "failed", reason: m.json?.message ?? m.text, retryable: m.status >= 500 };

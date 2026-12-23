@@ -39,7 +39,7 @@ export async function prMerge(baseCfg: MergeConfig, req: MergeRequest, forge: Fo
   if (!targetSha) return { status: "failed", reason: `target branch ${req.target} not found` };
   const taskSha = await git.revParse(`refs/remotes/origin/${req.branch}`);
   // The head asked for first: a landing of another head never answers for this one.
-  if (taskSha && req.expectSha && taskSha !== req.expectSha) return { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` };
+  if (taskSha && req.expectSha && taskSha !== req.expectSha) return { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)}); nothing was merged. Verify the branch's new head, then merge it` };
   // The head this merge is about: the branch's now, else (the branch deleted after its merge) the verified one.
   const want = taskSha ?? req.expectSha ?? null;
   const merged = existingPr?.state === "merged" && existingPr.mergeSha ? existingPr : null;
@@ -53,11 +53,11 @@ export async function prMerge(baseCfg: MergeConfig, req: MergeRequest, forge: Fo
   if (landed && "refused" in landed) return { status: "failed", reason: `task branch ${req.branch} is gone and ${landed.refused}` };
   // The branch gone and the merged PR names another head: only an exact landing of the verified head stands.
   if (landed && !taskSha && merged && prHead && req.expectSha && landed.existing.how !== "ancestor" && landed.existing.head !== req.expectSha) {
-    return { status: "failed", reason: `task branch ${req.branch} is gone and PR #${merged.number} merged head ${prHead.slice(0, 12)}, not the verified ${req.expectSha.slice(0, 12)}` };
+    return { status: "failed", reason: `task branch ${req.branch} is gone and PR #${merged.number} merged head ${prHead.slice(0, 12)}, not the verified ${req.expectSha.slice(0, 12)}; nothing was merged. Push the branch again and verify it again` };
   }
   const prOfHead = existingPr && taskSha && existingPr.headSha === taskSha ? { pr: existingPr.number } : {};
   if (landed) return { status: "merged", sha: landed.existing.sha, already: true, how: landed.existing.how, strategy: baseCfg.strategy, mode: "pr", attempts: 0, ...prOfHead };
-  if (!taskSha) return { status: "failed", reason: `task branch ${req.branch} not pushed` };
+  if (!taskSha) return { status: "failed", reason: `task branch ${req.branch} not pushed; nothing was merged. Push the branch, then verify it` };
   await git.ok(["checkout", "-q", "--detach", "-f", targetSha]);
   const cfg = withRepoFile(baseCfg, git.cwd);
   const subject = (await git.ok(["log", "-1", "--format=%s", taskSha])) || `capcomd ${key}`;

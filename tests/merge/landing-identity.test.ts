@@ -78,7 +78,10 @@ describe("direct mode: a landing is (task key, exact head)", () => {
     // records another is not "merged".
     expect(await mergeTask(req("li1", "t", { expectSha: head1 }), r.cfg)).toMatchObject({ status: "merged", already: true, sha: first });
     const other = await mergeTask(req("li1", "t", { expectSha: "c".repeat(40) }), r.cfg);
-    expect(other).toMatchObject({ status: "failed", reason: expect.stringContaining(`is of head ${head2.slice(0, 12)}`) });
+    const otherReason = String((other as { reason?: string }).reason);
+    expect(other.status).toBe("failed");
+    expect(otherReason).toContain(`is of head ${head2.slice(0, 12)}`);
+    expect(otherReason).toContain("nothing was merged. Push the branch again and verify it again");
     expect(await r.sha("main")).toBe(second);
     expect(await r.landings(key)).toBe(2);
   }, 60_000);
@@ -854,6 +857,29 @@ describe("pr mode: a merged pull request is the landing of its own head only", (
     await produceFakeWork(r.cfg, { ...req("lp2", "t"), epoch: 2, rework: true });
     expect(await mergeTask(req("lp2", "t"), r.cfg)).toMatchObject({ status: "merged", already: false, pr: 2 });
     expect(merges(gh)).toBe(2);
+  }, 60_000);
+
+  test("rebase: PR #1 merged H1, H2 (an empty commit on top) verified, branch deleted → refused with what to do", async () => {
+    const { r, gh } = await setup({}, "rebase");
+    const run = "lp5", key = taskKey(run, "t"), branch = taskBranch(run, "t");
+    const h1 = await produceFakeWork(r.cfg, { ...req(run, "t"), epoch: 1 });
+    await r.pushToMain("u", "u\n"); // not a fast-forward: the forge's rebase copies H1, recording no head
+    expect(await mergeTask(req(run, "t", { expectSha: h1 }), r.cfg)).toMatchObject({ status: "merged", already: false, pr: 1 });
+    await r.seed.ok(["fetch", "-q", "origin"]);
+    await r.seed.ok(["checkout", "-q", "-B", "work", h1]);
+    await r.seed.ok(["commit", "-q", "--allow-empty", "-m", `more\n\nCapcomd-Task: ${key}`]);
+    await r.seed.ok(["push", "-q", "-f", "origin", `HEAD:refs/heads/${branch}`]);
+    const h2 = await r.seed.ok(["rev-parse", "HEAD"]);
+    await mergeTask(req(run, "t", { testOnly: true, expectSha: h2 }), r.cfg); // the clone has seen H2
+    await r.deleteBranch(branch);
+    const landed = await r.sha("main");
+    const out = await mergeTask(req(run, "t", { expectSha: h2 }), r.cfg);
+    const reason = String((out as { reason?: string }).reason);
+    expect(out.status).toBe("failed");
+    expect(reason).toContain(`PR #1 merged head ${h1.slice(0, 12)}, not the verified ${h2.slice(0, 12)}`);
+    expect(reason).toContain("nothing was merged. Push the branch again and verify it again");
+    expect(await r.sha("main")).toBe(landed);
+    expect(merges(gh)).toBe(1);
   }, 60_000);
 
   test("the PR lookup failing is a retryable error: no PR, no second merge", async () => {

@@ -316,7 +316,7 @@ export async function landedPrefix(git: Git, targetSha: string, taskSha: string,
  *  another head (the branch is gone, so only its trailer says which). Null when it can stand. */
 export function otherHeadLanded(existing: ExistingMerge, key: string, expectSha: string | null | undefined): string | null {
   if (!expectSha || !existing.head || existing.head === expectSha) return null;
-  return `the landing of ${key} on the target (${existing.sha.slice(0, 12)}) is of head ${existing.head.slice(0, 12)}, not the verified ${expectSha.slice(0, 12)}`;
+  return `the landing of ${key} on the target (${existing.sha.slice(0, 12)}) is of head ${existing.head.slice(0, 12)}, not the verified ${expectSha.slice(0, 12)}; nothing was merged. Push the branch again and verify it again`;
 }
 
 /**

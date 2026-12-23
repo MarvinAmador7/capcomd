@@ -86,11 +86,11 @@ export async function integrate(baseCfg: MergeConfig, req: MergeRequest, cloneNa
       const targetSha = (await git.ok(["rev-parse", "HEAD"])).trim();
       const taskSha = await git.revParse(`refs/remotes/origin/${req.branch}`);
       // The head asked for first: a landing of another head never answers for this one.
-      if (taskSha && req.expectSha && taskSha !== req.expectSha) return { ok: false, outcome: { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` } };
+      if (taskSha && req.expectSha && taskSha !== req.expectSha) return { ok: false, outcome: { status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)}); nothing was merged. Verify the branch's new head, then merge it` } };
       const landed = await landingFor(git, targetSha, taskSha, key, req.expectSha);
       if (landed && "refused" in landed) return { ok: false, outcome: { status: "failed", reason: `task branch ${req.branch} is gone and ${landed.refused}` } };
       if (landed) return { ok: false, outcome: { status: "merged", sha: landed.existing.sha, already: true, how: landed.existing.how, strategy: baseCfg.strategy, mode: "direct", attempts: 0 } };
-      if (!taskSha) return { ok: false, outcome: { status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}` } };
+      if (!taskSha) return { ok: false, outcome: { status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}; nothing was merged. Push the branch, then verify it` } };
       const { cfg, merged } = await integrateOn(git, baseCfg, req, targetSha, taskSha, t);
       if (!merged.ok && merged.refused) return { ok: false, outcome: { status: "failed", reason: merged.refused } };
       if (!merged.ok) return { ok: false, conflictFiles: merged.files, targetSha, taskSha, outcome: { status: "conflict", files: merged.files, targetSha, taskSha } };
@@ -210,13 +210,13 @@ export async function directMerge(baseCfg: MergeConfig, req: MergeRequest, clone
     if (!targetSha) return done({ status: "failed", reason: `target branch ${req.target} not found on ${baseCfg.remote}` });
 
     // The head asked for first: a landing of another head never answers for this one.
-    if (taskSha && req.expectSha && taskSha !== req.expectSha) return done({ status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)})` });
+    if (taskSha && req.expectSha && taskSha !== req.expectSha) return done({ status: "failed", reason: `branch ${req.branch} moved since verification (${req.expectSha.slice(0, 12)} → ${taskSha.slice(0, 12)}); nothing was merged. Verify the branch's new head, then merge it` });
     const landed = await landingFor(git, targetRef, taskSha, key, req.expectSha);
     if (landed && "refused" in landed) return done({ status: "failed", reason: `task branch ${req.branch} is gone and ${landed.refused}` });
     if (landed) {
       return done({ status: "merged", sha: landed.existing.sha, already: true, how: landed.existing.how, strategy: baseCfg.strategy, mode: "direct", attempts });
     }
-    if (!taskSha) return done({ status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}` });
+    if (!taskSha) return done({ status: "failed", reason: `task branch ${req.branch} not found on ${baseCfg.remote}; nothing was merged. Push the branch, then verify it` });
     const { cfg, merged } = await integrateOn(git, baseCfg, req, targetSha, taskSha, t);
     if (!merged.ok && merged.refused) return done({ status: "failed", reason: merged.refused });
     if (!merged.ok) return done({ status: "conflict", files: merged.files, targetSha, taskSha });
