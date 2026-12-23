@@ -1,12 +1,10 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from "fs";
 import { join } from "path";
-import type { Git } from "./git";
-import { asHostGit } from "./host-git";
 
 export type CheckAttempt = { workspaceId: string; subject: string; runId?: string; taskId?: string };
 
-/** Only the allocator can retire this checkout. A replaced folder or a failed Git removal
- * leaves the manifest for inspection. No recursive fallback or global worktree prune. */
+/** Only the allocator can retire this checkout. A replaced folder leaves the manifest for inspection.
+ * The checkout has its own Git directory, so teardown never runs Git against project-controlled settings. */
 export function allocateCheck(root: string, attempt: CheckAttempt) {
   mkdirSync(root, { recursive: true });
   if (!/^[a-f0-9]{32}$/.test(attempt.workspaceId)) throw new Error("Invalid check workspace ID");
@@ -21,7 +19,8 @@ export function allocateCheck(root: string, attempt: CheckAttempt) {
   const tmp = join(dir, "tmp");
   mkdirSync(tmp, { mode: 0o700 });
   const scratch = lstatSync(tmp);
-  let checkout: ReturnType<typeof lstatSync> | undefined;
+  mkdirSync(repo, { mode: 0o700 });
+  const checkout = lstatSync(repo);
   let retiring = false;
   function owns() {
     const s = lstatSync(dir, { throwIfNoEntry: false });
@@ -30,15 +29,13 @@ export function allocateCheck(root: string, attempt: CheckAttempt) {
   }
   return {
     repo, archive, tmp,
-    registered() { checkout = lstatSync(repo); },
-    async retire(git: Git) {
+    retire() {
       if (retiring || !owns()) return;
       retiring = true;
-      if (checkout) {
-        const current = lstatSync(repo);
-        if (!current.isDirectory() || current.dev !== checkout.dev || current.ino !== checkout.ino) return;
-        const removed = await asHostGit(git).run(["worktree", "remove", "--force", repo]);
-        if (removed.code !== 0) throw new Error(removed.stderr);
+      const tree = lstatSync(repo, { throwIfNoEntry: false });
+      if (tree) {
+        if (!tree.isDirectory() || tree.dev !== checkout.dev || tree.ino !== checkout.ino) return;
+        rmSync(repo, { recursive: true });
       }
       if (!owns()) return;
       if (lstatSync(archive, { throwIfNoEntry: false })) unlinkSync(archive);

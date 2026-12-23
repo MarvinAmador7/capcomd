@@ -76,7 +76,6 @@ describe("checks on This Mac (the host sandbox)", () => {
 
   test("stale cleanup and a duplicate allocation cannot affect a replacement directory", async () => {
     const { allocateCheck } = await import("../../src/merge/check-workspace");
-    const git = await merged();
     const input = { workspaceId: "1".repeat(32), subject: "tree" };
     const old = allocateCheck(work, input);
     expect(() => allocateCheck(work, input)).toThrow();
@@ -84,11 +83,11 @@ describe("checks on This Mac (the host sandbox)", () => {
     const replacement = allocateCheck(work, input);
     writeFileSync(replacement.archive, "new");
     writeFileSync(join(replacement.tmp, "left-by-runner"), "scratch");
-    await old.retire(git);
-    await old.retire(git);
+    old.retire();
+    old.retire();
     expect(await Bun.file(replacement.archive).text()).toBe("new");
-    await replacement.retire(git);
-    await replacement.retire(git);
+    replacement.retire();
+    replacement.retire();
     expect(checksFolders()).toEqual([]);
   });
 
@@ -110,6 +109,24 @@ describe("checks on This Mac (the host sandbox)", () => {
     expect(checksFolders()).toEqual([]);
     expect(await provider.list("")).toEqual([]);
   }, 30000);
+
+  test("a project install setting hooks or writing refs cannot change the merge repository", async () => {
+    const git = await merged();
+    const sha = (await git.ok(["rev-parse", "HEAD"])).trim();
+    const before = await git.ok(["config", "--local", "--list"]);
+    const result = await runTests(git, [
+      "git config core.hooksPath .githooks",
+      "git branch from-install-hook",
+      "git rev-parse HEAD HEAD^1 HEAD^2",
+      "git config --local --get core.hooksPath",
+    ].join(" && "), ids);
+    expect(result.passed).toBe(true);
+    expect(result.output).toContain(sha);
+    expect(result.output).toContain(".githooks");
+    expect(await git.ok(["config", "--local", "--list"])).toBe(before);
+    expect((await git.run(["show-ref", "--verify", "refs/heads/from-install-hook"])).code).not.toBe(0);
+    expect(checksFolders()).toEqual([]);
+  }, 30_000);
 
   test("(a) a host check runs in a real git checkout of the branch merged onto the target, removed afterwards", async () => {
     const git = await merged();
