@@ -598,7 +598,10 @@ function environmentCheck(resolved: ResolvedAgent, source: Record<string, string
 
 /** The id `spawnAgent` gives a top-level agent spawned with `key` (stable: the same run and key, the same id). The
  *  scope actor's plannerOf computes the same for the key "planner". */
-export const rootAgentIdFor = (runId: string, key: string) => stableId("agt", `${runId}\0operator`, key);
+export const rootAgentIdFor = (runId: string, key: string) => childAgentIdFor(runId, undefined, key);
+/** The id `spawnAgent` gives the agent `parent` (none: the operator's) spawns with `key`: known before the spawn, so a
+ *  delegation can check its board plan with the child already named (src/primitives/delegate.ts). */
+export const childAgentIdFor = (runId: string, parent: string | undefined, key: string) => stableId("agt", `${runId}\0${parent ?? "operator"}`, key);
 /** kv: the run's planner agent ({agentId}), written by `capcomd run` before it spawns the planner. Reserved. */
 export const PLANNER_KV = "_planner";
 
@@ -625,8 +628,7 @@ export async function spawnAgent(o: SpawnOpts) {
   }
   const by = o.principal?.kind === "plugin" ? `plugin:${o.principal.name}` : undefined;
   const ref = o.profile ? encodeAgentRef(o.profile, o.overrides) : null;
-  const scope = o.parent ?? "operator";
-  const agentId = stableId("agt", `${o.runId}\0${scope}`, o.key);
+  const agentId = o.key ? childAgentIdFor(o.runId, o.parent, o.key) : stableId("agt", "", undefined);
   // The run's own sandbox, if it was started on one (`capcomd run --sandbox`), else this process's; whether it was asked
   // for, which beats the profile's sandbox.provider (checkResolved).
   const RS = await import("../providers/run-sandbox");

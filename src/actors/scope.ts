@@ -2116,6 +2116,20 @@ export const scopeActor = actor({
     },
 
     async board(c, params: BoardCall) {
+      if (params.check) {
+        // The same transaction as the write, rolled back: same validation, no event, wake, counter or notice. It uses
+        // c.db.transaction, not txn(): txn() runs its after-commit work (waking agents a write woke, telling followers
+        // of new events, continuing idle agents) from what the transaction recorded, which a check never commits.
+        let replayed = false, rolledBack = false;
+        await c.db.transaction(async (tx: RawAccess) => {
+          const prior = params.key ? await tx.execute("SELECT 1 FROM board_writes WHERE idem=?", JSON.stringify([params.who, params.key])) : [];
+          await boardTx(tx, params, (code, msg) => fail("board_" + code, msg), addEvent, !!await archivedOf(tx), async () => {});
+          replayed = prior.length > 0;
+          rolledBack = true;
+          throw new Error("board check rolls back");
+        }, { name: "scopeBoardCheck" }).catch((e: unknown) => { if (!rolledBack) throw e; });
+        return { checked: true, ...(replayed ? { replayed: true } : {}) };
+      }
       let result: Record<string, unknown> = {};
       const notified: string[] = [];
       let alarm: number | undefined;

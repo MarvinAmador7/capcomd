@@ -46,7 +46,10 @@ export const BOARD_SQL = [
   REPORT_SQL,
   ...ACTION_SQL,
 ];
-export type BoardCall = { who: string; cmd: Command; key?: string; proof?: Omit<Receipt, "started"> };
+export type BoardCall = { who: string; cmd: Command; key?: string; proof?: Omit<Receipt, "started">;
+  /** Run the write and roll it back: `{checked:true}`, or `{checked:true, replayed:true}` when the key already
+   *  recorded this request. A delegation checks its plan this way before it spawns the child. */
+  check?: boolean };
 type Append = (tx: RawAccess, type: "TASK_CHANGED", agent: null, data: Record<string, unknown>, key: string) => Promise<void>;
 const head = async (tx: RawAccess) => Number((await tx.execute("SELECT COALESCE(MAX(seq),0) AS n FROM scope_events"))[0]!.n);
 const decode = (row: { body?: unknown }): Work => JSON.parse(String(row.body));

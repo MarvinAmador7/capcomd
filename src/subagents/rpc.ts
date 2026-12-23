@@ -122,6 +122,22 @@ async function assertReadable(c: Claims, targets: string[]) {
   for (const t of targets) if (!ids.has(t)) deny(`${t} is not visible to ${c.sub} (only your subtree and your siblings')`);
 }
 
+type PlanCmd = Extract<ReturnType<typeof S.boardCommand>, { action: "plan" | "assign" | "revise" }>;
+/** A sandbox plans, assigns and revises within its own subtree (`extra`: a child about to be spawned, which joins it):
+ *  workers and verification subjects in it, requests and rulings to it, its parent or the driver. */
+export function planAuthority(agents: Array<{ agentId: string; parent: string | null }>, sub: string, cmd: PlanCmd, extra?: string) {
+  const own = subtree(agents, sub);
+  if (extra) own.add(extra);
+  const parent = agents.find(a => a.agentId === sub)?.parent;
+  const plans = cmd.action === "plan" ? cmd.tasks : cmd.action === "assign" ? [cmd] : [];
+  const outcomes = cmd.action === "plan" ? cmd.tasks.flatMap(t => t.outcomes) : cmd.action === "revise" ? [cmd.replacement] : [];
+  for (const id of [...plans.flatMap(t => t.workers), ...outcomes.flatMap(o => o.verify ? [o.verify.ref] : [])])
+    if (!own.has(id)) deny("Workers and verification subjects must stay inside your subtree");
+  for (const id of [...plans.flatMap(t => t.peers), ...outcomes.flatMap(o => o.publishTo ?? [])])
+    if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests or published rulings");
+}
+const assertPlanAuthority = async (c: Claims, cmd: PlanCmd, extra?: string) => planAuthority(await scopeAgents(c.run), c.sub, cmd, extra);
+
 /** Agent view for another agent: its result text is fenced; the caller's own record is not. */
 function agentFor(c: Claims, a: ScopeAgent) {
   const v: any = O.view(a);
@@ -154,14 +170,27 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       // Parent is always the caller; never operator; contracts can't carry host-side checks.
       const contract = { ...(args.contract ?? {}) };
       for (const k of Object.keys(HOST_CONTRACT_KEYS)) delete contract[k]; // review mode is verify's alone; from is --continue's
-      const a = await O.spawnAgent({
-        runId: run, parent: c.sub, task: String(args.task ?? ""), profile: args.profile, key: args.key ? `${c.sub}:${args.key}` : undefined,
+      const key = args.key ? `${c.sub}:${args.key}` : undefined;
+      const go = (task: string, contract: Record<string, unknown>, start?: false) => O.spawnAgent({
+        runId: run, parent: c.sub, task, profile: args.profile, key,
         budget: args.budget !== undefined ? parseBudget(args.budget) : undefined, contract, grant: args.children, operator: false,
         overrides: args.set ? { set: args.set } : undefined, ...(args.check !== undefined ? { check: String(args.check) } : {}), ...(args.report === true || args.report === "true" ? { report: true } : {}),
         ...(typeof args.continue === "string" && args.continue ? { continueFrom: args.continue } : {}),
-        ...(args.title !== undefined ? { title: String(args.title) } : {}),
+        ...(args.title !== undefined ? { title: String(args.title) } : {}), ...(start === false ? { start } : {}),
       });
-      return { agentId: a.agentId, status: a.status, depth: a.depth, budget: a.budget, limits: a.limits, created: a.created, ...(a.title ? { title: a.title } : {}) };
+      const shown = (a: Awaited<ReturnType<typeof go>>) => ({ agentId: a.agentId, status: a.status, depth: a.depth, budget: a.budget, limits: a.limits, created: a.created, ...(a.title ? { title: a.title } : {}) });
+      // Delegate with an outcome: the child is the task's only worker and the caller its owner, under the same
+      // authority as the caller's own task plan (src/primitives/delegate.ts).
+      if (args.work !== undefined) {
+        // The pair is idempotent only under a key: the CLI's per-request default (r:<id>) covers its own transport
+        // retries; an explicit --key, reused, covers a retry in a new request. An empty one is never a key.
+        if (typeof args.key !== "string" || !args.key.trim()) throw new RelayError("usage", "spawn --work needs a non-empty --key", "Pass --key <stable-name> and reuse it on a retry: the same key gives the same child and task.");
+        const { delegate } = await import("../primitives/delegate");
+        const a = await delegate({ runId: run, owner: c.sub, parent: c.sub, key: key!, work: args.work, task: String(args.task ?? ""), contract,
+          authorize: (cmd, child) => assertPlanAuthority(c, cmd, child), spawn: (x) => go(x.task, x.contract, false) });
+        return { ...shown(a), work: a.work };
+      }
+      return shown(await go(String(args.task ?? ""), contract));
     }
     case "status": {
       const targets = args.agents || args.agent ? ids(args) : [c.sub];
@@ -341,17 +370,7 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       if (S.isWorkAction(action,args.task)) {
         const cmd = S.boardCommand({...args,action});
         if (cmd.action === "transfer" && cmd.to !== "driver") await assertWritable(c, cmd.to, true);
-        if (cmd.action === "plan" || cmd.action === "assign" || cmd.action === "revise") {
-          const agents = await scopeAgents(run);
-          const own = subtree(agents, c.sub);
-          const parent = agents.find(a => a.agentId === c.sub)?.parent;
-          const plans = cmd.action === "plan" ? cmd.tasks : cmd.action === "assign" ? [cmd] : [];
-          const outcomes = cmd.action === "plan" ? cmd.tasks.flatMap(t => t.outcomes) : cmd.action === "revise" ? [cmd.replacement] : [];
-          for (const id of [...plans.flatMap(t => t.workers), ...outcomes.flatMap(o => o.verify ? [o.verify.ref] : [])])
-            if (!own.has(id)) deny("Workers and verification subjects must stay inside your subtree");
-          for (const id of [...plans.flatMap(t => t.peers), ...outcomes.flatMap(o => o.publishTo ?? [])])
-            if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests or published rulings");
-        }
+        if (cmd.action === "plan" || cmd.action === "assign" || cmd.action === "revise") await assertPlanAuthority(c, cmd);
         const arm = cmd.action === "wait" && args.wake === true;
         if (cmd.action === "wait" && arm && cmd.next) return armWake(c,reqId,
           {kind:"events",types:["TASK_CHANGED"],boardAction:cmd.next,after:0},

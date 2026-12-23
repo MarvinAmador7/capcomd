@@ -175,9 +175,10 @@ function usage(msg) { const e = new Error(msg); e.usage = true; throw e; }
 
 export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is JSON.
   title "<2-4 lowercase words>"   name your tab (what you're working on); title <agt> "…" names a child; title --run "…" (the planner) names the run
-  spawn --task T [--title "…"] [--profile P] [--key K] [--budget usd=1,turns=20,wallSeconds=600] [--check NAME] [--report] [--continue agt]
+  spawn --task T [--title "…"] [--profile P] [--key K] [--budget usd=1,turns=20,wallSeconds=600] [--check NAME] [--report] [--continue agt] [--work JSON]
         (--report: read-only; the child's final message is its result, nothing is pushed)
         (--continue: start from a finished child's work, its branch or last checkpoint, e.g. one stopped at a limit)
+        (--work: delegate with an outcome: one plan-v2 task without workers; the child is its worker, you its owner; needs --key, reuse it on a retry)
         [--children.maxChildren=N --children.maxDepth=N --children.maxTotalDescendants=N
          --children.allowedChildProfiles=a,b --children.budgetShare=0.5] [--contract JSON]
   await <agt…> [--timeout-ms N]   wait-any <agt…> [--timeout-ms N]
@@ -258,7 +259,7 @@ export function toCall(argv) {
       for (const [k, v] of Object.entries(fl)) if (k.startsWith("children.")) children[k.slice(9)] = v;
       const set = {};
       for (const s of arr(fl.set)) { const [k, v] = String(s).split(/=(.*)/s); set[k] = isNaN(Number(v)) ? v : Number(v); }
-      return { op: "spawn", args: { task: fl.task, ...(fl.title !== undefined ? { title: String(fl.title) } : {}), profile: fl.profile, key, budget: fl.budget, check: fl.check, ...(fl.report !== undefined ? { report: true } : {}), ...(fl.continue ? { continue: fl.continue } : {}), contract: json(fl.contract, "--contract"), ...(Object.keys(children).length ? { children } : {}), ...(Object.keys(set).length ? { set } : {}) } };
+      return { op: "spawn", args: { task: fl.task, ...(fl.title !== undefined ? { title: String(fl.title) } : {}), profile: fl.profile, key, budget: fl.budget, check: fl.check, ...(fl.report !== undefined ? { report: true } : {}), ...(fl.continue ? { continue: fl.continue } : {}), contract: json(fl.contract, "--contract"), ...(fl.work !== undefined ? { work: json(fl.work, "--work") } : {}), ...(Object.keys(children).length ? { children } : {}), ...(Object.keys(set).length ? { set } : {}) } };
     }
     case "await": case "wait-any": if (!pos.length) usage(`${cmd} needs agent ids`);
       if (fl.wake !== undefined) return { op: cmd, args: { agents: pos, wake: true, ...wakeArgs(fl) }, wake: true };
@@ -438,7 +439,7 @@ export const HANDBACK_SCHEMA = {
 const str = { type: "string" }, num = { type: "number" }, ids = { type: "array", items: { type: "string" } };
 export const TOOLS = [
   ["title", "Name your tab: 2-4 lowercase words for what you're working on (e.g. \"login redirect\"). Rename only when your focus really changes. `agent`: one of your children instead; `run: true` (the planner): the run.", S({ title: str, agent: str, run: { type: "boolean" }, key: str }, ["title"])],
-  ["spawn", "Spawn a child agent under you. Set its fan-out with `children` (narrow-only, ≤ your own limits). `title`: its tab's name (2-4 lowercase words).", S({ task: str, title: str, profile: str, key: str, budget: str, check: str, report: { type: "boolean" }, continue: str, contract: { type: "object" }, children: S({ maxChildren: num, maxDepth: num, maxTotalDescendants: num, allowedChildProfiles: ids, budgetShare: num }) }, ["task"])],
+  ["spawn", "Spawn a child agent under you. Set its fan-out with `children` (narrow-only, ≤ your own limits). `title`: its tab's name (2-4 lowercase words). `work`: delegate with an outcome: one plan-v2 task without workers ({task, title, outcomes:[{id, expect, requires?, verify?}], peers?, after?}); the child becomes its only worker, you its owner, and its prompt names the task (a verify without ref verifies the child). work needs a key: a retry must reuse it (same key, same child and task).", S({ task: str, title: str, profile: str, key: str, budget: str, check: str, report: { type: "boolean" }, continue: str, contract: { type: "object" }, work: { type: "object" }, children: S({ maxChildren: num, maxDepth: num, maxTotalDescendants: num, allowedChildProfiles: ids, budgetShare: num }) }, ["task"])],
   ["await", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until all given children finish; returns their structured results (fenced). wake: true (prefer it) answers at once and wakes you with a message when they have all ended: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
   ["wait_any", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until any given child finishes. wake: true (prefer it) answers at once and wakes you with a message when one ends: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
   ["status", "Status of agents (default: you; to an agent that may spawn the consolidator, the run's lessons too).", S({ agents: ids })],

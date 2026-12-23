@@ -124,6 +124,40 @@ capcomd task show "$R" wrk-ui --json
 
 The UI can now render the sample. Its integration still waits for a verified endpoint. A claim on the UI is allowed before the sample arrives. Use `after:["wrk-api"]` on the task if the entire API must be accepted before anyone starts. References must belong to the same owner. The plan commits as a unit and rejects missing links, duplicate IDs and cycles, including links added later through needs.
 
+## Delegate with an outcome
+
+When you delegate shared work to a new child, declare its outcome in the same `spawn`. `--work` (MCP `work`) takes
+one plan-v2 task without `workers`. capcomd makes the child the task's only worker and the caller its owner: the
+agent in a sandbox, `driver` on the host. The child's prompt names its task ID, so it can claim the task right away.
+
+```sh
+capcomd spawn --profile worker --key login-api --task "Build the login API (src/api/login.ts)" --work '{
+  "task":"wrk-api","title":"Login API",
+  "outcomes":[
+    {"id":"sample","expect":"One error response with a code"},
+    {"id":"live","expect":"Real login passes the contract test","requires":["wrk-api.sample"],
+     "verify":{"check":"unit","target":"feat/login"}}
+  ]}'
+```
+
+- **One key for the pair.** `--work` requires a non-empty `--key`. The child's ID comes from the spawn key, and
+  the plan's key comes from the same key. A retry must reuse that exact `--key` (`--key login-api` above). It
+  returns the same child and the same task, with that child as its one worker. This holds even after the spawn
+  succeeded and the plan did not. A retry does not start a child that is already running. Reusing the key with
+  different work or spawn parameters conflicts.
+- **Checked first.** capcomd runs the plan on the board and rolls it back before it spawns anything. A schema
+  error, a task ID that already exists, an unknown or unauthorized prerequisite, or a cycle fails with no child.
+  The child is recorded but not started until its task exists. If the board refuses the plan after that, capcomd
+  cancels the child before it runs. No task is left without its worker. Delegate again with a new key.
+- **The caller's authority.** The rules for your own `task plan` apply. In a sandbox, verification subjects stay in
+  your subtree. Peers and `publishTo` can be your parent, `driver` or your subtree. The new child counts as part of
+  your subtree. Omit `verify.ref` to verify the child.
+- **Then the usual board.** Workers record blockers as scoped `task need`s on the affected outcome. They declare
+  dependencies with `requires` and `after`, submit from `submit.data`, and repair from `rejection`. The owner accepts,
+  rejects with a reason, or chooses a repair path with `task options`. Use `task assign` to add or change workers
+  later. A plain `spawn` without `--work` is unchanged and creates no task. It stays the right choice for work
+  nobody else depends on.
+
 ## Transfer responsibility
 
 The task owner decides whether to accept work, request repairs or change assignments.
