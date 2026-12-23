@@ -6,20 +6,21 @@ import { Git } from "../../src/merge/git";
 interface FakePr {
   number: number; node_id: string; state: "open" | "closed"; merged: boolean; merged_at: string | null;
   merge_commit_sha: string | null; mergeable_state: string; head: { ref: string; sha: string }; base: { ref: string };
-  title: string; body: string; autoMerge: string | null;
+  title: string; body: string; autoMerge: string | null; mergeMessage?: string;
 }
 
 /**
  * Fake GitHub REST (+ the one GraphQL mutation) backed by a real bare repo. Merges really happen
  * in the bare repo. Knobs: required checks pending, a merge queue (auto-merge only), GitHub's own failures of the merge
  * call (`mergeErrors`: the next merge calls answer 500 with no body; `mergedThen500`: the first one merges, then
- * answers 500), call log.
+ * answers 500), the pull request list failing (`listErrors`: the next lookups by head answer 500), pull requests shown
+ * without their head commit (`noHeadSha`: a forge that doesn't say), call log.
  */
-export function fakeGitHub(bare: string, opts: { requireChecks?: boolean; mergeQueue?: boolean; mergeErrors?: number; mergedThen500?: boolean } = {}) {
+export function fakeGitHub(bare: string, opts: { requireChecks?: boolean; mergeQueue?: boolean; mergeErrors?: number; mergedThen500?: boolean; listErrors?: number; noHeadSha?: boolean } = {}) {
   const pulls: FakePr[] = [];
   const calls: string[] = [];
   let checksPassing = !opts.requireChecks;
-  let mergeErrors = opts.mergeErrors ?? 0, mergedThen500 = !!opts.mergedThen500;
+  let mergeErrors = opts.mergeErrors ?? 0, mergedThen500 = !!opts.mergedThen500, listErrors = opts.listErrors ?? 0;
   const work = mkdtempSync(join(tmpdir(), "fakegh-"));
   const git = new Git(work);
   let ready: Promise<void> = (async () => {
@@ -50,7 +51,8 @@ export function fakeGitHub(bare: string, opts: { requireChecks?: boolean; mergeQ
       await git.ok(["checkout", "-q", "--detach", "-f", head]);
       r = await git.run(["rebase", base]);
     } else {
-      r = await git.run(["merge", "--no-ff", "-m", `Merge pull request #${pr.number}`, head]);
+      // GitHub's merge commit message: the call's commit_title and commit_message (capcomd's trailers), else its default.
+      r = await git.run(["merge", "--no-ff", "-m", pr.mergeMessage ?? `Merge pull request #${pr.number}`, head]);
     }
     if (r.code !== 0) {
       await git.run(["rebase", "--abort"]); await git.run(["merge", "--abort"]); await git.run(["reset", "-q", "--hard"]);
@@ -65,7 +67,7 @@ export function fakeGitHub(bare: string, opts: { requireChecks?: boolean; mergeQ
   }
 
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  const view = (p: FakePr) => ({ ...p });
+  const view = (p: FakePr) => (opts.noHeadSha ? { ...p, head: { ref: p.head.ref } } : { ...p, head: { ...p.head } });
   // Comments, oldest first; the token's own login is VIEWER (the user's: what capcomd posts is theirs too).
   const VIEWER = "you";
   const comments: Array<{ repo: string; id: number; body: string; user: { login: string; type: string }; html_url: string; issue_url: string; created_at: string; updated_at: string }> = [];
@@ -94,6 +96,7 @@ export function fakeGitHub(bare: string, opts: { requireChecks?: boolean; mergeQ
       }
       if ((m = url.pathname.match(/^\/repos\/[^/]+\/[^/]+\/pulls$/))) {
         if (req.method === "GET") {
+          if (listErrors > 0) { listErrors--; return new Response("", { status: 500 }); }
           const head = (url.searchParams.get("head") ?? "").split(":").pop();
           const base = url.searchParams.get("base");
           return json(200, pulls.filter((p) => p.head.ref === head && (!base || p.base.ref === base)).map(view).reverse());
@@ -127,6 +130,7 @@ export function fakeGitHub(bare: string, opts: { requireChecks?: boolean; mergeQ
         if (opts.mergeQueue) return json(405, { message: "Changes must be made through the merge queue" });
         if (mergeErrors > 0) { mergeErrors--; return new Response("", { status: 500 }); }
         pr.title = b.commit_title ?? pr.title; pr.body = b.commit_message ?? pr.body;
+        if (b.commit_title !== undefined) pr.mergeMessage = `${b.commit_title}\n\n${b.commit_message ?? ""}`;
         const res = await doMerge(pr, b.merge_method ?? "merge");
         if (res.ok && mergedThen500) { mergedThen500 = false; return new Response("", { status: 500 }); }
         return res.ok ? json(200, { merged: true, sha: res.sha, message: "Pull Request successfully merged" }) : json(405, { message: res.message });
@@ -148,6 +152,8 @@ export function fakeGitHub(bare: string, opts: { requireChecks?: boolean; mergeQ
         if (pr.state === "open" && pr.autoMerge) await doMerge(pr, pr.autoMerge);
       }
     },
+    /** The next `n` lookups of pull requests by head answer 500. */
+    failLookups(n: number) { listErrors = n; },
     stop: () => server.stop(true),
   };
 }

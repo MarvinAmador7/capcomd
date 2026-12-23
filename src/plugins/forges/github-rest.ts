@@ -16,7 +16,10 @@ export interface PullRequest {
 export interface MergeResult { merged: boolean; sha?: string; message?: string; status: number }
 
 export interface GitHubApi {
-  findPullByHead(repo: string, head: string, base: string): Promise<PullRequest | null>;
+  /** The pull request from `head` into `base`. With `sha` (the head commit): the one whose head is that commit (merged or
+   *  open), else an open one; never a merged one of another commit (earlier work: new work gets its own). Without: a
+   *  merged one first (a replay), then an open one. */
+  findPullByHead(repo: string, head: string, base: string, sha?: string | null): Promise<PullRequest | null>;
   createPull(repo: string, p: { head: string; base: string; title: string; body: string }): Promise<PullRequest>;
   getPull(repo: string, number: number): Promise<PullRequest>;
   mergePull(repo: string, number: number, p: { merge_method: "squash" | "rebase" | "merge"; sha: string; commit_title?: string; commit_message?: string }): Promise<MergeResult>;
@@ -74,16 +77,22 @@ export class HttpGitHub implements GitHubApi {
     return { status: res.status, json, text };
   }
 
-  async findPullByHead(repo: string, head: string, base: string): Promise<PullRequest | null> {
+  private async pullsByHead(repo: string, head: string, base: string): Promise<PullRequest[]> {
     const owner = repo.split("/")[0];
-    const r = await this.req("GET", `/repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${head}`)}&base=${encodeURIComponent(base)}&per_page=10`);
+    const r = await this.req("GET", `/repos/${repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${head}`)}&base=${encodeURIComponent(base)}&per_page=100`);
     if (r.status !== 200) throw new GitHubHttpError(r.status, r.text, false);
-    const list = (r.json as PullRequest[]) ?? [];
-    // Prefer a merged PR (idempotency), then an open one.
-    const merged = list.find((p) => p.merged_at || p.merged);
-    if (merged) return this.getPull(repo, merged.number);
-    const open = list.find((p) => p.state === "open");
-    return open ? this.getPull(repo, open.number) : null;
+    return (r.json as PullRequest[]) ?? [];
+  }
+
+  async findPullByHead(repo: string, head: string, base: string, sha?: string | null): Promise<PullRequest | null> {
+    const list = await this.pullsByHead(repo, head, base);
+    const merged = (p: PullRequest) => !!(p.merged_at || p.merged), open = (p: PullRequest) => p.state === "open";
+    // With the head commit: the PR of that very commit, then an open one (it takes a pushed head). Without: a merged PR
+    // (idempotency), then an open one.
+    const pick = sha
+      ? list.find((p) => p.head?.sha === sha && (merged(p) || open(p))) ?? list.find(open)
+      : list.find(merged) ?? list.find(open);
+    return pick ? this.getPull(repo, pick.number) : null;
   }
 
   async createPull(repo: string, p: { head: string; base: string; title: string; body: string }): Promise<PullRequest> {
@@ -91,8 +100,8 @@ export class HttpGitHub implements GitHubApi {
     if (r.status === 201) return r.json;
     // 422 "A pull request already exists": a crash between create and record; find it.
     if (r.status === 422) {
-      const existing = await this.findPullByHead(repo, p.head, p.base);
-      if (existing) return existing;
+      const existing = (await this.pullsByHead(repo, p.head, p.base)).find((x) => x.state === "open");
+      if (existing) return this.getPull(repo, existing.number);
     }
     throw new GitHubHttpError(r.status, r.text, false);
   }

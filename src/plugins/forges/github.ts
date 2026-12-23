@@ -79,16 +79,17 @@ export class GitHubForge implements Forge {
   private ref(p: PullRequest, repo: string, input: { head: string; base: string }): PullRequestRef {
     const web = this.settings().api.replace(/\/$/, "") === "https://api.github.com" ? `https://github.com/${repo}/pull/${p.number}` : null;
     // Its conversation is the github source's thread owner/name#number (./github-source.ts).
-    return { number: p.number, url: p.html_url ?? web, state: p.merged ? "merged" : p.state, head: p.head?.ref ?? input.head, base: p.base?.ref ?? input.base, mergeSha: p.merge_commit_sha ?? null, thread: { source: "github", thread: `${repo}#${p.number}` } };
+    return { number: p.number, url: p.html_url ?? web, state: p.merged ? "merged" : p.state, head: p.head?.ref ?? input.head, base: p.base?.ref ?? input.base, mergeSha: p.merge_commit_sha ?? null, headSha: p.head?.sha ?? null, thread: { source: "github", thread: `${repo}#${p.number}` } };
   }
 
   async land(req: LandRequest, c: SeamCall): Promise<LandOutcome> {
     if (req.mode === "direct") return casPush(req, c);
     const repo = this.repo(req.remote, req.repo), s = this.settings(), gh = await this.api();
     const head = req.branchSha ?? req.sha;
-    // Idempotent by the branch: a merged pull request for it is the landing (a replay after a crash).
-    const existing = await gh.findPullByHead(repo, req.branch, req.target);
-    if (existing?.merged && existing.merge_commit_sha) return { status: "merged", sha: existing.merge_commit_sha, already: true, how: "pr-already-merged", pr: existing.number };
+    // Idempotent by (branch, head): a merged pull request of this very head is the landing (a replay after a crash). One
+    // of another head is earlier work on the branch: this head gets a pull request of its own.
+    const existing = await gh.findPullByHead(repo, req.branch, req.target, head);
+    if (existing?.merged && existing.merge_commit_sha && existing.head?.sha === head) return { status: "merged", sha: existing.merge_commit_sha, already: true, how: "pr-already-merged", pr: existing.number };
     let pr = existing && existing.state === "open" ? existing : await gh.createPull(repo, { head: req.branch, base: req.target, title: req.subject, body: req.body });
 
     killpoint("merge.pr.before_merge");
