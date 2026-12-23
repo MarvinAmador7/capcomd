@@ -131,6 +131,8 @@ children: { allowSpawn: true, allowedChildProfiles: [worker], maxChildren: 3 }
   `--timeout-ms` than the profile's `afterTurnMs` gets `afterTurnMs`. A job that must outlive its agent (a server
   kept for review) starts with `capcomd job start --run`: it runs in a machine of the run's own, made from the run's
   environment image without the agent's checkout or any credential, until the run ends or its `--timeout-ms`.
+  A fallback deadline for a job is part of its start (`capcomd job start --deadline 40m -- <cmd>`): one wait whose
+  result is the one message, or at the deadline a message that it still runs.
 - `tools.mcp` gives the profile's agents MCP servers: `- { name: semgrep, command: [semgrep-mcp, --quiet], trust:
   untrusted }`. The agent's CLI starts each one inside its sandbox (never on your machine), beside capcomd's own server
   (so `capcomd` isn't a name you can use), so the program must be in the sandbox's environment (the agent's log says

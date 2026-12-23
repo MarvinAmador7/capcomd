@@ -55,6 +55,15 @@ working. The interruption removes the wait relationship and leaves message deliv
    the same message while a wait is in flight. Use message sequences and decision IDs to avoid
    answering twice. Resume waiting only after dispatching ready work.
 
+A worker's long command is a background job, and its result arrives as a message by itself.
+A fallback deadline belongs to that same wait: `capcomd job start --deadline 40m -- <cmd>`, or
+`capcomd wake --job <id> --in 40m` for a job already running. The result is the one message.
+If the deadline comes first, a message says the job still runs, and the result still comes
+later. Never arm a separate `wake --in` as a safety timer for a job: the supervisor keeps the
+agent open while any wake is pending, so that timer would hold the finished agent and its
+hand-back until it fired. In-sandbox Codex arms no wake: `--deadline` waits in the foreground
+for up to 90 seconds, and the agent then reads the job with `capcomd job output`.
+
 This fallback covers synchronous child waits, including in-sandbox Codex, which currently
 rejects explicit wakes. It does not make every slow tool interruptible or keep a model session
 permanently running. Host MCP clients control their own scheduling.

@@ -237,6 +237,10 @@ test("in-VM CLI argv → op mapping (incl. parent-set children grants)", async (
   expect(toCall(["job", "start", "--run", "--label", "server", "--", "npm", "start"])).toMatchObject({ op: "job.start", args: { cmd: ["npm", "start"], label: "server", run: true } });
   expect(toCall(["job", "start", "--run", "npm", "start"])).toMatchObject({ op: "job.start", args: { cmd: ["npm", "start"], run: true } });
   expect(toCall(["job", "start", "--", "npm", "test"]).args.run).toBeUndefined();
+  // `--deadline`: the job's own fallback deadline, one wait with its result (the answer may carry a wake: noted as one).
+  expect(toCall(["job", "start", "--deadline", "40m", "--note", "read it", "--", "npm", "test"])).toMatchObject({ op: "job.start", args: { cmd: ["npm", "test"], deadline: "40m", note: "read it" }, wake: true });
+  expect(toCall(["wake", "--job", "job-abc123", "--in", "20m"])).toMatchObject({ op: "wake", args: { job: "job-abc123", in: "20m" }, wake: true });
+  expect(toCall(["job", "kill", "job-abc123"])).toMatchObject({ op: "job.kill", args: { job: "job-abc123" }, killJob: "job-abc123" });
   // ADR-026 §3: waits between turns. --wake answers at once (no loop); `wake` takes what to wait for or a time.
   expect(toCall(["verify", "--ref", "agt-1", "--wake", "--note", "merge it"])).toMatchObject({ op: "verify", args: { ref: "agt-1", wake: true, note: "merge it" }, wake: true });
   expect(toCall(["verify", "--ref", "agt-1", "--wake"]).verifyLoop).toBeUndefined();

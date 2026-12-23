@@ -1,7 +1,7 @@
 // ADR-019 §1, §3: the in-VM supervisor runs the agent, reports heartbeats to its outbox, and checkpoints the workspace
 // without touching the agent's working tree, index or history. Run directly with node against a scratch repo.
 import { afterEach, expect, test } from "bun:test";
-import { rmSync, symlinkSync, unlinkSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "fs";
+import { rmSync, symlinkSync, unlinkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Git } from "../../src/merge/git";
@@ -23,7 +23,7 @@ afterEach(async () => {
   dirs.clear();
 });
 
-async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boolean; jobs?: boolean; reportTree?: true | "progress"; treeShare?: number; env?: Record<string, string> } = {}) {
+async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boolean; jobs?: boolean; wakes?: boolean; reportTree?: true | "progress"; treeShare?: number; env?: Record<string, string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "capcomd-sup-"));
   dirs.add(dir);
   const repo = join(dir, "repo");
@@ -40,6 +40,7 @@ async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boo
     heartbeatMs: 150, checkpointEveryMs: o.checkpointEveryMs ?? 400,
     ...(o.input ? { input: { prompt: join(dir, "prompt.txt"), inbox: join(dir, "inbox.jsonl") } } : {}),
     ...(o.jobs ? { jobs: join(dir, "jobs") } : {}),
+    ...(o.wakes ? { wakes: join(dir, "wakes") } : {}),
     ...(o.reportTree ? { reportTree: o.reportTree } : {}),
     ...(o.treeShare ? { treeShare: o.treeShare } : {}),
   }));
@@ -221,6 +222,40 @@ while IFS= read -r m; do echo "$m" >> seen.txt; echo '{"type":"result"}' >> $JSO
   expect(code).toBe(0);
   expect(Date.now() - t0).toBeLessThan(10_000);
   expect(reports.filter((x) => x.type === "heartbeat").map((x) => x.jobs).every((n) => n === 0)).toBe(true);
+}, 30_000);
+
+test("job wakes: a deadline marker (40 min ahead) goes with its job's message, or when the agent killed the job: the CLI ends at once", async () => {
+  // `job start --deadline 40m` left a marker naming its job. The job ends, and its one message (from the job) reaches the
+  // CLI: nothing is pending any more, though the deadline is 40 minutes away. A second job the agent killed itself (no
+  // message comes for it) holds nothing either; a plain check-in the agent asked for still would (not armed here).
+  const s = await setup(`IFS= read -r p; echo "$p" > seen.txt; echo '{"type":"result"}' >> $JSONL
+while IFS= read -r m; do echo "$m" >> seen.txt; echo '{"type":"result"}' >> $JSONL; done; exit 0`, { input: true, checkpointEveryMs: 0, jobs: true, wakes: true });
+  mkdirSync(join(s.dir, "wakes"), { recursive: true });
+  const marker = (id: string, job: string) => writeFileSync(join(s.dir, "wakes", id), JSON.stringify({ at: Date.now() + 40 * 60_000, kind: "job", armedAt: Date.now(), job }));
+  marker("wk-deadline1", "job-kdone1");
+  marker("wk-deadline2", "job-kkill1");
+  const done = join(s.dir, "jobs", "job-kdone1"), killed = join(s.dir, "jobs", "job-kkill1");
+  for (const d of [done, killed]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(killed, "exit"), `143:${Date.now()}`);
+  writeFileSync(join(killed, "killed"), "by agt-1");
+  const runner = Bun.spawn(["sleep", "30"]);
+  children.add(runner);
+  writeFileSync(join(done, "rpid"), String(runner.pid));
+  const t0 = Date.now();
+  schedule(() => { writeFileSync(join(done, "exit"), `0:${Date.now()}`); runner.kill(); }, 1500);
+  schedule(() => writeFileSync(join(s.dir, "inbox.jsonl"), JSON.stringify({ seq: 4, from: "job-kdone1", text: "your job finished" }) + "\n"), 2500);
+  const { code, reports } = await s.run();
+  expect(code).toBe(0);
+  const took = Date.now() - t0;
+  expect(took).toBeGreaterThanOrEqual(2500);
+  expect(took).toBeLessThan(10_000);
+  const seen = readFileSync(join(s.repo, "seen.txt"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  expect(seen.map((m) => m.message.content)).toEqual(["do the thing", "your job finished"]);
+  // Both markers are gone, and the heartbeats said a wake was pending, then none.
+  expect(readdirSync(join(s.dir, "wakes"))).toEqual([]);
+  const beats = reports.filter((x) => x.type === "heartbeat").map((x) => x.wakes);
+  expect(beats).toContain(1);
+  expect(beats.at(-1)).toBe(0);
 }, 30_000);
 
 test("a supervisor receipts the child and preserves materialized symlinks in a project-authored checkpoint", async () => {
