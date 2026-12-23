@@ -187,6 +187,14 @@ Replay the same 20 tasks with `bun test tests/unit/board-workforce.test.ts -t "c
 The test counts the planner's batch, every worker request and each decision. It compares reading a full
 queue page and claiming separately with taking one assignment and its context together.
 
+For a shared decision at scale, run `bun evals/board-scale/run.ts` ([README](../evals/board-scale/README.md)).
+One published decision is pinned by 20 consumer tasks and revised after it was accepted, under a flat
+owner and under four leads. The report counts the daemon's own events, board calls and bytes from `task stats`,
+and stale, duplicate and missed acceptances from `task history`. A separate recovery case covers identical asks,
+a replaced lead and a daemon restart. It is a load benchmark: scripted board calls by named principals on
+a private daemon, with no model. It shows what the board costs and enforces. It is not evidence of how
+a live team behaves. Treat its elapsed times as observational.
+
 ## Roadmap and measures
 
 | Priority | Item | Status and intended outcome |

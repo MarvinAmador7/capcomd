@@ -1,0 +1,249 @@
+{
+  "version": 1,
+  "kind": "board-load: scripted board calls by named principals on a private daemon, no models (not live-team evidence)",
+  "mode": "full",
+  "at": "2026-12-23T20:09:19.501Z",
+  "bun": "1.4.3",
+  "platform": "darwin-arm64",
+  "timings": "observational: elapsed times on a shared, loaded machine; compare calls, bytes and events, not milliseconds",
+  "params": {
+    "consumers": 20,
+    "leads": 4,
+    "submissionsPerConsumer": 5,
+    "shapes": [
+      "flat",
+      "delegated"
+    ],
+    "cases": [
+      "bench",
+      "recovery"
+    ]
+  },
+  "totalMs": 62850,
+  "results": [
+    {
+      "shape": "flat",
+      "consumers": 20,
+      "owners": 1,
+      "consumerSubmissions": 100,
+      "publisherSubmissions": 2,
+      "correctness": {
+        "staleAcceptances": 0,
+        "duplicateAcceptances": 0,
+        "missedWork": 0,
+        "invalidated": 20,
+        "keptIndependent": 20,
+        "redone": 20,
+        "progressedDuringRevision": 20,
+        "consumersDone": 20,
+        "refusedProbes": {
+          "staleRevision": 20,
+          "staleSubmission": 20,
+          "duplicate": 20
+        }
+      },
+      "cost": {
+        "boardCalls": 417,
+        "boardBytes": 205288,
+        "auditReads": {
+          "calls": 60,
+          "boardBytes": 118849
+        },
+        "wallMs": 6489,
+        "probeMs": 207,
+        "phasesMs": {
+          "plan": 516,
+          "publish": 603,
+          "consume": 2599,
+          "revise": 47,
+          "independent": 1563,
+          "redo": 1160
+        },
+        "callsByAction": {
+          "accept": 82,
+          "need": 40,
+          "plan": 2,
+          "reject": 20,
+          "resolve": 40,
+          "revise": 1,
+          "submit": 102,
+          "take": 22,
+          "withdraw": 20,
+          "work": 88
+        },
+        "perAccepted": {
+          "calls": 5.09,
+          "boardBytes": 2503.51
+        },
+        "perConsumerSubmission": {
+          "calls": 4.17,
+          "boardBytes": 2052.88
+        },
+        "busiestOwner": {
+          "who": "agt-owner",
+          "calls": 207,
+          "boardBytes": 89545
+        }
+      },
+      "decisions": {
+        "useful": 142,
+        "usefulPerCall": 0.34,
+        "accepted": 82,
+        "rejections": 20,
+        "submissions": 102,
+        "closedNeeds": 60
+      },
+      "events": {
+        "total": 413,
+        "byType": {
+          "KV_PUT": 4,
+          "RUN_NEW": 1,
+          "TASK_CHANGED": 408
+        },
+        "taskChangedByAction": {
+          "accept": 82,
+          "claim": 22,
+          "input": 60,
+          "need": 40,
+          "plan": 21,
+          "reject": 20,
+          "resolve": 40,
+          "revise": 1,
+          "submit": 102,
+          "withdraw": 20
+        }
+      }
+    },
+    {
+      "shape": "delegated",
+      "consumers": 20,
+      "owners": 4,
+      "consumerSubmissions": 100,
+      "publisherSubmissions": 2,
+      "correctness": {
+        "staleAcceptances": 0,
+        "duplicateAcceptances": 0,
+        "missedWork": 0,
+        "invalidated": 20,
+        "keptIndependent": 20,
+        "redone": 20,
+        "progressedDuringRevision": 20,
+        "consumersDone": 20,
+        "refusedProbes": {
+          "staleRevision": 20,
+          "staleSubmission": 20,
+          "duplicate": 20
+        }
+      },
+      "cost": {
+        "boardCalls": 438,
+        "boardBytes": 206747,
+        "auditReads": {
+          "calls": 60,
+          "boardBytes": 119399
+        },
+        "wallMs": 5670,
+        "probeMs": 170,
+        "phasesMs": {
+          "plan": 1046,
+          "publish": 545,
+          "consume": 1610,
+          "revise": 50,
+          "independent": 1250,
+          "redo": 1169
+        },
+        "callsByAction": {
+          "accept": 82,
+          "need": 40,
+          "plan": 5,
+          "reject": 20,
+          "resolve": 40,
+          "revise": 1,
+          "submit": 102,
+          "take": 22,
+          "withdraw": 20,
+          "work": 106
+        },
+        "perAccepted": {
+          "calls": 5.34,
+          "boardBytes": 2521.3
+        },
+        "perConsumerSubmission": {
+          "calls": 4.38,
+          "boardBytes": 2067.47
+        },
+        "busiestOwner": {
+          "who": "agt-lead-1",
+          "calls": 57,
+          "boardBytes": 22686
+        }
+      },
+      "decisions": {
+        "useful": 142,
+        "usefulPerCall": 0.32,
+        "accepted": 82,
+        "rejections": 20,
+        "submissions": 102,
+        "closedNeeds": 60
+      },
+      "events": {
+        "total": 413,
+        "byType": {
+          "KV_PUT": 4,
+          "RUN_NEW": 1,
+          "TASK_CHANGED": 408
+        },
+        "taskChangedByAction": {
+          "accept": 82,
+          "claim": 22,
+          "input": 60,
+          "need": 40,
+          "plan": 21,
+          "reject": 20,
+          "resolve": 40,
+          "revise": 1,
+          "submit": 102,
+          "withdraw": 20
+        }
+      }
+    }
+  ],
+  "recovery": {
+    "consumers": 6,
+    "leads": 2,
+    "identicalAsks": {
+      "sameText": true,
+      "distinctNeeds": true,
+      "resolvedOnceByOwnOffer": 2
+    },
+    "transfer": {
+      "tasks": 3,
+      "pendingAtTransfer": 4,
+      "inheritedPending": 7,
+      "formerOwnerDecisions": 0
+    },
+    "restart": {
+      "pendingBefore": 5,
+      "pendingAfter": 5,
+      "lost": 0,
+      "appeared": 0,
+      "changed": 0,
+      "deliveredOnce": 5,
+      "listedTwice": 0,
+      "resolvedByRuling": 5,
+      "performed": true,
+      "crash": true,
+      "keyedRetryReplayed": true,
+      "downMs": 414,
+      "upMs": 35841
+    },
+    "lostDecisions": 0,
+    "lost": [],
+    "duplicateDecisions": 0,
+    "refusedProbes": {
+      "crossOffer": 1,
+      "formerOwner": 1
+    },
+    "consumersDone": 6
+  }
+}
