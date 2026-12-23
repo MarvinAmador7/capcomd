@@ -122,6 +122,22 @@ async function assertReadable(c: Claims, targets: string[]) {
   for (const t of targets) if (!ids.has(t)) deny(`${t} is not visible to ${c.sub} (only your subtree and your siblings')`);
 }
 
+type PlanCmd = Extract<ReturnType<typeof S.boardCommand>, { action: "plan" | "assign" | "revise" }>;
+/** A sandbox plans, assigns and revises within its own subtree (`extra`: a child about to be spawned, which joins it):
+ *  workers and verification subjects in it, requests and rulings to it, its parent or the driver. */
+export function planAuthority(agents: Array<{ agentId: string; parent: string | null }>, sub: string, cmd: PlanCmd, extra?: string) {
+  const own = subtree(agents, sub);
+  if (extra) own.add(extra);
+  const parent = agents.find(a => a.agentId === sub)?.parent;
+  const plans = cmd.action === "plan" ? cmd.tasks : cmd.action === "assign" ? [cmd] : [];
+  const outcomes = cmd.action === "plan" ? cmd.tasks.flatMap(t => t.outcomes) : cmd.action === "revise" ? [cmd.replacement] : [];
+  for (const id of [...plans.flatMap(t => t.workers), ...outcomes.flatMap(o => o.verify ? [o.verify.ref] : [])])
+    if (!own.has(id)) deny("Workers and verification subjects must stay inside your subtree");
+  for (const id of [...plans.flatMap(t => t.peers), ...outcomes.flatMap(o => o.publishTo ?? [])])
+    if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests or published rulings");
+}
+const assertPlanAuthority = async (c: Claims, cmd: PlanCmd, extra?: string) => planAuthority(await scopeAgents(c.run), c.sub, cmd, extra);
+
 /** Agent view for another agent: its result text is fenced; the caller's own record is not. */
 function agentFor(c: Claims, a: ScopeAgent) {
   const v: any = O.view(a);
@@ -146,6 +162,8 @@ function ids(args: Record<string, any>, key = "agents"): string[] {
 
 async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: string, ctx: RpcContext): Promise<unknown> {
   const run = c.run;
+  // spawn --work is idempotent only under the caller's own key (a lost reply's retry is a new request): seen before the default.
+  const callerKey = args.key;
   // Writes are idempotent per request: the CLI retries a transient failure with the same id.
   if (args.key === undefined && ["spawn", "send", "verify", "merge", "task", "grant", "title", "job.start", "wake", "ask", "answer", "profile.propose"].includes(op)) args = { ...args, key: `r:${reqId}` };
   const s = client().scope.getOrCreate([run]);
@@ -154,14 +172,27 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       // Parent is always the caller; never operator; contracts can't carry host-side checks.
       const contract = { ...(args.contract ?? {}) };
       for (const k of Object.keys(HOST_CONTRACT_KEYS)) delete contract[k]; // review mode is verify's alone; from is --continue's
-      const a = await O.spawnAgent({
-        runId: run, parent: c.sub, task: String(args.task ?? ""), profile: args.profile, key: args.key ? `${c.sub}:${args.key}` : undefined,
+      const key = args.key ? `${c.sub}:${args.key}` : undefined;
+      const go = (task: string, contract: Record<string, unknown>, start?: false) => O.spawnAgent({
+        runId: run, parent: c.sub, task, profile: args.profile, key,
         budget: args.budget !== undefined ? parseBudget(args.budget) : undefined, contract, grant: args.children, operator: false,
         overrides: args.set ? { set: args.set } : undefined, ...(args.check !== undefined ? { check: String(args.check) } : {}), ...(args.report === true || args.report === "true" ? { report: true } : {}),
         ...(typeof args.continue === "string" && args.continue ? { continueFrom: args.continue } : {}),
-        ...(args.title !== undefined ? { title: String(args.title) } : {}),
+        ...(args.title !== undefined ? { title: String(args.title) } : {}), ...(start === false ? { start } : {}),
       });
-      return { agentId: a.agentId, status: a.status, depth: a.depth, budget: a.budget, limits: a.limits, created: a.created, ...(a.title ? { title: a.title } : {}) };
+      const shown = (a: Awaited<ReturnType<typeof go>>) => ({ agentId: a.agentId, status: a.status, depth: a.depth, budget: a.budget, limits: a.limits, created: a.created, ...(a.title ? { title: a.title } : {}) });
+      // Delegate with an outcome: the child is the task's only worker and the caller its owner, under the same
+      // authority as the caller's own task plan (src/primitives/delegate.ts).
+      if (args.work !== undefined) {
+        // The pair is idempotent only under the caller's key: a retry after a lost reply is a new request, so the
+        // per-request default (r:<id>) would give a new child and a conflicting task. No key, or an empty one, is refused.
+        if (typeof callerKey !== "string" || !callerKey.trim()) throw new RelayError("usage", "spawn --work needs --key", "Pass --key <stable-name> and reuse it on a retry: the same key gives the same child and task.");
+        const { delegate } = await import("../primitives/delegate");
+        const a = await delegate({ runId: run, owner: c.sub, parent: c.sub, key: key!, work: args.work, task: String(args.task ?? ""), contract,
+          authorize: (cmd, child) => assertPlanAuthority(c, cmd, child), spawn: (x) => go(x.task, x.contract, false) });
+        return { ...shown(a), work: a.work };
+      }
+      return shown(await go(String(args.task ?? ""), contract));
     }
     case "status": {
       const targets = args.agents || args.agent ? ids(args) : [c.sub];
@@ -341,17 +372,7 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       if (S.isWorkAction(action,args.task)) {
         const cmd = S.boardCommand({...args,action});
         if (cmd.action === "transfer" && cmd.to !== "driver") await assertWritable(c, cmd.to, true);
-        if (cmd.action === "plan" || cmd.action === "assign" || cmd.action === "revise") {
-          const agents = await scopeAgents(run);
-          const own = subtree(agents, c.sub);
-          const parent = agents.find(a => a.agentId === c.sub)?.parent;
-          const plans = cmd.action === "plan" ? cmd.tasks : cmd.action === "assign" ? [cmd] : [];
-          const outcomes = cmd.action === "plan" ? cmd.tasks.flatMap(t => t.outcomes) : cmd.action === "revise" ? [cmd.replacement] : [];
-          for (const id of [...plans.flatMap(t => t.workers), ...outcomes.flatMap(o => o.verify ? [o.verify.ref] : [])])
-            if (!own.has(id)) deny("Workers and verification subjects must stay inside your subtree");
-          for (const id of [...plans.flatMap(t => t.peers), ...outcomes.flatMap(o => o.publishTo ?? [])])
-            if (id !== "driver" && id !== parent && !own.has(id)) deny("Only your parent, driver or subtree can receive requests or published rulings");
-        }
+        if (cmd.action === "plan" || cmd.action === "assign" || cmd.action === "revise") await assertPlanAuthority(c, cmd);
         const arm = cmd.action === "wait" && args.wake === true;
         if (cmd.action === "wait" && arm && cmd.next) return armWake(c,reqId,
           {kind:"events",types:["TASK_CHANGED"],boardAction:cmd.next,after:0},
@@ -448,6 +469,14 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
         const agents = list(args.agents);
         await assertReadable(c, agents);
         return armWake(c, reqId, { kind: "agents", agents, mode: args.all === true || args.all === "true" ? "all" : "any" }, args, {});
+      }
+      // One of its own background jobs ends (its result is the message), or at --in/--at it is still running.
+      if (args.job !== undefined) {
+        const J = await import("../jobs/service");
+        const id = String(args.job);
+        const j = await J.ownJobOf(id, c.run, c.sub);
+        if (!j || j.spec.kind !== "exec") throw new RelayError("not_found", `job ${id.slice(0, 80)} isn't one of yours`, "capcomd job list shows your jobs: you can wait only on your own.");
+        return armWake(c, reqId, { kind: "job", job: j.jobId }, args, { jobId: j.jobId, jobState: j.state });
       }
       if (args.events !== undefined) {
         const { me } = await readable(c);
@@ -582,11 +611,29 @@ async function jobOp(c: Claims, op: Op, args: Record<string, any>, ctx: RpcConte
   const fg = args.foregroundMs !== undefined ? Number(args.foregroundMs) : undefined;
   if (fg !== undefined && !(Number.isInteger(fg) && fg >= 0)) throw new RelayError("usage", "--foreground-ms is a whole number of milliseconds", "e.g. --foreground-ms 1000.");
   const timeoutMs = args.timeoutMs !== undefined ? Number(args.timeoutMs) : undefined;
-  const j = await J.startJob({ kind: "exec", runId: c.run, owner: ofRun ? { run: true } : { agentId: c.sub }, cmd, label: label || "job", ...(cwd ? { cwd } : {}), ...(env ? { env } : {}), ...(fg !== undefined ? { foregroundMs: fg } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) },
+  // `--deadline 40m`: one durable wait on the job (a job wake): its end is your one message, or at the deadline a
+  // "still running" one (and its result later). Never a separate timer, which would keep you open after its result.
+  const deadlineMs = args.deadlineMs !== undefined ? Number(args.deadlineMs) : args.deadline !== undefined ? parseDuration(args.deadline) : undefined;
+  if (deadlineMs === null || (deadlineMs !== undefined && !(Number.isFinite(deadlineMs) && deadlineMs >= 1000))) throw new RelayError("usage", `--deadline ${String(args.deadline ?? args.deadlineMs).slice(0, 40)}: not a duration`, "e.g. --deadline 40m, --deadline 2h.");
+  if (deadlineMs !== undefined && deadlineMs > WAKE_MAX_MS() + 1000) throw new RelayError("usage", `a deadline is at most ${Math.round(WAKE_MAX_MS() / 3600_000)} hours ahead`, "Set a shorter one; when it comes, set another (capcomd wake --job <id> --in 2h).");
+  // A provider that reads no message after its prompt (Codex) can't be woken: its deadline is a foreground wait, as
+  // long as one call may be held, and then it looks at the job itself (job output), which answers at once.
+  const wakeable = deadlineMs === undefined ? false : (me.spec as { provider?: string } | null)?.provider !== "codex";
+  const fgMs = fg ?? (deadlineMs !== undefined && !wakeable ? Math.min(deadlineMs, J.FOREGROUND_MAX_MS) : undefined);
+  const j = await J.startJob({ kind: "exec", runId: c.run, owner: ofRun ? { run: true } : { agentId: c.sub }, cmd, label: label || "job", ...(cwd ? { cwd } : {}), ...(env ? { env } : {}), ...(fgMs !== undefined ? { foregroundMs: fgMs } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) },
     { by: c.sub, machine: ctx.jobs, ...(args.key ? { key: `${c.sub}:${args.key}` } : {}), ...(Number(args.maxForegroundMs) > 0 ? { foregroundCapMs: Number(args.maxForegroundMs) } : {}) });
   const v = jobView(j);
   if (j.state !== "running") return v;
   const more = `capcomd job output ${j.jobId} shows its output so far; capcomd job kill ${j.jobId} stops it.`;
+  if (deadlineMs !== undefined && !wakeable)
+    return { ...v, deadline: "not armed", hint: `Still running. Your provider reads no message after its prompt, so no wake can reach you: look at it with capcomd job output ${j.jobId} (it answers at once) until its state isn't running, and stop it with capcomd job kill ${j.jobId} if it outlives your deadline.` };
+  if (deadlineMs !== undefined) {
+    // Keyed by the job: a retried start (the same --key, the same job) is the same wait.
+    const w = await armWake(c, j.jobId, { kind: "job", job: j.jobId }, { inMs: deadlineMs, note: args.note, key: `job-deadline:${j.jobId}` }, {});
+    return { ...v, wake: w.wake, wakeState: w.wakeState, wakeKind: w.wakeKind, wakeAt: w.wakeAt, wakeJob: j.jobId,
+      hint: w.wakeState === "fired" ? `It already ended: its result is in your inbox (capcomd inbox) and reaches you as your next message.`
+        : `Still running. End your turn now: its result comes to you as one message when it ends, or at its deadline a message that it still runs (its result still comes after). Arm no other timer for it. ${more}` };
+  }
   return { ...v, hint: ofRun ? `Still running, in the run's job machine: it keeps running after you finish, until the run ends (or its timeout). Its result reaches you as a message while you run. ${more}` : `Still running: its result arrives as a message (capcomd inbox). ${more}` };
 }
 
@@ -720,12 +767,12 @@ async function armWake(c: Claims, reqId: string, filter: Record<string, any>, ar
   // Idempotent: a retried call (the CLI retries a transient failure with the same request id) arms one wake; the same
   // wait armed again while it still waits is that wake (scope wakeArm).
   const key = args.key !== undefined ? `wake:${String(args.key)}` : `req:${reqId}`;
-  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, oncePerEnd, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}) }).catch(O.asRelay);
+  const r: any = await client().scope.getOrCreate([c.run]).wakeArm({ agentId: c.sub, filter, oncePerEnd, at, note: args.note !== undefined ? String(args.note).slice(0, 2000) : null, ...(key ? { key } : {}), ...(filter.kind === "job" && asked !== undefined ? { retime: true } : {}) }).catch(O.asRelay);
   const w = r.wake;
   // An op it waits on is restarted when the daemon starts again (src/primitives/wake-sweep.ts): nobody polls it.
   if (filter.kind === "op" && w.state === "armed") noteOpWake(c.run);
   return {
-    ...extra, wake: w.wakeId, wakeState: w.state, wakeKind: w.filter.kind, wakeAt: w.at,
+    ...extra, wake: w.wakeId, wakeState: w.state, wakeKind: w.filter.kind, wakeAt: w.at, ...(w.filter.kind === "job" ? { wakeJob: w.filter.job } : {}), ...(r.retimed ? { retimed: true } : {}),
     hint: w.state === "fired" ? "It already happened: the wake-up message is in your inbox (capcomd inbox), and reaches you as your next message."
       : "End your turn now (don't poll, sleep or wait in a tool call): the wake-up comes to you as a message when it happens, or at its time.",
   };

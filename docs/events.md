@@ -1701,9 +1701,10 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "op",
         "agents",
         "events",
-        "timer"
+        "timer",
+        "job"
       ],
-      "description": "What it waits for: op (a verify, check or merge to settle), agents (agents to end), events (event types after a point), timer (only its time: a check-in). More may be added: show an unknown kind as waiting"
+      "description": "What it waits for: op (a verify, check or merge to settle), agents (agents to end), events (event types after a point), timer (only its time: a check-in), job (one of its own background jobs to end; at is its fallback deadline). More may be added: show an unknown kind as waiting"
     },
     "op": {
       "description": "kind op: the verify, check or merge (vfy-…, chk-…, mrg-…)",
@@ -1742,6 +1743,10 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
     },
     "agent": {
       "description": "kind events: only events about this agent",
+      "type": "string"
+    },
+    "job": {
+      "description": "kind job: the background job (job-…) whose end it waits for",
       "type": "string"
     },
     "every": {
@@ -1798,7 +1803,8 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "op",
         "agents",
         "events",
-        "timer"
+        "timer",
+        "job"
       ],
       "description": "As agent.wake_armed's"
     },
@@ -2025,9 +2031,10 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
       "enum": [
         "agent",
         "ended",
-        "archived"
+        "archived",
+        "job"
       ],
-      "description": "agent: the agent took it back (`capcomd wake --cancel`); ended: the agent ended before it fired (nothing would read its wake-up; a check-in only when the agent was cancelled); archived: its run was archived (a schedule of an idle agent). More may be added"
+      "description": "agent: the agent took it back (`capcomd wake --cancel`); ended: the agent ended before it fired (nothing would read its wake-up; a check-in only when the agent was cancelled); archived: its run was archived (a schedule of an idle agent); job: the job a job wake waited on ended with no message for it (its agent stopped it, or ended). More may be added"
     }
   },
   "required": [

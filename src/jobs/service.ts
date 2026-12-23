@@ -28,6 +28,7 @@ import { sleepLedger } from "../utils/clock";
 import { env } from "../utils/env";
 import { stateDir } from "../utils/home";
 import { launch, look, noMessage, readFrom, signal, tails, type JobMachine } from "./machine";
+import { jobEndedKey, jobMessage } from "./record";
 import { ensureRunMachine, reattachRunMachine, RUN_OWNER, type HeldRunMachine, type RunMachineRef } from "./run-machine";
 
 export type { JobMachine } from "./machine";
@@ -65,8 +66,6 @@ export function jobLimits(spec: { toolMode?: unknown; jobs?: { max?: number; for
 
 /** The output kept on a settled record (§16.2: the last 64 KB, most of it stdout), and the most one output frame carries. */
 const OUT_TAIL = 48 * 1024, ERR_TAIL = 16 * 1024, FRAME_MAX = 16 * 1024;
-/** How much of its output a job's message to its agent quotes. */
-const MESSAGE_TAIL = 4 * 1024;
 const KILL_AFTER_MS = 5_000;
 const AGENT_ENDED = "its agent ended";
 const RUN_ENDED = "its run ended";
@@ -112,8 +111,13 @@ async function readRecord(runId: string | null, jobId: string): Promise<JobRecor
   return v && !v.deleted && v.value ? (v.value as JobRecord) : null;
 }
 
-/** Write a record, with its event when it starts or ends. A record that already ended is never written again. */
-async function writeRecord(rec: JobRecord, event?: "started" | "ended"): Promise<{ ended: boolean }> {
+/**
+ * Write a record, with its event when it starts or ends. A record that already ended is never written again. An end
+ * fires the job wake its agent armed on it (`job start --deadline`, `wake --job`) in the same transaction, with the
+ * job's message: `woke` says it did (no message of its own then). `silent`: no message comes for this end (its agent
+ * stopped it, or ended): that wake is retired without one.
+ */
+async function writeRecord(rec: JobRecord, event?: "started" | "ended", silent = false): Promise<{ ended: boolean; woke?: boolean }> {
   const runId = runIdOf(rec);
   const data = event === "started" ? { jobId: rec.jobId, kind: rec.spec.kind, owner: ownerName(rec), label: rec.spec.label, plugin: rec.plugin }
     : event === "ended" ? { jobId: rec.jobId, state: rec.state, code: rec.result && "code" in rec.result ? rec.result.code : null, reason: rec.reason, ms: Math.max(0, Date.parse(rec.endedAt ?? iso()) - msOf(rec)) }
@@ -129,10 +133,10 @@ async function writeRecord(rec: JobRecord, event?: "started" | "ended"): Promise
     }
     return { ended: false };
   }
-  const r = await client().scope.getOrCreate([runId]).jobWrite({ job: rec, ...(event ? { event: event === "started" ? "JOB_STARTED" : "JOB_ENDED", agentId: ownerAgent(rec), data } : {}) });
+  const r = await client().scope.getOrCreate([runId]).jobWrite({ job: rec, ...(event ? { event: event === "started" ? "JOB_STARTED" : "JOB_ENDED", agentId: ownerAgent(rec), data } : {}), ...(event === "ended" && silent ? { quiet: true } : {}) });
   if (event === "started") try { writeFileAtomic(join(jobsDir(), `${rec.jobId}.run`), JSON.stringify({ runId, kind: rec.spec.kind })); } catch { /* get by id needs the run then */ }
   if (r.ended || !live(rec.state)) pointerSettled(rec.jobId);
-  return { ended: !!r.ended };
+  return { ended: !!r.ended, woke: !!r.woke };
 }
 
 /** A run's job pointer: its run, for `get` by id and re-arming; `endedAt` once the job settled. */
@@ -401,14 +405,17 @@ async function settleExec(at: Attached, w: Watch, state: "done" | "failed" | "ki
       ...w.rec, state, endedAt: iso(o.endedAt && o.endedAt <= Date.now() ? Math.max(o.endedAt, msOf(w.rec)) : Date.now()), reason: state === "done" || state === "failed" ? null : reason ?? w.rec.reason,
       result: code === null && !t ? null : { code: code ?? -1, stdout: t?.stdout ?? "", stderr: t?.stderr ?? "", truncated: t?.truncated ?? false },
     };
-    const { ended } = await writeRecord(rec, "ended");
+    const quiet = o.quiet || at.ended;
+    // No message ever comes for this end: a job wake on it retires without one, in the write's transaction.
+    const silent = !!quiet || w.quiet || rec.by !== recipient(rec);
+    const { ended, woke } = await writeRecord(rec, "ended", silent);
     unwatch(at, rec.jobId);
     if (ended) return; // another watcher settled it first
     tell(rec, { kind: "ended", state });
-    const quiet = o.quiet || at.ended;
-    const fg = w.fg, message = !fg && !quiet && !w.quiet && rec.by === recipient(rec);
+    const fg = w.fg, message = !fg && !silent;
     if (fg) fg(rec);
-    else if (message) await notifyAgent(rec).catch((e) => console.error(`[jobs] ${rec.jobId}: telling ${rec.by}: ${(e as Error)?.message ?? e}`));
+    // A job wake delivered the job's message as it fired: the same message (one key), so none is sent again.
+    else if (message && !woke) await notifyAgent(rec).catch((e) => console.error(`[jobs] ${rec.jobId}: telling ${rec.by}: ${(e as Error)?.message ?? e}`));
     // No message comes for it: its supervisor doesn't hold the agent's input open waiting for one (an agent that is
     // ending, quiet, has nobody waiting). Never awaited: at worst the supervisor waits as if one might come.
     if (!message && !quiet) void noMessage(at.m, rec.jobId).catch(() => {});
@@ -425,19 +432,11 @@ async function notifyAgent(r: JobRecord) {
   const agentId = recipient(r)!;
   const a = await client().scope.getOrCreate([r.spec.runId!]).getAgent({ agentId });
   if (!a || TERMINAL_AGENT.has(a.status)) return;
-  await client().scope.getOrCreate([r.spec.runId!]).sendMessage({ to: agentId, from: r.jobId, body: jobMessage(r), key: `job-ended-${r.jobId}` });
+  await client().scope.getOrCreate([r.spec.runId!]).sendMessage({ to: agentId, from: r.jobId, body: jobMessage(r), key: jobEndedKey(r.jobId) });
 }
 
 const secs = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : ms < 120_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
-const lastBytes = (s: string, n: number) => (Buffer.byteLength(s) <= n ? s : Buffer.from(s).subarray(-n).toString("utf8").replace(/^�+/, ""));
-/** What the agent reads when its background job ended. */
-export function jobMessage(r: JobRecord): string {
-  const res = r.result && "code" in r.result ? r.result : null;
-  const took = secs(Math.max(0, Date.parse(r.endedAt ?? iso()) - msOf(r)));
-  const how = r.state === "done" ? "finished (exit 0)" : r.state === "failed" ? `failed (exit ${res?.code ?? "?"})` : r.state === "killed" ? `was stopped: ${r.reason ?? "killed"}` : `was lost: ${r.reason ?? "its process went away"}`;
-  const out = [res?.stdout ? `stdout (last part):\n${lastBytes(res.stdout, MESSAGE_TAIL)}` : "", res?.stderr ? `stderr (last part):\n${lastBytes(res.stderr, MESSAGE_TAIL / 2)}` : ""].filter(Boolean).join("\n\n");
-  return `Your background job ${r.jobId} (${r.spec.label}) ${how} after ${took}.${out ? `\n\n${out}` : " It printed nothing."}\n\nAll of its output: capcomd job output ${r.jobId}`;
-}
+export { jobMessage };
 
 /**
  * The agent ended for good (it failed, or was cancelled after its attempt stopped): its jobs settle now, not when next

@@ -64,7 +64,7 @@ import { handoffDraft, IMAGE_MAX_BYTES, IMAGE_TYPES, threadNote, type ItemDraft 
 import { applyTitle, normalizeTitle, renameRefusal, shownTitle, type TitleBy, type TitleState } from "../primitives/agent-title";
 import { blockers, casOk, claimable, DEFAULT_KV_MAX_BYTES, fence, findCycle, pickNext, valueBytes, type BoardTask } from "../primitives/board";
 import { fitJobRecord } from "../jobs/record";
-import { IMPLICIT_NOTE, WAKES_SQL, WAKE_MAX_MS, alreadySatisfied, armedData, cancelWake, fireSlot, fireWake, holdIn, matchWakes, parseFilter, recurring, wakeRow, wokenIn, type AddEvent, type WakeRow } from "./wakes";
+import { IMPLICIT_NOTE, WAKES_SQL, jobFilterText, WAKE_MAX_MS, alreadySatisfied, armedData, cancelWake, fireSlot, fireWake, holdIn, matchWakes, parseFilter, recurring, wakeRow, wokenIn, type AddEvent, type WakeRow } from "./wakes";
 import { ASK_LIMITS, PROPOSAL_OPTIONS, QUESTIONS_SQL, QUESTION_PROPOSAL_COLUMNS, answerMessage, proposalMessage, proposalQuestion, type StoredProposal, askedState, askedData, isPerson, openQuestion, parseAsk, parseWhyHolds, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
 
 function rowToTask(r: any): BoardTask & { key: string | null; createdAt: number; updatedAt: number } {
@@ -2116,6 +2116,20 @@ export const scopeActor = actor({
     },
 
     async board(c, params: BoardCall) {
+      if (params.check) {
+        // The same transaction as the write, rolled back: same validation, no event, wake, counter or notice. It uses
+        // c.db.transaction, not txn(): txn() runs its after-commit work (waking agents a write woke, telling followers
+        // of new events, continuing idle agents) from what the transaction recorded, which a check never commits.
+        let replayed = false, rolledBack = false;
+        await c.db.transaction(async (tx: RawAccess) => {
+          const prior = params.key ? await tx.execute("SELECT 1 FROM board_writes WHERE idem=?", JSON.stringify([params.who, params.key])) : [];
+          await boardTx(tx, params, (code, msg) => fail("board_" + code, msg), addEvent, !!await archivedOf(tx), async () => {});
+          replayed = prior.length > 0;
+          rolledBack = true;
+          throw new Error("board check rolls back");
+        }, { name: "scopeBoardCheck" }).catch((e: unknown) => { if (!rolledBack) throw e; });
+        return { checked: true, ...(replayed ? { replayed: true } : {}) };
+      }
       let result: Record<string, unknown> = {};
       const notified: string[] = [];
       let alarm: number | undefined;
@@ -2298,11 +2312,13 @@ export const scopeActor = actor({
      * A background job's record (plugin API §16.2): kv `_jobs/<id>`, written by the kernel only (src/jobs/service.ts),
      * with its `job.started` or `job.ended` event in the same transaction. A record that already ended stays as it is
      * (a second settle, after a restart or from another watcher, changes nothing); `ended` says whether it had. It is
-     * stored within the kv's value limit, its output's tails cut to fit (src/jobs/record.ts).
+     * stored within the kv's value limit, its output's tails cut to fit (src/jobs/record.ts). Its end fires the job wake
+     * armed on it (src/actors/wakes.ts, kind job) with the job's message, in this transaction: `woke` says one did. A
+     * `quiet` end (no message comes for it: its agent stopped it, or ended) retires that wake without one.
      */
-    async jobWrite(c, params: { job: Record<string, any>; event?: "JOB_STARTED" | "JOB_ENDED"; agentId?: string | null; data?: Record<string, unknown> }) {
+    async jobWrite(c, params: { job: Record<string, any>; event?: "JOB_STARTED" | "JOB_ENDED"; agentId?: string | null; data?: Record<string, unknown>; quiet?: boolean }) {
       const k = `_jobs/${params.job.jobId}`;
-      let ended = false, version = 0;
+      let ended = false, woke = false, version = 0;
       await txn(c, async (tx: RawAccess) => {
         const r = await tx.execute("SELECT v, version FROM kv WHERE k = ? AND deleted = 0", k);
         const cur = r.length ? (JSON.parse(r[0]!.v as string) as Record<string, any> | null) : null;
@@ -2310,9 +2326,14 @@ export const scopeActor = actor({
         version = (r.length ? Number(r[0]!.version) : 0) + 1;
         await tx.execute("INSERT INTO kv (k, v, version, writer, updated_at, deleted) VALUES (?, ?, ?, 'capcomd', ?, 0) ON CONFLICT(k) DO UPDATE SET v = excluded.v, version = excluded.version, writer = excluded.writer, updated_at = excluded.updated_at, deleted = 0",
           k, JSON.stringify(fitJobRecord(params.job, KV_MAX_BYTES)), version, Date.now());
+        const filter = jobFilterText(String(params.job.jobId));
+        if (params.event === "JOB_ENDED" && params.quiet)
+          for (const w of ((await tx.execute("SELECT * FROM wakes WHERE state = 'armed' AND filter = ?", filter)) as any[]).map(wakeRow)) await cancelWake(tx, w, "job", addEvent as AddEvent);
         if (params.event) await addEvent(tx, params.event, params.agentId ?? null, params.data ?? {}, `${params.event === "JOB_STARTED" ? "job-start" : "job-end"}-${params.job.jobId}`);
+        // Fired by this end (a deadline that fired earlier has no cause seq): the job's message is in the mailbox.
+        if (params.event === "JOB_ENDED") woke = ((await tx.execute("SELECT 1 FROM wakes WHERE filter = ? AND state = 'fired' AND fired_seq IS NOT NULL LIMIT 1", filter)) as any[]).length > 0;
       }, { name: "scopeJobWrite" });
-      return { version, ended };
+      return { version, ended, ...(woke ? { woke } : {}) };
     },
 
     async kvGet(c, params: { k: string }) {
@@ -2361,7 +2382,7 @@ export const scopeActor = actor({
      * check-in; with a filter, its deadline). Idempotent by `key` (per agent). Already satisfied: it fires now, in this
      * transaction (no lost wakeup between looking and subscribing). An agent that has ended can't arm one.
      */
-    async wakeArm(c, params: { agentId: string; filter: unknown; oncePerEnd?: boolean; at?: number | null; note?: string | null; key?: string }) {
+    async wakeArm(c, params: { agentId: string; filter: unknown; oncePerEnd?: boolean; at?: number | null; note?: string | null; key?: string; retime?: boolean }) {
       const filter = (() => { try { return parseFilter(params.filter); } catch (e) { return fail("usage", (e as Error).message); } })();
       const at = params.at != null && Number.isFinite(Number(params.at)) ? Math.ceil(Number(params.at)) : null;
       if (filter.kind === "timer" && at === null) fail("usage", "a timer wake needs `at`");
@@ -2386,6 +2407,15 @@ export const scopeActor = actor({
       // Once it fired (or was cancelled), the same wait is a new wake. A check-in is its own each time.
       if (filter.kind !== "timer") {
         const same = ((await c.db.execute("SELECT * FROM wakes WHERE agent_id = ? AND state = 'armed' AND filter = ?", params.agentId, JSON.stringify(filter))) as any[])[0];
+        // A job's wake asked again with a time (`wake --job J --in X`): the same wake takes the new deadline (and note).
+        // The old alarm stays booked; wakeTimer skips a job wake whose deadline moved later.
+        const note = params.note ? String(params.note).slice(0, 2000) : null;
+        if (same && params.retime && filter.kind === "job" && at !== null && (Number(same.at) !== at || (note !== null && note !== same.note))) {
+          const moved = (await c.db.execute("UPDATE wakes SET at = ?, note = COALESCE(?, note) WHERE wake_id = ? AND state = 'armed' RETURNING *", at, note, same.wake_id)) as any[];
+          if (moved.length) { await c.schedule.at(at, "wakeTimer", { wakeId: same.wake_id }); return { wake: wakeRow(moved[0]), retimed: true }; }
+          const now = ((await c.db.execute("SELECT * FROM wakes WHERE wake_id = ?", same.wake_id)) as any[])[0];
+          return { wake: wakeRow(now ?? same), replayed: true };
+        }
         if (same) return { wake: wakeRow(same), replayed: true };
       }
       const wakeId = stableId("job", `${params.agentId}:wake`, idem ?? undefined).replace(/^job-/, "wk-");
@@ -2439,9 +2469,13 @@ export const scopeActor = actor({
         const r = (await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", params.wakeId)) as any[];
         if (!r.length || r[0].state !== "armed") return;
         const w: WakeRow = wakeRow(r[0]);
+        // A job wake's deadline moved later (wakeArm retime): this is the old alarm; the new one fires it.
+        if (w.filter.kind === "job" && w.at !== null && w.at > Date.now() + 1000) return;
         // ADR-026 §3 schedules: a recurring one fires its due slot and books the next.
         if (recurring(w.filter)) { const before = w.slot; next = await fireSlot(tx, w, addEvent as AddEvent); seq = wakeRow(((await tx.execute("SELECT * FROM wakes WHERE wake_id = ?", w.wakeId)) as any[])[0]).slot > before ? 1 : null; return; }
-        seq = await fireWake(tx, w, w.filter.kind === "timer" ? { text: "its check-in time came", by: "time" } : { text: "its deadline passed before what it waited for happened", by: "deadline" }, null, addEvent as AddEvent);
+        seq = await fireWake(tx, w, w.filter.kind === "timer" ? { text: "its check-in time came", by: "time" }
+          : w.filter.kind === "job" ? { text: `your deadline for job ${w.filter.job} came, and it is still running`, by: "deadline" }
+          : { text: "its deadline passed before what it waited for happened", by: "deadline" }, null, addEvent as AddEvent);
         if (seq !== null && w.filter.kind === "events" && w.filter.boardAction)
           await countBoard(tx, w.agentId, { deadlines: 1, wakeMs: Math.max(0, Date.now() - w.createdAt) });
       }, { name: "scopeWakeTimer" });

@@ -55,6 +55,16 @@ working. The interruption removes the wait relationship and leaves message deliv
    the same message while a wait is in flight. Use message sequences and decision IDs to avoid
    answering twice. Resume waiting only after dispatching ready work.
 
+A worker's long command is a background job, and its result arrives as a message by itself.
+A fallback deadline belongs to that same wait: `capcomd job start --deadline 40m -- <cmd>`, or
+`capcomd wake --job <id> --in 40m` for a job already running (asked again with a new time, the same wake moves
+to it). The result is the one message.
+If the deadline comes first, a message says the job still runs, and the result still comes
+later. Never arm a separate `wake --in` as a safety timer for a job: the supervisor keeps the
+agent open while any wake is pending, so that timer would hold the finished agent and its
+hand-back until it fired. In-sandbox Codex arms no wake: `--deadline` waits in the foreground
+for up to 90 seconds, and the agent then reads the job with `capcomd job output`.
+
 This fallback covers synchronous child waits, including in-sandbox Codex, which currently
 rejects explicit wakes. It does not make every slow tool interruptible or keep a model session
 permanently running. Host MCP clients control their own scheduling.
@@ -186,6 +196,14 @@ before comparing calls or bytes. Multiple acceptances of revised work can make t
 Replay the same 20 tasks with `bun test tests/unit/board-workforce.test.ts -t "compare identical queues"`.
 The test counts the planner's batch, every worker request and each decision. It compares reading a full
 queue page and claiming separately with taking one assignment and its context together.
+
+For a shared decision at scale, run `bun evals/board-scale/run.ts` ([README](../evals/board-scale/README.md)).
+One published decision is pinned by 20 consumer tasks and revised after it was accepted, under a flat
+owner and under four leads. The report counts the daemon's own events, board calls and bytes from `task stats`,
+and stale, duplicate and missed acceptances from `task history`. A separate recovery case covers identical asks,
+a replaced lead and a daemon restart. It is a load benchmark: scripted board calls by named principals on
+a private daemon, with no model. It shows what the board costs and enforces. It is not evidence of how
+a live team behaves. Treat its elapsed times as observational.
 
 ## Roadmap and measures
 

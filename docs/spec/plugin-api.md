@@ -2529,6 +2529,22 @@ Rules:
    (no credential: the exec carries none) as a detached runner (`src/jobs/machine.ts`) whose files,
    `<spool>/jobs/<id>/{spec.json, out, err, exit, killed}`, outlive the daemon; `quiet` there tells the supervisor
    that no result message comes for it (its caller had the result in the foreground, or a plugin started it).
+   **A job and its fallback deadline are one wait.** `capcomd job start --deadline 40m -- <cmd>` (MCP
+   `capcomd_job_start` `deadline`) or `capcomd wake --job <id> [--in …|--at …]` (only one of the caller's own exec
+   jobs) arms a job wake (ADR-026 §3, kind `job`; `agent.wake_armed` `job`) whose time is the deadline (default and at
+   most `CAPCOMD_WAKE_MAX_MS`, 6 h); `wake --job` with a time (`--in`/`--at`) for a job whose wake is still armed
+   moves that wake to the new deadline (and note) and answers `retimed: true`: still one wake, one message. The job's end fires it in the transaction that records the end (`job.ended`), and
+   its message is the job's own (`from: <jobId>`, the same idempotency key as the normal delivery), so the agent gets
+   exactly one message whichever way the end and the arming interleave: armed after the end, it fires at once onto
+   that message. A deadline that comes first sends one message from the wake (`from: wake-<wk>`) saying the job still
+   runs; its result still comes later, once, as a job's does. An end with no message (the agent stopped the job, or
+   ended) retires the wake (`agent.wake_cancelled` reason `job`); `wake --cancel` takes it back and the job's normal
+   message still comes. The deadline is a durable alarm (it survives a restart). The supervisor's marker for it names
+   the job, and goes when that job's message is delivered (or the agent killed the job), so a deadline no longer
+   needed never keeps the agent's input open. A provider that reads no message after its prompt (Codex in its
+   sandbox) arms no wake: `--deadline` there makes the start wait in the foreground up to the deadline (at most the
+   90 s an in-VM call may be held) and answers `deadline: "not armed"`; the agent then reads the job with
+   `job output`, which answers at once.
 2. **Limits** (profile `jobs` block, ADR-024; daemon defaults `CAPCOMD_JOBS_MAX`, `CAPCOMD_JOBS_FOREGROUND_MS`,
    `CAPCOMD_JOBS_AFTER_TURN_MS`, settable in config `env`): `max` running jobs per owner (8), `foregroundMs` (60 000;
    5 000 for `orchestrate`), `afterTurnMs` (1 800 000): an agent's `exec` jobs are killed when the agent ends, and

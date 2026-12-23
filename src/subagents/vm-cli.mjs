@@ -3,7 +3,7 @@
 // to the network: each call is a request file in $CAPCOMD_RPC_DIR/req that the orchestrator
 // answers over boxd's authenticated exec channel. Authority = the token in $CAPCOMD_TOKEN_FILE.
 // Output is always JSON. Exit: 0 ok, 1 error, 2 usage, 75 retry later (backpressure).
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -90,10 +90,24 @@ function noteWake(r) {
   if (gone && gone.state !== "armed" && /^wk-[A-Za-z0-9_-]+$/.test(String(gone.wake))) { try { rmSync(join(DIR, "wakes", gone.wake), { force: true }); } catch {} return r; }
   const id = r?.ok ? r.result?.wake : null;
   if (typeof id !== "string" || r.result.wakeState !== "armed" || !/^wk-[A-Za-z0-9_-]+$/.test(id)) return r;
+  // A job wake names its job: the job's message (from the job) retires the marker too, whichever way it came.
+  const job = typeof r.result.wakeJob === "string" && /^job-[A-Za-z0-9]+$/.test(r.result.wakeJob) ? { job: r.result.wakeJob } : {};
   try {
     mkdirSync(join(DIR, "wakes"), { recursive: true });
-    writeFileSync(join(DIR, "wakes", id), JSON.stringify({ at: r.result.wakeAt ?? null, kind: r.result.wakeKind ?? null, armedAt: Date.now() }));
+    writeFileSync(join(DIR, "wakes", id), JSON.stringify({ at: r.result.wakeAt ?? null, kind: r.result.wakeKind ?? null, armedAt: Date.now(), ...job }));
   } catch { /* the wake still fires; the CLI may have ended by then */ }
+  return r;
+}
+
+/** A job this agent stopped itself (`job kill`): no message comes for it, so a wake on it keeps nothing warm. */
+function dropJobWakes(r, jobId) {
+  if (!r?.ok || typeof jobId !== "string") return r;
+  try {
+    for (const f of readdirSync(join(DIR, "wakes"))) {
+      if (!/^wk-[A-Za-z0-9_-]+$/.test(f)) continue;
+      try { if (JSON.parse(readFileSync(join(DIR, "wakes", f), "utf8"))?.job === jobId) rmSync(join(DIR, "wakes", f), { force: true }); } catch {}
+    }
+  } catch { /* no wakes */ }
   return r;
 }
 
@@ -161,9 +175,10 @@ function usage(msg) { const e = new Error(msg); e.usage = true; throw e; }
 
 export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is JSON.
   title "<2-4 lowercase words>"   name your tab (what you're working on); title <agt> "…" names a child; title --run "…" (the planner) names the run
-  spawn --task T [--title "…"] [--profile P] [--key K] [--budget usd=1,turns=20,wallSeconds=600] [--check NAME] [--report] [--continue agt]
+  spawn --task T [--title "…"] [--profile P] [--key K] [--budget usd=1,turns=20,wallSeconds=600] [--check NAME] [--report] [--continue agt] [--work JSON]
         (--report: read-only; the child's final message is its result, nothing is pushed)
         (--continue: start from a finished child's work, its branch or last checkpoint, e.g. one stopped at a limit)
+        (--work: delegate with an outcome: one plan-v2 task without workers; the child is its worker, you its owner; needs --key (refused without one), reuse it on a retry)
         [--children.maxChildren=N --children.maxDepth=N --children.maxTotalDescendants=N
          --children.allowedChildProfiles=a,b --children.budgetShare=0.5] [--contract JSON]
   await <agt…> [--timeout-ms N]   wait-any <agt…> [--timeout-ms N]
@@ -195,15 +210,21 @@ export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is
   fetch [branch…]   the latest branches into your checkout as origin/<branch> (e.g. the target after a merge), to read with git log/show/diff
   check [agt|branch] [--check NAME]   the run's checks on that branch's commit as it is, in a sandbox (default: the run's
         target, i.e. the combined code after the merges); prints pass/fail and the output. Merges nothing.
-  job start [--label L] [--foreground-ms N] [--timeout-ms N] [--run] -- <cmd…>   run a long command in the background: it
-        answers with its result when it ends within the foreground wait, else "running" and its result comes to you
-        as a message (capcomd inbox). One word with spaces runs with sh -c. --run: the run's job instead, for one
-        that must outlive you (a server kept for review): it runs in a machine of the run's own (the run's
-        environment image, without your checkout or credentials) until the run ends or its --timeout-ms.
+  job start [--label L] [--foreground-ms N] [--timeout-ms N] [--deadline 40m [--note "…"]] [--run] -- <cmd…>   run a long
+        command in the background: it answers with its result when it ends within the foreground wait, else "running"
+        and its result comes to you as a message (capcomd inbox). One word with spaces runs with sh -c. --deadline:
+        if it still runs then, a message says so (its result still comes later); one wait, ended by the result: arm
+        no separate timer for a job. An agent that can't be woken by a message (Codex) gets no wake: --deadline waits
+        in the foreground (at most 90 s), then read the job with capcomd job output. --run: the run's job instead, for one that must outlive you (a server kept for
+        review): it runs in a machine of the run's own (the run's environment image, without your checkout or
+        credentials) until the run ends or its --timeout-ms.
   job output <job> [--tail BYTES]   job list   job kill <job> [--reason R]
-  wake --op <vfy|chk|mrg-id> | --agents a,b [--all] | --events agent.done,… [--agent agt] [--after SEQ] | --in 10m | --at ISO
+  wake --op <vfy|chk|mrg-id> | --agents a,b [--all] | --events agent.done,… [--agent agt] [--after SEQ] | --job <job> | --in 10m | --at ISO
         [--note "what you'll do then"] [--key K]   don't wait: end your turn, and the event (or the time) comes to you
         as a message that starts your next one (at the latest 6 h out).   wake --list   wake --cancel <wk>
+        --job: when that job of yours ends (its result is the message), or at --in/--at it still runs (again with a
+        new --in/--at: its armed wake moves to that time). An agent that
+        can't be woken by a message (Codex) can't arm one: read the job with capcomd job output.
   verify|merge|check|await|wait-any … --wake [--note "…"]   the same, for what they would wait on: they answer at once with
         the op or agents; then end your turn. Never wait inside a tool call (no sleep loops, no blocking await).
   wake --every 30m [--times N] [--in 5m] [--note "…"]   a recurring check-in (first at --in/--at, else one interval out);
@@ -239,7 +260,7 @@ export function toCall(argv) {
       for (const [k, v] of Object.entries(fl)) if (k.startsWith("children.")) children[k.slice(9)] = v;
       const set = {};
       for (const s of arr(fl.set)) { const [k, v] = String(s).split(/=(.*)/s); set[k] = isNaN(Number(v)) ? v : Number(v); }
-      return { op: "spawn", args: { task: fl.task, ...(fl.title !== undefined ? { title: String(fl.title) } : {}), profile: fl.profile, key, budget: fl.budget, check: fl.check, ...(fl.report !== undefined ? { report: true } : {}), ...(fl.continue ? { continue: fl.continue } : {}), contract: json(fl.contract, "--contract"), ...(Object.keys(children).length ? { children } : {}), ...(Object.keys(set).length ? { set } : {}) } };
+      return { op: "spawn", args: { task: fl.task, ...(fl.title !== undefined ? { title: String(fl.title) } : {}), profile: fl.profile, key, budget: fl.budget, check: fl.check, ...(fl.report !== undefined ? { report: true } : {}), ...(fl.continue ? { continue: fl.continue } : {}), contract: json(fl.contract, "--contract"), ...(fl.work !== undefined ? { work: json(fl.work, "--work") } : {}), ...(Object.keys(children).length ? { children } : {}), ...(Object.keys(set).length ? { set } : {}) } };
     }
     case "await": case "wait-any": if (!pos.length) usage(`${cmd} needs agent ids`);
       if (fl.wake !== undefined) return { op: cmd, args: { agents: pos, wake: true, ...wakeArgs(fl) }, wake: true };
@@ -248,9 +269,9 @@ export function toCall(argv) {
       if (fl.cancel) return { op: "wake", args: { cancel: fl.cancel }, wake: true };
       if (fl.list !== undefined) return { op: "wake", args: { list: true } };
       const a = { ...(fl.op ? { op: fl.op } : {}), ...(fl.agents ? { agents: arr(fl.agents).join(",").split(",").filter(Boolean) } : pos.length ? { agents: pos } : {}), ...(fl.all !== undefined ? { all: true } : {}),
-        ...(fl.events ? { events: arr(fl.events).join(",").split(",").filter(Boolean), ...(fl.agent ? { agent: fl.agent } : {}), after: Number(fl.after ?? fl["since-seq"] ?? 0) } : {}), ...wakeArgs(fl), ...(key !== undefined ? { key } : {}) };
+        ...(fl.events ? { events: arr(fl.events).join(",").split(",").filter(Boolean), ...(fl.agent ? { agent: fl.agent } : {}), after: Number(fl.after ?? fl["since-seq"] ?? 0) } : {}), ...(fl.job ? { job: String(fl.job) } : {}), ...wakeArgs(fl), ...(key !== undefined ? { key } : {}) };
       if (fl.every !== undefined) { a.every = String(fl.every); if (fl.times !== undefined) a.times = Number(fl.times); }
-      if (!a.op && !a.agents && !a.events && a.in === undefined && a.inMs === undefined && a.at === undefined && a.every === undefined) usage("wake needs --op ID, --agents a,b, --events TYPE,…, a time (--in 10m, --at ISO) or a schedule (--every 30m)");
+      if (!a.op && !a.agents && !a.events && !a.job && a.in === undefined && a.inMs === undefined && a.at === undefined && a.every === undefined) usage("wake needs --op ID, --agents a,b, --events TYPE,…, --job ID, a time (--in 10m, --at ISO) or a schedule (--every 30m)");
       return { op: "wake", args: a, wake: true };
     }
     case "ask": {
@@ -353,11 +374,11 @@ export function toCall(argv) {
         if (typeof fl.run === "string" && fl.run !== "true" && !rest.length) pos.unshift(fl.run);
         const cmd = rest.length ? rest : pos;
         if (!cmd.length) usage("job start needs a command: capcomd job start -- npm test");
-        return { op: "job.start", args: { cmd, ...jobStartArgs(), ...(fl.run !== undefined ? { run: true } : {}),...(fl.label !== undefined ? { label: fl.label } : {}), ...(fl["foreground-ms"] !== undefined ? { foregroundMs: Number(fl["foreground-ms"]) } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(key !== undefined ? { key } : {}) } };
+        return { op: "job.start", args: { cmd, ...jobStartArgs(), ...(fl.run !== undefined ? { run: true } : {}),...(fl.label !== undefined ? { label: fl.label } : {}), ...(fl["foreground-ms"] !== undefined ? { foregroundMs: Number(fl["foreground-ms"]) } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(fl.deadline !== undefined ? { deadline: String(fl.deadline), ...(fl.note !== undefined ? { note: String(fl.note) } : {}) } : {}), ...(key !== undefined ? { key } : {}) }, wake: true };
       }
       if (action === "output") { if (!pos[0]) usage("job output needs a job id"); return { op: "job.output", args: { job: pos[0], ...(fl.tail !== undefined ? { tail: Number(fl.tail) } : {}) } }; }
       if (action === "list") return { op: "job.list", args: {} };
-      if (action === "kill") { if (!pos[0]) usage("job kill needs a job id"); return { op: "job.kill", args: { job: pos[0], ...(fl.reason !== undefined ? { reason: fl.reason } : {}) } }; }
+      if (action === "kill") { if (!pos[0]) usage("job kill needs a job id"); return { op: "job.kill", args: { job: pos[0], ...(fl.reason !== undefined ? { reason: fl.reason } : {}) }, killJob: pos[0] }; }
       return usage(`job ${action ?? ""}? start|output|list|kill`);
     }
     case "check": {
@@ -419,7 +440,7 @@ export const HANDBACK_SCHEMA = {
 const str = { type: "string" }, num = { type: "number" }, ids = { type: "array", items: { type: "string" } };
 export const TOOLS = [
   ["title", "Name your tab: 2-4 lowercase words for what you're working on (e.g. \"login redirect\"). Rename only when your focus really changes. `agent`: one of your children instead; `run: true` (the planner): the run.", S({ title: str, agent: str, run: { type: "boolean" }, key: str }, ["title"])],
-  ["spawn", "Spawn a child agent under you. Set its fan-out with `children` (narrow-only, ≤ your own limits). `title`: its tab's name (2-4 lowercase words).", S({ task: str, title: str, profile: str, key: str, budget: str, check: str, report: { type: "boolean" }, continue: str, contract: { type: "object" }, children: S({ maxChildren: num, maxDepth: num, maxTotalDescendants: num, allowedChildProfiles: ids, budgetShare: num }) }, ["task"])],
+  ["spawn", "Spawn a child agent under you. Set its fan-out with `children` (narrow-only, ≤ your own limits). `title`: its tab's name (2-4 lowercase words). `work`: delegate with an outcome: one plan-v2 task without workers ({task, title, outcomes:[{id, expect, requires?, verify?}], peers?, after?}); the child becomes its only worker, you its owner, and its prompt names the task (a verify without ref verifies the child). work needs a key (refused without one): a retry must reuse it (same key, same child and task).", S({ task: str, title: str, profile: str, key: str, budget: str, check: str, report: { type: "boolean" }, continue: str, contract: { type: "object" }, work: { type: "object" }, children: S({ maxChildren: num, maxDepth: num, maxTotalDescendants: num, allowedChildProfiles: ids, budgetShare: num }) }, ["task"])],
   ["await", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until all given children finish; returns their structured results (fenced). wake: true (prefer it) answers at once and wakes you with a message when they have all ended: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
   ["wait_any", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until any given child finishes. wake: true (prefer it) answers at once and wakes you with a message when one ends: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
   ["status", "Status of agents (default: you; to an agent that may spawn the consolidator, the run's lessons too).", S({ agents: ids })],
@@ -437,8 +458,8 @@ export const TOOLS = [
   ["merge", "Merge a child's verified commit (needs require=vfy id). Set wake: true to return its mrg- id immediately and end your turn. A message reports success, failure or pending approval. Registered Claude planners in orchestrate mode wake by default. Other registered planners in that mode receive a key to recheck while they work. Set wake: false to wait.", S({ ref: str, require: str, key: str, wake: { type: "boolean" }, note: str }, ["ref", "require"])],
   ["fetch", "Fetch the latest branches (all, or `branches`) into your checkout as origin/<branch>, e.g. the target after a merge; read them with git log/show/diff, or `git switch --detach origin/<branch>` and the file tools. Changes no code.", S({ branches: ids })],
   ["check", "Run the run's checks on a branch's commit as it is (ref: a branch or a child's agent id; default: the run's target, i.e. the combined code after the merges), in a sandbox: the full output and pass/fail (result.pass, result.text, result.checks.output). Merges and reviews nothing; how you know the combined code works without running it yourself. Identical checks of one commit are shared. wake: true answers at once with its id and wakes you with a message when it ends: end your turn after it.", S({ ref: str, check: str, key: str, wake: { type: "boolean" }, note: str })],
-  ["job_start", "Run a long command (tests, a build, a server) in the background in your machine. It answers with the result when the command ends within `foregroundMs` (default: your profile's, 60 s), else state \"running\" and a job id: the result then comes to you as a message. `cmd`: a shell line, or argv. `run: true`: the run's job instead, for one that must outlive you (a server kept for review): it runs in a machine of the run's own (the run's environment image, without your checkout or credentials) until the run ends or its `timeoutMs`.", S({ cmd: { anyOf: [str, ids] }, label: str, foregroundMs: num, timeoutMs: num, run: { type: "boolean" }, key: str }, ["cmd"])],
-  ["wake", "Don't wait: be woken instead. Arms a durable wake for you: when the op settles (op: a vfy-/chk-/mrg- id), the agents end (agents; all: every one), events of these types happen (events: e.g. [\"agent.done\"], agent, after: an event seq), or at a time (in: \"10m\", or at: ISO; at most 6 h out), a message reaches you as your next turn. every: \"30m\" (times: N) books a recurring check-in instead; a missed one is skipped, and one that comes while you are idle starts your next turn. note: what you'll do then. End your turn after it; never poll, sleep or wait in a tool call. list: true lists yours; cancel: a wk- id takes one back.", S({ op: str, agents: ids, all: { type: "boolean" }, events: ids, agent: str, after: num, in: str, at: str, every: str, times: num, note: str, key: str, list: { type: "boolean" }, cancel: str })],
+  ["job_start", "Run a long command (tests, a build, a server) in the background in your machine. It answers with the result when the command ends within `foregroundMs` (default: your profile's, 60 s), else state \"running\" and a job id: the result then comes to you as a message. `deadline` (\"40m\"): if it still runs then, a message says so, and its result still comes after: one wait, ended by its result (set no separate wake for a job). An agent that can't be woken by a message (Codex) gets no wake: `deadline` then waits in the foreground (at most 90 s), and it reads the job with job_output. `cmd`: a shell line, or argv. `run: true`: the run's job instead, for one that must outlive you (a server kept for review): it runs in a machine of the run's own (the run's environment image, without your checkout or credentials) until the run ends or its `timeoutMs`.", S({ cmd: { anyOf: [str, ids] }, label: str, foregroundMs: num, timeoutMs: num, deadline: str, note: str, run: { type: "boolean" }, key: str }, ["cmd"])],
+  ["wake", "Don't wait: be woken instead. Arms a durable wake for you: when the op settles (op: a vfy-/chk-/mrg- id), the agents end (agents; all: every one), events of these types happen (events: e.g. [\"agent.done\"], agent, after: an event seq), one of your jobs ends (job: a job- id; its result is the message, and in/at its deadline, which a new in/at for the same job moves; an agent that can't be woken by a message, such as Codex, reads it with job_output instead), or at a time (in: \"10m\", or at: ISO; at most 6 h out), a message reaches you as your next turn. every: \"30m\" (times: N) books a recurring check-in instead; a missed one is skipped, and one that comes while you are idle starts your next turn. note: what you'll do then. End your turn after it; never poll, sleep or wait in a tool call. list: true lists yours; cancel: a wk- id takes one back.", S({ op: str, agents: ids, all: { type: "boolean" }, events: ids, agent: str, after: num, job: str, in: str, at: str, every: str, times: num, note: str, key: str, list: { type: "boolean" }, cancel: str })],
   ["ask", "Need a decision you shouldn't guess (a product choice, a limit the docs don't settle)? Ask and stop: the question goes to your parent (the user, at the root) with the answer you recommend (recommend), other options, why you recommend it (why: one line) and what waits on it (holds). End your turn right after: your work is saved, and the answer comes to you as a message that starts your next turn. Never wait for it inside a tool call. Keep it short: ONE question of a sentence or two (at most 1,500 characters), options as short labels (at most 300 each, 5 besides the recommended), why at most 1,200, holds at most 400. A longer ask is refused with the length (never cut short): put a plan or details in your own reply first (it shows in the thread as markdown), then ask about them.", S({ question: str, recommend: str, options: ids, why: str, holds: str, key: str }, ["question", "recommend"])],
   ["profile_propose", "You can't write a profile. When none of the profiles you may spawn fits the work, propose one to the user: its `name`, the profile it `extends`, its `values` (field id → value, as the profiles' rows name them: harness.model, harness.effort, tools.allowed as a JSON list, limits.maxTurns, sandbox.egress, children.allowSpawn), its `persona` (its SOUL.md: who it is and how it works), `why` none fits (one line) and what waits on it (`holds`). `place`: project (default) or user (all projects). Only the user decides it, never an agent: end your turn right after; their decision comes as a message that starts your next turn (created: spawn it then; declined, with their note). At most a few per run.", S({ name: str, extends: str, values: { type: "object", additionalProperties: { type: ["string", "null"] } }, persona: str, why: str, holds: str, place: { type: "string", enum: ["project", "user"] }, key: str }, ["name"])],
   ["answer", "Answer a question one of your agents asked (question: its qst- id, or agent: the agent that asked): answer in your words (with note: why), recommended: true takes its recommendation, up: true passes it to your parent (the user, at the root) when it isn't yours to decide. The asker continues with the answer. A person's answer wins over yours.", S({ question: str, agent: str, answer: str, recommended: { type: "boolean" }, note: str, up: { type: "boolean" }, key: str })],
@@ -483,7 +504,8 @@ async function mcp() {
         const a0 = m.params?.arguments ?? {};
         const args = name === "fetch" ? { refs: [].concat(a0.branches ?? []), dir: checkout() } : name === "job.start" ? { ...a0, ...jobStartArgs() } : a0;
         const r = name === "merge" ? await mergeCall(args)
-          : name === "wake" || a0.wake === true ? noteWake(await call(name, name === "verify" ? { ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` } : args))
+          : name === "job.kill" ? dropJobWakes(await call(name, args), a0.job)
+          : name === "wake" || name === "job.start" || a0.wake === true ? noteWake(await call(name, name === "verify" ? { ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` } : args))
           : name === "await" || name === "wait-any" ? await awaitLoop(name, args) : name === "verify" ? await verifyLoop({ ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }) : name === "check" ? await checkLoop(args) : await call(name, args);
         send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: JSON.stringify(r.ok ? r.result : r.error) }], isError: !r.ok } });
       } else if (m.method === "ping") send({ jsonrpc: "2.0", id: m.id, result: {} });
@@ -502,6 +524,7 @@ async function main() {
   if (c.events) r = await followEvents(c.args, (e) => console.log(JSON.stringify({ event: e })));
   else if (c.op === "merge") r = await mergeCall(c.args);
   else if (c.wake) r = noteWake(await call(c.op, c.args));
+  else if (c.killJob) r = dropJobWakes(await call(c.op, c.args), c.killJob);
   else r = c.loop ? await awaitLoop(c.op, c.args) : c.verifyLoop ? await verifyLoop(c.args) : c.checkLoop ? await checkLoop(c.args) : await call(c.op, c.args);
   console.log(JSON.stringify(r.ok ? { ok: true, ...(r.result && typeof r.result === "object" ? r.result : { result: r.result }) } : { ok: false, error: r.error }));
   return exitFor(r);

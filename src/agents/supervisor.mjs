@@ -159,11 +159,17 @@ function jobs() {
 // ADR-026 §3: wakes the agent armed (in-VM `capcomd wake`, `verify --wake`…; markers in `cfg.wakes`) whose message
 // hasn't reached it yet. While one is pending, its input stays open after its turn (a warm wake): the wake-up message
 // (from `wake-<id>`) starts its next turn. One whose time is more than WAKE_WARM_MAX_MS away isn't kept warm (the cold
-// wake's job, ADR-026 phase 2: the CLI ends, and capcomd starts it again on the message).
+// wake's job, ADR-026 phase 2: the CLI ends, and capcomd starts it again on the message). A job wake's marker (`job`:
+// `job start --deadline`, `wake --job`) also goes when that job's message (from the job) reaches it, however it came
+// (the wake fired with it, or it had been sent first), and when the agent stopped the job itself (no message comes):
+// a deadline that is no longer needed never holds the agent open.
 const WAKE_WARM_MAX_MS = Number(process.env.CAPCOMD_WAKE_WARM_MAX_MS || 2 * 3600_000);
 const WAKE_GRACE_MS = 60_000;
 const ANSWER_WAIT_MS = Number(process.env.CAPCOMD_ANSWER_WAIT_MS || 6000);
 const deliveredWakes = new Set();
+function retireWake(id) { deliveredWakes.add(id); try { unlinkSync(`${cfg.wakes}/${id}`); } catch {} }
+// A job of its own it stopped itself (capcomd notes `by agt-…` in `killed`): no message comes for it.
+const stoppedByAgent = (job) => !!cfg.jobs && /^job-[A-Za-z0-9]+$/.test(job) && existsSync(`${cfg.jobs}/${job}/exit`) && /^by agt-/.test(readText(`${cfg.jobs}/${job}/killed`));
 function pendingWakes() {
   if (!cfg.wakes) return 0;
   let n = 0, ids = [];
@@ -172,6 +178,7 @@ function pendingWakes() {
     if (deliveredWakes.has(id)) continue;
     let m = {};
     try { m = JSON.parse(readFileSync(`${cfg.wakes}/${id}`, "utf8")) ?? {}; } catch { /* unreadable: kept warm a while */ }
+    if (typeof m.job === "string" && (deliveredJobs.has(m.job) || stoppedByAgent(m.job))) { retireWake(id); continue; }
     const now = Date.now(), at = typeof m.at === "number" ? m.at : null, armedAt = typeof m.armedAt === "number" ? m.armedAt : now;
     // Its time is past (its message is on its way, or was lost with capcomd): let go after a grace.
     if (at !== null && now - at > WAKE_GRACE_MS) continue;
@@ -230,7 +237,7 @@ if (cfg.input) {
       say(m.text);
       sentAt = Date.now(); sentN++;
       if (typeof m.from === "string" && m.from.startsWith("job-")) deliveredJobs.add(m.from);
-      if (typeof m.from === "string" && m.from.startsWith("wake-wk-")) { const id = m.from.slice(5); deliveredWakes.add(id); try { unlinkSync(`${cfg.wakes}/${id}`); } catch {} }
+      if (typeof m.from === "string" && m.from.startsWith("wake-wk-")) retireWake(m.from.slice(5));
       report("delivered", { seq: m.seq ?? null });
     }
     [lines, outRead] = tail(cfg.jsonl, outRead);

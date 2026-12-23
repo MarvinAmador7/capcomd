@@ -126,6 +126,14 @@ export function boardCommand(a: WorkArgs): Command {
   return parsed.data;
 }
 
+/** Validate a board write without recording it (the scope runs it and rolls it back). `replayed`: the key already
+ *  recorded this exact request, so the write would replay it. */
+export async function boardCheck(runId: string, who: string, cmd: Command, key?: string): Promise<{ checked: true; replayed?: true }> {
+  if (!/^(driver|agt-[a-zA-Z0-9_-]{1,80})$/.test(who)) throw new RelayError("usage","Invalid board identity","Use driver or an agent ID.");
+  const s = await scope(runId);
+  return s.board({who,cmd,key,check:true}).catch(asRelay) as Promise<{ checked: true; replayed?: true }>;
+}
+
 export async function boardWork(runId: string, who: string, cmd: Command, key?: string, arm = false): Promise<Record<string, unknown>> {
   if (!/^(driver|agt-[a-zA-Z0-9_-]{1,80})$/.test(who)) throw new RelayError("usage","Invalid board identity","Use driver or an agent ID.");
   const s = await scope(runId);

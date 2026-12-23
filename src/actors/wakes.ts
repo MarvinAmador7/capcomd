@@ -31,6 +31,7 @@ import { dottedType } from "../api/envelope";
 import { SCOPE_EVENT_TYPES } from "../api/legacy-events";
 import { nextAction, type NextAction } from "../primitives/collaboration";
 import { questionHint } from "./questions";
+import { jobEndedKey, jobMessage, type EndedJob } from "../jobs/record";
 
 export type WakeFilter =
   /** A verify, check or merge settles (or a merge parks for approval). */
@@ -42,7 +43,14 @@ export type WakeFilter =
   | { kind: "events"; types: string[]; agent?: string; after: number; within?: string; workId?: string; boardAction?: NextAction }
   /** Only the time: a check-in the agent scheduled for itself. With `every` (ms), a recurring schedule whose slot 0 is due
    *  at `from` (epoch ms), at most `times` slots (null: until it ends). */
-  | { kind: "timer"; every?: number; times?: number | null; from?: number };
+  | { kind: "timer"; every?: number; times?: number | null; from?: number }
+  /** One of the agent's own background jobs ends (`job start --deadline`, `wake --job`): its result is the wake's message
+   *  (the job's own message, which then comes once), and the wake's time is its fallback deadline ("still running"). */
+  | { kind: "job"; job: string };
+
+/** A job wake's filter as stored (the wakes table's `filter`, compared as text). */
+export const jobFilterText = (jobId: string) => JSON.stringify({ kind: "job", job: jobId });
+const JOB_ID = /^job-[A-Za-z0-9]{6,40}$/;
 
 export interface WakeRow {
   wakeId: string; agentId: string; filter: WakeFilter; note: string | null; state: "armed" | "fired" | "cancelled";
@@ -89,7 +97,23 @@ export const opKindOf = (op: string): "verify" | "check" | "merge" => (op.starts
 
 /** What fired a wake: the daemon's short sentence (trusted: ids, kinds, states), and the longer detail for the agent's
  *  message (a check's failure reason: may quote agent or check output, so it never goes in an event's text). */
-interface Why { text: string; detail?: string; by: "event" | "time" | "deadline"; hint?: string }
+interface Why {
+  text: string; detail?: string; by: "event" | "time" | "deadline"; hint?: string;
+  /** The whole message, its key and sender instead of the wake's own (a job wake: the job's ended message). */
+  message?: { body: string; key: string; from: string };
+}
+
+/** A job's record in the run's kv (src/jobs/service.ts writes it), or null. */
+async function jobRecordIn(tx: RawAccess, jobId: string): Promise<(EndedJob & { state: string }) | null> {
+  const r = ((await tx.execute("SELECT v FROM kv WHERE k = ? AND deleted = 0", `_jobs/${jobId}`)) as any[])[0];
+  try { return r ? JSON.parse(String(r.v)) : null; } catch { return null; }
+}
+const jobLive = (state: string) => state === "running" || state === "stopping";
+
+/** A job that ended, as a wake's reason: the job's own message, keyed and sent as its normal delivery is. */
+function jobWhy(rec: EndedJob): Why {
+  return { text: `job ${rec.jobId} ended: ${rec.state}`, by: "event", message: { body: jobMessage(rec), key: jobEndedKey(rec.jobId), from: rec.jobId } };
+}
 
 /** How an op ended, in a few words: "verify vfy-… passed", "merge mrg-… is waiting for a person's approval". */
 function opWhy(op: string, type: string, data: Record<string, any> | null): Why {
@@ -136,6 +160,11 @@ async function satisfies(tx: RawAccess, f: WakeFilter, ev: { seq: number; type: 
     if (f.within && (!ev.agentId || !(await inSubtree(tx, f.within, ev.agentId)))) return null;
     return { text: `${dottedType(ev.type)}${ev.agentId ? ` from ${ev.agentId}` : ""}`, by: "event" };
   }
+  if (f.kind === "job") {
+    if (ev.type !== "JOB_ENDED" || ev.data?.jobId !== f.job) return null;
+    const rec = await jobRecordIn(tx, f.job);
+    return rec && !jobLive(rec.state) ? jobWhy(rec) : null;
+  }
   return null;
 }
 
@@ -171,6 +200,7 @@ async function nextHint(tx: RawAccess, f: WakeFilter, why: Why): Promise<string>
   if (f.kind === "events" && f.workId) return "Read capcomd task show " + f.workId + " before acting.";
   if (why.hint) return why.hint;
   if (f.kind === "agents") return "`capcomd status <agt>` shows each one's result.";
+  if (f.kind === "job") return `Its result still comes to you as a message when it ends: nothing to arm for that. \`capcomd job output ${f.job}\` shows its output so far, \`capcomd job kill ${f.job}\` stops it, \`capcomd wake --job ${f.job} --in 20m\` sets another deadline.`;
   if (f.kind !== "op") return "";
   if (opKindOf(f.op) === "check") return `\`capcomd check --id ${f.op}\` shows its full output.`;
   const r = ((await tx.execute("SELECT data FROM ops WHERE op_id = ?", f.op)) as any[])[0];
@@ -207,6 +237,7 @@ export function armedData(w: WakeRow): Record<string, unknown> {
     ...(f.kind === "op" ? { op: f.op, opKind: opKindOf(f.op) } : {}),
     ...(f.kind === "agents" ? { agents: f.agents, mode: f.mode } : {}),
     ...(f.kind === "events" ? { types: f.types.map(dottedType), ...(f.agent ? { agent: f.agent } : {}) } : {}),
+    ...(f.kind === "job" ? { job: f.job } : {}),
     ...(recurring(f) ? { every: f.every, times: f.times ?? null } : {}),
     at: w.at, note: w.note,
   };
@@ -222,13 +253,16 @@ export async function fireWake(tx: RawAccess, w: WakeRow, why: Why, seq: number 
   const cur = ((await tx.execute("SELECT state FROM wakes WHERE wake_id = ?", w.wakeId)) as any[])[0];
   if (!cur || cur.state !== "armed") return null;
   await tx.execute("UPDATE wakes SET state = 'fired', fired_at = ?, fired_seq = ?, reason = ? WHERE wake_id = ? AND state = 'armed'", now, seq, why.text, w.wakeId);
-  const key = `wake-${w.wakeId}`;
+  // A job wake's completion is the job's own message (its key and sender): one that was already sent is the wake's.
+  const key = why.message?.key ?? `wake-${w.wakeId}`;
   const dup = (await tx.execute("SELECT seq FROM messages WHERE idem_key = ?", key)) as any[];
   let m = dup.length ? Number(dup[0].seq) : 0;
   if (!m) {
     m = Number(((await tx.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM messages")) as any[])[0]?.m ?? 0) + 1;
-    const body = [`Wake-up ${w.wakeId}: ${why.text}${why.detail ? `: ${why.detail}` : ""}.`, w.note ? (w.note.startsWith(IMPLICIT_NOTE) ? `Note: ${w.note}` : `Your note when you asked for it: ${w.note}`) : "", await nextHint(tx, w.filter, why)].filter(Boolean).join("\n");
-    await tx.execute("INSERT INTO messages (seq, to_agent, from_agent, body, at, idem_key, skills) VALUES (?, ?, ?, ?, ?, ?, NULL)", m, w.agentId, `wake-${w.wakeId}`, body, now, key);
+    const noted = w.note ? (w.note.startsWith(IMPLICIT_NOTE) ? `Note: ${w.note}` : `Your note when you asked for it: ${w.note}`) : "";
+    const body = why.message ? [why.message.body, noted].filter(Boolean).join("\n\n")
+      : [`Wake-up ${w.wakeId}: ${why.text}${why.detail ? `: ${why.detail}` : ""}.`, noted, await nextHint(tx, w.filter, why)].filter(Boolean).join("\n");
+    await tx.execute("INSERT INTO messages (seq, to_agent, from_agent, body, at, idem_key, skills) VALUES (?, ?, ?, ?, ?, ?, NULL)", m, w.agentId, why.message?.from ?? `wake-${w.wakeId}`, body, now, key);
   }
   await tx.execute("UPDATE wakes SET message_seq = ? WHERE wake_id = ?", m, w.wakeId);
   await addEvent(tx, "AGENT_WOKEN", w.agentId, { wakeId: w.wakeId, kind: w.filter.kind, by: why.by, text: why.text, causeSeq: seq, messageSeq: m, armedAt: w.createdAt }, `woken-${w.wakeId}`);
@@ -287,7 +321,7 @@ export function everyText(ms: number): string {
 }
 
 /** Cancel one armed wake (its agent asked, or ended; its run was archived), with its event. False when it wasn't armed. */
-export async function cancelWake(tx: RawAccess, w: WakeRow, reason: "agent" | "ended" | "archived", addEvent: AddEvent): Promise<boolean> {
+export async function cancelWake(tx: RawAccess, w: WakeRow, reason: "agent" | "ended" | "archived" | "job", addEvent: AddEvent): Promise<boolean> {
   const cur = ((await tx.execute("SELECT state FROM wakes WHERE wake_id = ?", w.wakeId)) as any[])[0];
   if (!cur || cur.state !== "armed") return false;
   await tx.execute("UPDATE wakes SET state = 'cancelled', reason = ? WHERE wake_id = ? AND state = 'armed'", reason, w.wakeId);
@@ -355,6 +389,11 @@ export async function alreadySatisfied(tx: RawAccess, f: WakeFilter): Promise<{ 
       if (why) return { why, seq: Number(e.seq) };
     }
   }
+  if (f.kind === "job") {
+    // It ended before the wake was armed: its message (sent already, or sent now under the same key) is the wake's.
+    const rec = await jobRecordIn(tx, f.job);
+    if (rec && !jobLive(rec.state)) return { why: jobWhy(rec), seq: null };
+  }
   return null;
 }
 
@@ -380,6 +419,7 @@ export function parseFilter(v: any): WakeFilter {
     }
     return { kind: "events", types: [...new Set<string>(types)], ...(typeof v.agent === "string" && /^agt-/.test(v.agent) ? { agent: v.agent } : {}), after: Math.max(0, Number(v.after ?? 0) || 0), ...(typeof v.within === "string" ? { within: v.within } : {}) };
   }
+  if (v.kind === "job" && typeof v.job === "string" && JOB_ID.test(v.job)) return { kind: "job", job: v.job };
   if (v.kind === "timer") {
     if (v.every === undefined || v.every === null) return { kind: "timer" };
     const every = Math.round(Number(v.every)), from = Math.round(Number(v.from));
