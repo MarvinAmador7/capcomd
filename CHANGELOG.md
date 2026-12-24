@@ -5,6 +5,36 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.16.0 (2026-12-23)
+
+Stable release of 0.16.0-rc.2, with no code changes since that candidate.
+
+### Coordinate work from the task board
+
+- Use `capcomd task roster RUN --json` to see who is available and `task match` to compare required and preferred capabilities. Delegate with `spawn --key KEY --work '<task JSON>'` in the agent sandbox. A retry with the same key and work returns the original worker and task.
+- Open the decision queue with `capcomd task work RUN --brief --next decision`. Transfer ownership with `task transfer`, trace evidence with `task recover` and ask for a specific repair without reopening unrelated approvals.
+- Request a message when a merge needs attention with `merge --wake`. Use `job start --deadline 40m -- <cmd>` to receive the result and a reminder only if the job is still running. Codex reports when a wake cannot be armed. Check progress with `job output`.
+- A resumed worker’s new commits require fresh verification. An earlier landing on the same branch no longer counts as proof for a new head.
+
+### Mac app and installation
+
+- Pick a GitHub folder for automatic setup or use **+ → Set Up with Options**. Refresh logins without losing your choices. Open the run checklist for tasks, dependencies, decisions and evidence. Find previous work in Run history.
+- Strict npm installations now resolve the same oRPC package versions as the test suite.
+
+### Upgrading from 0.12.2
+
+- **Breaking:** The Mac app requires macOS 26 or later. On an older Mac keep your previous desktop app.
+- **Breaking:** `run list`, `run inbox` and `run review` are commands. Use `capcomd run --literal-goal NAME` for those goal names. For list and inbox results follow `nextCursor` until it is null, even after an empty page.
+- **Breaking:** On the host, `verify RUN --ref AGENT` and `run review RUN --vfy ID` exit 1 for stale or missing proof. Read the reported blockers, or pass `--inspect-only` to `run review` for the old diagnostic behavior.
+- **Breaking:** Finished agents can receive messages again. Check the agent’s status explicitly if your client used a rejected message to detect completion.
+- **Breaking:** Put required merge checks in `run.checks`. Personal Git hooks no longer run on capcomd’s merge commits and pushes.
+- **Breaking:** Legacy host and memory caps no longer throttle ready agents or checks on This Mac or Docker. Set explicit child delegation limits in your profiles.
+
+### Verification limits
+
+- The Mac walkthrough used test accounts and a test driver that opens two menus with the Accessibility Show Menu action. It did not cover real sign-in, system permission prompts or starting a paid run from the app.
+- A live run with Claude and FX passed on RC.2. A later restart test lost the FX login, and the test machine’s Codex login also needs renewal. Check saved Boxd logins with `capcomd auth status` before delegating.
+
 ## 0.16.0-rc.2 (2026-12-23)
 
 <!-- kinds: orpc-strict-peer-install=fix -->
