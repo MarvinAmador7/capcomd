@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Engine } from "../helpers/test-engine";
-import { capcomd, testPort } from "../helpers/engine";
+import { capcomd, sleep, testPort } from "../helpers/engine";
 import { bareRepo } from "../merge/gitfixture";
 
 let engine: Engine;
@@ -37,8 +37,24 @@ beforeAll(async () => {
   };
   Object.assign(process.env, env);
   const port = await testPort();
-  engine = new Engine("status-doctor", { port, dataDir: join(dir, "engine") });
+  engine = new Engine("status-doctor", { port, dataDir: join(dir, "engine"), env: { CAPCOMD_HARNESS_SOCKET: join(dir, "h.sock") } });
   await engine.start(null);
+  // Engine.start probes the actor endpoint. The daemon binds its Unix socket separately, after the actors
+  // answer. Wait only for the listener, leaving the first HTTP response and its contents to the test.
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      const socket = await Bun.connect({
+        unix: engine.harnessSocket,
+        socket: { data() {} },
+      });
+      socket.end();
+      break;
+    } catch (error) {
+      if (Date.now() >= deadline || !["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      await sleep(50);
+    }
+  }
   env.CAPCOMD_ENDPOINT = `http://127.0.0.1:${port}`;
   process.env.CAPCOMD_ENDPOINT = env.CAPCOMD_ENDPOINT;
 }, 120_000);
