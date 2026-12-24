@@ -13,10 +13,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { Engine, serveRunnerPids } from "../helpers/test-engine";
-import { execFileSync, spawn } from "child_process";
+import { Engine, portFree, serveRunnerPids } from "../helpers/test-engine";
+import { spawn } from "child_process";
 import { CLI, REPO, capcomd, sleep, testPort } from "../helpers/engine";
-import { privateHarnessSocket } from "../helpers/harness-socket";
 import { bareRepo } from "../merge/gitfixture";
 
 const CYCLES = 6, STOP_MS = 35_000, AWAKE_MS = 8000;
@@ -32,7 +31,7 @@ let dir = "", vm = "", dataDir = "", home = "", port = 0, runId = "";
 const saved = { ...process.env };
 const stopped = new Set<number>();
 /** What the second test started (serve process groups, engines), killed in teardown whatever happened. */
-const strays = { groups: new Set<number>(), pids: new Set<number>(), dirs: new Set<string>() };
+const strays = { groups: new Set<number>(), dirs: new Set<string>() };
 const T0 = Date.now();
 const say = (s: string) => console.log(`    [+${((Date.now() - T0) / 1000).toFixed(1)}s] ${s}`);
 
@@ -101,7 +100,10 @@ afterAll(async () => {
   // The engine serve restarted in place (its pid file names it), should serve have died without stopping it.
   const left = dataDir ? enginePid() : 0;
   for (const g of strays.groups) try { process.kill(-g, "SIGKILL"); } catch {}
-  for (const pid of strays.pids) try { process.kill(pid, "SIGKILL"); } catch {}
+  // Include the replacement even if startup failed before we could read its pid file.
+  for (const p of ps()) if (p.command.includes("rivet-engine") && [...strays.dirs].some((d) => p.command.includes(`${d}/`))) {
+    try { process.kill(p.pid, "SIGKILL"); } catch {}
+  }
   try { await engine?.stop(); } finally {
     for (const d of strays.dirs) rmSync(d, { recursive: true, force: true });
     if (left && alive(left) && ps().some((p) => p.pid === left && p.command.includes(`${dataDir}/`))) try { process.kill(left, "SIGKILL"); } catch {}
@@ -200,8 +202,8 @@ test("a serve started while its previous, orphaned engine still holds the ports 
   strays.dirs.add(data);
   const pidFile = join(data, "engine.pid");
   const pidOf = () => { try { return Number(readFileSync(pidFile, "utf8").trim()) || 0; } catch { return 0; } };
-  const start = () => {
-    const child = spawn(process.execPath, [CLI, "serve", "--port", String(p)], { cwd: REPO, env: { ...process.env, CAPCOMD_TEST_ENGINE_DATA: data, CAPCOMD_ENGINE_PIDFILE: pidFile, CAPCOMD_HARNESS_SOCKET: privateHarnessSocket() }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const start = (socket: string) => {
+    const child = spawn(process.execPath, [CLI, "serve", "--port", String(p)], { cwd: REPO, env: { ...process.env, CAPCOMD_TEST_ENGINE_DATA: data, CAPCOMD_ENGINE_PIDFILE: pidFile, CAPCOMD_HARNESS_SOCKET: join(data, socket) }, stdio: ["ignore", "pipe", "pipe"], detached: true });
     strays.groups.add(child.pid!);
     const s = { child, out: "", code: undefined as number | null | undefined };
     child.stdout!.on("data", (d) => (s.out += d)); child.stderr!.on("data", (d) => (s.out += d));
@@ -210,24 +212,26 @@ test("a serve started while its previous, orphaned engine still holds the ports 
   };
   const upWithin = async (s: ReturnType<typeof start>, ms: number) => { const t = Date.now(); while (!s.out.includes("Rivet engine running") && s.code === undefined && Date.now() - t < ms) await sleep(250); return s.out.includes("Rivet engine running"); };
 
-  const s1 = start();
+  const s1 = start("1.sock");
   expect(await upWithin(s1, 90_000)).toBe(true);
+  // The engine started by RivetKit sometimes exits with its parent even in a separate process group.
+  // Use serve's own detached replacement, as after a sleep. It must actually hold the port after serve dies.
+  const initial = pidOf();
+  expect(initial).toBeGreaterThan(1);
+  process.kill(initial, "SIGKILL");
+  const deadline = Date.now() + 30_000;
+  while (!s1.out.includes("answers again (pid ") && s1.code === undefined && Date.now() < deadline) await sleep(250);
   const old = pidOf();
   expect(old).toBeGreaterThan(1);
-  strays.pids.add(old);
-  // The premise: the engine is in a group of its own (rivetkit starts it so on macOS), so it outlives a serve killed
-  // with its group. On Linux CI it died with serve (shard 6, 2026-12-09: alive(old) false 2 s after the kill): there is
-  // no orphan to stop there, so say so and end, rather than fail on a premise that doesn't hold.
-  const groupOf = (pid: number) => { try { return Number(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim()) || 0; } catch { return 0; } };
-  const engineGroup = groupOf(old);
-  say(`engine pid ${old} is in process group ${engineGroup}; serve's group is ${s1.child.pid}`);
-  if (engineGroup === s1.child.pid) { console.log("the engine shares serve's process group here, so killing serve's group takes it too: no orphan to test"); s1.child.kill("SIGKILL"); return; }
-  // serve dies hard (its whole group); the engine, in a group of its own, lives on and keeps the ports.
+  expect(old).not.toBe(initial);
+  expect(s1.out).toContain(`answers again (pid ${old})`);
   process.kill(-s1.child.pid!, "SIGKILL");
   for (let i = 0; i < 40 && s1.code === undefined; i++) await sleep(100);
+  expect(s1.code).toBeNull();
   expect(alive(old)).toBe(true);
+  expect(await portFree(p)).toBe(false);
 
-  const s2 = start();
+  const s2 = start("2.sock");
   const up = await upWithin(s2, 90_000);
   if (!up) console.log(strip(s2.out).slice(-1500));
   expect(strip(s2.out)).not.toContain("already in use");
@@ -236,7 +240,6 @@ test("a serve started while its previous, orphaned engine still holds the ports 
   expect(alive(old)).toBe(false);
   const fresh = pidOf();
   expect(fresh).not.toBe(old);
-  strays.pids.add(fresh);
   // A graceful stop takes its own engine with it.
   s2.child.kill("SIGTERM");
   for (let i = 0; i < 200 && s2.code === undefined; i++) await sleep(100);
