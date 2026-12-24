@@ -5,6 +5,42 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.16.0-rc.1 (2026-12-23)
+
+<!-- kinds: adaptive-delegation=feature board-decisions=feature bun-account-home=fix delegate-with-outcome=feature durable-responsibility=feature job-deadline-wake=feature mac-project-defaults=feature mac-run-board=feature merge-landing-identity=fix merge-wakes=feature private-host-checkouts=fix repair-handoff=feature responsive-planner=fix selective-repair=feature shared-decisions=feature verified-handbacks=feature -->
+
+Release candidate: Delegate work from the task board, return to decisions as they arrive and follow each run in the Mac app.
+
+### Task board and delegation
+
+- In an agent sandbox, use `spawn --key KEY --work '<task JSON>'` (MCP `capcomd_spawn` with `key` and `work`) to create a child and its task together. You own the task, and the child can claim it immediately. A retry with the same key and work returns the same pair. Invalid work or a missing key stops the spawn.
+- Find reviews, questions, offers and declines with `capcomd task work RUN --brief --next decision`. Use `task wait RUN --next decision` for the next arrival. Drivers can also read the board with `GET /v1/runs/{runId}/board` (`runs.board`).
+- Use `task transfer` to move decisions to another agent without losing leases, submissions or evidence. The driver can recover a finished planner’s work. A replacement can finish a review without spawning another worker.
+- For a lead’s handback, declare required child outputs and checks in `verify.handbacks`, submit the accepted revisions and submission IDs in `handbacks`, then run the integration check. Share a ruling across tasks with `publishTo`. A revision reopens only the work that depends on it.
+- Trace a failed check with `task recover RUN TASK --vfy ID --json`. Ask for specific evidence with `evidenceRequest`. The next worker gets the previous revision and rejection reason in `task show` and `task take`. Submit `repairOf` and `evidenceRef` with a fresh check. Use `task options` to compare workers without changing assignments.
+
+### Planner responsiveness
+
+- `merge --wake` (MCP `capcomd_merge` with `wake: true`) sends a message on success, failure or an approval request. Registered Claude planners in orchestrate mode get this by default. Other registered planners in that mode get a key for checking progress. Use `--wait` for a synchronous call.
+- Use `job start --deadline 40m -- <cmd>` or `wake --job ID --in 40m` to get one result and a reminder only if the job is still running at the deadline. Completion or cancellation retires the timer. Codex waits up to 90 seconds and reports `deadline: "not armed"`. Use `job output` to check later.
+- In orchestrate mode, `await` and `wait-any` return `interrupted: "inbox"` when a message needs attention. Handle the decision, then check unfinished work again. The sandbox CLI and MCP inbox now page complete messages. Follow `after` when `more` is true.
+
+### Mac app
+
+- Open the checklist in a project or run for tasks, dependencies, decisions and verification evidence. Find past runs in Run history and refresh with ⌘R. Use the CLI or MCP to act on decisions. After sleep or an engine restart, the app shows recovery progress and refreshes open threads.
+- Choose a GitHub checkout with a known default branch and signed-in agents for automatic setup. Choose **+ → Set Up with Options** to review the branch, agents and delivery method. Set the default API-key spend cap in **Settings → General → New projects**. Setup rechecks logins when you return from Terminal or click **Refresh logins**.
+
+### Verification and checkout fixes
+
+- A resumed worker’s new commits on a previously merged branch now require fresh verification. Capcomd checks the exact task and head, including whitespace changes. Retrying an already landed head remains safe after restart or branch deletion. Squash and merge commits now record `Capcomd-Head`.
+- When a branch includes previously landed work, direct squash and rebase preserve later edits and reverts on the target. For merge commits and pull requests, rebase the resumed branch onto the target first when prompted. If a deleted branch’s landing cannot be proven, restore and verify the head as directed. Failed GitHub lookups are retryable.
+- **On This Mac** isolates local hooks and branches from the merge repository. Project discovery under Bun now keeps user settings separate from project settings even when `HOME` changes or a config links to your account’s config.
+
+### Known issues and verification limits
+
+- On macOS 26.7.3 the accessibility test driver could not click two menu buttons. Automated coverage of those paths was limited on that Mac.
+- Real account sign-in, starting a paid run from the app, system permission dialogs and accent changes were not verified in the release walkthrough. The live Boxd test uses Claude for all roles because the test machine’s Codex subscription could not refresh.
+
 ## 0.16.0-alpha.5 (2026-12-22)
 
 <!-- kinds: match-preferences=feature -->
