@@ -1,6 +1,10 @@
 # Working together on a task
 
-A run can contain both a simple queue (`tsk-` IDs) and outcome contracts (`wrk-` IDs). Choose a contract when a worker depends on part of another task, when decisions must survive reassignment, or when the board must enforce evidence before accepting a result. `task list` and a claim without an ID operate on the simple queue. `task work` reads contracts. Both use the run's durable scope. No conversion of existing data is needed.
+A run can contain both a simple queue (`tsk-` IDs) and outcome contracts (`wrk-` IDs). Choose a contract when a worker depends on part of another task, when decisions must survive reassignment, or when the board must enforce evidence before accepting a result. `task list` and a claim without an ID operate on the simple queue. `task work` reads contracts. Both use the run's durable scope.
+
+Start with [a small plan](#start-with-a-small-plan). For ongoing work, [review pending decisions](#review-pending-decisions),
+[transfer responsibility](#transfer-responsibility), [verify a handback](#verify-a-handback)
+or [recover a pending verification](#recover-a-pending-verification).
 
 ## Discover workers before assignment
 
@@ -90,7 +94,7 @@ Only the owner, driver or an assigned worker can do that. A sandbox always stays
 
 ## Start with a small plan
 
-The following host CLI example assumes an existing run ID in `R`. The driver can try both roles. In a team, put the real agent IDs in `workers` and optionally `peers`. The creator owns the task. The host driver can also make owner decisions. A sandbox can appoint workers and verification subjects only in its own subtree. It can also name its parent or the driver as a responder. An agent can plan for itself.
+The following host CLI example assumes `jq` and an existing run ID in `R`. The driver can try both roles. In a team, put the real agent IDs in `workers` and optionally `peers`. The creator owns the task. The host driver can also make owner decisions. A sandbox can appoint workers and verification subjects only in its own subtree. It can also name its parent or the driver as a responder. An agent can plan for itself.
 
 ```sh
 capcomd task plan "$R" --key login-plan --json --data '{
@@ -106,11 +110,11 @@ capcomd task plan "$R" --key login-plan --json --data '{
       {"id":"integration","expect":"Use the real endpoint","requires":["wrk-api.live"]}
     ]}
   ]}'
-capcomd task claim "$R" wrk-api --key attempt-1 --json
-capcomd task need "$R" wrk-api --epoch 1 --key staging --json \
+EPOCH=$(capcomd task claim "$R" wrk-api --key attempt-1 --json | jq -er .epoch)
+capcomd task need "$R" wrk-api --epoch "$EPOCH" --key staging --json \
   --data '{"outcome":"live","revision":1,"ask":"Which staging host?","alternatives":["east","west"]}'
-capcomd task submit "$R" wrk-api --epoch 1 --key sample-1 --json \
-  --data '{"outcome":"sample","revision":1,"artifact":"fixtures/error.json"}'
+SUBMISSION=$(capcomd task submit "$R" wrk-api --epoch "$EPOCH" --key sample-1 --json \
+  --data '{"outcome":"sample","revision":1,"artifact":"fixtures/error.json"}' | jq -er .submission)
 ```
 
 Use the returned `submission` for `task accept`. The reason records a decision. A verified outcome requires a verification ID instead.
@@ -126,7 +130,11 @@ The UI can now render the sample. Its integration still waits for a verified end
 
 ## Delegate with an outcome
 
-When you delegate shared work to a new child, declare its outcome in the same `spawn`. `--work` (MCP `work`) takes
+The example below runs **inside an agent sandbox**. Use `--work` there or pass `work` to
+[`capcomd_spawn`](integration-agents.md#delegate-and-reconnect) over MCP. The host CLI’s `spawn`
+has no `--work` flag. On that CLI, create the task separately with `task plan`.
+
+The work argument takes
 one plan-v2 task without `workers`. capcomd makes the child the task's only worker and the caller its owner: the
 agent in a sandbox, `driver` on the host. The child's prompt names its task ID, so it can claim the task right away.
 

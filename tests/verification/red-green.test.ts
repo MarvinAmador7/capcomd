@@ -1,4 +1,4 @@
-// WP-11 (docs/specs/verification-layer/work-packages/wave-1.md), rows 1 to 6: the `red-green` verifier. A test is shown
+// The `red-green` verifier. A test is shown
 // to fail on the base with the change's test files and to pass on the change; one that passes without the change fails
 // the claim. Host mode, nothing faked below the verifier: a temporary git repository whose base has `add()` returning
 // `a - b`, the change put on its target by WP-46's `integrate`, each run made by WP-46's `runCheck` in that worktree

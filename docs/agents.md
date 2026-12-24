@@ -1,9 +1,9 @@
 # Agent profiles
 
-Named harness agents (a capcomd primitive, see ADR-016): profile files in `.capcomd/profiles/` (below; `capcomd
-setup project` writes them, schema `capcomd profiles schema`), and the older `.capcomd/agents.json` (override with
-`CAPCOMD_AGENTS_FILE`; schema `capcomd profiles schema v1`, id `capcomd.agents/v1`), which capcomd still reads for two
-more minor releases: `capcomd profiles migrate` moves it into profile files (below). Design: ADR-015 §5–7, ADR-024.
+A profile defines a reusable worker, lead, reviewer or planner. Inspect the effective profile before
+assigning a task. `capcomd setup project` writes files in `.capcomd/profiles/`. Use `capcomd profiles schema`
+for the file format. For a project still using `.capcomd/agents.json`, use `capcomd profiles schema v1`
+and `capcomd profiles migrate`.
 
 ```bash
 capcomd profiles add rev --provider claude --auth subscription --max-turns 20 --append-system-prompt "Be terse." --default
@@ -48,7 +48,7 @@ profile's layer (`project`, `user` or `bundled`), and `list --json` its `version
 
 ## Profile files (v2: `profile.yaml`)
 
-A profile is a YAML (or JSON) file of its own, schema `capcomd.profile/v2` (design: ADR-024 §2): a directory
+A profile is a YAML (or JSON) file of its own, schema `capcomd.profile/v2`: a directory
 `.capcomd/profiles/<name>/profile.yaml` (a package: the files it names sit next to it), or a single
 `.capcomd/profiles/<name>.yaml`. Your own profiles, for every project, go in `~/.capcomd/profiles/`.
 
@@ -67,7 +67,7 @@ children: { allowSpawn: true, allowedChildProfiles: [worker], maxChildren: 3 }
 
 - The blocks are `harness` (provider, auth, model, effort), `prompt` (system, append), `tools` (mode, allowed,
   disallowed), `sandbox` (codex, egress), `limits`, `lifecycle` (checkpointEveryMs), `children`, plus `description`,
-  `tags`, `version` and `default: true`. Each `agents.json` field has a home there (ADR-024 §6). Unknown keys are
+  `tags`, `version` and `default: true`. Each `agents.json` field has a home there. Unknown keys are
   refused, except `x-<name>` ones a plugin may read.
 - `extends` lays the child over its parent: values and lists replace, blocks merge key by key, and `null` removes a
   key. A child may do more than its parent (a lead is a worker that can spawn); only the profiles a profile may
@@ -105,9 +105,7 @@ children: { allowSpawn: true, allowedChildProfiles: [worker], maxChildren: 3 }
   from its text ("read-only; Claude Code, claude-opus-5-5, high effort, high cost; up to 40 turns; can't spawn";
   read-only is what the provider applies: a Claude Code profile whose `tools.allowed` has no edit tool and no plain
   `Bash`, a Codex profile with `sandbox.codex: read-only`), and `cost`, its model's list price (`low`: Haiku, `-mini`/`-nano`; `medium`: Sonnet, GPT; `high`: Opus, `-pro`; null
-  when the profile leaves the model to the CLI). `capcomd_profiles` also gives each profile's `capacity`: how many of
-  it can start now (the sandbox's slots, which every profile shares, or 0 with `waitsUntil` while its login is at a
-  usage limit).
+  when the profile leaves the model to the CLI). `capcomd_profiles` also gives each profile's `capacity`: a snapshot of availability. Check `waitsUntil` for a login at its usage limit. Set explicit delegation limits to bound parallel work.
 - `permissions: { report: false }` keeps a profile from being spawned with `report` (read-only work whose answer is
   its result): such a spawn is refused (`reason: "report_not_allowed"`). Unset or `true`, it may be, as before.
 - `skills` gives every agent of the profile skills at its start (below).
@@ -214,8 +212,7 @@ Moved 3 profiles from /work/app/.capcomd/agents.json to /work/app/.capcomd/profi
 Agents already running keep the spec they were spawned with. Commit the new files to share them.
 ```
 
-- Each entry becomes `<name>.yaml` beside it at version 1, with its values where a profile file keeps them (ADR-024
-  §6: `model` → `harness.model`, `maxTurns` → `limits.maxTurns`, …); the default becomes that file's `default: true`.
+- Each entry becomes `<name>.yaml` beside it at version 1, with its values where a profile file keeps them (`model` → `harness.model`, `maxTurns` → `limits.maxTurns`, …); the default becomes that file's `default: true`.
   An `override.yaml` of the profile keeps applying. Before writing anything, migrate checks that every profile
   resolves to exactly what it did (the same spec, version, skills and default), and refuses otherwise.
 - `agents.json` stays with a `$comment` saying where its profiles went; an entry migrate can't move stays in it: one a
@@ -311,7 +308,7 @@ capcomd profiles export lead --flat --out ./shared
 ## Project memory: the `context` block
 
 A profile with a `context` block briefs its agents, when they start, with an index of what the project keeps under
-`.capcomd/context/` in its repository (design: ADR-025): one line per item, saying what it is about and which file holds
+`.capcomd/context/` in its repository: one line per item, saying what it is about and which file holds
 it. The agent reads the files it needs with its own tools; the brief never holds a file's body.
 
 ```yaml
@@ -372,8 +369,8 @@ Context: loaded 1 of 1 lines (budget 25,600 B and 200 lines from eval/claude-opu
   job); see docs/evidence/context/README.md.
 - A provider name that isn't active is refused when profiles are read (`capcomd profiles validate`), and an override
   (`--set`, `--overrides`) can remove the block but not change it.
-- ADR-024's `memory:` block is read as `context:` (`memory: {scope: project}` is `context: {providers: [{name:
-  memory}]}`). One change from what ADR-024 described: the directory is read from the repository and is never
+- The `memory:` block is read as `context:` (`memory: {scope: project}` is `context: {providers: [{name:
+  memory}]}`). The directory is read from the repository and is never
   written back by the agent; changes to it are reviewed commits (a run's consolidator's, below, or a person's).
 - `memory: {files: [NOTES.md]}` (the memory entry's `index: NOTES.md` in a `context` block) narrows the memory to
   an index you keep: agents of that profile get only the items `.capcomd/context/NOTES.md` links to
@@ -575,7 +572,15 @@ else is refused with the list. The model reaches the agent CLI the way a profile
 `runs.options.models`), and `POST /v1/runs` takes the pick as `model`. The curated list lives in
 `src/config/models.ts`.
 
-Limits are optional: `maxTurns`, `timeoutMs` and `maxBudgetUsd` (`--max-turns`, `--timeout-ms`, `--budget`) are unset unless you set them, and an unset limit means none (ADR-019). Turns count differently per provider: Claude Code counts model turns, Codex counts tool steps. Nothing else restricts an agent by default either: a run without `--budget` has none, a profile that may spawn has no depth or descendant limit unless its `children` block sets one, and an agent without `allowedTools` gets every tool with no permission prompts, nothing disallowed, Codex's `danger-full-access` sandbox and open egress from its VM (the VM is the boundary, and agents never hold push credentials). Narrow any of these per profile: `allowedTools`, `disallowedTools`, `sandbox`, `egress`. What is always on is a watch for an agent that looks stuck. It reads what the agent does, not how long it takes: **idle** (its CLI produced no output for `idleAfterMs`, `--idle-after-ms`, default 30 minutes), **spinning** (the same tool call with the same input `stuckRepeats` times in a row, `--stuck-repeats`, default 8) or **failing** (the same command failing with the same error `stuckRepeats` times, numbers aside). One more kind is opt-in, since reading code for a long time is normal: with `noChangeAfterMs` (`--no-change-after-ms`) an agent that keeps working but changes nothing in its workspace for that long is **spinning** too, and stopped after twice that. The first window is only a notice: `inspect` and `tree` show it as `notice`, the event log gets `AGENT_NOTICE`, the supervisor checkpoints the work, and `capcomd await --notices` (and `capcomd_await`, and `await` inside a VM) return early with `notices` so the parent can step in. By default that's all: the agent keeps running. A profile that sets the window (`idleAfterMs` for idle, `stuckRepeats` for spinning and failing, or `CAPCOMD_AGENT_IDLE_MS` / `CAPCOMD_AGENT_STUCK_REPEATS`) also gets a stop: if the agent is still stuck after a second window (twice the idle time, twice the repeats), it's stopped with `result.limit` idle, spinning or failing. Any stop keeps the work: it's pushed to the agent's branch and the agent ends `failed` with `result.limit`.
+Set `maxTurns`, `timeoutMs` and `maxBudgetUsd` to bound a worker. Claude Code counts model turns
+and Codex counts tool steps. Set `children` limits separately to bound delegation. For tools and
+network access, check the profile and [execution environment](providers.md) together.
+
+Watch `inspect` and `tree` for a `notice` or use `capcomd await --notices`. A notice gives the parent
+a chance to intervene. The default thresholds are 30 minutes without output (`idleAfterMs`) or
+8 repeated calls or failures (`stuckRepeats`). Explicit thresholds can stop an agent after a second
+window. Use `noChangeAfterMs` only when a long period without edits indicates a problem.
+On a stop, inspect `result.limit` and the worker branch before retrying.
 
 The watch above looks at the agent's process. The **watchdog**, which `capcomd setup service` (and the full `capcomd setup`) turns on, looks at its work: an agent whose files haven't changed for 15 minutes (its supervisor looks at its checkout about every 30 seconds), that hasn't spawned or heard back from an agent of its own, and hasn't finished a check or approval it waited on, gets the notice **stalled** (shown, and returned by `await`, like the ones above), which says what the watchdog saw: no file change, how many tool steps it saw meanwhile, and a command or job the agent is still waiting on; after 45 minutes without progress it is cancelled with the reason, and the run's events get one `plugin.watchdog.stopped`. Tool calls alone aren't progress, and neither is a job's end. Waiting doesn't count against an agent: not while a check or approval it started runs, nor while a job it started or a foreground command it runs (a test run, a build) is going, for up to `stalledAfterMs` of jobs and commands in all between two signs of progress, so a command that hangs or is run again and again, or a job that never ends and is polled, is still caught, nor while it, or an agent under it, is paused at a usage limit; and an agent with agents of its own running is judged through them, so a stuck worker is stopped, not its planner. A reviewer, a report-only agent (`--report`) and an orchestrate agent are never judged by it: their work doesn't change files, so it can't see their progress (the watch above still applies). While one of the notices above shows on an agent, the watchdog doesn't put **stalled** over it, but still stops the agent at 45 minutes. Its settings are `plugins.watchdog` in `~/.capcomd/config.json` (or a project's `.capcomd/config.json`): `stalledAfterMs` (default 900000), `stopAfterMs` (default 2700000, counted from the last progress too; 0 never stops), `everyMs` (how often it looks, default 60000), `enabled`; or `CAPCOMD_PLUGIN_WATCHDOG_STALLEDAFTERMS` and the like. The engine reads them when it starts; `capcomd setup check` says when it won't load them (a setting out of range, or a `stopAfterMs` that isn't more than `stalledAfterMs`), and warns when `stalledAfterMs` is under a minute (60000): an agent's progress can take that long to show, so working agents would be flagged.
 
@@ -591,7 +596,7 @@ You can pause agents yourself: `capcomd pause <runId> [agt]` (or `POST /v1/runs/
 
 Auth is exactly one of `apikey` (the provider's API key, from local env or a boxd secret) or `subscription` (from `capcomd auth login claude|codex|fx`). Giving both or neither is an error. `CAPCOMD_AGENT` still works as an override, set to a kind or a profile name.
 
-`children` (policy only for now): `{allowSpawn, maxDepth, maxChildren, maxTotalDescendants, allowedChildProfiles, budgetShare}`. Children may only narrow their parent.
+`children`: `{allowSpawn, maxDepth, maxChildren, maxTotalDescendants, allowedChildProfiles, budgetShare}`. Children may only narrow their parent.
 
 `provider` is the name of an active agent provider: `claude`, `codex` and `fx` are built-in plugins (`agent-claude`, `agent-codex`, `agent-fx` in `capcomd plugins list`), and another plugin may add one. A profile naming one that isn't active is refused when it's validated. Outside the daemon (the CLI, the MCP server) "active" means built in or listed by the running daemon (`capcomd plugins list`), since a plugin may be loaded only there; with no daemon running, a name that isn't built in is a warning (`capcomd profiles validate` lists it) and the daemon checks it when an agent uses the profile. The same goes for `sandbox.provider`. `capcomd profiles add`, `set` and `rm` still refuse a change that brings in such a name unless the running daemon lists it.
 

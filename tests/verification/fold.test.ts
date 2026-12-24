@@ -1,4 +1,4 @@
-// WP-03 (docs/specs/verification-layer/work-packages/wave-0.md): the verdict fold, model.md §7 steps 1-7, as a pure
+// The verdict fold, as a pure
 // function. Each row is named after the step it pins. No I/O, no daemon.
 import { describe, expect, test } from "bun:test";
 import { ClaimVerdict as ClaimVerdictSchema } from "../../src/api/contract";

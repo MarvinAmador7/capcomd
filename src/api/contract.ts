@@ -464,7 +464,7 @@ export const ProfileChange = z.object({
 	from: z.string().nullable().describe("Before, as the field's `value` said it (null: unset, a prompt, or a value outside capcomd's rows)"),
 	to: z.string().nullable().describe("After, the same way"),
 });
-// ── Verification layer (ADR-030; docs/specs/verification-layer/model.md §4, verifier-interface.md §3, §6) ──────────
+// ── Verification layer (docs/verification.md) ──────────
 // The shared shapes: a claim about a tree, the evidence of one attempt to test it, the verdict folded from the
 // evidence, and what a policy decides. Mirrored for plugins in packages/plugin/src/shapes.ts. Nothing emits or
 // serves them yet.

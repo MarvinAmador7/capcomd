@@ -3,7 +3,7 @@
 `capcomd worktree` (and the `capcomd_worktree` MCP tool) gives each agent on your machine its own `git worktree` of a
 project: on its own branch, outside your checkout, with its own ports and environment. Any driver can use it on its
 own (Claude Code in your terminal, Codex, Hermes), with no capcomd run. capcomd's This Mac sandbox uses it for its
-agents too ([ADR-028](adr-028-host-mode.md)).
+agents too ([This Mac](providers.md#this-mac)).
 
 A worktree carries what an agent needs beside the checkout:
 
@@ -96,4 +96,4 @@ Pro"`) and pass `-destination "platform=iOS Simulator,name=$CAPCOMD_SIM_DEVICE"`
 
 Under an agent harness's own sandbox, also pass `OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox'` to xcodebuild
 (`swift build --disable-sandbox` for SwiftPM). Swift macros and package manifests otherwise start a sandbox inside
-the harness's sandbox, which macOS refuses (`sandbox_apply: Operation not permitted`). ADR-028 §3 has the details.
+the harness's sandbox, which macOS refuses (`sandbox_apply: Operation not permitted`).

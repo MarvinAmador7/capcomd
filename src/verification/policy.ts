@@ -1,4 +1,4 @@
-// The run's verification policy (docs/specs/verification-layer/policies.md §2-3): `.capcomd/verify.json` read from the
+// The run's verification policy: `.capcomd/verify.json` read from the
 // run's base commit, pinned for the run in kv `_policy` (reserved: an agent can't write it), and what it allows.
 import { createHash } from "crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "fs";

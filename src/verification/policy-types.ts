@@ -1,4 +1,4 @@
-// The verification policy's shape (docs/specs/verification-layer/policies.md §2, §7) and the inputs of the pure
+// The verification policy's shape and the inputs of the pure
 // decision (`decide.ts`). This file only defines shapes and the built-in default: loading a policy file from a run's
 // base commit is `policy.ts`'s (WP-09).
 import { z } from "zod";

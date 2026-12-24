@@ -1,4 +1,4 @@
-// One `capcomd mcp` for all of the user's projects (P1b, docs/proposals/hermes.md). A tool call acts on one project:
+// One `capcomd mcp` for all of the user's projects (docs/integration-agents.md). A tool call acts on one project:
 // the `project` it names (a configured name or path), else the run's own project, else the checkout the server runs
 // in, else the configured default, else the only project. A project's gates, driver policy and agent profiles come
 // from its checkout (.capcomd/config.json, .capcomd/agents.json), read relative to the process's directory and

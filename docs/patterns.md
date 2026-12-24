@@ -1,13 +1,35 @@
-# Patterns
-> Reconstruction: **LOW confidence.** Only a summary of this document survived in my context; original prose, tables, citations and details are lost. This file contains only content I can recall; it must be re-researched/re-written before relying on it.
+# Choose a team for the work
 
-Recalled patterns (derived from research.md):
-- Hierarchical planner → sub-planners → workers (ADR-001).
-- Event log as source of truth (ADR-002).
-- Verification, not self-report (ADR-003).
-- Worker isolation per repo copy; handoff at the end of each task.
-- Leases with epochs; idempotency keys on every external effect (later formalised in ADR-008 and durability.md).
-- Judge + green branch.
+Use the smallest team that can make independent progress. The board records the agreement even when
+the team changes between turns.
 
-## Gaps
-Full pattern catalogue, trade-offs and citations are lost.
+| Situation | Team | Decision owner |
+| --- | --- | --- |
+| One coherent edit | One worker with a named check | Driver or planner |
+| Independent fixes in separate files | Flat group with one branch per worker | Planner |
+| Several features, each with local dependencies | A lead per feature, with helpers as needed | Lead for local tasks, planner for shared decisions |
+| UI depends on an API still under development | Agree on a sample first, then run both tracks in parallel | Owner of the sample and integration contract |
+| Investigation with no changes to land | Report worker | Caller evaluates the report |
+
+## Example — ship an API and client together
+
+1. The planner creates an outcome for a sample response and a separate one for the working endpoint.
+2. The API lead creates its own implementation tasks. The UI lead can ask for a specific missing field.
+3. Once the owner accepts the sample, the UI worker builds against that revision. Staging access blocks
+   only the live check.
+4. Each lead reviews its workers. The planner checks the accepted child revisions and the integration
+   result before accepting the [feature handback](task-contracts.md#verify-a-handback).
+5. If the response changes, inspect which outcomes require fresh evidence. Keep independent approvals.
+
+**Creating a task determines who owns its decisions.** A reporting hierarchy alone does not route reviews.
+Let leads create their own tasks, or [transfer ownership](task-contracts.md#transfer-responsibility).
+Changing the assigned worker leaves the owner in place.
+
+## When the planner gets busy
+
+Look for repeated decisions on one feature, waiting workers and unanswered requests. Move local decisions
+to the agent with the relevant context. Use the [decision queue](task-contracts.md#review-pending-decisions)
+for the remaining questions. Escalate shared interfaces, spending changes and protected merges.
+
+For a quick independent change, skip the extra layer. Compare approaches by accepted outcomes, failed starts,
+review delays and calls per accepted outcome. [Workforce benchmarks](../evals/workforce/README.md)

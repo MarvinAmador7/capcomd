@@ -1,4 +1,4 @@
-// The evidence store (docs/specs/verification-layer/evidence-store.md §2-6): under the daemon's state directory,
+// The evidence store: under the daemon's state directory,
 //   <state>/evidence/blobs/sha256/<2 hex>/<64 hex>   artifact bytes, written once, addressed by their digest
 //   <state>/evidence/runs/<runId>/records.ndjson     one Evidence record per line, append-only
 //   <state>/evidence/runs/<runId>/index.json         derived (ids by claim and by verification); safe to delete

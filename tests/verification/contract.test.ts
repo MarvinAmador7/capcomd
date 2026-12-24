@@ -1,4 +1,4 @@
-// WP-01 (docs/specs/verification-layer/work-packages/wave-0.md): the verification layer's shared shapes exist in the
+// The verification layer's shared shapes exist in the
 // contract, are validated, and nothing uses them yet. Field names are the spec's (model.md §4, verifier-interface.md §3, §6).
 import { describe, expect, test } from "bun:test";
 import { ClaimVerdict, Evidence, EventData, Verification } from "../../src/api/contract";

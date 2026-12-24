@@ -1,4 +1,4 @@
-// The `red-green` verifier (docs/specs/verification-layer/verifier-interface.md §4.3): kind `contrast`, claim
+// The `red-green` verifier: kind `contrast`, claim
 // `fails_without_change`, stage 2. It shows that the change's tests test the change: the claim's command is run on the
 // subject tree (green), then on the base with only the change's test files put on it (red: the new tests on the old
 // code). Green must pass and red must fail; a test that passes without the change fails the claim. Both outputs are

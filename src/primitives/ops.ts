@@ -2237,7 +2237,7 @@ async function runVerify(runId: string, op: import("../actors/scope").ScopeOp, r
   const author = agentId ? await getAgentOrThrow(runId, agentId) : null;
   const pushed = author?.result?.commit as string | undefined;
   const c0 = Date.now();
-  // The verification layer's pipeline (ADR-030; docs/specs/verification-layer/verifier-interface.md §5), in shadow mode:
+  // The verification layer's pipeline (docs/verification.md), in shadow mode:
   // the same integrate step and the same check run as before, now two calls of the verifier actor with the check run
   // made by the `command` verifier, and the judges asked from the `legacy-judge` verifier. `sv.out()` is the outcome the
   // one call gave before, `sv.judges()` the judges' answer, asked once, as and when it always was: everything below

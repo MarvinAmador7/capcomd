@@ -90,5 +90,5 @@ test("every surface that tells an agent how to ask quotes the same numbers", () 
   has("orchestration skill", read("plugins/capcomd/skills/capcomd-orchestration/SKILL.md"), `at most ${q} characters (an option ${ASK_LIMITS.option}, \`--why\` ${why}, \`--holds\` ${ASK_LIMITS.holds}, ${ASK_LIMITS.options} options`);
   has("planner brief", read("src/recipes/planner-agent.ts"), `at most ${q} characters; an option at most ${ASK_LIMITS.option}, why ${why}, holds ${ASK_LIMITS.holds}`);
   has("contract", read("src/api/contract.ts"), `the question ${q} characters, an option or the recommended answer ${ASK_LIMITS.option}, why ${why}, holds ${ASK_LIMITS.holds}, at most ${ASK_LIMITS.options} options`);
-  has("ADR-026", read("docs/adr-026-durable-agents.md"), `the question may be ${q} characters, an option or the recommended answer ${ASK_LIMITS.option}, \`--why\` ${why}, \`--holds\` ${ASK_LIMITS.holds}, with at most ${ASK_LIMITS.options} options`);
+  has("driver guide", read("docs/driver.md"), `the question may be ${q} characters, an option or the recommended answer ${ASK_LIMITS.option}, \`--why\` ${why}, \`--holds\` ${ASK_LIMITS.holds}, with at most ${ASK_LIMITS.options} options`);
 });

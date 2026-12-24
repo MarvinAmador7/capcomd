@@ -1,4 +1,4 @@
-// The verification pipeline (docs/specs/verification-layer/verifier-interface.md §5): the integrate step, recorded as
+// The verification pipeline: the integrate step, recorded as
 // `merges_cleanly` evidence; the claims the run's policy asks for; the verifiers by stage, each writing evidence
 // through the kernel's writer; the fold (model.md §7) and the decision (policies.md §4). It decides nothing about the
 // verification's `state`: in shadow mode that is the caller's, as before (src/primitives/ops.ts runVerify).

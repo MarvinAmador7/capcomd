@@ -1,4 +1,4 @@
-// How much work a check's output says it did (docs/specs/verification-layer/model.md §6). One runner is known: bun
+// How much work a check's output says it did. One runner is known: bun
 // test, whose report ends with a summary of one count per line (" 3 pass", " 1 skip", " 0 fail", " 1 expect() calls",
 // "Ran 5 tests across 1 file. [13.00ms]"), coloured on a terminal, and names each failing test on a line of its own
 // ("(fail) outer > inner > name [0.10ms]"; "✗ name [0.10ms]" when coloured). Read from bun 1.4.3's output; an output

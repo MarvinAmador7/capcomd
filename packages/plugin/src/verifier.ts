@@ -1,4 +1,4 @@
-// The verifier interface (ADR-030; docs/specs/verification-layer/verifier-interface.md §2-3; spec §4.7.6). A verifier
+// The verifier interface (docs/spec/plugin-api.md §4.7.6). A verifier
 // is a named adapter that tests claims and returns evidence. It never decides a merge: the kernel folds the evidence
 // into verdicts and asks the policy. Types only: the kernel's registry is src/verification/registry.ts.
 import type { ArtifactRef, Claim, ClaimKind, Evidence, Recipe, Subject, Untrusted } from "./shapes";

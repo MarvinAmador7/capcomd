@@ -1,7 +1,5 @@
-// WP-09, the pilot cut (docs/specs/verification-layer/work-packages/wave-1.md): the policy file is loaded from a
-// commit, and a narrowed command is checked against it. Rows 2, 3 and 5 of the package, the example of policies.md §2,
-// and the read of a base branch that the run-start pin uses. Row 1 (a run and its tokens) and `run new` itself are in
-// tests/scenarios/verify-policy.test.ts.
+// Load the policy from the base commit, validate the documented example and check narrowed commands.
+// See tests/scenarios/verify-policy.test.ts for the pin at run creation.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -93,13 +91,13 @@ describe("narrowAllowed (row 5)", () => {
 	});
 });
 
-test("the example policy of policies.md §2 parses with the Policy schema (its // comments removed)", () => {
-	const md = readFileSync(new URL("../../docs/specs/verification-layer/policies.md", import.meta.url), "utf8");
-	const block = /```jsonc\n\/\/ proposed; \.capcomd\/verify\.json\n([\s\S]*?)```/.exec(md)?.[1];
+test("the example policy of the verification guide parses with the Policy schema (its // comments removed)", () => {
+	const md = readFileSync(new URL("../../docs/verification.md", import.meta.url), "utf8");
+	const block = /```jsonc\n\/\/ \.capcomd\/verify\.json\n([\s\S]*?)```/.exec(md)?.[1];
 	expect(block).toBeString();
 	const json = block!.split("\n").map((l) => l.replace(/\s+\/\/ .*$/, "")).join("\n");
 	const r = Policy.safeParse(JSON.parse(json));
-	if (!r.success) throw new Error(`policies.md §2 example: ${JSON.stringify(r.error.issues)}`);
+	if (!r.success) throw new Error(`the verification guide example: ${JSON.stringify(r.error.issues)}`);
 	expect(narrowAllowed(r.data, "unit", "bun test --isolate tests/a.test.ts")).toBe(true);
 	expect(narrowAllowed(r.data, "unit", "true")).toBe(false);
 });

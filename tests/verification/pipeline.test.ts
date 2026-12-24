@@ -1,4 +1,4 @@
-// WP-10 (docs/specs/verification-layer/work-packages/wave-1.md): the pipeline, with fake verifiers and a fake integrate
+// The pipeline, with fake verifiers and a fake integrate
 // step. The five rows of the package, then what the landed code adds to them: a conflict, the fallback record, the
 // legacy judges, and the worktree released on every path. One temporary store per test.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";

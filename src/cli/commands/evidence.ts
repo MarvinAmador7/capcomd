@@ -1,5 +1,5 @@
-// `capcomd evidence list|show|cat|add` and what the evidence routes (src/api/server.ts) share with it (WP-05, the
-// pilot cut; docs/specs/verification-layer/evidence-store.md §7). The command asks the running daemon's routes (the
+// `capcomd evidence list|show|cat|add` and what the evidence routes (src/api/server.ts) share with it.
+// The command asks the running daemon's routes (the
 // store it reads is `<state>/evidence` of the daemon's home); `--local` reads and writes the store at this process's
 // own state dir (src/utils/home.ts stateDir) instead. Either way one line on stderr says which store it used.
 import { existsSync, readdirSync, readFileSync } from "fs";

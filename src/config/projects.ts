@@ -1,4 +1,4 @@
-// The projects one capcomd MCP server serves (P1b of docs/proposals/hermes.md): a list in the user config
+// The projects one capcomd MCP server serves (docs/integration-agents.md): a list in the user config
 // (~/.capcomd/config.json `projects`), so a front door like Hermes needs one `mcp_servers.capcomd` entry for all of
 // the user's repositories instead of one entry pinned to a folder. `capcomd setup agent` adds the checkout it runs in.
 // A project is a checkout with a .capcomd/config.json (its gates, driver policy and agent profiles).

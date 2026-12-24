@@ -6,7 +6,7 @@ description: Plan a team of coding agents (single loop, wide fan-out, contract f
 
 Use the simplest team that can deliver the goal. Default to **v2 outcome contracts** for new shared work.
 Keep existing `tsk-` queues on their original protocol. Always use `--json`, keep IDs, and read
-`capcomd events R --follow` when debugging. See ADR-016.
+`capcomd events R --follow` when debugging.
 
 ## Resume from compact CLI state
 
@@ -208,7 +208,7 @@ override an explicit request for parallel work.
   (`agent.wake_armed`, Agent.activity kind `wait`) and stays `running`; `agent.woken` says what woke it. (A Codex agent
   can't be woken: it waits inside the call.) For a regular look, an agent books a schedule (`capcomd wake --every 30m`):
   it outlives the agent's turn, and a check-in that comes while it is idle starts its next one.
-- Agents ask instead of waiting for a decision (ADR-026 §4): `capcomd ask "<question>" --recommend "<answer>" --why
+- Agents ask instead of waiting for a decision: `capcomd ask "<question>" --recommend "<answer>" --why
   "<one line>" --holds "<what waits on it>"` in its VM, then it ends its turn (it holds no machine while it waits). The
   question goes to its parent (`capcomd answer <qst> "<answer>"`, `--recommended`, or `--up` to pass it on), and a root
   agent's to you: `capcomd_await` returns `asked`, and `capcomd_status` shows the agent's `asked` (options,
@@ -290,10 +290,10 @@ propagates); profiles come from `capcomd profiles list --json` (or `capcomd_prof
   an ID selects a ready queue task. A queue completion records the holder's result without verifying it.
 - Blackboard: `kv get|put|cas|del|list <runId>`. Values ≤64KB: put references, not blobs. Read the version, then
   `cas --expect` it; on conflict re-read and retry.
-- Sub-agents (ADR-017): `send <runId> agt text`, `inspect <runId> agt`, `logs <runId> agt`,
-  `budget show <runId> [agt]`. Inside a VM, agents allowed to spawn get the same verbs as `capcomd …` (no runId: the
+- Sub-agents: `send <runId> agt text`, `inspect <runId> agt`, `logs <runId> agt`,
+  `budget show <runId> [agt]`. Inside a sandbox, agents allowed to spawn get the same verbs as `capcomd …` (no runId: the
   token fixes run and identity) and as `capcomd_*` MCP tools, plus `handoff`, `inbox`, `heartbeat` and `result`, and
-  `wake` (ADR-026): `verify|check|await|wait-any … --wake` and `wake --op ID | --agents a,b [--all] | --events T,…
+  `wake`: `verify|merge|check|await|wait-any … --wake` and `wake --op ID | --agents a,b [--all] | --events T,…
   [--agent agt] | --in 10m | --at ISO [--note "…"]` answer at once; the agent ends its turn and is woken by a message
   when it happens (at the latest 6 h out). `wake --list`, `wake --cancel <wk>`.
 - Always pass `--key` on spawn, so retries after a crash are safe.
@@ -313,9 +313,8 @@ agent), and a title the user gave in the apps stays until they clear it.
   `capcomd grant <agt> --budget …` for your own children) adds to a child's budget from what its parent has left, only
   in units it already has a budget in and never above its profile's own cap, and restarts its stuck window. Without an
   agent it raises the run's budget.
-- Nothing restricts an agent by default: no budget on a run unless you give one, no turn, time or money limits unless
-  its profile sets them, no fan-out limits beyond what its profile's `children` says, every tool and open network in
-  its VM.
+- Check the effective profile, run budget and `children` limits before spawning. Tool and network permissions
+  depend on the provider and profile. A worker on This Mac runs under the user's account in a worktree.
 
 **Stuck agents.** An agent that looks stuck gets a `notice`: idle (its CLI produced nothing for `idleAfterMs`, default
 30 min), spinning (the same tool call `stuckRepeats` times in a row, default 8) or failing (the same error
@@ -417,7 +416,7 @@ Use for: a dependency between parts of one goal. When the parts are independent,
 isn't stable yet, do a single loop first and split later. Stacked branches are not supported (see ROADMAP.md,
 "Stacked work").
 
-## Sizing fan-out (ADR-017: the parent decides, per child, at spawn time)
+## Sizing fan-out at spawn time
 The profile/operator limits are a ceiling; a parent narrows them for each child with
 `--children.maxChildren=N --children.maxDepth=N --children.maxTotalDescendants=N --children.allowedChildProfiles=a,b --children.budgetShare=F`
 (`children: {…}` on `capcomd_spawn`).

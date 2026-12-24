@@ -1,4 +1,4 @@
-// The red run's tree (docs/specs/verification-layer/verifier-interface.md §4.3 step 2): the base with the change's test
+// The red run's tree: the base with the change's test
 // files on it, "the new tests on the old code". It is made as a commit in the verification's own clone, without
 // touching a checkout (a temporary index), and the verification's worktree is switched to it for the run and back
 // afterwards: the red run is then in the same place as the green one, with what that place was prepared with, and the

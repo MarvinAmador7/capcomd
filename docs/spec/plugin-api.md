@@ -1,12 +1,12 @@
 # capcomd plugin API, version 1 (normative)
 
-Status: **accepted** with [ADR-023](../adr-023-plugin-core.md) and [ADR-024](../adr-024-agent-profiles.md), 2026-11-04.
-Types: [`packages/plugin`](../../packages/plugin) (`@capcomd/plugin`, published at capcomd's version, §14.6). Guide for
-plugin authors: [docs/plugins.md](../plugins.md). API additions: in
-[`openapi/capcomd.json`](../../openapi/capcomd.json) (capabilities `plugins` and `plugins.protocol`, generated from
-`src/api/contract.ts`). Research: [plugin-architecture.md](../research/plugin-architecture.md).
+[Plugin author guide](../plugins.md) · [Type definitions](../../packages/plugin) · [Daemon API](../harness-contract.md)
 
-The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119. Sections are numbered so ADRs,
+The daemon exposes the capabilities `plugins` and `plugins.protocol` in
+[`openapi/capcomd.json`](../../openapi/capcomd.json), generated from
+`src/api/contract.ts`.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119. Sections are numbered so
 code and tests can cite them (`§6.6.15`). Where this document and the types in `packages/plugin` disagree, the types are
 wrong and this document wins; the test suite (§14) holds them together.
 
@@ -1548,7 +1548,7 @@ a kernel hook. These stay in the kernel.
 A third-party plugin is a process the host starts. It is a harness.v1 **client**: it holds a scoped token, calls the API
 for its primitives, and receives hook calls on an SSE stream. Nothing in the protocol is plugin-specific except the
 `/v1/plugins/{name}/…` routes; the transport, authentication, idempotency, envelope and resume rules are harness.v1's
-(docs/harness-architecture.md §6–7). Decision: reuse client tokens and scopes rather than a second permission model; a
+(docs/harness-architecture.md). Decision: reuse client tokens and scopes rather than a second permission model; a
 plugin is a client that happens to be started by the daemon.
 
 ### 9.2 Process and environment

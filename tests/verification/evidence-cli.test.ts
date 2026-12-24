@@ -1,4 +1,4 @@
-// WP-05, the pilot cut (docs/specs/verification-layer/work-packages/wave-1.md): `capcomd evidence list|show|cat|add`
+// `capcomd evidence list|show|cat|add`
 // (evidence-store.md §7). Rows 4 and 5 of the package's acceptance test and its reviewer check (list and show print
 // under 60 lines), on the real CLI: each case runs `bun src/cli/index.ts evidence …` with its own temporary
 // CAPCOMD_HOME, whose store the test seeds and the command reads with --local (no engine, no daemon); the last block

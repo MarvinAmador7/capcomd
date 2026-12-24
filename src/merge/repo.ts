@@ -123,7 +123,7 @@ async function clean(git: Git, dir: string): Promise<void> {
 }
 
 /** The trailer a landing capcomd makes (a squash or merge commit, a forge's squash) records the exact task head it
- *  landed with, next to `Capcomd-Task:` (docs/adr-013-git-merge.md, "Landing identity"). */
+ *  landed with, next to `Capcomd-Task:`. */
 export const HEAD_TRAILER = "Capcomd-Head";
 
 /** `head`: the task head the landing recorded (trailer matches; null for one made before the head was recorded). */

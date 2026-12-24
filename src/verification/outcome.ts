@@ -1,4 +1,4 @@
-// The outcome table of every command-running verifier (docs/specs/verification-layer/verifier-interface.md §3): how a
+// The outcome table of every command-running verifier: how a
 // command run ended, as an evidence outcome. `fail` is only ever the product's doing; a run that could not start, was
 // stopped or was cancelled says nothing about the change and is `inconclusive` with its cause.
 import type { Cause, EvidenceOutcome } from "../../packages/plugin/src/shapes";

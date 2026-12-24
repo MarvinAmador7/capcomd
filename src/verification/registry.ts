@@ -1,4 +1,4 @@
-// The verifier registry (ADR-030; docs/specs/verification-layer/verifier-interface.md §2): every verifier this process
+// The verifier registry: every verifier this process
 // knows, by name. The kernel's own register here under a bare name (`registerVerifier`); a plugin's are the `verifier`
 // registrations of the plugin host named with `useVerifierHost`, under `<plugin>/<name>` (spec §4.7.6), so the two
 // never share a name. Nothing runs a verifier from here yet: the pipeline does (WP-10).

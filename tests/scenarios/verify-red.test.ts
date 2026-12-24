@@ -1,4 +1,4 @@
-// WP-11 (docs/specs/verification-layer/work-packages/wave-1.md), row 7: `capcomd verify <run> --ref <ref> --red "<cmd>"`
+// `capcomd verify <run> --ref <ref> --red "<cmd>"`
 // through a daemon of this checkout's own code answers with a `fails_without_change` claim verdict. Also the steps of
 // the pilot's acceptance (rollout.md §3) that can be rows: step 2 (a decision line in shadow mode), step 3 (two
 // records: `command … pass R` and `red-green … pass RD`), step 6 (the test made trivially true: red-green fails with

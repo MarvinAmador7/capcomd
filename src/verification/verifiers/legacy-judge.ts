@@ -1,4 +1,4 @@
-// `legacy-judge` (docs/specs/verification-layer/verifier-interface.md §4.7): today's `verify.judging` judges as one
+// `legacy-judge`: today's `verify.judging` judges as one
 // stage-4 verifier of kind `service`. It asks nobody itself: `judge` is the verify's own call of the hook (src/primitives/
 // ops.ts verifyJudging), made once, as and when it always was; this turns the answer into evidence. Each listener is a
 // `checks_pass` claim with key `judge:<plugin>` (allow → pass, deny → fail with its reasons, could not be asked →

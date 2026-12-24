@@ -1,4 +1,4 @@
-// P1/P1b (docs/proposals/hermes.md): `driver.approvals: "elicit"`. capcomd_approve asks the person itself with
+// `driver.approvals: "elicit"`. capcomd_approve asks the person itself with
 // elicitation/create (its own text, the reviewer's reasons fenced) and only an accept approves; decline, cancel and no
 // answer leave the merge parked; a client without form elicitation is refused; the commit shown must still be the
 // branch's head. One `capcomd mcp` serves several projects (the Hermes setup): a call names its project, or the

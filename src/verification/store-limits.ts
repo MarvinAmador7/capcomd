@@ -1,4 +1,4 @@
-// The evidence store's bounds (docs/specs/verification-layer/evidence-store.md §3): the spec's defaults, and the
+// The evidence store's bounds: the spec's defaults, and the
 // `evidence.*` settings of the user config over them.
 import { readConfig, userConfigPath } from "../config/store";
 
