@@ -5,6 +5,20 @@ minor versions may break things (marked **Breaking:**). Releases are built by CI
 
 ## Unreleased
 
+## 0.16.0-rc.2 (2026-12-23)
+
+<!-- kinds: orpc-strict-peer-install=fix -->
+
+Release candidate: Install capcomd with strict npm peer checks and get the same oRPC versions used in the test suite.
+
+- Fixed `ERESOLVE` on `npm install --strict-peer-deps capcomd@0.16.0-rc.2`. This also removes the peer warning on ordinary installs.
+- The task board, planner wakeups, verification and Mac app are unchanged from 0.16.0-rc.1. See that entry below for the feature tour.
+
+### Verification limits
+
+- On macOS 26 the test driver needs the Accessibility Show Menu action for two buttons. The app itself is unchanged. Both accent checks passed on the Mac mini.
+- The isolated desktop walkthrough used test accounts. Real account sign-in, system permission dialogs and starting a paid run from the app were not exercised. The Boxd Codex login on the test machine still needs renewal.
+
 ## 0.16.0-rc.1 (2026-12-23)
 
 <!-- kinds: adaptive-delegation=feature board-decisions=feature bun-account-home=fix delegate-with-outcome=feature durable-responsibility=feature job-deadline-wake=feature mac-project-defaults=feature mac-run-board=feature merge-landing-identity=fix merge-wakes=feature private-host-checkouts=fix repair-handoff=feature responsive-planner=fix selective-repair=feature shared-decisions=feature verified-handbacks=feature -->
