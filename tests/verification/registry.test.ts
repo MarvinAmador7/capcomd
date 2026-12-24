@@ -1,4 +1,4 @@
-// WP-02 (docs/specs/verification-layer/work-packages/wave-0.md): a plugin (or the kernel) can register a verifier, the
+// A plugin (or the kernel) can register a verifier, the
 // kernel can list and look one up, and a test can register a fake (verifier-interface.md §2-3).
 import { afterEach, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";

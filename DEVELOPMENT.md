@@ -28,11 +28,11 @@ directory per port (`src/engine/data.ts`; `CAPCOMD_ENGINE_DATA` names another): 
 `log/` and `objects/`), `engine.pid`, `engine-version.json` (the engine version that last opened it),
 `backups/<version>-<UTC>/{db,engine-version.json}` (taken before a different engine version opens it; newest 3),
 `.rivetkit/` (rivetkit's engine logs and runtime stamp, via `RIVETKIT_STORAGE_PATH`) and, where a Rivet 2.x engine ran
-before, `rivet-v2/` (what it left, set aside on the first 3.x start: docs/durability.md → Engine data).
+before, `rivet-v2/` (what it left, set aside on the first 3.x start: docs/durability.md → Engine data and backups).
 Nothing reads or writes `~/.rivetkit`. When you run a daemon by hand, give it `CAPCOMD_ENGINE_DATA` and its own
 `--port`/`CAPCOMD_ENDPOINT`; `capcomd serve` on 6420 with no override is the user's real data.
 
-Agents' CLI sessions (ADR-026 §2, `src/sessions/`) are kept in the state folder (`.relay/` in a checkout,
+Agents' CLI sessions (`src/sessions/`) are kept in the state folder (`.relay/` in a checkout,
 `~/.capcomd/state/` otherwise), never in the engine's data or in git: `sessions/<run>/<agent>/ref.json` (the latest
 saved session: its CLI, id, file name and size) and `<session id>/file/000001.gz …` (the session file, redacted, a gzip
 member per segment) with `<session id>/folder/…` (Claude Code's `<id>/` folder), folders 0700 and files 0600. They
@@ -50,19 +50,9 @@ the rest of what it isolates).
 
 ## Architecture
 
-Design documents live in `docs/`. Start with:
-- `adr-016-composable-primitives.md` - the primitives and the `capcomd run` recipe
-- `adr-017-subagents-in-vm.md` - agents orchestrating agents from inside their VMs
-- `adr-018-agent-plugins.md` - capcomd as a plugin for your agent: MCP tools, skills, the driver role
-- `adr-019-agents-report-up.md` - (proposed) agents report up to their parents; turn, time and money limits are optional
-- `adr-022-agent-lifecycle-workflow.md` - an agent's lifecycle as a Rivet workflow in its worker actor (the default; `CAPCOMD_AGENT_WORKFLOW=0` on the engine brings back `agent-drive` processes for one release), and the rule for changing the workflow
-- `adr-026-durable-agents.md` - durable agents and threads (proposed): an agent is never done, its CLI session is kept, waits happen between turns (wake on events), waking falls back from a parked machine to a fresh one, planners hibernate
-- `adr-027-open-core-and-cloud.md` - what's open source (everything one person runs on their own machine and accounts) and what's capcomd cloud (always on, managed machines, anywhere, teams), and the rule for deciding a new feature
-- `adr-029-app-daemon-boundary.md` - (proposed) the desktop app and the daemon stay in one repository, made split-ready (versioned contract with a conformance suite, an e2e harness that reaches the daemon only by binary and socket), with the criteria for splitting later
-- `adr-015-agent-envs-secrets-codex.md` - agent profiles, credentials, env snapshots
-- `actors-v1.md`, `adr-008-lifecycle-state-machines.md`, `durability.md` - actors, state machines, failure handling
-- `output-contract.md` - the JSON, events and spans that callers can rely on
-- `boxd.md` - the sandbox provider
+The [documentation index](docs/README.md) groups guides by task. Start with the
+[runtime](docs/architecture.md), [client boundary](docs/harness-architecture.md),
+[recovery](docs/durability.md) and [CLI contract](docs/output-contract.md).
 
 ### Actors
 
@@ -86,7 +76,7 @@ src/
   actors/       - Rivet actors (run, scope, worker, verifier, planner, taskboard, judge)
   agents/       - Claude Code / Codex adapters, credentials, the agent runner
   auth/         - subscription logins (auth login/status/logout)
-  context/      - the context layer (ADR-025): brief.ts, the router that builds an agent's brief from its profile's
+  context/      - the context layer: brief.ts, the router that builds an agent's brief from its profile's
                   context providers; memory.ts, the project layer's provider (`.capcomd/context/` read through the
                   files mirror); limits.ts, the brief's budgets (limits.gen.ts: the eval's docs/evidence/context/
                   <model>/limits.json, regenerated with `bun scripts/gen-context-limits.ts`); providers.ts, the active
@@ -105,7 +95,7 @@ src/
                   commands/, what they call
   core/         - client, errors, preflight, VM cleanup checks
   engine/       - engine launcher (per-port data dir, pid file)
-  install/      - installable packages (plugins, and profile packages: ADR-024 step 7): source.ts, owner/repo#name@ref;
+  install/      - installable packages (plugins and profile packages): source.ts, owner/repo#name@ref;
                   fetch.ts, a package's directory written out of a fetched commit (host-git.ts fetches); lock.ts, LOCK and
                   the content hash; trust.ts, the operator's trust per content hash and place (~/.capcomd/trust.json)
   env/          - env snapshots, secrets sync, doctor
@@ -117,7 +107,7 @@ src/
   mcp/          - MCP server (server.ts: serves the registered tools; tools.ts: capcomd's own, front-mcp's)
   merge/        - git: direct and PR merge modes, verification runs (checks in a VM with boxd)
   models/       - model client (fake only, see STATUS.md)
-  plugins/      - the kernel's plugin host (ADR-023): the built-in list (builtin/: the sandbox providers; gate-reviewer/,
+  plugins/      - the kernel's plugin host: the built-in list (builtin/: the sandbox providers; gate-reviewer/,
                   the reviewer gate), what `capcomd serve` starts before the API opens, and the listing `capcomd plugins
                   list` reads; hooks.ts, what the kernel's hook sites share (silent unless a plugin listens); changes.ts,
                   the `*.changed` hooks from the scope actor's events; sandbox.ts, the sandbox hooks around every
@@ -141,10 +131,10 @@ src/
                   ~/.capcomd/plugins/.project/<key>/, exemptions in ~/.capcomd/plugins/compatibility.json;
                   run-config.ts, a run's per-run plugin settings (`--plugin-config`, POST /v1/runs `plugins`) in the
                   plugin's run storage
-  primitives/   - ADR-016 operations, policy, task board, kv; front-door.ts, a front door's verify, merge and approval
+  primitives/   - agent operations, policy, task board, kv; front-door.ts, a front door's verify, merge and approval
                   sent to the daemon that hosts its engine (plugin API §6.1; the daemon's side is api/front-door.ts), else
                   run here once ../plugins/unconsulted.ts says no plugin only the daemon runs must judge it
-  profiles/     - agent profiles (ADR-024): the flat v1 spec every profile pins (v1.ts), the v2 manifest (v2.ts), the
+  profiles/     - agent profiles: the flat v1 spec every profile pins (v1.ts), the v2 manifest (v2.ts), the
                   layers a name resolves through, project, user, bundled (load.ts), a profile's skills, read and
                   hashed (skills.ts), what an agent is pinned with beside the flat spec: MCP servers, sandbox,
                   environment, size, lifecycle plugins (runtime.ts), resolution, pins and overrides (resolve.ts), and
@@ -155,11 +145,11 @@ src/
                   `capcomd setup project` writes are ../config/project-setup.ts
   providers/    - sandbox providers (docker, boxd, fake) behind their plugins; seam.ts, the seam and kernel shapes
   recipes/      - `capcomd run` composed from the primitives
-  schemas/      - typed payloads (ADR-026 §7): registry.ts, the schema registry (`name@version`, immutable once
+  schemas/      - typed payloads: registry.ts, the schema registry (`name@version`, immutable once
                   registered, a bounded JSON Schema subset, checked on write); builtin.ts, the schemas capcomd ships
                   (handback@1, review-verdict@1) and a hand-back's prose form. What counts as an agent's bookkeeping in
                   its thread (internal items) is packages/agent-thread's bookkeeping.ts
-  subagents/    - ADR-017 RPC, tokens, in-VM CLI, driver, results
+  subagents/    - sandbox RPC, tokens, in-VM CLI, driver, results
   triggers/     - the trigger intake (plugin API §16.3): intake.ts, what the daemon does with a source's trigger (dedupe,
                   a followed thread, the operator's gate, trigger.admitting, the accept mode, a run), subscriptions,
                   ctx.triggers; its records in the daemon's state/triggers/ (`capcomd triggers log` reads log.ndjson)
@@ -184,7 +174,7 @@ packages/
                   checks each site's mode against HOOKS
 tests/          - unit, scenario, agent and merge suites
 scripts/        - live e2e scripts (boxd + GitHub) and helpers
-docs/           - design documents and ADRs
+docs/           - guides and contracts
 ```
 
 ## Testing
@@ -328,7 +318,7 @@ few of each. Two at once need ports at least 20 apart (an engine takes its port,
 
 ### Context eval
 
-`scripts/eval-context.ts` measures what an agent gets beyond its task (ADR-025 §12): nothing, an `AGENTS.md`, and,
+`scripts/eval-context.ts` measures what an agent gets beyond its task: nothing, an `AGENTS.md`, and,
 as the context layer's build steps land, the router's brief, project memory and a company brain. It generates a
 fictional company from a seed (`scripts/eval-context/world.ts`: a small Node shop repository, its business records
 with one superseded each, meeting notes, a carriers file with an instruction planted in it; `world.yaml` is the
@@ -344,7 +334,7 @@ a plan login) and the model the CLI reported, from the agent's span.
 
 The arms past the baselines are the router's brief over a hand-written `.capcomd/context/` (`index`; its records, the
 two lessons the tasks need and, with `--memory project`, the default, the rest of a project's memory:
-`world.ts` `otherRecords`) and what ADR-025 step 6 asked of it, delivered by the harness the way the kernel would
+`world.ts` `otherRecords`) and the expected behavior, delivered by the harness the way the kernel would
 (`scripts/eval-context/deliver.ts`): `index-paths` (no `paths` column), `index-k1` and `index-k3` (the brief's first
 k items, whole and fenced, in the agent's first message) and `index-triggered` (an item pushed as a fenced message
 the first time the agent touches a path it applies to; Claude Code only, a Codex agent can't read a message while it
@@ -374,7 +364,7 @@ new: each would get a snapshot, and a template appearing mid-run would change ho
 must be one the login offers (`~/.codex/models_cache.json` lists them). Give it a `CAPCOMD_HOME` of its own with
 copies of your logins (`state/auths.json`, `state/envs.json`), never `~/.capcomd` itself (refused).
 `--evidence DIR` writes `DIR/<model>/<date>.json` (`<date>-2.json` and so on for another run that
-day: evidence is never overwritten) and, the first time, the model's `limits.json` (ADR-025 D4's starting values until
+day: evidence is never overwritten) and, the first time, the model's `limits.json` (initial budgets until
 an arm measures them). The world itself isn't written there: the seed and the
 recorded commit give it back, and its carriers file holds the planted instruction. The router reads a model's
 `limits.json` from a generated copy: after the eval writes one, run `bun scripts/gen-context-limits.ts` (CI checks

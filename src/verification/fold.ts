@@ -1,4 +1,4 @@
-// The verdict fold (docs/specs/verification-layer/model.md §7): all the evidence for one claim on one tree becomes
+// The verdict fold: all the evidence for one claim on one tree becomes
 // one verdict. A pure function: no clock, no environment, no I/O; the same inputs give the same verdict. The daemon,
 // `capcomd verify --explain`, replay and the evals all call this one.
 import type { Cause, Claim, ClaimKind, ClaimVerdict, Evidence, EvidenceOutcome, Strength } from "../../packages/plugin/src/shapes";

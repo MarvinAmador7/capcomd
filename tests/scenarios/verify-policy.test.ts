@@ -1,4 +1,4 @@
-// WP-09, the pilot cut (docs/specs/verification-layer/work-packages/wave-1.md), row 1 and `run new`: the policy file
+// The policy file
 // of the run's base is pinned when the run starts (kv `_policy`), a worker's merge that changes the file on the goal
 // branch changes nothing for the run, and an agent's token can't write the pin. Also: a retry keeps the pin, an invalid
 // file refuses `run new`, and a run whose repository doesn't answer still starts, with the default policy and why.

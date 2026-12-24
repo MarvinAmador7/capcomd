@@ -1,4 +1,4 @@
-// WP-10 (docs/specs/verification-layer/work-packages/wave-1.md): a verification runs the pipeline in shadow mode,
+// A verification runs the pipeline in shadow mode,
 // through a daemon of this checkout's own code. It writes evidence, emits evidence.recorded, verification.claim_judged
 // and verification.decided, attaches `outcome`, `claims`, `decision` and `evidence` to its result, and its `state` is
 // what it was before. Also two steps of the pilot's acceptance (rollout.md §3) as rows: step 5 (the fix reverted, the

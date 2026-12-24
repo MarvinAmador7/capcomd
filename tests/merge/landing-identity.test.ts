@@ -1,4 +1,4 @@
-// A landing is identified by (task key, exact task head): docs/adr-013-git-merge.md, "Landing identity". New work on a
+// A landing is identified by (task key, exact task head). New work on a
 // branch that landed before is checked and lands; the same head is never applied twice; an old landing never answers
 // for different work. Isolated bare repos and the local fake GitHub only.
 import { describe, expect, test, afterEach } from "bun:test";

@@ -1,4 +1,4 @@
-// The `command` verifier (docs/specs/verification-layer/verifier-interface.md §4.1): kind `command`, claim
+// The `command` verifier: kind `command`, claim
 // `checks_pass`. A check run becomes an evidence record with the whole output as an artifact, an excerpt, units of work,
 // its failing tests as a second artifact (failures.json), and `inconclusive` when it could not run or its failing tests
 // all ran out of time (outcome.ts). It runs nothing itself: the check run is WP-46's `runCheck`,

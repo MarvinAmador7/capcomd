@@ -1,4 +1,4 @@
-// WP-06 (docs/specs/verification-layer/work-packages/wave-1.md): the `command` verifier. A check run becomes an evidence
+// The `command` verifier. A check run becomes an evidence
 // record with the whole output, an excerpt, units of work, and `inconclusive` when it could not run. Host mode: a
 // temporary git repository with a `check.sh`, the branch put on its target by WP-46's `integrate`, the check run by
 // WP-46's `runCheck`, the record written through WP-04's store and writer under one temporary directory.

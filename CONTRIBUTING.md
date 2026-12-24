@@ -8,7 +8,7 @@ Thanks for helping. Bug reports, fixes, docs and design discussion are all welco
   details that matter: version, sandbox, `capcomd doctor` output). Security problems go through
   [SECURITY.md](SECURITY.md), not issues.
 - **Features and larger changes**: open an issue first, so we can agree on the shape before you write the code.
-  Design decisions are recorded as ADRs in [`docs/`](docs); a change that alters one should say so.
+  Keep the [guides](docs/README.md) focused on shipped behavior. Explain alternatives and tradeoffs in the PR.
 - Small fixes (typos, docs, an obvious bug with a test) can go straight to a pull request.
 
 ## Development
@@ -30,7 +30,7 @@ live end-to-end script (`scripts/mac-subagents-e2e.sh`) needs all three; maintai
 - One topic per pull request, with tests for what changed and green CI.
 - A user-visible change gets a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md), written for users.
   Mark breaking changes **Breaking:** and say what to do instead.
-- Update the docs that describe the behavior you changed (README, STATUS.md, DEVELOPMENT.md, the ADR).
+- Update the docs that describe the behavior you changed (README, STATUS.md, DEVELOPMENT.md or the relevant guide).
 - Leave `version` in `package.json` alone: it changes only in release commits.
 - Match the surrounding code: its naming, its comment density, its error messages (they say what to do next).
 

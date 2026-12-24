@@ -1,4 +1,4 @@
-// WP-04 (docs/specs/verification-layer/work-packages/wave-1.md): the evidence store. Records and artifacts can be
+// The evidence store. Records and artifacts can be
 // written, sealed, bounded, read back and swept (evidence-store.md §2-6). Everything is written under one temporary
 // CAPCOMD_HOME, removed in teardown.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";

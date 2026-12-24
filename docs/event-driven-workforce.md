@@ -27,7 +27,7 @@ In a sandbox that supports message delivery, use `wait-any --wake` with the acti
 or arm an action wait on the board. End the turn when nothing else is ready. The daemon keeps
 the subscription. A child question, completion or matching action can start the next turn.
 
-The agent CLI and MCP can also wake a planner for a merge. After verification, run
+Inside a sandbox, the agent CLI and MCP can also wake a planner for a merge. After verification, run
 `capcomd merge --ref <agt> --require <vfy> --key land-1 --wake` or call `capcomd_merge`
 with `wake: true`. Save the merge ID. A running receipt means the request was recorded.
 Only a merged result means the change landed. End the turn when ready. A message reports
@@ -77,7 +77,7 @@ work is running, idle or recovering. Several mechanisms contribute to that exper
 | Situation | What carries the work forward |
 | --- | --- |
 | A worker is still running | A pending wake lets an eligible planner end its turn. A result or question brings it back. |
-| A person follows up with an idle agent | [A durable thread](adr-026-durable-agents.md) keeps the same agent ID across attempts. A saved session or reconstructed context supplies continuity. |
+| A person follows up with an idle agent | [A durable thread](durability.md) keeps the same agent ID across attempts. A saved session or reconstructed context supplies continuity. |
 | An event arrives on a subscribed thread | [Trigger intake](../src/triggers/intake.ts) deduplicates the event and applies the source policy. An admitted message can reach a live planner or restart planning on an ended run. |
 | A check completes while the planner is away | The result belongs to its operation and verification subject. Read the record and compare it with current inputs before accepting anything. |
 
@@ -186,7 +186,7 @@ If the UI worker disappears, a replacement can take the assignment after lease e
 
 The same protocol works for a report. A researcher can submit a source, an editor can request a citation correction and a designer can keep working with an independently approved chart.
 
-### Measuring a team
+## Measuring a team
 
 Workers can use `task stats` to see how often they acquire work, lose a race or submit an artifact.
 The driver can use `task stats "$R" --data '{"scope":"run"}' --json` to compare [effort per accepted outcome](task-contracts.md#measuring-effort).
@@ -205,23 +205,11 @@ a replaced lead and a daemon restart. It is a load benchmark: scripted board cal
 a private daemon, with no model. It shows what the board costs and enforces. It is not evidence of how
 a live team behaves. Treat its elapsed times as observational.
 
-## Roadmap and measures
-
-| Priority | Item | Status and intended outcome |
-| --- | --- | --- |
-| P0 | Action subscriptions | Implemented for the contract board. Let idle workers sleep through unrelated events and resume on eligible work, expiry or deadline. |
-| P0 | Atomic acquisition | Implemented for claimable contracts. One call returns an assignment and current context. |
-| P1 | Verification-directed recovery | Implemented as read-only guidance. Recover the selected submission, distinguish a failure from an interruption, preserve independent decisions and identify the affected check. The owner chooses whether to retry, request repair or accept with fresh proof. The acceptance and merge gates remain strict. |
-| P1 | Incremental dependency evaluation | Implemented. A sourced need checks its ancestors for a path back to the requester. A revision follows consumers, advancing each affected outcome once. Unconnected assignments add no contract reads. |
-| P1 | Efficiency telemetry | Implemented. Compare calls and board bytes per accepted outcome on the same workload with `task stats`. |
-| P2 | Capability discovery | Implemented. Workers report current capabilities and needs with `task advertise`. Planners see their team with `task roster`. |
-| P2 | Capability matching | Use [task match](task-contracts.md#shortlist-existing-workers) to compare current evidence and unknowns. An optional task ID restricts results to assigned workers. The planner can rotate ties. |
-
-[Workforce benchmarks](../evals/workforce/README.md) compares profiles, the full roster, a shortlist and
+[Workforce benchmarks](../evals/workforce/README.md) compare profiles, the full roster, a shortlist and
 a targeted question on the same cases. Use the roster as the reference for matching. Count uncompleted
 work, verify the artifacts, and compare the extra calls against the failed starts they prevent.
 
-### How a project team could use matching
+### Matching in a project team
 
 The agent that plans a task owns its review. A feature lead can create its own tasks, handle local
 requests and [compare repair paths](task-contracts.md#choose-a-repair-path) after rejection.

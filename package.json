@@ -33,7 +33,7 @@
     "packages/plugin/src",
     "plugins",
     "docs/*.md",
-    "docs/upstream",
+    "docs/spec",
     "README.md",
     "LICENSE",
     "STATUS.md",

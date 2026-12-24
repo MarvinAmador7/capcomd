@@ -1,4 +1,4 @@
-// Bun-safe tracing. See docs/adr-010-tracing.md for why this replaced the OTel SDK.
+// Bun-safe tracing. See docs/output-contract.md for the CLI format.
 //
 // Spans that carry `relay.run_id` are appended, one JSON object per line, to
 // `<traceDir>/<runId>.ndjson` as soon as they end. The engine process (actors)

@@ -1,4 +1,4 @@
-// The decision (docs/specs/verification-layer/policies.md §4): what a policy concludes from the claim verdicts of
+// The decision: what a policy concludes from the claim verdicts of
 // one subject. A pure function: no clock, no environment, no I/O. Retrying an inconclusive check is the pipeline's;
 // this reads the verdicts it is given.
 import type { VerificationDecision } from "../../packages/plugin/src/shapes";

@@ -28,7 +28,7 @@ export function localPort(url = endpoint()): number | null {
 /**
  * Make sure an engine answers at the endpoint: start `capcomd serve` detached when none does (unless
  * CAPCOMD_NO_ENGINE_AUTOSTART=1 or the endpoint is remote), then wait up to `timeoutMs`. A restart on existing
- * state can take ~40s (docs/upstream/rivetkit-cold-restart.md); past the wait this throws a retryable error.
+ * state can take ~40s; past the wait this throws a retryable error.
  */
 export async function ensureEngine(o: { timeoutMs?: number } = {}): Promise<{ started: boolean; pid?: number }> {
   const url = endpoint();

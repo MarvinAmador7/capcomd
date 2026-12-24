@@ -1,19 +1,18 @@
 # boxd sandbox provider
 
-`src/providers/boxd.ts` implements `SandboxProvider` with `@boxd-sh/sdk` 0.2.17. The API was taken from
-`node_modules/@boxd-sh/sdk/README.md` and `dist/*.d.ts`.
+Select boxd when you need a cloud VM. The [provider guide](providers.md) compares it with local execution.
 
 ## Selecting it
 
-| env | effect |
-|---|---|
-| `CAPCOMD_SANDBOX=boxd` | `providerFromEnv()` in `src/dependencies.ts` returns `BoxdProvider` |
-| unset / `fake` | `FakeProvider` (the default, and what every test uses) |
-| `BOXD_API_KEY` | read by the provider. It is never logged, printed or stored |
-| `BOXD_ORG` | optional org to create machines in |
-| `CAPCOMD_BOXD_DB` | ledger path (default `.relay/boxd.sqlite`, gitignored) |
+```sh
+export CAPCOMD_SANDBOX=boxd
+capcomd env build
+capcomd auth login claude
+capcomd auth status claude
+```
 
-Set it for both `capcomd serve` (which hosts the actors that call the provider) and `capcomd run`.
+Connect a boxd account first. Use the agent login that matches the selected profile.
+The [provider implementation](../src/providers/boxd.ts) reads the account settings below.
 
 ## Connecting a key
 
@@ -218,11 +217,3 @@ that crashed between DRAIN and VM_DESTROYED.
   with allowlist `["example.com"]`, runs `uname -a && echo ok`, checks that example.com is reachable and
   www.google.com is blocked, destroys the VM and checks it is no longer listed. `afterAll` destroys any VM it
   created even when an assertion fails.
-
-## Known blocker (2026-10-18)
-
-The SDK talks to `boxd.sh:9443`, over gRPC and over grpc-web alike. The capcomd dev box cannot open TCP connections to
-port 9443 (443 works). So the live test and the `CAPCOMD_SANDBOX=boxd capcomd run` e2e both fail
-with `SandboxTimeoutError ... Deadline exceeded ... Waiting for LB pick` before any VM is created.
-Evidence is in `docs/evidence/boxd/`. Run the live test from a network that allows 9443, or set `BOXD_BASE_URL`
-to an endpoint you can reach.

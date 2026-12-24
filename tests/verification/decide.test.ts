@@ -1,4 +1,4 @@
-// WP-03 (docs/specs/verification-layer/work-packages/wave-0.md): the decision, policies.md §4 steps 1-7, as a pure
+// The decision, as a pure
 // function over claim verdicts, a policy and what is known about the change. Each row is named after its step.
 import { describe, expect, test } from "bun:test";
 import { VerificationDecision } from "../../src/api/contract";

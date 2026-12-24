@@ -1,4 +1,4 @@
-// The kernel's evidence writer (docs/specs/verification-layer/verifier-interface.md §3): what a verifier writes
+// The kernel's evidence writer: what a verifier writes
 // through, with the fields a verifier may not choose (run, verification, verifier, origin, subject, environment,
 // start time, id and seal) filled here, whatever the caller passed. The verifier-facing wrapper is the pipeline's.
 import { createHash } from "crypto";

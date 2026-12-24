@@ -1,4 +1,4 @@
-// WP-05, the pilot cut (docs/specs/verification-layer/work-packages/wave-1.md): the four evidence routes
+// The four evidence routes
 // (evidence-store.md §7). Rows 1, 2, 3 and 6 of the package's acceptance test, and the bounds on what a caller may ask
 // of an artifact. One temporary CAPCOMD_HOME holds the clients file and the store; removed in teardown.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";

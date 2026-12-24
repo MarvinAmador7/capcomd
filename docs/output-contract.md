@@ -1,11 +1,26 @@
 # capcomd JSON output contract
 
-Machine consumers (apps/tui, the in-VM CLI, scripts) rely on these fields. Every `--json` line is one
-JSON object with `schema` (`SCHEMA` in src/cli) and `ok`. Fields marked **alias** are kept for
-back-compat. They will not be removed without bumping `schema`. New fields are additive.
+Single-result commands return a JSON object with `schema` and `ok`. Streams such as a foreground
+run emit one event per line. Read `type` and check the terminal result. Fields marked **alias**
+remain available within the same schema version. Allow additional fields.
 
-Time: every timestamp is ISO-8601 UTC (`ts`, `startedAt`, …). Where an epoch is also given it is in ms
-(`epochMs`, `startedAtMs`). Consumers convert to local time.
+## Errors and time
+
+Read both the process exit code and the response. On errors, inspect `error.code`, `error.reason`,
+`error.hint` and `error.retryable` when present. A failed verification can also return a verdict
+with blockers. Preserve it for the next decision.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Command succeeded. Inspect the operation state to tell whether the work finished. |
+| 1 | Run failure, failed gate or conflict |
+| 2 | Invalid usage or configuration |
+| 3 | Requested record unavailable |
+| 4 | Engine unreachable |
+| 5 | Engine recovering. Retry the read after a delay. |
+
+Event timestamps such as `ts` use ISO 8601 UTC. Numeric timestamps such as `leaseUntil` and
+`expiresAt` on the board are Unix milliseconds. A claim’s `epoch` is a lease version.
 
 ## Resuming an agent run
 
@@ -142,7 +157,7 @@ With a planner agent (`--planner`, the default on boxd) the lines are `run.start
 `run.resumed`, `planner.spawned` (`agentId`), `agent.status` (`agentId`, `parent`, `profile`, `status`) each time an
 agent in the run changes status, then `run.completed` (`summary`) or `run.failed` (`status`, `reason`), and
 `run.result` (`ok`, `state`) last.
-In-VM `capcomd events` (ADR-017) returns scope events with `seq`, `ts`, `epochMs`, `at`, `agentId`.
+In-sandbox `capcomd events` returns scope events with `seq`, `ts`, `epochMs`, `at`, `agentId`.
 
 ## Tree: `capcomd tree <runId> [--root agt] --json`
 
