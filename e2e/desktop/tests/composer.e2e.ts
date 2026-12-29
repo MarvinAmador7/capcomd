@@ -66,8 +66,9 @@ test('a long pasted prompt stays inside the goal box', { tags: ['composer'] }, a
   await goal.fill(prompt);
   await expect(goal).toHaveValue(prompt);
   await maybeShot(app, 'long-prompt');
-  // The controls keep their place at the bottom of the window, and still work.
-  expect(Math.abs((await add.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
+  // The controls keep their place at the bottom of the window, and still work. The position accessibility reports
+  // trails what is drawn for a moment after a paste this long.
+  await expect.poll(async () => Math.abs((await add.boundingBox())!.y - top), { timeout: 3_000 }).toBeLessThanOrEqual(1);
   await expect(win.getByTestId('start')).toBeEnabled();
 });
 
