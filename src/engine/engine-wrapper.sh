@@ -33,6 +33,12 @@ fi
 # Set before the launch record below, so an engine that serve restarts in place keeps them.
 export RIVET__PEGBOARD__NODE_LOST_THRESHOLD="${CAPCOMD_ENGINE_NODE_LOST_THRESHOLD_MS:-30000}"
 export RIVET__PEGBOARD__NODE_PING_TIMEOUT="$RIVET__PEGBOARD__NODE_LOST_THRESHOLD"
+# - RIVET__STORAGE__COMMAND_TIMEOUT_MS: how long one storage command may take. By default it is cut off at about 5 s, and on an
+#   engine with some weeks of history the first one of a start (registering serve's envoy) took longer: it was refused
+#   ("request_deadline_exceeded"), rivetkit gave up after 30 s and stopped the engine, and every start after it did the
+#   same, so the daemon never came up again (seen 2026-12-28 on 3.1.1; with 60 s the same data was up in 21 s).
+#   CAPCOMD_ENGINE_COMMAND_TIMEOUT_MS (milliseconds) overrides it.
+export RIVET__STORAGE__COMMAND_TIMEOUT_MS="${CAPCOMD_ENGINE_COMMAND_TIMEOUT_MS:-60000}"
 # And how rivetkit launched it, so `capcomd serve` can start it again in place when it exits under rivetkit (rivet-engine
 # 3.x fences itself and exits when the machine slept past its topology lease; rivetkit doesn't restart it): this
 # script's argv, and only the RIVET__* settings rivetkit gave it (the rest of the environment, API keys included, is
