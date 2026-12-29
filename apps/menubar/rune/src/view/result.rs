@@ -24,7 +24,7 @@ pub struct Review {
     pub path: String,
 }
 /// A line somebody is about to ask about.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pin {
     pub path: String,
     pub line: u64,
@@ -70,6 +70,11 @@ impl Pin {
 }
 /// A sent message about a line, read back: what it is about, and the question with whom it is for.
 pub(super) fn asked(t: &str) -> Option<(String, String)> {
+    if let Some(rest) = t.strip_prefix("on “") {
+        let (name, rest) = rest.split_once("” in the artifact “")?;
+        let (_, question) = rest.split_once("): ")?;
+        return Some((name.to_owned(), question.to_owned()));
+    }
     let (to, rest) = if t.starts_with('@') {
         let (to, rest) = t.split_once(", about ")?;
         (to, rest)
@@ -269,7 +274,7 @@ impl State {
         )
     }
     /// Say something to whoever leads a thread, for the user.
-    fn ask_lead(&mut self, run: &str, words: &str) {
+    pub(super) fn ask_lead(&mut self, run: &str, words: &str) {
         let (run, id) = thread_of(self, run);
         self.to_latest = Some(format!("thread-{run}-{id}"));
         self.post(

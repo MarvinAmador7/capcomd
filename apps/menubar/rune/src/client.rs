@@ -22,6 +22,7 @@ use tokio::{
 };
 type Result<T> = std::result::Result<T, String>;
 type Sink = std::sync::Arc<dyn Fn(Event) + Send + Sync>;
+pub const OFFLINE: &str = "The daemon is offline. Start capcomd and try again.";
 const WAIT: Duration = Duration::from_secs(15);
 
 pub fn arg(name: &str) -> Option<String> {
@@ -318,7 +319,7 @@ exit $rc"#
         let token = self.token()?;
         let stream = UnixStream::connect(&self.socket)
             .await
-            .map_err(|_| "The daemon is offline. Start capcomd and try again.")?;
+            .map_err(|_| OFFLINE)?;
         let (mut tx, conn) = http1::handshake(TokioIo::new(stream)).await.map_err(err)?;
         tokio::spawn(async move {
             let _ = conn.await;
@@ -680,6 +681,13 @@ async fn dispatch(conn: Connection, sink: Sink, mut rx: mpsc::UnboundedReceiver<
                         _=tokio::time::sleep(Duration::from_secs(4)), if path=="runs"=>{send(Event::SlowStart);request.await}
                     };
                     send(Event::Posted(action, result));
+                });
+            }
+            Command::Call(call, method, path, value) => {
+                let (c, out) = (conn.clone(), sink.clone());
+                tokio::spawn(async move {
+                    let result = c.json(&path, Some((method, &value))).await;
+                    out(Event::Called(call, result))
                 });
             }
             Command::Login(provider, place) => {

@@ -88,6 +88,100 @@ pub const ALL: &[Scene] = &[
     ("chat-work", chat_work),
     ("chat-work-live", chat_work_live),
     ("chat-work-tools", chat_work_tools),
+    ("artifact-ask", |s| artifact_ask(s, "off", "asked")),
+    ("artifact-link", |s| {
+        artifact_ask(s, "off", "asked");
+        s.artifacts.links.insert("cna-1".into(), Default::default());
+    }),
+    ("artifact-waiting", |s| artifact_ask(s, "waiting", "asked")),
+    ("artifact-refused", |s| {
+        artifact_ask(s, "off", "asked");
+        s.artifacts.connections[0]["known"] = json!(true);
+        s.artifacts.connections[0]["error"] = json!("Zoho CRM didn’t let capcomd in.");
+    }),
+    ("artifact-card", artifact_card),
+    ("artifact-open", artifact_open),
+    ("artifact-working", artifact_working),
+    ("artifact-signed-out", |s| {
+        artifact_open(s);
+        artifact_problem(s, "signin", "Zoho CRM signed out.", false)
+    }),
+    ("artifact-broken", |s| {
+        artifact_open(s);
+        artifact_problem(s, "broken", "Zoho renamed a field it reads.", true)
+    }),
+    ("library", library),
+    ("library-many", |s| library_many(s, 212)),
+    ("library-all-waiting", |s| {
+        library_many(s, 212);
+        s.artifacts.library.more = true
+    }),
+    ("library-stack", |s| {
+        library_many(s, 212);
+        s.artifacts.library.stack = Some("r5".into())
+    }),
+    ("library-empty", |s| {
+        chat_people(s);
+        s.page = crate::Page::Artifacts
+    }),
+    ("library-nothing", |s| {
+        library(s);
+        s.query = rune::TextEdit::new("invoices")
+    }),
+    ("library-picked", |s| {
+        library(s);
+        s.artifacts.library.picked = vec!["orchard".into()]
+    }),
+    ("library-menu", |s| {
+        library(s);
+        s.artifacts.library.menu = Some("art-1".into())
+    }),
+    ("library-bin", |s| {
+        library(s);
+        s.artifacts.deleted = vec![s.artifacts.all.pop().unwrap()];
+        s.artifacts.library.bin = true
+    }),
+    ("library-open", |s| {
+        library(s);
+        s.show_artifact("art-1")
+    }),
+    ("library-changed", |s| {
+        library(s);
+        s.show_artifact("art-2")
+    }),
+    ("library-beside", |s| {
+        library(s);
+        s.prefs.artifact_beside = true;
+        s.show_artifact("art-1")
+    }),
+    ("library-done", |s| {
+        library(s);
+        s.show_artifact("art-3");
+        s.artifacts.desk.as_mut().unwrap().done = true
+    }),
+    ("artifact-full", |s| {
+        artifact_open(s);
+        s.size_artifact()
+    }),
+    ("artifact-deleted", |s| {
+        artifact_card(s);
+        s.artifacts.deleted = vec![s.artifacts.all.pop().unwrap()]
+    }),
+    ("artifact-earlier", |s| {
+        artifact_open(s);
+        let d = s.artifacts.desk.as_mut().unwrap();
+        d.version = 1;
+        d.earlier = true
+    }),
+    ("artifact-menu", |s| {
+        artifact_sheet(s, crate::view::artifact::Sheet::Menu)
+    }),
+    ("artifact-versions", |s| {
+        artifact_sheet(s, crate::view::artifact::Sheet::Versions)
+    }),
+    ("artifact-uses", |s| {
+        artifact_sheet(s, crate::view::artifact::Sheet::Uses)
+    }),
     ("result", result),
     ("result-one", result_one),
     ("result-open", result_open),
@@ -2032,6 +2126,195 @@ fn chat_several(s: &mut State) {
 }
 
 /// A finished checkout: Alba built it, Themis reviewed it.
+/// Selene is asked for a dashboard, and needs to read a service first.
+fn artifact_ask(s: &mut State, connection: &str, ask: &str) {
+    chat_people(s);
+    let day = |t: &str| format!("2026-12-28T{t}:00.000Z");
+    s.runs[0]["repo"] = json!("https://github.com/acme/atlas.git");
+    s.runs[0]["goal"] = json!("A dashboard of our open Zoho deals for Ana");
+    s.messages.clear();
+    s.items.insert(
+        "a1".into(),
+        vec![say(3, &day("09:01"), "I need to read your deals first.")],
+    );
+    s.apply(crate::Event::Data(
+        crate::Query::Agents("r1".into()),
+        Ok(json!([{"id":"a1","title":"deals for Ana","status":"done","profile":"selene"}])),
+    ));
+    s.take_artifacts(json!({"artifacts":[],
+        "asks":[{"id":"cna-1","connection":"zoho","runId":"r1","agentId":"a1","project":"https://github.com/acme/atlas.git","why":"","at":day("09:00"),"state":ask}],
+        "connections":[{"id":"zoho","name":"Zoho CRM","reads":"Reads your deals, contacts and other records. Can’t change anything.",
+            "where":"In Zoho CRM: Setup, Developer Hub, MCP for AI Agents. Install crm-data-insights and copy its link.",
+            "state":connection,"known":connection == "on","projects":[]}]}));
+    s.select_agent("a1".into())
+}
+fn artifact_card(s: &mut State) {
+    artifact_ask(s, "on", "allowed");
+    let day = |t: &str| format!("2026-12-28T{t}:00.000Z");
+    let mut all = s.items["a1"].clone();
+    all.push(say(
+        5,
+        &day("09:05"),
+        "You have 5 open deals worth $61,000, and Orbit rollout closes first. It updates each time someone opens it.",
+    ));
+    s.items.insert("a1".into(), all);
+    let made = |id: &str, name: &str, versions: Value| {
+        json!({"id":id,"name":name,"project":"https://github.com/acme/atlas.git","runId":if id == "art-1" {"r1"} else {"r0"},"agentId":"a1",
+            "createdAt":day("09:04"),"changedAt":day("09:04"),"version":rows(&versions).len(),"kind":"app","versions":versions,
+            "uses":[{"id":"zoho","name":"Zoho CRM","on":true}],"keeps":2,"fresh":day("09:40"),"problem":null})
+    };
+    let (asks, connections) = (s.artifacts.asks.clone(), s.artifacts.connections.clone());
+    s.take_artifacts(json!({"artifacts":[
+        made("art-0", "Support inbox", json!([{"n":1,"at":day("08:00"),"note":null,"runId":"r0"}])),
+        made("art-1", "Open deals", json!([{"n":2,"at":day("09:04"),"note":"Shows who owns each deal","runId":"r1"},{"n":1,"at":day("09:03"),"note":null,"runId":"r1"}]))],
+        "asks":asks,"connections":connections}));
+    // A picture of a page: white, with a few bars.
+    let (w, h) = (560usize, 440usize);
+    let mut rgba = vec![252u8; w * h * 4];
+    for (n, wide) in [90usize, 170, 340].iter().enumerate() {
+        for y in 110 + n * 38..120 + n * 38 {
+            for x in 150..150 + wide {
+                rgba[(y * w + x) * 4..][..4].copy_from_slice(&[59, 111, 216, 255])
+            }
+        }
+    }
+    let pixels = rune::Pixels::new();
+    pixels.set(w as u32, h as u32, rgba);
+    s.pictures.insert(
+        "artifact/art-1/2".into(),
+        crate::view::viewer::Picture::Ready(pixels),
+    );
+}
+/// Six artifacts of three projects: a question, a change, a note that wasn't sent, and trouble.
+fn library(s: &mut State) {
+    library_many(s, 6);
+}
+fn library_many(s: &mut State, n: usize) {
+    artifact_card(s);
+    let base = s.artifacts.all[1].clone();
+    let names = [
+        "Open deals",
+        "Launch checklist",
+        "Support inbox",
+        "Pricing options",
+        "Harvest report",
+        "Team handbook",
+        "Weekly numbers",
+        "Onboarding guide",
+    ];
+    let homes = ["atlas", "orchard", "beluna", "moonpool", "constellation"];
+    let now = steps_now();
+    let mut all = vec![];
+    for i in 0..n {
+        let mut a = base.clone();
+        let ago = if i < 8 {
+            i as i64 * 5
+        } else {
+            10 + (i as i64 - 8) * 14
+        };
+        let swarm = (8..20).contains(&i);
+        let at = iso(now - if swarm { 20 } else { ago } * 3_600_000);
+        a["id"] = json!(format!("art-{}", i + 1));
+        a["name"] = json!(names[i % names.len()]);
+        a["project"] = json!(format!(
+            "https://github.com/acme/{}.git",
+            homes[i % if n > 6 { 5 } else { 3 }]
+        ));
+        a["runId"] = json!(match i {
+            0 => "r1".to_owned(),
+            _ if swarm => "r5".into(),
+            _ => format!("r{}", 100 + i),
+        });
+        a["changedAt"] = json!(at);
+        a["createdAt"] = json!(at);
+        a["version"] = json!(2);
+        a["seen"] = if i == 1 || (n > 6 && (4..8).contains(&i)) {
+            json!({"version":1,"at":at})
+        } else {
+            json!({"version":2,"at":at})
+        };
+        if i == 3 {
+            a["problem"] = json!({"code":"signin","message":"signed out","missing":false})
+        }
+        all.push(a)
+    }
+    let shot = s.pictures["artifact/art-1/2"].clone();
+    for a in &all {
+        let id = a["id"].as_str().unwrap();
+        s.pictures.insert(format!("artifact/{id}/2"), shot.clone());
+    }
+    s.artifacts.all = all;
+    s.approvals.insert(
+        "r1".into(),
+        vec![json!({"approvalId":"q1","kind":"question","agentId":"a1","requestedBy":{"agentId":"a1"},
+            "question":"Should I keep closed deals?","subject":{"options":["Keep them","Only open ones"],"recommend":"Only open ones"}})],
+    );
+    s.artifacts.drafts.insert(
+        "art-3".into(),
+        crate::view::artifact::Draft {
+            part: None,
+            want: "Put the oldest at the top".into(),
+            after: None,
+        },
+    );
+    s.page = crate::Page::Artifacts
+}
+fn steps_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+/// A moment as the daemon writes it.
+fn iso(ms: i64) -> String {
+    let (days, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z",
+        rest / 3_600_000,
+        rest / 60_000 % 60,
+        rest / 1000 % 60
+    )
+}
+fn artifact_open(s: &mut State) {
+    artifact_card(s);
+    s.open_artifact("art-1")
+}
+/// Three helpers on it at once, one of them asking.
+fn artifact_working(s: &mut State) {
+    artifact_open(s);
+    let change = |id: &str, state: &str, says: &str| {
+        json!({"artifactId":"art-1","id":id,"part":{"where":"main > h1","words":"$61,000"},"want":"Show it as one bar",
+            "state":state,"says":says,"ask":null,"version":null})
+    };
+    s.artifacts.changes = vec![
+        change("chg-1", "working", "Making it one bar"),
+        change("chg-2", "working", "Marking this week’s deals"),
+        change("chg-3", "asking", ""),
+    ];
+    s.artifacts.changes[2]["ask"] =
+        json!({"question":"This week: to Friday or Sunday?","answers":["Friday","Sunday"]})
+}
+fn artifact_problem(s: &mut State, code: &str, message: &str, missing: bool) {
+    s.artifacts.all[1]["problem"] = json!({"code":code,"message":message,"missing":missing});
+    if code == "signin" {
+        s.artifacts.connections[0]["state"] = json!("signed-out")
+    }
+}
+fn artifact_sheet(s: &mut State, sheet: crate::view::artifact::Sheet) {
+    artifact_open(s);
+    s.artifacts.desk.as_mut().unwrap().sheet = sheet
+}
 fn result_with(s: &mut State, change: impl Fn(&mut Value)) {
     chat_people(s);
     s.runs[0]["state"] = json!("succeeded");

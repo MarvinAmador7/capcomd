@@ -41,6 +41,9 @@ pub(super) fn composer(s: &State, d: &TextEdit, key: DraftKey) -> El {
             "" => format!("Ask {to} about it…"),
             name => format!("Ask {name} about it…"),
         }
+    } else if s.artifacts.desk.is_some() {
+        // Little room beside an open artifact.
+        "Message…".to_owned()
     } else if !field(who, "called").is_empty() {
         format!("Message {}, or type / for a skill", field(who, "called"))
     } else if field(who, "parent").is_empty() {

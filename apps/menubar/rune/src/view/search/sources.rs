@@ -12,6 +12,10 @@ pub(super) static ALL: &[Source] = &[
         items: agents,
     },
     Source {
+        name: "Artifacts",
+        items: artifacts,
+    },
+    Source {
         name: "Projects",
         items: projects,
     },
@@ -132,6 +136,23 @@ fn threads(s: &State) -> Vec<Item<'_>> {
         }))
     }
     out
+}
+
+fn artifacts(s: &State) -> Vec<Item<'_>> {
+    let all = s.artifacts.all.iter().rev();
+    all.map(|a| {
+        let id = field(a, "id").to_owned();
+        Item::new(
+            format!("artifact-{id}"),
+            Mark::Icon(&super::super::artifact::CHART),
+            field(a, "name"),
+            "Open",
+            move |s, _| s.visit_artifact(&id),
+        )
+        .about(folders::name(field(a, "project")))
+        .words("artifact page dashboard")
+    })
+    .collect()
 }
 
 fn agents(s: &State) -> Vec<Item<'_>> {

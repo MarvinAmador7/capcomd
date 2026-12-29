@@ -326,6 +326,8 @@ pub enum Query {
     Goal(String),
     /// What it changed in one file: run, commit, file.
     Patch(String, String, String),
+    /// What agents made to be opened, and what they ask to read.
+    Artifacts,
 }
 impl Query {
     pub fn path(&self) -> String {
@@ -392,6 +394,7 @@ impl Query {
             Self::Patch(r, head, path) => {
                 format!("runs/{}/goal/patch?head={head}&path={}", seg(r), seg(path))
             }
+            Self::Artifacts => "artifacts".into(),
             Self::Info(n) => n.to_string(),
             // What a question was asked from is served whole.
             Self::Slice(p) if p.contains("/attachments/") => p.clone(),
@@ -454,6 +457,8 @@ pub enum Command {
     Clip(String, bool),
     Watch(Vec<(String, bool, bool)>),
     Post(Action, String, Value),
+    /// Something that doesn't wait for what is being sent.
+    Call(crate::view::artifact::Call, &'static str, String, Value),
     Login(&'static str, &'static str),
     Setup(bool, bool),
     Save(Vec<u8>),
@@ -462,6 +467,7 @@ pub enum Event {
     HideNavigation(bool, u64),
     Data(Query, Result<Value, String>),
     Posted(Action, Result<Value, String>),
+    Called(crate::view::artifact::Call, Result<Value, String>),
     Approvals(String, Vec<Value>),
     Item(String, Value),
     Preview(String, bool, Result<rune::Pixels, String>),
@@ -496,6 +502,8 @@ pub struct Preferences {
     pub compact: bool,
     pub hide_tabs: bool,
     pub hide_sidebar: bool,
+    /// An artifact opened from the library keeps the sidebar.
+    pub artifact_beside: bool,
     pub hide_overview: bool,
     pub login: bool,
     pub finished: bool,
@@ -571,6 +579,7 @@ pub enum Page {
     Run,
     History,
     Team,
+    Artifacts,
     Member,
     Souls,
     Rename,
@@ -706,6 +715,7 @@ pub struct State {
     /// What came of each thread, with what it was read for.
     pub results: HashMap<String, (String, Value)>,
     pub patches: HashMap<Query, Value>,
+    pub artifacts: crate::view::artifact::Artifacts,
     /// The changes open beside a thread.
     pub review: Option<crate::view::Review>,
     /// Threads whose changes couldn't be read, and when that was.
@@ -935,6 +945,9 @@ impl State {
         self.parting = false
     }
     pub fn home(&mut self) {
+        if self.staged() {
+            self.close_artifact()
+        }
         self.leave();
         self.adding = false;
         self.clip = None;
@@ -1012,6 +1025,9 @@ impl State {
         }
     }
     pub fn back(&mut self) {
+        if self.staged() {
+            self.close_artifact()
+        }
         self.leave();
         self.clip = None;
         if self.guided && self.previous.is_empty() {
@@ -1047,6 +1063,10 @@ impl State {
         self.save()
     }
     pub fn toggle_sidebar(&mut self) {
+        if self.stage_full() {
+            self.size_artifact();
+            return;
+        }
         if self.expanded_pane() {
             self.panes.expanded = false;
             self.load_threads();
@@ -1125,6 +1145,7 @@ impl State {
         self.skill_menu = None;
         self.reader = None;
         self.review = None;
+        self.close_artifact();
         if p != Page::Settings {
             self.clip = None
         }
@@ -1161,7 +1182,7 @@ impl State {
         } else if let Some(handle) = &self.settings {
             handle.close();
         }
-        if matches!(p, Page::Home | Page::Team) {
+        if matches!(p, Page::Home | Page::Team | Page::Artifacts) {
             self.panes.expanded = false;
         }
         self.row_menu = None;
@@ -1199,6 +1220,10 @@ impl State {
                 }
             }
             Page::Souls => self.soul_shown = 0,
+            Page::Artifacts => {
+                self.artifacts.library = Default::default();
+                self.get(Query::Artifacts)
+            }
 
             Page::Detail(k) => {
                 self.details.remove(k);
@@ -1211,6 +1236,11 @@ impl State {
         self.clip = None;
         if self.review.as_ref().is_some_and(|v| v.run != r) {
             self.review = None
+        }
+        self.leave_artifact(&r);
+        // From the whole window, it goes beside its thread.
+        if let Some(d) = &mut self.artifacts.desk {
+            d.full = false
         }
         self.prefs.unread.retain(|u| *u != r);
         self.show_run(&r);
@@ -2427,6 +2457,7 @@ impl State {
                     }
                 }
                 self.get(Query::Runs);
+                self.load_artifacts();
                 if !self.busy
                     && self.details.get(CLOUD).is_some_and(|v| {
                         matches!(
@@ -2507,6 +2538,7 @@ impl State {
                     self.picks.retain(|id, _| open(id));
                 }
             }
+            Event::Called(call, result) => self.called(call, result),
             Event::Posted(a, result) => {
                 self.busy = false;
                 let late = std::mem::take(&mut self.late);
@@ -2810,6 +2842,10 @@ impl State {
                         if !self.online {
                             self.offline.clear();
                             self.online = true;
+                            // It is back: what failed while it was away says so no longer.
+                            if self.error == crate::client::OFFLINE {
+                                self.error.clear()
+                            }
                             self.get(Query::Known);
                             self.refresh_repo();
                         }
@@ -2864,6 +2900,7 @@ impl State {
                         self.load_results();
                     }
                     Query::Feed => self.take_feed(data),
+                    Query::Artifacts => self.take_artifacts(data),
                     Query::Known => {
                         self.known = data;
                         // Their profiles name the agents, in every thread.

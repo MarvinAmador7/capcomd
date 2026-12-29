@@ -49,6 +49,7 @@ macro_rules! glyph {
     };
 }
 mod agents;
+pub(crate) mod artifact;
 mod attach;
 mod beside;
 mod branch_menu;
@@ -56,6 +57,7 @@ pub(crate) mod face;
 mod folders;
 mod hire;
 mod lead_menu;
+pub(crate) mod library;
 mod profile;
 mod reader;
 pub(crate) mod result;
@@ -721,6 +723,13 @@ fn toolbar(s: &State, top: bool) -> El {
     }))
     .children((s.count() > 0).then(|| label(s.count().to_string(), 12., 600., AMBER)))
     .child(tool(
+        "artifacts",
+        "Artifacts",
+        &library::SHELVES,
+        s.page == Page::Artifacts,
+        |s| s.go(Page::Artifacts),
+    ))
+    .child(tool(
         "history",
         "Run history",
         &HISTORY,
@@ -756,8 +765,9 @@ fn crumbs(s: &State, narrow: bool) -> El {
     if s.page == Page::Run {
         bar = bar.children(title_line(s, narrow))
     } else {
-        // The Agents screen is about every project.
-        let name = Some(s.folder()).filter(|n| !n.is_empty() && s.page != Page::Team);
+        // Agents and Artifacts are about every project.
+        let every = matches!(s.page, Page::Team | Page::Artifacts);
+        let name = Some(s.folder()).filter(|n| !n.is_empty() && !every);
         let here = if s.page == Page::Home {
             "New thread"
         } else {
@@ -832,6 +842,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         None => s.page == Page::Home,
     }) {
         desk.child(lead_menu::overlay(s, menu, cx))
+    } else if s.artifacts.library.picking && s.page == Page::Artifacts {
+        desk.child(library::filter(s, cx))
+    } else if let Some(menu) = library::menu(s, cx).filter(|_| s.page == Page::Artifacts) {
+        desk.child(menu)
+    } else if let Some(menu) = artifact::menu(s, cx) {
+        desk.child(menu)
     } else if let Some((run, agent)) = &s.row_menu {
         desk.child(threads::menu(s, cx, run, agent))
     } else if s.thread_menu && s.page == Page::Run {
@@ -874,7 +890,9 @@ fn desktop(s: &State, cx: &mut Cx<State>) -> El {
         )
     };
     // Full screen is this same page, grown: what was around it is pushed out of the window.
-    let full = s.expanded_pane();
+    // An artifact does the same, over whatever is there.
+    let stage = s.staged() && !s.guided;
+    let full = s.expanded_pane() || stage && s.stage_full();
     let side = !s.guided && !full && s.sidebar();
     let visible = !s.prefs.hide_tabs || s.hover;
     let overlay_side = side && s.prefs.hide_sidebar;
@@ -903,7 +921,7 @@ fn desktop(s: &State, cx: &mut Cx<State>) -> El {
     }
     // Keyed, so that opening the sidebar moves this page instead of swapping it for a copy.
     .key("page");
-    if fixed || full {
+    if (fixed || full) && !stage {
         page = page.child(crumbs(s, width < 980.))
     }
     if !s.error.is_empty() {
@@ -929,6 +947,17 @@ fn desktop(s: &State, cx: &mut Cx<State>) -> El {
         }
         .key("content"),
     );
+    if stage && let Some(pane) = artifact::pane(s, width) {
+        page = page.child(
+            col()
+                .key("stage")
+                .absolute(0., 0.)
+                .w_full()
+                .h_full()
+                .fill(ink(PANEL))
+                .child(pane.w_full().grow(1.).min_h(0.)),
+        )
+    }
     let mut work = row().key("work").w_full().grow(1.).shrink().min_h(0.);
     if !s.guided && !full {
         // The plate keeps an even margin to the window; a sidebar supplies its own.
@@ -964,10 +993,16 @@ fn desktop(s: &State, cx: &mut Cx<State>) -> El {
     // The face being built takes the project pane's place: beside the page, or over it when there is no room.
     let face = face::pane(s);
     // A skill being read does the same, with more room.
-    let (wide, beside) = reader::fits(s, width);
+    let (wide, beside) = if s.review.is_none() && s.reader.is_none() && s.artifacts.desk.is_some() {
+        artifact::fits(s, width)
+    } else {
+        reader::fits(s, width)
+    };
     let reading = if face.is_none() && !s.guided {
         let w = if full { wide.min(width - 24.) } else { wide };
-        result::pane(s, w).or_else(|| reader::pane(s, cx, w))
+        result::pane(s, w)
+            .or_else(|| reader::pane(s, cx, w))
+            .or_else(|| artifact::pane(s, w).filter(|_| !stage))
     } else {
         None
     };
@@ -1055,7 +1090,8 @@ fn desktop(s: &State, cx: &mut Cx<State>) -> El {
                     .h_full()
                     .on_press(|s: &mut State| {
                         s.reader = None;
-                        s.review = None
+                        s.review = None;
+                        s.close_artifact()
                     }),
             )
             .child(
@@ -1226,6 +1262,7 @@ fn pages(s: &State, cx: &Cx<State>, accent: Color) -> El {
         Page::Setup => ("Boot capcomd", setup(s)),
         Page::History => ("Run history", directory(s)),
         Page::Team => return agents::page(s),
+        Page::Artifacts => return library::page(s, cx),
         Page::Detail(k) => (
             match k {
                 "board" | "decisions" => "Run board",

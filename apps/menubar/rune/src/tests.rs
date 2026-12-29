@@ -5708,3 +5708,432 @@ fn a_page_kept_beside_the_users_own_is_the_one_that_opens() {
     let path = crate::view::result::page_path(s.result("r1"));
     assert_eq!(path.as_deref(), Some("/me/recipes/index (new).html"));
 }
+fn calls(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>,
+) -> Vec<(view::artifact::Call, &'static str, String, Value)> {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|c| match c {
+            Command::Call(call, method, path, body) => Some((call, method, path, body)),
+            _ => None,
+        })
+        .collect()
+}
+#[test]
+fn a_service_is_connected_from_the_thread_and_its_link_is_asked_for_once() {
+    let (mut rt, mut rx) = staged("artifact-ask");
+    press(&mut rt, "ask-yes-cna-1");
+    assert!(
+        calls(&mut rx).is_empty(),
+        "nothing to send without its link"
+    );
+    assert!(rt.find("ask-link-cna-1").is_some());
+    press(&mut rt, "ask-yes-cna-1");
+    assert!(calls(&mut rx).is_empty(), "nor with an empty one");
+    rt.update(|s, _| {
+        s.artifacts.links.get_mut("cna-1").unwrap().text = " https://crm.zohomcp.com/x ".into()
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "ask-yes-cna-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].2, "connection-asks/cna-1");
+    assert_eq!(
+        sent[0].3,
+        json!({"allow":true,"url":"https://crm.zohomcp.com/x"})
+    );
+    // The sign-in page opens in the browser, once, and the card says so.
+    let mut waiting = rt.state.artifacts.connections[0].clone();
+    waiting["state"] = json!("waiting");
+    waiting["signinUrl"] = json!("https://accounts.zoho.com/oauth");
+    rt.update(move |s, _| s.apply(Event::Called(sent[0].0.clone(), Ok(waiting))));
+    rt.frame(1. / 60.);
+    assert_eq!(
+        rt.state.artifacts.out,
+        ["https://accounts.zoho.com/oauth".to_owned()]
+    );
+    assert!(shows(&rt, "Finish signing in on the page that opened."));
+    assert!(rt.find("ask-cancel-cna-1").is_some() && rt.find("ask-yes-cna-1").is_none());
+    // Once its link is known, one press is enough; and it can be turned down.
+    let (mut rt, mut rx) = staged("artifact-refused");
+    press(&mut rt, "ask-yes-cna-1");
+    assert_eq!(calls(&mut rx)[0].3, json!({"allow":true}));
+    let (mut rt, mut rx) = staged("artifact-ask");
+    press(&mut rt, "ask-no-cna-1");
+    assert_eq!(calls(&mut rx)[0].3, json!({"allow":false}));
+}
+#[test]
+fn an_artifact_opens_beside_its_thread_and_a_part_of_it_can_be_changed() {
+    use view::artifact::{Call, Why};
+    let (mut rt, mut rx) = staged("artifact-card");
+    press(&mut rt, "artifact-open-art-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].0, Call::Open("art-1".into(), 2, Why::Show));
+    assert_eq!(sent[0].3, json!({"version":2,"seen":true}));
+    assert!(rt.find("artifact-close").is_some());
+    // Pointing stays on, so several parts can be said one after another; each is sent by itself, at once.
+    press(&mut rt, "artifact-change");
+    let part = |at: &str, words: &str| {
+        Some(view::artifact::Part {
+            at: at.into(),
+            words: words.into(),
+        })
+    };
+    let ask = |part, want: &str, after: Option<&str>| view::artifact::Did::Ask {
+        part,
+        want: want.into(),
+        after: after.map(str::to_owned),
+    };
+    let first = ask(part("main > h1", "$61,000"), "Make it green", None);
+    let second = ask(None, "Bigger letters", None);
+    rt.update(move |s, _| {
+        s.did("art-1", first);
+        s.did("art-1", second)
+    });
+    settle(&mut rt);
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].2, "artifacts/art-1/changes");
+    assert_eq!(
+        sent[0].3,
+        json!({"part":{"where":"main > h1","words":"$61,000"},"want":"Make it green"})
+    );
+    assert_eq!(sent[1].3, json!({"want":"Bigger letters"}));
+    assert!(rt.state.artifacts.desk.as_ref().unwrap().pointing);
+    assert!(rt.find("artifact-work").is_some() && shows(&rt, "2 changes at once"));
+    // One is stopped before the daemon had it: it is stopped once it does. The other goes on.
+    let (one, two) = (sent[0].0.clone(), sent[1].0.clone());
+    rt.update(move |s, _| {
+        s.did("art-1", view::artifact::Did::Stop("new-2".into()));
+        let made = |id: &str, want: &str| json!({"artifactId":"art-1","id":id,"part":null,"want":want,"state":"working","says":"Making it green"});
+        s.apply(Event::Called(one, Ok(made("chg-1", "Make it green"))));
+        s.apply(Event::Called(two, Ok(made("chg-2", "Bigger letters"))))
+    });
+    settle(&mut rt);
+    let stopped = calls(&mut rx);
+    assert_eq!(
+        (stopped[0].1, stopped[0].2.as_str()),
+        ("DELETE", "artifacts/art-1/changes/chg-2")
+    );
+    assert_eq!(rt.state.changes_of("art-1").len(), 1);
+    assert!(shows(&rt, "Making it green"));
+    // What is being written isn't lost to a version that comes in meanwhile.
+    let read = |s: &State, n: u64, changes: Value| {
+        let mut all = s.artifacts.all.clone();
+        all[1]["version"] = json!(n);
+        json!({"artifacts":all,"asks":[],"connections":[],"changes":changes})
+    };
+    rt.update(move |s, _| {
+        let draft = |want: &str| view::artifact::Did::Draft {
+            part: None,
+            want: want.into(),
+            after: None,
+        };
+        s.did("art-1", draft("Also"));
+        let done = json!([{"artifactId":"art-1","id":"chg-1","part":null,"want":"Make it green","state":"done","says":"It’s green now","version":3}]);
+        let v = read(s, 3, done);
+        s.apply(Event::Data(Query::Artifacts, Ok(v.clone())));
+        assert_eq!(s.artifacts.desk.as_ref().unwrap().version, 2);
+        s.did("art-1", draft(""));
+        s.apply(Event::Data(Query::Artifacts, Ok(v)));
+        assert_eq!(s.artifacts.desk.as_ref().unwrap().version, 3)
+    });
+    calls(&mut rx);
+    let says = |rt: &Runtime<State>| {
+        let d = rt.state.artifacts.desk.as_ref().unwrap();
+        let all = rt.state.labels(d).0;
+        all.iter()
+            .map(|c| field(c, "says").to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(says(&rt), ["It’s green now"]);
+    // An earlier version that is used again doesn't have it.
+    rt.update(|s, _| {
+        s.artifacts.all[1]["version"] = json!(1);
+        s.artifacts.desk.as_mut().unwrap().version = 1
+    });
+    assert!(says(&rt).is_empty());
+    // One handed over is over with the thread that has it.
+    let handed = |at: &str| json!({"artifactId":"art-1","id":"chg-9","part":null,"want":"More","state":"handed","version":1,"at":at});
+    let now = handed("2999-01-01T00:00:00.000Z");
+    rt.update(move |s, _| s.artifacts.changes.push(now));
+    assert_eq!(says(&rt).len(), 1);
+    let old = handed("2026-01-01T00:00:00.000Z");
+    rt.update(move |s, _| {
+        for r in &mut s.runs {
+            r["state"] = json!("succeeded")
+        }
+        s.agents.clear();
+        *s.artifacts.changes.last_mut().unwrap() = old
+    });
+    assert!(says(&rt).is_empty());
+    rt.update(|s, _| {
+        s.artifacts.changes.pop();
+    });
+    // "Not quite?" says which change it corrects.
+    let more = ask(None, "Darker", Some("chg-1"));
+    rt.update(move |s, _| s.did("art-1", more));
+    assert_eq!(
+        calls(&mut rx).last().unwrap().3,
+        json!({"want":"Darker","after":"chg-1"})
+    );
+    assert_eq!(rt.state.changes_of("art-1").len(), 1);
+    // One too big for a helper is a message in the thread of whoever made it.
+    let body = "on “Orbit rollout” in the artifact “Open deals” (art-1, main > li): Show who owns each deal".to_owned();
+    // The thread shows only the part and the words.
+    let (mut rt, _rx) = staged("artifact-open");
+    let said = body;
+    rt.update(move |s, _| {
+        s.messages = vec![
+            json!({"seq":1,"from":"operator","to":"a1","at":"2026-12-28T10:00:00.000Z","text":said}),
+        ]
+    });
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "Orbit rollout") && shows(&rt, "Show who owns each deal"));
+    assert!(rt.find("artifact-open-art-1").is_some(), "its card stays");
+}
+fn sent_bodies(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> Vec<String> {
+    sent(rx)
+        .iter()
+        .map(|p| field(&p.2, "body").to_owned())
+        .collect()
+}
+#[test]
+fn an_open_artifact_follows_its_newest_version_but_not_from_an_earlier_one() {
+    use view::artifact::{Call, Why};
+    let (mut rt, mut rx) = staged("artifact-open");
+    let newer = |s: &mut State, n: u64| {
+        let mut all = s.artifacts.all.clone();
+        all[1]["version"] = json!(n);
+        let v =
+            json!({"artifacts":all,"asks":s.artifacts.asks,"connections":s.artifacts.connections});
+        s.apply(Event::Data(Query::Artifacts, Ok(v)))
+    };
+    calls(&mut rx);
+    rt.update(move |s, _| newer(s, 3));
+    assert_eq!(
+        calls(&mut rx)[0].0,
+        Call::Open("art-1".into(), 3, Why::Show)
+    );
+    // Reading an earlier one, a new one doesn't take it away.
+    press(&mut rt, "artifact-more");
+    press(&mut rt, "artifact-versions");
+    press(&mut rt, "artifact-version-1");
+    assert_eq!(
+        calls(&mut rx)[0].0,
+        Call::Open("art-1".into(), 1, Why::Show)
+    );
+    rt.update(move |s, _| newer(s, 4));
+    assert!(calls(&mut rx).is_empty());
+    press(&mut rt, "artifact-newest");
+    assert_eq!(
+        calls(&mut rx)[0].0,
+        Call::Open("art-1".into(), 4, Why::Show)
+    );
+    // Deleting can be undone, so it doesn't ask.
+    press(&mut rt, "artifact-more");
+    press(&mut rt, "artifact-delete");
+    let gone = calls(&mut rx);
+    assert_eq!(
+        (gone[0].1, gone[0].2.as_str()),
+        ("DELETE", "artifacts/art-1")
+    );
+    assert!(rt.state.artifacts.desk.is_none());
+}
+#[test]
+fn an_artifact_says_when_it_is_signed_out_or_broken_and_what_to_do() {
+    let (mut rt, mut rx) = staged("artifact-signed-out");
+    assert!(shows(&rt, "Sign in to Zoho CRM to see what’s new"));
+    calls(&mut rx);
+    press(&mut rt, "artifact-signin");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].2.as_str(), &sent[0].3),
+        ("connections/zoho", &json!({"action":"connect"}))
+    );
+    // A service that doesn't answer is waited for, not mended.
+    rt.update(|s, _| {
+        for a in &mut s.artifacts.all {
+            a["problem"] = json!({"code":"away","message":"ECONNREFUSED","missing":false})
+        }
+    });
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "Zoho CRM isn’t answering right now.") && !shows(&rt, "ECONNREFUSED"));
+    assert!(rt.find("artifact-fix").is_none());
+    calls(&mut rx);
+    press(&mut rt, "artifact-again");
+    assert!(calls(&mut rx)[0].2.ends_with("/open"));
+    // One they turned off is theirs to turn on.
+    rt.update(|s, _| {
+        for a in &mut s.artifacts.all {
+            a["uses"] = json!([{"id":"zoho","name":"Zoho CRM","on":false}])
+        }
+    });
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "Zoho CRM is turned off here.") && rt.find("artifact-fix").is_none());
+    press(&mut rt, "artifact-turn-on");
+    let on = calls(&mut rx);
+    assert!(
+        on.iter()
+            .any(|c| c.1 == "PATCH" && c.3 == json!({"off":[]}))
+    );
+    let (mut rt, mut rx) = staged("artifact-broken");
+    assert!(shows(&rt, "Open deals stopped working"));
+    press(&mut rt, "artifact-fix");
+    let body = &sent_bodies(&mut rx)[0];
+    assert!(
+        body.contains("art-1") && body.contains("Zoho renamed a field it reads."),
+        "{body}"
+    );
+    // Another thread puts it away.
+    rt.update(|s, _| s.open("r2".into()));
+    assert!(rt.state.artifacts.desk.is_none());
+}
+
+#[test]
+fn a_page_leaves_for_the_browser_only_when_the_person_says_so() {
+    use view::artifact::whither;
+    assert_eq!(
+        whither("https://zoho.com@evil.example/x").as_deref(),
+        Some("Open evil.example in your browser?")
+    );
+    let long = format!("https://evil.example/?{}", "a".repeat(200));
+    assert!(whither(&long).unwrap().contains("also sends it text"));
+    assert_eq!(whither("file:///etc/hosts"), None);
+    let (mut rt, _rx) = staged("artifact-open");
+    let ask = |rt: &mut Runtime<State>| {
+        rt.update(|s, _| {
+            s.artifacts.desk.as_mut().unwrap().leaving = Some("https://crm.zoho.com/deal/1".into())
+        });
+        rt.frame(1. / 60.);
+        assert!(shows(rt, "Open crm.zoho.com in your browser?"));
+        assert!(rt.state.artifacts.out.is_empty());
+    };
+    ask(&mut rt);
+    press(&mut rt, "artifact-stay");
+    assert!(rt.state.artifacts.out.is_empty());
+    ask(&mut rt);
+    press(&mut rt, "artifact-leave");
+    assert!(rt.state.artifacts.desk.as_ref().unwrap().leaving.is_none());
+}
+#[test]
+fn an_open_page_is_read_again_only_once_a_change_is_in() {
+    use view::artifact::Call;
+    let (mut rt, mut rx) = staged("artifact-open");
+    rt.update(|s, _| {
+        for a in &mut s.artifacts.all {
+            a["uses"] = json!([{"id":"zoho","name":"Zoho CRM","on":false}]);
+            a["problem"] = json!({"code":"broken","message":"x","missing":false})
+        }
+    });
+    rt.frame(1. / 60.);
+    calls(&mut rx);
+    press(&mut rt, "artifact-turn-on");
+    let sent = calls(&mut rx);
+    assert!(sent.iter().any(|c| c.1 == "PATCH") && !sent.iter().any(|c| c.2.ends_with("/open")));
+    rt.update(|s, _| s.called(Call::Patch("art-1".into()), Ok(json!({}))));
+    assert!(calls(&mut rx).iter().any(|c| c.2.ends_with("/open")));
+}
+
+#[test]
+fn the_library_puts_what_waits_first_and_clears_it_once_it_is_dealt_with() {
+    use view::library::{Wait, waits};
+    let (mut rt, mut rx) = staged("library");
+    let all: Vec<_> = waits(&rt.state)
+        .iter()
+        .map(|(a, _)| field(a, "id").to_owned())
+        .collect();
+    assert_eq!(all, ["art-1", "art-2", "art-3"], "the question first");
+    calls(&mut rx);
+    // One click opens the page, over the whole window.
+    press(&mut rt, "library-art-1");
+    assert!(rt.state.stage_full());
+    assert!(shows(&rt, "Should I keep closed deals?"));
+    sent(&mut rx);
+    press(&mut rt, "artifact-answer-1");
+    let said = sent_all(&mut rx);
+    assert!(said.contains("Only open ones"), "{said}");
+    rt.update(|s, _| {
+        s.approvals.clear();
+        s.busy = false
+    });
+    settle(&mut rt);
+    assert!(shows(&rt, "Done. 2 more wait on you"));
+    press(&mut rt, "artifact-next");
+    assert_eq!(rt.state.artifacts.desk.as_ref().unwrap().id, "art-2");
+    assert!(rt.state.stage_full() && shows(&rt, "Shows who owns each deal"));
+    // Having looked is enough for a change; its note stays while it is open.
+    rt.update(|s, _| s.artifacts.all[1]["seen"] = json!({"version":2,"at":""}));
+    settle(&mut rt);
+    assert!(shows(&rt, "Shows who owns each deal"));
+    assert_eq!(waits(&rt.state).len(), 1);
+    assert!(matches!(waits(&rt.state)[0].1, Wait::Unsent(_)));
+    press(&mut rt, "artifact-out");
+    assert!(rt.state.artifacts.desk.is_none() && rt.state.page == Page::Artifacts);
+}
+fn sent_all(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Command>) -> String {
+    sent(rx)
+        .iter()
+        .map(|p| format!("{} {}", p.1, p.2))
+        .collect()
+}
+#[test]
+fn a_page_from_the_library_keeps_the_sidebar_if_the_last_one_did() {
+    let (mut rt, _rx) = staged("library");
+    press(&mut rt, "library-art-1");
+    press(&mut rt, "artifact-size");
+    assert!(rt.state.staged() && !rt.state.stage_full());
+    press(&mut rt, "artifact-out");
+    press(&mut rt, "library-art-2");
+    assert!(!rt.state.stage_full());
+    press(&mut rt, "artifact-size");
+    // The sidebar's own button does the same.
+    press(&mut rt, "sidebar");
+    assert!(rt.state.staged() && !rt.state.stage_full());
+    // In a thread, full screen goes back beside it.
+    let (mut rt, _rx) = staged("artifact-open");
+    press(&mut rt, "artifact-size");
+    assert!(rt.state.stage_full());
+    press(&mut rt, "artifact-out");
+    assert!(rt.state.artifacts.desk.is_some() && !rt.state.staged());
+}
+#[test]
+fn the_library_stays_readable_with_hundreds_and_finds_one_by_its_name() {
+    let (mut rt, _rx) = staged("library-many");
+    let drawn = view::library::pictured(&rt.state).len();
+    assert!(drawn < 60, "{drawn} of 212");
+    press(&mut rt, "library-stack-r5");
+    assert_eq!(view::library::pictured(&rt.state).len(), 12);
+    press(&mut rt, "library-back");
+    press(&mut rt, "library-filter");
+    press(&mut rt, "library-project-orchard");
+    let only = |s: &State| {
+        view::library::pictured(s).iter().all(|id| {
+            let a = s.artifacts.all.iter().find(|a| field(a, "id") == id);
+            field(a.unwrap(), "project").contains("orchard")
+        })
+    };
+    assert!(only(&rt.state));
+    let (mut rt, _rx) = staged("library");
+    rt.update(|s, _| s.query = rune::TextEdit::new("harvest"));
+    assert_eq!(view::library::pictured(&rt.state), ["art-5"]);
+    rt.update(|s, _| s.query = rune::TextEdit::new("invoices"));
+    settle(&mut rt);
+    press(&mut rt, "library-ask");
+    assert_eq!(rt.state.page, Page::Home);
+    assert_eq!(rt.state.goal.text, "Make me a page: invoices");
+}
+#[test]
+fn a_deleted_artifact_can_be_put_back_from_its_thread_and_the_library() {
+    let (mut rt, mut rx) = staged("library-menu");
+    calls(&mut rx);
+    press(&mut rt, "library-delete");
+    assert_eq!(calls(&mut rx)[0].1, "DELETE");
+    assert!(rt.find("library-art-1").is_none());
+    press(&mut rt, "library-bin");
+    press(&mut rt, "artifact-restore-art-1");
+    assert_eq!(calls(&mut rx)[0].2, "artifacts/art-1/restore");
+    let (mut rt, mut rx) = staged("artifact-deleted");
+    assert!(shows(&rt, "Open deals was deleted"));
+    calls(&mut rx);
+    press(&mut rt, "artifact-restore-art-1");
+    assert_eq!(calls(&mut rx)[0].2, "artifacts/art-1/restore");
+}

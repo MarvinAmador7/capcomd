@@ -754,6 +754,7 @@ pub(super) fn feed(s: &State, a: &Value, items: &[Value], before: Option<u64>) -
     } else {
         None
     };
+    let mut made = super::artifact::cards(s, s.run_of(id), id, root, &all);
     let copied = |key: &str| s.copied.as_ref().is_some_and(|c| c.0 == key);
     let mut speaking = false;
     let mut said_last = "";
@@ -1103,6 +1104,13 @@ pub(super) fn feed(s: &State, a: &Value, items: &[Value], before: Option<u64>) -
                 spoken(None, result::card(s, s.run_of(id)))
                     .pt(8.)
                     .key(format!("result-row-{id}")),
+            );
+        }
+        for (n, (_, card)) in made.extract_if(.., |(at, _)| *at == i).enumerate() {
+            past.push_child(
+                spoken(None, card)
+                    .pt(8.)
+                    .key(format!("artifact-row-{id}-{i}-{n}")),
             );
         }
     }

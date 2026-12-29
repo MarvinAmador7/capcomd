@@ -373,8 +373,10 @@ impl State {
     /// Opening a thread lets go of pictures, but not of the ones just sent to it.
     pub fn forget_pictures(&mut self) {
         let own = &self.files.own;
-        self.pictures
-            .retain(|k, p| p.is_ready() && own.iter().any(|(a, b)| a == k || b == k));
+        self.pictures.retain(|k, p| {
+            p.is_ready()
+                && (k.starts_with("artifact/") || own.iter().any(|(a, b)| a == k || b == k))
+        });
     }
     pub fn want_picture(&mut self, path: String) {
         if !self.pictures.contains_key(&path) {

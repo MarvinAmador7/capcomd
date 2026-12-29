@@ -46,6 +46,8 @@ struct Folder<'a> {
     current: bool,
     /// Newest first: whether it is the open one, where it stands, its row.
     threads: Vec<(bool, Stand, El)>,
+    /// What agents made there, newest first.
+    made: Vec<&'a Value>,
 }
 impl<'a> Folder<'a> {
     fn new(id: &'a str, repo: &'a str, name: &'a str) -> Self {
@@ -55,6 +57,7 @@ impl<'a> Folder<'a> {
             name,
             current: false,
             threads: vec![],
+            made: vec![],
         }
     }
 }
@@ -136,7 +139,27 @@ fn folder(s: &State, f: Folder) -> El {
     let all = s.older.contains(f.id);
     let (busy, done): (Vec<_>, Vec<_>) = f.threads.into_iter().partition(|t| t.1.live());
     let total = done.len();
-    let mut list = col().w_full().gap(1.).pl(10.);
+    let others = f.made.len().saturating_sub(artifact::LISTED);
+    let mut list = col()
+        .w_full()
+        .gap(1.)
+        .pl(10.)
+        .children((f.made.into_iter().take(artifact::LISTED)).map(|a| artifact::entry(s, a)))
+        .children((others > 0).then(|| {
+            let to = f.name.to_owned();
+            let words = format!("{others} more in Artifacts");
+            button(
+                line()
+                    .h(26.)
+                    .pl(36.)
+                    .pr(8.)
+                    .child(label(&words, 11.5, 480., DIM)),
+                format!("folder-artifacts-{id}"),
+                &words,
+                false,
+            )
+            .on_press(move |s: &mut State| s.library_of(&to))
+        }));
     for (_, _, thread) in busy {
         list = list.child(thread)
     }
@@ -186,6 +209,11 @@ pub(super) fn away(s: &State) -> f32 {
 pub(super) fn rail(s: &State, full: bool) -> El {
     let mut folders: Vec<Folder> = vec![];
     let mut pinned: Vec<(usize, El)> = vec![];
+    let mut homes: std::collections::HashMap<&str, &str> = Default::default();
+    let mut by_run: std::collections::HashMap<&str, Vec<&Value>> = Default::default();
+    for a in &s.artifacts.all {
+        by_run.entry(field(a, "runId")).or_default().push(a)
+    }
     for r in s.runs.iter().filter(|r| r["archived"] != true) {
         let id = field(r, "id");
         let current = s.run == id && s.page == Page::Run;
@@ -216,6 +244,25 @@ pub(super) fn rail(s: &State, full: bool) -> El {
         let folder = &mut folders[at];
         folder.current |= current;
         folder.threads.push((current, stand, thread));
+        for a in by_run.get(id).into_iter().flatten() {
+            homes.insert(field(a, "id"), folder.id);
+        }
+    }
+    // The ones last looked at first.
+    let mut made: Vec<_> = s.artifacts.all.iter().collect();
+    made.sort_by_key(|a| {
+        let at = [field(&a["seen"], "at"), field(a, "createdAt")];
+        std::cmp::Reverse(at.into_iter().max().unwrap_or("").to_owned())
+    });
+    for a in made {
+        let home = homes.get(field(a, "id")).copied();
+        let project = field(a, "project");
+        if let Some(f) = folders.iter_mut().find(|f| match home {
+            Some(id) => f.id == id,
+            None => f.id == project || f.repo == project,
+        }) {
+            f.made.push(a)
+        }
     }
     // The folder a new thread would start in shows before its first one.
     let chosen = s.folder();
@@ -256,6 +303,16 @@ pub(super) fn rail(s: &State, full: bool) -> El {
                 s.page == Page::Team,
                 (s.count() > 0).then(|| label(s.count().to_string(), 12., 600., AMBER)),
                 |s| s.go(Page::Team),
+            ))
+            .child(place_row(
+                "artifacts",
+                "Artifacts",
+                &library::SHELVES,
+                s.page == Page::Artifacts,
+                Some(library::waits(s).len())
+                    .filter(|n| *n > 0)
+                    .map(|n| label(n.to_string(), 12., 600., AMBER)),
+                |s| s.go(Page::Artifacts),
             ))
             .child(place_row(
                 "history",

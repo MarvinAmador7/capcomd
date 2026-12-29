@@ -398,6 +398,14 @@ static ALL: &[Action] = &[
         .words("team profiles feed needs you")
         .menu("View", "Agents"),
     Action::new(
+        "artifacts",
+        &library::SHELVES,
+        |_| "Artifacts",
+        |s, _| s.go(Page::Artifacts),
+    )
+    .words("pages dashboards library made")
+    .menu("View", "Artifacts"),
+    Action::new(
         "history",
         &HISTORY,
         |_| "Run history",

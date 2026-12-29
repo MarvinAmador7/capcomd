@@ -309,6 +309,22 @@ impl Look {
         window(&self.drawn(Mood::Rest), cell, 2..12, 6..13)
     }
 }
+/// The dots of a face, for a page to draw: 14 by 14, each `rrggbbaa`.
+pub fn dots(v: &Value) -> String {
+    let all = [
+        "head",
+        "ears",
+        "blush",
+        "eyes",
+        "mouth",
+        "antenna",
+        "accessory",
+    ];
+    paint(&Look::of(v).0, &all, None)
+        .iter()
+        .map(|c| format!("{c:08x}"))
+        .collect()
+}
 fn hex(v: &Value) -> u32 {
     u32::from_str_radix(v.as_str().unwrap_or("").trim_start_matches('#'), 16).unwrap_or_default()
 }

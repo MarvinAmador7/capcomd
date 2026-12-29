@@ -186,8 +186,9 @@ pub fn tick(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if let Some(thread) = s.to_latest.take() {
         tx.scroll_to_bottom(thread)
     }
+    let shown = crate::view::artifact::tick(s, tx);
     if s.pace.replies.is_empty() && s.pace.answered.is_empty() {
-        return false;
+        return shown;
     }
     let dt = (clock - s.pace.clock).clamp(0., 0.05);
     let (mut changed, mut waiting) = (false, false);
@@ -247,7 +248,7 @@ pub fn tick(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     if waiting {
         tx.wake_after(std::time::Duration::from_millis(8))
     }
-    changed
+    changed || shown
 }
 
 #[cfg(test)]

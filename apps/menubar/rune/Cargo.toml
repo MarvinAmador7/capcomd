@@ -20,6 +20,8 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 percent-encoding = "2"
 unicode-normalization = "0.1"
+capcomd-web = { path = "web" }
+
 [profile.release]
 strip = "debuginfo"
 

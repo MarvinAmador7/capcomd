@@ -97,6 +97,10 @@ fn other_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 s.review = None
             } else if s.reader.is_some() {
                 s.reader = None
+            } else if s.artifacts.desk.is_some() {
+                s.leave_stage()
+            } else if s.page == Page::Artifacts && s.artifacts.library.stack.is_some() {
+                s.artifacts.library.stack = None
             } else if s.face.is_some() {
                 s.face = None
             } else if s.page == Page::Run && s.overview != Overview::Tasks && (s.peek || s.docked())
@@ -322,9 +326,9 @@ fn main() {
     let app = view::search::actions::menus()
         .into_iter()
         .fold(app, |app, item| app.menu_item(item));
-    let tx = client::start(client::Connection::new(), move |e| {
-        handle.update(move |s, tx| hear(s, e, tx))
-    });
+    let conn = client::Connection::new();
+    let store = conn.preferences().with_file_name("pictures");
+    let tx = client::start(conn, move |e| handle.update(move |s, tx| hear(s, e, tx)));
     let tray = if backdrop {
         None
     } else {
@@ -336,6 +340,7 @@ fn main() {
         .init(move || {
             let mut s = State::new();
             s.tray = status;
+            s.artifacts.store = Some(store);
             s.notifications_available = notifications;
             s.app = Some(window);
             s.tx = Some(tx);
