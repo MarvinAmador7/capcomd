@@ -8,7 +8,7 @@
 //! bar and its line in Settings › Shortcuts all come from that one entry.
 pub(crate) mod actions;
 mod sources;
-mod text;
+pub(super) mod text;
 use super::*;
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -441,7 +441,7 @@ fn caps(keys: &str) -> El {
         .children(keys.split("").filter(|k| !k.trim().is_empty()).map(cap))
 }
 /// Words with what was typed picked out.
-fn found_in(t: &str, words: &[&str], size: f32, weight: f32, color: u32) -> El {
+pub(super) fn found_in(t: &str, words: &[&str], size: f32, weight: f32, color: u32) -> El {
     let (mut spans, mut from) = (vec![], 0);
     for r in text::spots(t, words) {
         spans.push(rune::Span::new(from, r.start));

@@ -217,6 +217,8 @@ fn settings_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     match event.key {
         Key::Command('[') => s.navigate_settings(true),
         Key::Command(']') => s.navigate_settings(false),
+        Key::Escape if view::settings_escape(s) => (),
+        Key::Enter if view::settings_enter(s) => (),
         Key::Command('w') | Key::Escape => tx.close_window(),
         _ => return false,
     }
@@ -314,6 +316,8 @@ fn main() {
         !backdrop && client::arg("-capcomd.socketPath").is_none() && rune_notify::available();
     if notifications {
         notices::listen(window.clone());
+        let heard = window.clone();
+        rune_notify::on_permission_change(move |p| notices::heard(&heard, p));
     }
     let app = view::search::actions::menus()
         .into_iter()

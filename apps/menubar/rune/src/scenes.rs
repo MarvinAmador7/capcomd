@@ -5,6 +5,28 @@ use serde_json::{Value, json};
 
 type Scene = (&'static str, fn(&mut State));
 pub const ALL: &[Scene] = &[
+    ("set-guide", |s| {
+        settings(s, "accounts");
+        s.guided = true;
+        s.page = Page::Crew
+    }),
+    ("set-status", |s| settings(s, "status")),
+    ("set-offline", |s| settings(s, "offline")),
+    ("set-general", |s| settings(s, "general")),
+    ("set-notifications", |s| settings(s, "notifications")),
+    ("set-interface", |s| settings(s, "interface")),
+    ("set-shortcuts", |s| settings(s, "shortcuts")),
+    ("set-threads", |s| settings(s, "threads")),
+    ("set-accounts", |s| settings(s, "accounts")),
+    ("set-mac", |s| settings(s, "mac")),
+    ("set-docker", |s| settings(s, "docker")),
+    ("set-docker-new", |s| settings(s, "docker-new")),
+    ("set-cloud", |s| settings(s, "cloud")),
+    ("set-cloud-new", |s| settings(s, "cloud-new")),
+    ("set-cloud-org", |s| settings(s, "cloud-org")),
+    ("set-about", |s| settings(s, "about")),
+    ("set-find", |s| settings(s, "find")),
+    ("set-menu", |s| settings(s, "menu")),
     ("home", home),
     ("home-empty", empty),
     ("home-tabs", tabs),
@@ -2244,4 +2266,96 @@ fn result_review(s: &mut State) {
     s.messages = vec![
         json!({"seq":1,"from":"operator","to":"a1","at":"08","text":"@Alba, about line 13 of `src/pay/card.ts` (`if (!digits) return null;`): why null here?"}),
     ];
+}
+
+/// Settings, one page or state at a time.
+fn settings(s: &mut State, which: &str) {
+    home(s);
+    s.page = Page::Settings;
+    s.online = true;
+    s.notifications_available = true;
+    s.prefs.sandbox = "host".into();
+    s.options = json!({
+        "drivers":[
+            {"provider":"claude","label":"Claude Code","models":[{"id":"claude-opus-5-5","name":"Opus 5.5"},{"id":"claude-sonnet-5-5","name":"Sonnet 5.5"}],
+             "efforts":["low","medium","high","xhigh"],"sandboxes":{"host":{"available":true},"docker":{"available":true},"boxd":{"available":true}}},
+            {"provider":"codex","label":"Codex","models":[],"efforts":["low","high"],"sandboxes":{"host":{"available":true}}},
+            {"provider":"fx","label":"fx","models":[],"efforts":[],"sandboxes":{"host":{"available":false,"reason":"fx isn’t installed on this Mac"}}}],
+        "sandboxes":[{"name":"host","available":true,"default":true},{"name":"docker","available":true},{"name":"boxd","available":true}]});
+    let login = |p: &str, at: &str, on: bool| json!({"provider":p,"sandbox":at,"loggedIn":on,"how":if on {"plan"} else {""}});
+    s.details.insert("logins", json!({"logins":[login("claude","docker",true),login("claude","boxd",true),login("codex","docker",false),login("codex","boxd",false)]}));
+    s.details.insert(
+        "logins?provider=fx",
+        json!({"logins":[login("fx","docker",false),login("fx","boxd",false)]}),
+    );
+    s.details.insert("health", json!({"version":"0.16.0"}));
+    s.details.insert(
+        "service",
+        json!({"installed":true,"loaded":true,"atLogin":true}),
+    );
+    s.details.insert("environments", json!({"environments":[
+        {"sandbox":"docker","status":"ready","versions":{"claude":"2.1.352","codex":"0.144.1","fx":"1.9.0"},"builtAt":"2026-12-24T10:00:00Z"},
+        {"sandbox":"boxd","status":"failed","versions":{},"builtAt":null}]}));
+    let life = json!({"id":"idleLifetime","editable":true,"value":"14400","choices":[{"value":"3600","label":"1 hour"},{"value":"14400","label":"4 hours"}]});
+    let sleep = json!({"id":"parkedRetention","editable":true,"value":"86400","choices":[{"value":"86400","label":"1 day"}]});
+    s.details.insert("sandboxes/host", json!({"rev":"1","settings":[{"id":"agentPermissions","editable":true,"value":"full","choices":[{"value":"full","label":"Full access"},{"value":"agent","label":"Agent"}]},life]}));
+    s.details.insert(
+        "sandboxes/docker",
+        json!({"rev":"1","settings":[life, sleep]}),
+    );
+    s.details.insert(
+        "sandboxes/boxd",
+        json!({"rev":"1","settings":[life, sleep]}),
+    );
+    let run = s.runs.first().map(|r| r["id"].clone()).unwrap_or_default();
+    let agent = |id: &str, role: &str, state: &str| json!({"id":id,"state":state,"owner":{"kind":"agent","runId":run,"role":role,"task":"Add the fig page"},"createdAt":"2026-12-26T09:00:00Z","actions":[]});
+    let left = json!({"id":"relay-old","state":"orphaned","owner":null,"createdAt":"2026-12-21T09:00:00Z","actions":["delete"],"confirm":"Delete this machine? No agent is using it."});
+    s.details.insert("sandboxes/host/resources", json!({"resources":[agent("a","planner","running"),agent("b","worker","running"),agent("c","worker","parked"),agent("d","worker","parked")]}));
+    s.details.insert(
+        "sandboxes/docker/resources",
+        json!({"resources":[agent("e","worker","running"),left]}),
+    );
+    s.details.insert(
+        CLOUD,
+        json!({"state":"connected","org":"Orchard Labs","user":"marta"}),
+    );
+    s.section = match which {
+        "status" | "offline" => section::STATUS,
+        "general" => section::GENERAL,
+        "notifications" => section::NOTIFICATIONS,
+        "interface" | "menu" => section::INTERFACE,
+        "shortcuts" => section::SHORTCUTS,
+        "threads" => section::THREADS,
+        "accounts" => section::ACCOUNTS,
+        "mac" => section::MAC,
+        "docker" | "docker-new" => section::DOCKER,
+        "about" => section::ABOUT,
+        "find" => section::GENERAL,
+        _ => section::CLOUD,
+    };
+    match which {
+        "offline" => {
+            s.online = false;
+            s.offline.clear()
+        }
+        "general" => s.prefs.capped = true,
+        "notifications" => s.permission_denied = true,
+        "accounts" => s.prefs.sandbox = "docker".into(),
+        "docker-new" => {
+            s.prefs.sandbox = "docker".into();
+            s.details.insert("environments", json!({"environments":[{"sandbox":"docker","status":"missing","versions":{},"builtAt":null}]}));
+            s.sure = Some("delete-relay-old".into())
+        }
+        "cloud-new" => {
+            s.options["sandboxes"][2]["available"] = json!(false);
+            s.details.insert(CLOUD, json!({"state":"idle"}));
+        }
+        "cloud-org" => {
+            s.options["sandboxes"][2]["available"] = json!(false);
+            s.details.insert(CLOUD, json!({"state":"choose-org","orgs":[{"id":"1","name":"Orchard Labs"},{"id":"2","name":"Personal"}]}));
+        }
+        "find" => s.settings_query = rune::TextEdit::new("delete"),
+        "menu" => s.setting_menu = Some("nav".into()),
+        _ => (),
+    }
 }

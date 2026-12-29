@@ -16,7 +16,7 @@ test('the place is one switch, in line with the model button', { tags: ['place']
   await maybeShot(app, 'place-switch');
 });
 
-test('turning to Cloud without a boxd key opens Settings on Accounts', { tags: ['place', 'settings'] }, async ({ app, screen, desktop }) => {
+test('turning to Cloud without a boxd key opens Settings on Cloud', { tags: ['place', 'settings'] }, async ({ app, screen, desktop }) => {
   await openConnected(app, screen, { project: 'plain' });
   const place = appWindow(screen).getByTestId('place');
   await expect(place).toHaveValue(/^(Local|Isolated)$/);
@@ -25,6 +25,6 @@ test('turning to Cloud without a boxd key opens Settings on Accounts', { tags: [
   await expect(place).toHaveValue('Local');
   const settings = await desktop.waitForWindow(() => place.tap());
   expect(await settings.title()).toMatch(/settings/i);
-  await expect(screen.getByTestId('settings-title')).toContainText('Accounts');
+  await expect(screen.getByTestId('settings-title')).toContainText('Cloud');
   await maybeShot(app, 'cloud-opens-accounts');
 });

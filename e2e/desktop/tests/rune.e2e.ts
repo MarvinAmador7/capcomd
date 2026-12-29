@@ -180,12 +180,12 @@ test.describe('Rune desktop', { tags: ['smoke'] }, () => {
     await expect(screen.getByRole('textbox', 'Find a run by title or ID')).toBeVisible();
     await screen.getByRole('button', 'Settings').tap();
     await screen.getByRole('button', 'Interface').tap();
-    await screen.getByRole('button', 'Sidebar Left').tap();
+    await screen.getByRole('radio', 'Sidebar left').tap();
     await maybeShot(app, 'rune-settings');
-    await screen.getByRole('button', 'Tabs Above').tap();
+    await screen.getByRole('radio', 'Tabs above').tap();
     await expect(screen.getByTestId('settings-title')).toContainText('Interface');
     await screen.getByTestId('settings-page-accounts').tap();
-    await screen.getByTestId('login-claude-main').tap();
+    await screen.getByTestId('login-claude-docker').tap();
     await expect(screen.getByText(/Automatic sign-in is unavailable/)).toBeVisible();
   });
   test('the sidebar layout reaches every page beside the goal', async ({ app, screen, desktop }) => {
@@ -210,6 +210,7 @@ test.describe('Rune desktop', { tags: ['smoke'] }, () => {
     await app.open();
     const win = appWindow(screen);
     await desktop.waitForWindow(() => win.getByTestId('settings').tap());
+    await screen.getByTestId('settings-page-about').tap();
     await screen.getByTestId('guide').tap();
     await win.getByTestId('guide-start').waitFor();
     await maybeShot(app, 'rune-welcome');
@@ -305,6 +306,7 @@ test.describe('Rune desktop', { tags: ['smoke'] }, () => {
       await app.open();
       const win = appWindow(screen);
       await desktop.waitForWindow(() => win.getByTestId('settings').tap());
+      await screen.getByTestId('settings-page-about').tap();
       await screen.getByTestId('guide').tap();
       await win.getByTestId('guide-start').tap();
       await win.getByTestId('finish').tap();

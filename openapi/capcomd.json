@@ -1343,6 +1343,17 @@
                     "maxLength": 200,
                     "description": "Instead of path: make a new, empty folder with this name in ~/Projects (CAPCOMD_PROJECTS_DIR). A name that is taken gets a number"
                   },
+                  "budgetUsd": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "With name: a spend cap per run in USD, kept only when one of its agents bills an API key"
+                  },
+                  "parent": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "With name: the folder to make it in, instead of ~/Projects. It is made when it isn't there"
+                  },
                   "allow": {
                     "type": "array",
                     "maxItems": 200,
@@ -14573,6 +14584,10 @@
                     "loaded": {
                       "type": "boolean",
                       "description": "launchd (systemd) has it loaded: it starts capcomd at login and restarts it when it crashes"
+                    },
+                    "atLogin": {
+                      "type": "boolean",
+                      "description": "It starts at login; false when it was installed with --no-login"
                     },
                     "installCommand": {
                       "type": "string",

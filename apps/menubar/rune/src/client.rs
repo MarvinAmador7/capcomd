@@ -135,9 +135,15 @@ impl Connection {
 
     fn login(&self, provider: &str, place: &str) -> Result<()> {
         self.check_login_connection()?;
-        if !matches!(provider, "claude" | "codex" | "fx") || !matches!(place, "docker" | "boxd") {
+        if !matches!(provider, "claude" | "codex" | "fx" | "env")
+            || !matches!(place, "docker" | "boxd")
+        {
             return Err("Unknown account or sandbox.".into());
         }
+        let task = match provider {
+            "env" => format!("env build --sandbox {place}"),
+            _ => format!("auth login {provider} --sandbox {place}"),
+        };
         // The script contains no credentials. The provider CLI handles sign-in
         // in an interactive login shell, and the daemon reports the result.
         use std::os::unix::fs::DirBuilderExt;
@@ -150,7 +156,11 @@ impl Connection {
             .mode(0o700)
             .create(&dir)
             .map_err(err)?;
-        let path = dir.join("Sign in.command");
+        let path = dir.join(if provider == "env" {
+            "Set up.command"
+        } else {
+            "Sign in.command"
+        });
         let launch = || -> Result<()> {
             let mut script = fs::OpenOptions::new()
                 .create_new(true)
@@ -163,12 +173,12 @@ impl Connection {
                 r#"#!/bin/zsh -l
 /bin/rm -f -- "$0"
 /bin/rmdir -- "$0:h"
-capcomd auth login {provider} --sandbox {place}
+capcomd {task}
 rc=$?
 if (( rc == 0 )); then
     echo 'Done. You can close this window.'
 else
-    echo "Sign-in failed (exit $rc)."
+    echo "That failed (exit $rc)."
 fi
 exit $rc"#
             )
@@ -656,7 +666,10 @@ async fn dispatch(conn: Connection, sink: Sink, mut rx: mpsc::UnboundedReceiver<
                 tokio::spawn(async move {
                     let method = match action {
                         crate::Action::Rename if value.is_null() => "DELETE",
-                        crate::Action::Rename | crate::Action::Profile(..) => "PUT",
+                        crate::Action::Disconnect => "DELETE",
+                        crate::Action::Rename | crate::Action::Profile(..) | crate::Action::Key => {
+                            "PUT"
+                        }
                         crate::Action::Sandbox(_) => "PATCH",
                         _ => "POST",
                     };

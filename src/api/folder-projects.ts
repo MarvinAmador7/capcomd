@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { planProject, ProjectWriteError, suggestCheck, writeProject, type ProjectValues } from "../config/project-setup";
+import { budgetCap, planProject, ProjectWriteError, suggestCheck, writeProject, type ProjectValues } from "../config/project-setup";
 import { addProject, readProjects, samePath } from "../config/projects";
 import { projectConfigPath, readConfig, userConfigPath, writeConfig } from "../config/store";
 import { folderAt, folderOfRepo, lookAtFolder, makeFolder, type Folder } from "../folders/store";
@@ -44,14 +44,16 @@ export const projectsDir = (env: Env) => resolve(env.CAPCOMD_PROJECTS_DIR || joi
 /** A folder name from what the user typed: what Finder and a terminal both take. */
 export const folderName = (s: string) => s.normalize("NFC").replace(/[\u0000-\u001f/\\:*?"<>|]+/g, "-").replace(/\s+/g, " ").replace(/^[\s.-]+|[\s.-]+$/g, "").slice(0, 60);
 
-export async function openFolder(input: { path?: string; name?: string; allow?: string[] }, deps: ProjectDeps, inspect: (path: string) => Promise<ProjectInspection>): Promise<FolderOutcome> {
+export async function openFolder(input: { path?: string; name?: string; parent?: string; budgetUsd?: number; allow?: string[] }, deps: ProjectDeps, inspect: (path: string) => Promise<ProjectInspection>): Promise<FolderOutcome> {
 	const env = deps.env;
 	let dir: string, created = false;
 	if (input.name !== undefined) {
 		const name = folderName(input.name);
 		if (!name) return { ok: false, status: 422, code: "invalid", field: "name", message: "Give the project a name." };
-		const parent = projectsDir(env);
-		mkdirSync(parent, { recursive: true });
+		const parent = input.parent ? resolve(input.parent) : projectsDir(env);
+		try { mkdirSync(parent, { recursive: true }); } catch {
+			return { ok: false, status: 422, code: "invalid", field: "parent", message: `capcomd can't make a folder in ${parent}.` };
+		}
 		// mkdir says who got the name: two projects asked for at once never share a folder.
 		for (let i = 1; ; i++) {
 			dir = join(parent, i > 1 ? `${name}-${i}` : name);
@@ -70,7 +72,7 @@ export async function openFolder(input: { path?: string; name?: string; allow?: 
 	const had = folderAt(root, env);
 	const { folder, repo } = await makeFolder(root, { results: created ? "straight" : had?.results ?? "ask", ...(input.allow ? { allow: [...new Set(input.allow)] } : {}) }, env);
 	const agents = i.suggestedAgents;
-	const plan = planProject({ dir: root, repo, mode: "direct", target: "main", check: i.values?.check ?? suggestCheck(root) ?? "", agents, authOf: (a) => i.agents.find((x) => x.provider === a)?.auth ?? "subscription", cap: null });
+	const plan = planProject({ dir: root, repo, mode: "direct", target: "main", check: i.values?.check ?? suggestCheck(root) ?? "", agents, authOf: (a) => i.agents.find((x) => x.provider === a)?.auth ?? "subscription", cap: created && input.budgetUsd && agents.some((a) => i.agents.find((x) => x.provider === a)?.auth === "apikey") ? budgetCap(input.budgetUsd) : null });
 	plan.patch.folder = folder;
 	let w;
 	try { w = writeProject(plan, { strict: true, env }); } catch (e) {

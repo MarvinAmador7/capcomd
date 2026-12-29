@@ -22,7 +22,7 @@ then **System Settings › Privacy & Security › Open Anyway** next to "capcomd
 
 ## First run
 
-Choose **Get started** to check the connection, choose a crew and set up your first project. You can skip the project and come back through **Settings → General → Replay onboarding**.
+Choose **Get started** to check the connection, choose a crew and set up your first project. You can skip the project and come back through **Settings → About → Introduction**.
 
 Start the daemon and pair this Mac from the connection screen if needed. Pairing runs `capcomd clients pair --app mac-app --json`. It replaces any previous pairing for that client. The app reads `CAPCOMD_TOKEN` or the private file `$CAPCOMD_HOME/app-token`. The default home is `~/.capcomd`. Rune preferences live in `desktop.json` beside the token. The previous app's UI preferences are separate.
 
@@ -60,9 +60,12 @@ In **Agents**, select **Details** to open a member's page: give them a task, pre
 
 When a project keeps its agents' words inside their profiles, **Agents** offers to move them into `SOUL.md` files. **See the move** shows each file before and after; nothing changes until you choose **Move all**.
 
-Changes save as you make them, in the profile's own file; press its name to find it in Finder. **Settings → Runs** shows the settings for Docker and Cloud. In **Settings → Accounts**, expand **Places** for an AI and choose **Log In…** to sign in through Terminal. The app checks login status for up to ten minutes. With an overridden connection, copy the command and run it in the appropriate shell. **Check boxd connection** lets you start boxd sign-in. Cloud runs use your boxd account.
+Changes save as you make them, in the profile's own file; press its name to find it in Finder. 
+**Settings** has a page for each thing you'd look for, and its search finds any one setting. **New Threads** picks the agent, model and place threads start with. **This Mac**, **Docker** and **Cloud** each say whether agents can work there, what they may do, which machines are in use and how to clean up; **Cloud** is also where you connect or disconnect boxd, which bills you for the machines. **Accounts** shows who is signed in where: choose **Sign In…** to finish in Terminal. The app checks for up to ten minutes; with an overridden connection, copy the command and run it in the right shell. The row at the top says whether capcomd is running, and starts or updates it.
 
-**Settings → Notifications** lets you opt into approval requests, usage limits and finished runs. macOS asks for permission on the first opt-in. You can mute alerts or hide the Dock badge separately. A thread shows what people say, and one line on what the agent is doing. Turn on **Show tool calls** in the thread's **···** menu or in **Settings → Interface** to also see the commands, files and skills behind each message, as one line of stacked icons; press it to see each step, its output and changes. Use **Preview image**, **Preview audio** or **Preview video** to load a file from the daemon on demand. The app accepts PNG and JPEG images and local MP4, MOV, M4A, MP3, WAV and FLAC recordings up to 5 MiB. Playback requires a separate click. External media links stay unloaded.
+Settings are declared once, in `rune/src/view/preferences/pages.rs`: a row there shows on its page, in the Settings search and in ⌘K.
+
+capcomd tells you when an agent needs you, a thread finishes or a usage limit is close. macOS asks for permission when you start your first thread. Choose what to hear about in **Settings → Notifications**, mute it all or hide the Dock count. A thread shows what people say, and one line on what the agent is doing. Turn on **Show tool calls** in the thread's **···** menu or in **Settings → Interface** to also see the commands, files and skills behind each message, as one line of stacked icons; press it to see each step, its output and changes. Use **Preview image**, **Preview audio** or **Preview video** to load a file from the daemon on demand. The app accepts PNG and JPEG images and local MP4, MOV, M4A, MP3, WAV and FLAC recordings up to 5 MiB. Playback requires a separate click. External media links stay unloaded.
 
 ## Development
 
@@ -92,7 +95,7 @@ open -n "$E2E_SESSION_DIR/app/capcomd-e2e.app" --args \
   -capcomd.onboarding.finished YES
 ```
 
-Open the test copy with both path arguments every time. To try the guide, choose **Settings → General → Replay onboarding**. When you finish, quit the preview and run `bun run e2e:desktop down` in the same shell to stop the daemon and remove the temporary data.
+Open the test copy with both path arguments every time. To try the guide, choose **Settings → About → Introduction**. When you finish, quit the preview and run `bun run e2e:desktop down` in the same shell to stop the daemon and remove the temporary data.
 
 ## Build the app
 

@@ -202,7 +202,7 @@ export interface HarnessSource {
 	/** POST /v1/projects/git-init (capability projects.git): `git init -b main` in a folder that isn't a checkout. */
 	initGit(path: string): Promise<GitInitOutcome>;
 	/** POST /v1/projects/folder (capability projects.folder): open a folder as a project, or make a new one by name. */
-	openFolder(input: { path?: string; name?: string; allow?: string[] }): Promise<FolderOutcome>;
+	openFolder(input: { path?: string; name?: string; parent?: string; budgetUsd?: number; allow?: string[] }): Promise<FolderOutcome>;
 	/** GET /v1/projects/publish-options: accounts, a name and the first commit's files for a checkout without origin. */
 	publishOptions(path: string): Promise<OptionsOutcome>;
 	/** POST /v1/projects/publish, the body's shape already checked: the first commit if needed, then `gh repo create … --push`. */

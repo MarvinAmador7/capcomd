@@ -219,14 +219,16 @@ describe("GET /v1/service", () => {
 	test("installed: the launchd plist, loaded as launchctl says (asked at most every few seconds)", async () => {
 		const home = world().home;
 		mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
-		writeFileSync(plist(home), "<plist/>");
+		writeFileSync(plist(home), "<plist><key>RunAtLoad</key>\n\t<true/></plist>");
 		let asked = 0;
 		const probe = async (p: NodeJS.Platform) => { asked++; expect(p).toBe("darwin"); return true; };
-		expect(await serviceState({ home, platform: "darwin", probe })).toEqual({ installed: true, loaded: true, installCommand: "capcomd service install", uninstallCommand: "capcomd service uninstall" });
+		expect(await serviceState({ home, platform: "darwin", probe })).toEqual({ installed: true, loaded: true, atLogin: true, installCommand: "capcomd service install", uninstallCommand: "capcomd service uninstall" });
 		expect(await serviceState({ home, platform: "darwin", probe })).toMatchObject({ loaded: true });
 		expect(asked).toBe(1);
 		resetServiceCheck();
-		expect(await serviceState({ home, platform: "darwin", probe: async () => false })).toMatchObject({ installed: true, loaded: false });
+		expect(await serviceState({ home, platform: "darwin", probe: async () => false })).toMatchObject({ installed: true, loaded: false, atLogin: true });
+		writeFileSync(plist(home), "<plist><key>RunAtLoad</key><false/></plist>");
+		expect(await serviceState({ home, platform: "darwin", probe })).toMatchObject({ atLogin: false });
 		resetServiceCheck();
 		expect(await serviceState({ home, platform: "darwin", probe: async () => { throw new Error("launchctl"); } })).toMatchObject({ installed: true, loaded: false });
 	});
@@ -234,7 +236,7 @@ describe("GET /v1/service", () => {
 		const home = world().home;
 		mkdirSync(join(home, ".config", "systemd", "user"), { recursive: true });
 		writeFileSync(join(home, ".config", "systemd", "user", "capcomd-engine.service"), "[Unit]");
-		expect(await serviceState({ home, platform: "linux", probe: async () => true })).toMatchObject({ installed: true, loaded: true });
+		expect(await serviceState({ home, platform: "linux", probe: async () => true })).toMatchObject({ installed: true, loaded: true, atLogin: false });
 		expect(await serviceState({ home, platform: "darwin", probe: async () => true })).toMatchObject({ installed: false, loaded: false });
 		expect(await serviceState({ home, platform: "win32", probe: async () => true })).toMatchObject({ installed: false, loaded: false });
 	});
@@ -313,6 +315,6 @@ describe("the routes", () => {
 			{ sandbox: "docker", status: "failed", name: null, versions: {}, builtAt: null, command: "capcomd env build --sandbox docker" },
 			{ sandbox: "boxd", status: "ready", name: "capcomd-env-2f1eed2b11c528fc", versions: { claude: "2.1.303", codex: "0.163.0", node: "22.23.3" }, builtAt: "2026-10-24T17:30:48.532Z", command: "capcomd env build --sandbox boxd" },
 		] });
-		expect(bodies["/v1/service"]).toEqual({ installed: true, loaded: true, installCommand: "capcomd service install", uninstallCommand: "capcomd service uninstall" });
+		expect(bodies["/v1/service"]).toEqual({ installed: true, loaded: true, atLogin: false, installCommand: "capcomd service install", uninstallCommand: "capcomd service uninstall" });
 	});
 });

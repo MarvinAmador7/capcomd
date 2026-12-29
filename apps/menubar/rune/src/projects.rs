@@ -216,11 +216,14 @@ impl State {
             name if name.is_empty() => "new-project".into(),
             name => name,
         };
-        self.post(
-            Action::Open(true),
-            "projects/folder".into(),
-            json!({"name":name}),
-        );
+        let mut body = json!({"name":name});
+        if !self.prefs.projects_dir.is_empty() {
+            body["parent"] = json!(self.prefs.projects_dir)
+        }
+        if let Some(limit) = self.prefs.limit() {
+            body["budgetUsd"] = json!(limit)
+        }
+        self.post(Action::Open(true), "projects/folder".into(), body);
         self.starting = true;
         self.slow = false
     }

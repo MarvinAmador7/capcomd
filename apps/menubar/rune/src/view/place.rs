@@ -61,7 +61,7 @@ fn turn(s: &mut State) {
             choose(s, "boxd")
         }
         _ => {
-            s.section(5);
+            s.section(section::CLOUD);
             s.go(Page::Settings)
         }
     }

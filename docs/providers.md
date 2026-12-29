@@ -27,7 +27,7 @@ profile: `tools.disallowed` takes tools away, and `tools.allowed` leaves only th
 `Web*`, `Bash(git *)`, `mcp__docs__*`; `*` in `tools.allowed` is every tool. A planner
 that orchestrates still doesn’t edit files or run code.
 
-To confine agents, choose Settings → This Mac → Agent permissions → Agent’s sandbox, or set the
+To confine agents, choose **Limited** in Settings → This Mac, or set the
 profile’s `hostSandbox: agent`, which wins over Settings. Codex then uses `workspace-write` (a profile
 can narrow it to `read-only`) and Claude Code uses `acceptEdits` in its sandbox. That refuses web tools,
 sites, dependency downloads and simulator access nobody allowed. Use Docker or a cloud machine for work

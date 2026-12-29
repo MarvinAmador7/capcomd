@@ -70,7 +70,7 @@ pub(super) fn guide_bar(s: &State) -> El {
     bar
 }
 
-pub(super) fn guide(s: &State) -> El {
+pub(super) fn guide(s: &State, accent: Color) -> El {
     let mut content = stack().items_center().max_w(680.).gap(22.);
     let title = |t: &str| label(t, 40., 650., WHITE);
     let launched =
@@ -80,7 +80,7 @@ pub(super) fn guide(s: &State) -> El {
             let mut places = line();
             for (id, name) in [
                 ("host", "This Mac"),
-                ("docker", "Isolated"),
+                ("docker", "Docker"),
                 ("boxd", "Cloud"),
             ] {
                 let Some(place) = rows(&s.options["sandboxes"])
@@ -107,7 +107,7 @@ pub(super) fn guide(s: &State) -> El {
                 ))
                 .child(heading("Where they work"))
                 .child(places)
-                .child(accounts(s))
+                .child(sections(s, &signed_in(s), accent))
                 .child(
                     line()
                         .child(chip("guide-back", "Back", false, State::back))

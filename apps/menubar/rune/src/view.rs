@@ -1,4 +1,6 @@
-pub use preferences::settings_window;
+#[cfg(test)]
+pub(crate) use preferences::groups as settings_on;
+pub use preferences::{settings_enter, settings_escape, settings_window};
 mod preferences;
 mod settings_icons;
 mod thread_content;
@@ -784,6 +786,11 @@ fn face(s: &State, a: &Value, cell: f32) -> El {
     crate::avatar::feeling(a, cell, crate::mood::of(s, a))
 }
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    // Settings is a window of its own; a scene draws it as one.
+    #[cfg(feature = "scenes")]
+    if s.page == Page::Settings {
+        return settings(s, cx);
+    }
     if s.page == Page::Run
         && let Some(at) = [conversation::next_tick(s), tasks::next_tick(s)]
             .into_iter()
@@ -918,7 +925,7 @@ fn desktop(s: &State, cx: &mut Cx<State>) -> El {
     page = page.child(
         match s.page {
             Page::Home => home(s, accent),
-            _ => pages(s, accent),
+            _ => pages(s, cx, accent),
         }
         .key("content"),
     );
@@ -1179,11 +1186,11 @@ fn directory(s: &State) -> El {
     }
     list
 }
-fn pages(s: &State, accent: Color) -> El {
+fn pages(s: &State, cx: &Cx<State>, accent: Color) -> El {
     let (name, content) = match s.page {
         Page::Home => return home(s, accent),
         Page::Run => return run(s),
-        Page::Settings => return settings(s, accent),
+        Page::Settings => return settings(s, cx),
         Page::Member => return profile::page(s, accent),
         Page::Souls => return soul::moving(s),
         Page::Rename => (
@@ -1206,7 +1213,7 @@ fn pages(s: &State, accent: Color) -> El {
                         .child(chip("save-title", "Save", true, |s| s.rename_agent(false))),
                 ),
         ),
-        Page::Welcome | Page::Crew | Page::AllSet | Page::Launch => return guide(s),
+        Page::Welcome | Page::Crew | Page::AllSet | Page::Launch => return guide(s, accent),
         Page::Folder => (
             if s.guided {
                 "Pick a first project"

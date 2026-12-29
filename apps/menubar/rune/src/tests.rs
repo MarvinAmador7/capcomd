@@ -24,8 +24,84 @@ fn settings_history_accepts_pointer_at_centers() {
     assert_eq!(rt.state.section, 0);
     press(&mut rt, "back");
     assert_eq!(rt.state.section, 5);
-    press(&mut rt, "forward");
+    rt.update(|s, _| s.navigate_settings(false));
     assert_eq!(rt.state.section, 0);
+}
+#[test]
+fn every_setting_is_declared_once_and_search_leads_to_it() {
+    let mut s = State::default();
+    s.prefs.capped = true;
+    let mut seen = std::collections::HashSet::new();
+    for page in 0..SECTIONS.len() {
+        for r in view::settings_on(&s, page).iter().flat_map(|g| &g.rows) {
+            assert!(seen.insert(r.id.clone()), "{} is there twice", r.id);
+        }
+    }
+    s.settings_query = TextEdit::new("budget amount");
+    let mut rt = runtime(s, view::settings_window);
+    assert!(rt.find("found-cap").is_some() && rt.find("found-mute").is_none());
+    rt.update(|s, _| assert!(view::settings_enter(s)));
+    rt.frame(1.);
+    assert_eq!(rt.state.section, section::GENERAL);
+    assert_eq!(rt.state.spot.as_ref().unwrap().0, "cap");
+    assert!(rt.state.settings_query.text.is_empty() && rt.find("cap").is_some());
+}
+#[test]
+fn a_choice_opens_its_options_and_a_switch_turns() {
+    let mut rt = runtime(State::default(), view::settings_window);
+    assert!(rt.find("cap").is_none());
+    press(&mut rt, "capped");
+    assert_eq!(rt.state.prefs.limit(), Some(20));
+    press(&mut rt, "cap");
+    press(&mut rt, "cap-50");
+    assert_eq!(rt.state.prefs.limit(), Some(50));
+    assert!(rt.state.setting_menu.is_none());
+    press(&mut rt, "capped");
+    assert_eq!(rt.state.prefs.limit(), None);
+}
+#[test]
+fn what_restarts_or_forgets_asks_first() {
+    let mut s = State::default();
+    s.online = true;
+    s.details.insert(
+        "service",
+        json!({"installed":true,"loaded":true,"atLogin":true}),
+    );
+    s.section = section::STATUS;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    s.tx = Some(tx);
+    let mut rt = runtime(s, view::settings_window);
+    press(&mut rt, "keep");
+    assert!(rx.try_recv().is_err());
+    press(&mut rt, "keep-set-no");
+    assert!(rt.state.sure.is_none() && rx.try_recv().is_err());
+    press(&mut rt, "keep");
+    press(&mut rt, "keep-set-yes");
+    assert!(matches!(rx.try_recv(), Ok(Command::Save(_))));
+    assert!(matches!(rx.try_recv(), Ok(Command::Setup(true, false))));
+    // Agents at work would lose their turn.
+    rt.update(|s, _| {
+        s.busy = false;
+        s.runs = vec![json!({"id":"r","state":"running"})]
+    });
+    rt.frame(1.);
+    press(&mut rt, "keep");
+    assert!(rt.state.sure.is_none());
+
+    rt.update(|s, _| {
+        s.details
+            .insert(CLOUD, json!({"state":"connected","org":"o","user":"u"}));
+        s.section(section::CLOUD)
+    });
+    rt.frame(1.);
+    while rx.try_recv().is_ok() {}
+    press(&mut rt, "cloud-disconnect");
+    assert!(rx.try_recv().is_err());
+    press(&mut rt, "cloud-disconnect-yes");
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::Post(Action::Disconnect, p, _)) if p == CLOUD
+    ));
 }
 #[test]
 fn browse_returns_a_path_to_inspect() {
@@ -749,7 +825,7 @@ fn sandbox_writes_require_a_listed_editable_choice() {
 #[test]
 fn cloud_connect_requires_separate_user_intent_to_install() {
     let mut s = State::default();
-    s.section(5);
+    s.section(section::CLOUD);
     s.details.insert(CLOUD, json!({"state":"idle"}));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     s.tx = Some(tx);
@@ -777,18 +853,17 @@ fn cloud_connect_requires_separate_user_intent_to_install() {
 }
 
 #[test]
-fn notifications_are_opt_in_and_unavailable_in_a_test_launch() {
+fn notifications_start_on_and_are_unavailable_in_a_test_launch() {
     use crate::notices::Kind;
     let mut s = State::default();
     for kind in [Kind::Approval, Kind::Finished, Kind::Limit] {
-        assert!(!kind.enabled(&s.prefs));
+        assert!(kind.enabled(&s.prefs));
         kind.toggle(&mut s);
         assert!(!kind.enabled(&s.prefs));
+        kind.toggle(&mut s);
+        assert!(kind.enabled(&s.prefs));
     }
-    s.prefs.notify_finished = true;
-    assert!(Kind::Finished.enabled(&s.prefs));
-    Kind::Finished.toggle(&mut s);
-    assert!(!Kind::Finished.enabled(&s.prefs));
+    assert!(!s.notifications_available);
 }
 
 #[test]
@@ -2687,17 +2762,15 @@ fn message_options_are_draft_local_and_survive_a_rejected_send() {
 }
 
 #[test]
-fn account_login_targets_the_selected_or_default_sandbox() {
-    for (selected, expected) in [("docker", "docker"), ("boxd", "boxd"), ("", "docker")] {
+fn sign_in_goes_to_the_place_it_is_pressed_for() {
+    for place in ["docker", "boxd"] {
         let mut s = State::default();
-        s.section = 5;
-        s.options = json!({"sandboxes":[{"name":"docker","default":true}]});
-        s.prefs.sandbox = selected.into();
+        s.section = section::ACCOUNTS;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         s.tx = Some(tx);
         let mut rt = runtime(s, view::settings_window);
-        press(&mut rt, "login-claude-main");
-        assert!(matches!(rx.try_recv(),Ok(Command::Login("claude",p)) if p==expected));
+        press(&mut rt, &format!("login-claude-{place}"));
+        assert!(matches!(rx.try_recv(),Ok(Command::Login("claude",p)) if p==place));
     }
 }
 

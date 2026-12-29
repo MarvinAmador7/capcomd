@@ -190,9 +190,6 @@ pub(crate) fn open(s: &mut State, draft: Option<Draft>) {
     s.branch_menu = None;
     s.lead_menu = None;
 }
-pub(super) fn open_planner(s: &mut State) {
-    open(s, None)
-}
 
 fn close(s: &mut State, tx: &mut Tx) {
     tx.instant();

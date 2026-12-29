@@ -1153,6 +1153,7 @@ export const ENVIRONMENTS_DOC = "Capability environments. The agent environment 
 export const ServiceStatus = z.object({
 	installed: z.boolean().describe("The service definition is installed (`capcomd service install`: a launchd agent on macOS, a systemd user unit on Linux)"),
 	loaded: z.boolean().describe("launchd (systemd) has it loaded: it starts capcomd at login and restarts it when it crashes"),
+	atLogin: z.boolean().optional().describe("It starts at login; false when it was installed with --no-login"),
 	installCommand: z.string().describe("`capcomd service install`"),
 	uninstallCommand: z.string().describe("`capcomd service uninstall`"),
 });
@@ -1712,8 +1713,11 @@ const AbsolutePath = z.string().min(1).max(4096).refine((p) => p.startsWith("/")
 export const ProjectFolderBody = z.object({
 	path: AbsolutePath.optional().describe("The folder to open. One that moved is found again; anything on GitHub is set up with POST /v1/projects instead"),
 	name: z.string().min(1).max(200).optional().describe("Instead of path: make a new, empty folder with this name in ~/Projects (CAPCOMD_PROJECTS_DIR). A name that is taken gets a number"),
+	budgetUsd: z.number().positive().optional().describe("With name: a spend cap per run in USD, kept only when one of its agents bills an API key"),
+	parent: AbsolutePath.optional().describe("With name: the folder to make it in, instead of ~/Projects. It is made when it isn't there"),
 	allow: z.array(z.string().min(1).max(1024)).max(200).optional().describe("Files that look like secrets (inspect `folder.secrets`) agents may see anyway: the whole list, paths relative to the folder. Without it, what was allowed before"),
-}).refine((b) => (b.path === undefined) !== (b.name === undefined), "send path or name");
+}).refine((b) => (b.path === undefined) !== (b.name === undefined), "send path or name")
+	.refine((b) => b.parent === undefined || b.name !== undefined, "parent goes with name");
 export const ProjectFolderResult = z.object({
 	project: z.object({ root: z.string().describe("POST /v1/runs takes it as `repo`"), name: z.string(), values: ProjectSettings }),
 	created: z.boolean().describe("The folder is new: finished work goes straight into it. In any other folder it waits for the user (POST /v1/runs/{runId}/folder)"),

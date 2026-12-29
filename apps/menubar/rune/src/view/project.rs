@@ -36,6 +36,26 @@ enum Pick {
     Browse,
 }
 
+/// Choose where new projects are made.
+pub(super) fn pick_parent(tx: &mut Tx, now: &str) {
+    let directory = std::path::Path::new(now);
+    tx.open_folder(
+        rune::FileDialogOptions {
+            title: "Where new projects go".into(),
+            confirm_label: Some("Use This Folder".into()),
+            directory: directory.is_absolute().then(|| directory.to_owned()),
+            ..Default::default()
+        },
+        |s: &mut State, result, _| match result {
+            Ok(Some(p)) => {
+                s.prefs.projects_dir = p.to_string_lossy().into_owned();
+                s.save()
+            }
+            Ok(None) => (),
+            Err(e) => s.error = e.to_string(),
+        },
+    )
+}
 /// Open the system's folder picker. On Home the folder that is chosen is used right away.
 pub(super) fn pick(tx: &mut Tx, near: &str) {
     let directory = std::path::Path::new(near.trim());

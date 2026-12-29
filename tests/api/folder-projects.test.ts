@@ -43,6 +43,16 @@ describe("projects.folder", () => {
 		expect(EventData["project.configured"].parse((w.state.daemonEvents()[0] as any).data)).toBeTruthy();
 		expect(CAPABILITY_NAMES).toContain("projects.folder" as never);
 	});
+	test("a new project goes in the folder the user keeps for them; a limit only counts for an AI billed by key", async () => {
+		const w = world(), parent = join(w.home, "Work", "new");
+		const r = await w.open({ name: "plums", parent, budgetUsd: 20 });
+		expect(r.body).toMatchObject({ created: true, project: { root: join(parent, "plums") } });
+		expect((await w.open({ path: parent, parent })).status).toBe(422);
+		writeFileSync(join(w.home, "taken"), "x");
+		const no = await w.open({ name: "plums", parent: join(w.home, "taken") });
+		expect(no.status).toBe(422);
+		expect(existsSync(join(w.home, "Projects"))).toBe(false);
+	});
 	test("any folder opens, waits for the user with its results, and says what it keeps back", async () => {
 		const w = world(), d = w.folder("recipes", { "index.html": "x", ".env": "A=1" });
 		expect((await w.inspect(d)).body).toMatchObject({ problems: [{ code: "not_git" }], folder: { opened: false, files: 1, secrets: [".env"], tooBig: false } });

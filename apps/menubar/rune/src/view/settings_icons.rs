@@ -1,4 +1,4 @@
-//! The seven pixel masks from the capcomd Settings design, in sidebar order.
+//! The pixel masks from the capcomd Settings design, in the order of `SECTIONS`.
 //! Each layer contains the fourteen 14-bit rows, most significant pixel first.
 use super::*;
 
@@ -7,7 +7,7 @@ struct Tile {
     bottom: u32,
     layers: &'static [(u32, [u16; 14])],
 }
-const TILES: [Tile; 7] = [
+const TILES: [Tile; 11] = [
     // general
     Tile {
         top: 0xa7adb8,
@@ -89,6 +89,42 @@ const TILES: [Tile; 7] = [
             ],
         )],
     },
+    // this mac
+    Tile {
+        top: 0x9aa7ff,
+        bottom: 0x4a50c8,
+        layers: &[(
+            0xffffff,
+            [
+                0x0000, 0x0000, 0x1ffe, 0x1002, 0x1212, 0x1002, 0x1212, 0x11e2, 0x1002, 0x1ffe,
+                0x00c0, 0x03f0, 0x0000, 0x0000,
+            ],
+        )],
+    },
+    // docker
+    Tile {
+        top: 0x5cc8ff,
+        bottom: 0x0b78c9,
+        layers: &[(
+            0xffffff,
+            [
+                0x0000, 0x0000, 0x0060, 0x0060, 0x06d8, 0x06d8, 0x0000, 0x1ffe, 0x1ffe, 0x1ffc,
+                0x0ff8, 0x07e0, 0x0000, 0x0000,
+            ],
+        )],
+    },
+    // cloud
+    Tile {
+        top: 0x7fe0c8,
+        bottom: 0x17907f,
+        layers: &[(
+            0xffffff,
+            [
+                0x0000, 0x0000, 0x00e0, 0x03f0, 0x07f8, 0x0ffc, 0x1ffe, 0x1ffe, 0x1ffe, 0x0ffc,
+                0x0000, 0x0248, 0x0000, 0x0000,
+            ],
+        )],
+    },
     // about
     Tile {
         top: 0xffa850,
@@ -110,12 +146,28 @@ const TILES: [Tile; 7] = [
             ),
         ],
     },
+    // capcomd
+    Tile {
+        top: 0xff9a3d,
+        bottom: 0xf4600c,
+        layers: &[(
+            0xffffff,
+            [
+                0x0000, 0x00c0, 0x00c0, 0x0ffc, 0x1ffe, 0x1806, 0x1b36, 0x1b36, 0x1806, 0x19e6,
+                0x1ffe, 0x0ffc, 0x0000, 0x0000,
+            ],
+        )],
+    },
 ];
 
+/// Every point of the mask is this many pixels, so a large tile is as crisp as a small one.
+const K: usize = 6;
 fn paint(tile: &Tile) -> rune::Pixels {
-    let mut data = Vec::with_capacity(22 * 22 * 4);
-    for y in 0..22usize {
-        for x in 0..22usize {
+    let side = 22 * K;
+    let mut data = Vec::with_capacity(side * side * 4);
+    for v in 0..side {
+        for h in 0..side {
+            let (x, y) = (h / K, v / K);
             let glyph = if (4..18).contains(&x) && (4..18).contains(&y) {
                 tile.layers
                     .iter()
@@ -127,28 +179,25 @@ fn paint(tile: &Tile) -> rune::Pixels {
             };
             for shift in [16, 8, 0] {
                 let channel = |rgb: u32| ((rgb >> shift) & 255u32) as usize;
-                let v = (channel(tile.top) * (21 - y) + channel(tile.bottom) * y) / 21;
-                let tint = if (x + y) % 2 == 1 {
-                    v + (255 - v) * 7 / 100
-                } else {
-                    v
-                };
+                let tint =
+                    (channel(tile.top) * (side - 1 - v) + channel(tile.bottom) * v) / (side - 1);
                 data.push(glyph.map_or(tint, channel) as u8);
             }
             data.push(255);
         }
     }
     let icon = rune::Pixels::new();
-    icon.set(22, 22, data);
+    icon.set(side as u32, side as u32, data);
     icon
 }
 
-pub(super) fn tile(index: usize) -> El {
-    static ICONS: std::sync::OnceLock<[rune::Pixels; 7]> = std::sync::OnceLock::new();
+pub(super) fn tile(index: usize, size: f32) -> El {
+    static ICONS: std::sync::OnceLock<[rune::Pixels; 11]> = std::sync::OnceLock::new();
     let icons = ICONS.get_or_init(|| TILES.each_ref().map(paint));
-    el().size(22., 22.)
+    el().size(size, size)
+        .shrink_by(0.)
         .pixels(&icons[index])
-        .radius(6.)
+        .radius(size * 0.27)
         .border(0.5, ink(WHITE).alpha(0.2))
         .a11y_hidden()
 }

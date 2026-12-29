@@ -14,7 +14,7 @@ Skip the first command if you already installed the CLI. You can also download t
 The release app is signed ad hoc. Verify the download and its published checksum before opening it.
 
 Open **capcomd**. The app uses the existing service or offers setup when prerequisites are missing.
-**Settings → About** shows both versions. If the app and CLI disagree, check which CLI runs the service
+The row at the top of **Settings** shows capcomd’s version, and **Settings → About** the app’s. If they disagree, check which CLI runs the service
 with `capcomd service status`.
 
 ## Start a project

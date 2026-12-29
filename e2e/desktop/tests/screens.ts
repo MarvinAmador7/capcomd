@@ -36,7 +36,7 @@ export async function openAccounts(app: AppFixture, screen: Screen, desktop: Des
   await openConnected(app, screen);
   await desktop.waitForWindow(() => appWindow(screen).getByRole('button', 'Settings').tap());
   await screen.getByTestId('settings-page-accounts').tap();
-  await screen.getByTestId('accounts-places-claude').waitFor();
+  await screen.getByTestId('login-claude-docker').waitFor();
 }
 
 // ── the model menu ──────────────────────────────────────────────────────────────────────────

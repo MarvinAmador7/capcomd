@@ -1,705 +1,973 @@
-use super::*;
+//! Settings. `pages` declares every setting once, as rows; this file draws them, finds them, and search (⌘K)
+//! reads the same rows. A new setting is one row.
+use super::{branch_menu::CHECK, *};
+use serde_json::json;
+use std::rc::Rc;
+mod layouts;
+mod pages;
+#[cfg(test)]
+pub(crate) use pages::groups;
+pub(super) use pages::{LAYOUTS, groups_of, needs_you};
 
-fn switch_row(key: &str, name: &str, on: bool, accent: Color) -> El {
-    button(
-        line()
-            .h(40.)
-            .w_full()
-            .px(8.)
-            .child(label(name, 13., 400., WHITE).grow(1.))
-            .child(track(on, accent)),
-        key,
-        name,
-        false,
-    )
-    .role("switch")
-    .checked(on)
+type Act = Rc<dyn Fn(&mut State, &mut Tx)>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Plain,
+    Good,
+    Look,
+    Off,
 }
-pub(super) fn track(on: bool, accent: Color) -> El {
-    el().size(32., 19.)
-        .radius(10.)
-        .fill(if on { accent } else { ink(0x48484d) })
-        .child(
-            el().absolute(if on { 14.5 } else { 1.5 }, 1.5)
-                .size(16., 16.)
-                .radius(8.)
-                .fill(ink(0xffffff))
-                .shadow(1., 2., ink(0).alpha(0.25)),
-        )
+pub struct Opt {
+    pub id: String,
+    pub name: String,
+    pub on: bool,
+    run: Act,
 }
-/// A setting that is on or off: here on its page, and in search.
-pub(super) struct Switch {
-    pub key: &'static str,
-    pub name: &'static str,
-    pub section: usize,
+impl Opt {
+    fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        on: bool,
+        f: impl Fn(&mut State) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            on,
+            run: Rc::new(move |s, _| f(s)),
+        }
+    }
+}
+pub struct Press {
+    id: String,
+    name: String,
+    /// The one thing to do here.
+    main: bool,
+    /// Asked before it is done.
+    sure: Option<String>,
+    spoken: Option<String>,
+    run: Act,
+}
+impl Press {
+    fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        f: impl Fn(&mut State) + 'static,
+    ) -> Self {
+        Self::with(id, name, move |s, _| f(s))
+    }
+    fn with(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        f: impl Fn(&mut State, &mut Tx) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            main: false,
+            sure: None,
+            spoken: None,
+            run: Rc::new(f),
+        }
+    }
+    fn main(mut self, main: bool) -> Self {
+        self.main = main;
+        self
+    }
+    fn sure(mut self, question: impl Into<String>) -> Self {
+        self.sure = Some(question.into());
+        self
+    }
+    fn spoken(mut self, name: impl Into<String>) -> Self {
+        self.spoken = Some(name.into());
+        self
+    }
+}
+pub enum Kind {
+    Line,
+    Switch(bool, Act),
+    Choice(Vec<Opt>),
+    Radio(bool, Act),
+    Layouts,
+    Key,
+}
+pub struct Row {
+    pub id: String,
+    pub label: String,
+    pub help: String,
     /// Other words that find it.
     pub words: &'static str,
-    pub on: fn(&Preferences) -> bool,
-    pub flip: fn(&mut State),
+    pub kind: Kind,
+    tag: bool,
+    status: (Tone, String),
+    keys: &'static str,
+    presses: Vec<Press>,
+    locked: bool,
 }
-impl Switch {
-    pub fn icon(&self) -> &'static Icon {
-        if self.section == 1 { &INBOX } else { &GEAR }
-    }
-    fn row(&'static self, s: &State, accent: Color) -> El {
-        switch_row(self.key, self.name, (self.on)(&s.prefs), accent)
-            .on_press(|s: &mut State| (self.flip)(s))
-    }
-}
-macro_rules! switch {
-    ($section:literal, $key:literal, $name:literal, $words:literal, $field:ident, $then:expr) => {
-        Switch {
-            key: $key,
-            name: $name,
-            section: $section,
-            words: $words,
-            on: |p| p.$field,
-            flip: |s| {
-                s.prefs.$field = !s.prefs.$field;
-                s.save();
-                let then: fn(&mut State) = $then;
-                then(s)
-            },
+impl Row {
+    fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            help: String::new(),
+            words: "",
+            kind: Kind::Line,
+            tag: false,
+            status: (Tone::Plain, String::new()),
+            keys: "",
+            presses: vec![],
+            locked: false,
         }
-    };
-    (notify $key:literal, $name:literal, $words:literal, $kind:ident) => {
-        Switch {
-            key: $key,
-            name: $name,
-            section: 1,
-            words: $words,
-            on: |p| crate::notices::Kind::$kind.enabled(p),
-            flip: |s| crate::notices::Kind::$kind.toggle(s),
+    }
+    fn switch(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        on: bool,
+        f: impl Fn(&mut State) + 'static,
+    ) -> Self {
+        Self {
+            kind: Kind::Switch(on, Rc::new(move |s, _| f(s))),
+            ..Self::new(id, label)
         }
-    };
+    }
+    fn choice(id: impl Into<String>, label: impl Into<String>, opts: Vec<Opt>) -> Self {
+        Self {
+            kind: Kind::Choice(opts),
+            ..Self::new(id, label)
+        }
+    }
+    fn radio(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        on: bool,
+        f: impl Fn(&mut State) + 'static,
+    ) -> Self {
+        Self {
+            kind: Kind::Radio(on, Rc::new(move |s, _| f(s))),
+            ..Self::new(id, label)
+        }
+    }
+    fn help(mut self, help: impl Into<String>) -> Self {
+        self.help = help.into();
+        self
+    }
+    fn words(mut self, words: &'static str) -> Self {
+        self.words = words;
+        self
+    }
+    fn tag(mut self, on: bool) -> Self {
+        self.tag = on;
+        self
+    }
+    fn status(mut self, tone: Tone, text: impl Into<String>) -> Self {
+        self.status = (tone, text.into());
+        self
+    }
+    fn keys(mut self, keys: &'static str) -> Self {
+        self.keys = keys;
+        self
+    }
+    fn press(mut self, p: Press) -> Self {
+        self.presses.push(p);
+        self
+    }
+    fn locked(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
+    }
+    pub(super) fn locked_now(&self) -> bool {
+        self.locked
+    }
+    /// How it is set now, for a list of settings.
+    fn now(&self) -> String {
+        match &self.kind {
+            Kind::Switch(on, _) => if *on { "On" } else { "Off" }.into(),
+            Kind::Choice(opts) => opts
+                .iter()
+                .find(|o| o.on)
+                .map(|o| o.name.clone())
+                .unwrap_or_default(),
+            Kind::Radio(on, _) => if *on { "Chosen" } else { "" }.into(),
+            _ if !self.keys.is_empty() => self.keys.into(),
+            _ => self.status.1.clone(),
+        }
+    }
 }
-pub(super) static SWITCHES: &[Switch] = &[
-    switch!(notify "notify-approvals", "Notify me when a thread needs me", "approval requests question alert", Approval),
-    switch!(notify "notify-limits", "Notify me about usage limits", "quota alert", Limit),
-    switch!(notify "notify-finished", "Notify me when a thread finishes", "done runs alert", Finished),
-    switch!(
-        1,
-        "badge",
-        "Hide the Dock badge",
-        "count icon",
-        hide_badge,
-        |s| s.sync_attention()
-    ),
-    switch!(
-        1,
-        "mute",
-        "Mute requests for attention",
-        "bounce quiet",
-        muted,
-        |s| s.sync_attention()
-    ),
-    switch!(
-        2,
-        "hide-sidebar",
-        "Show sidebar on hover",
-        "hide",
-        hide_sidebar,
-        |_| ()
-    ),
-    switch!(
-        2,
-        "hide-tabs",
-        "Show tabs on hover",
-        "hide",
-        hide_tabs,
-        |_| ()
-    ),
-    switch!(
-        2,
-        "compact",
-        "Compact messages",
-        "density small",
-        compact,
-        |_| ()
-    ),
-    switch!(
-        2,
-        "tools",
-        "Show tool calls",
-        "commands details work files",
-        tools,
-        |s| s.load_steps()
-    ),
-    switch!(
-        2,
-        "internal",
-        "Show internal messages",
-        "system debug",
-        internal,
-        |s| s.load_steps()
-    ),
-];
-pub(super) static LAYOUTS: [(&str, &str, Layout); 4] = [
-    ("above", "Tabs Above", Layout::Above),
-    ("left", "Sidebar Left", Layout::Left),
-    ("right", "Sidebar Right", Layout::Right),
-    ("below", "Tabs Below", Layout::Below),
-];
-fn toggle(
-    name: &str,
-    key: &'static str,
-    s: &State,
-    accent: Color,
-    access: fn(&mut Preferences) -> &mut bool,
-) -> El {
-    let on = *access(&mut s.prefs.clone());
-    switch_row(key, name, on, accent).on_press(move |s: &mut State| {
-        *access(&mut s.prefs) = !on;
-        s.save()
-    })
+pub struct Group {
+    pub name: String,
+    pub note: &'static str,
+    pub rows: Vec<Row>,
+}
+impl Group {
+    fn new(name: impl Into<String>, rows: Vec<Row>) -> Self {
+        Self {
+            name: name.into(),
+            note: "",
+            rows,
+        }
+    }
+    fn note(mut self, note: &'static str) -> Self {
+        self.note = note;
+        self
+    }
+}
+
+const GROUND: u32 = 0x262627;
+const PAGE: u32 = 0x323233;
+const CARD: u32 = 0x3d3d3f;
+const RED: u32 = 0xff9a90;
+
+pub(super) fn track(on: bool, accent: Color) -> El {
+    el().size(36., 21.)
+        .radius(11.)
+        .fill(if on { accent } else { veil(0.18) })
+        .child(
+            el().absolute(if on { 17. } else { 2. }, 2.)
+                .size(17., 17.)
+                .radius(9.)
+                .fill(ink(0xffffff))
+                .shadow(1., 2., ink(0).alpha(0.3)),
+        )
+}
+fn words_of(t: &str, size: f32, color: u32) -> El {
+    text(t.to_owned())
+        .font(TextStyle::new(size, 420.))
+        .color(ink(color))
+        .wrap()
+}
+fn told(tone: Tone, t: &str) -> El {
+    let mark = el().size(8., 8.).radius(4.);
+    let mark = match tone {
+        Tone::Good => mark.fill(ink(GREEN)),
+        Tone::Look => mark.fill(ink(AMBER)),
+        Tone::Off => mark.border(1.5, ink(DIM)),
+        Tone::Plain => mark.w(0.),
+    };
+    let row = row().items_center().shrink().min_w(0.);
+    let row = if tone == Tone::Plain {
+        row
+    } else {
+        row.gap(7.).child(mark)
+    };
+    row.child(label(t, 13., 420., MUTED).shrink().min_w(0.))
+}
+fn control(name: &str, key: String, spoken: &str, main: bool, color: u32) -> El {
+    let b = button(
+        row().h(28.).px(11.).items_center().child(label(
+            name,
+            13.,
+            510.,
+            if main { GROUND } else { color },
+        )),
+        key,
+        spoken,
+        false,
+    )
+    .shrink_by(0.);
+    if main {
+        b.fill(ink(WHITE)).hover_fill(ink(ACCENT))
+    } else {
+        b.fill(veil(0.1)).hover_fill(veil(0.16))
+    }
+}
+fn show(s: &State, r: &Row, accent: Color) -> El {
+    let asking = r
+        .presses
+        .iter()
+        .find(|p| p.sure.is_some() && s.sure.as_deref() == Some(&p.id));
+    let help = asking
+        .and_then(|p| p.sure.as_deref())
+        .unwrap_or(r.help.as_str());
+    let mut name = line().gap(7.).child(if r.tag {
+        label(&r.label, 13.5, 430., WHITE)
+    } else {
+        text(r.label.clone())
+            .font(TextStyle::new(13.5, 430.))
+            .color(ink(WHITE))
+            .wrap()
+            .shrink()
+            .min_w(0.)
+    });
+    if r.tag {
+        name = name.child(
+            row()
+                .h(18.)
+                .px(7.)
+                .items_center()
+                .radius(6.)
+                .fill(ink(ACCENT).alpha(0.16))
+                .child(label("Default", 11.5, 510., 0xc6d1ff)),
+        )
+    }
+    let mut words = col().gap(1.).grow(1.).shrink().min_w(0.).child(name);
+    if !help.is_empty() {
+        words = words.child(words_of(
+            help,
+            12.5,
+            if asking.is_some() { AMBER } else { MUTED },
+        ))
+    }
+    let mut out = line().w_full().min_h(44.).px(14.).py(8.).gap(12.);
+    if let Kind::Radio(on, _) = &r.kind {
+        let on = *on;
+        let ring = el().size(18., 18.).radius(9.).shrink_by(0.);
+        out = out.min_h(54.).child(if on {
+            ring.border(5.5, accent).fill(ink(0xffffff))
+        } else {
+            ring.border(1.5, ink(0x8b8b91))
+        });
+    }
+    if matches!(r.kind, Kind::Layouts) {
+        return layouts::tiles(s, accent);
+    }
+    if matches!(r.kind, Kind::Key) {
+        return key_field(s);
+    }
+    out = out.child(words);
+    if !r.status.1.is_empty() {
+        out = out.child(told(r.status.0, &r.status.1).max_w(300.))
+    }
+    if !r.keys.is_empty() {
+        out = out.child(label(r.keys, 13., 500., MUTED).shrink_by(0.))
+    }
+    if let Some(p) = asking {
+        let run = p.run.clone();
+        return out
+            .child(
+                control("Cancel", format!("{}-no", p.id), "Cancel", false, WHITE)
+                    .on_press(|s: &mut State| s.sure = None),
+            )
+            .child(
+                control(
+                    p.name.trim_end_matches('…'),
+                    format!("{}-yes", p.id),
+                    p.name.trim_end_matches('…'),
+                    false,
+                    RED,
+                )
+                .disabled(s.busy)
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    s.sure = None;
+                    run(s, tx)
+                }),
+            );
+    }
+    for p in &r.presses {
+        let (run, id, ask) = (p.run.clone(), p.id.clone(), p.sure.is_some());
+        out = out.child(
+            control(
+                &p.name,
+                p.id.clone(),
+                p.spoken.as_deref().unwrap_or(&p.name),
+                p.main,
+                WHITE,
+            )
+            .disabled(r.locked)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                if ask {
+                    s.sure = Some(id.clone())
+                } else {
+                    run(s, tx)
+                }
+            }),
+        )
+    }
+    let act = |b: El, run: &Act| {
+        let run = run.clone();
+        b.radius(0.)
+            .disabled(r.locked)
+            .on_press(move |s: &mut State, tx: &mut Tx| run(s, tx))
+    };
+    match &r.kind {
+        Kind::Switch(on, run) => act(
+            button(
+                out.child(track(*on, accent).shrink_by(0.)),
+                r.id.clone(),
+                r.label.clone(),
+                false,
+            )
+            .role("switch")
+            .checked(*on),
+            run,
+        ),
+        Kind::Radio(on, run) => act(
+            button(out, r.id.clone(), r.label.clone(), false)
+                .role("radio")
+                .checked(*on),
+            run,
+        ),
+        Kind::Choice(_) => {
+            let id = r.id.clone();
+            out.child(
+                button(
+                    line()
+                        .h(28.)
+                        .pl(11.)
+                        .pr(7.)
+                        .gap(5.)
+                        .child(label(r.now(), 13., 430., WHITE))
+                        .child(icon(&DOWN, 13.).color(ink(MUTED))),
+                    r.id.clone(),
+                    r.label.clone(),
+                    false,
+                )
+                .shrink_by(0.)
+                .fill(veil(0.1))
+                .hover_fill(veil(0.16))
+                .a11y_value(r.now())
+                .expanded(s.setting_menu.as_deref() == Some(&r.id))
+                .disabled(r.locked)
+                .on_press(move |s: &mut State| s.setting_menu = Some(id.clone())),
+            )
+        }
+        _ => out,
+    }
+}
+/// Where a boxd key is pasted.
+fn key_field(s: &State) -> El {
+    let Some(key) = &s.cloud_key else {
+        return el();
+    };
+    let ready = !key.text.trim().is_empty() && !s.busy;
+    line()
+        .w_full()
+        .min_h(52.)
+        .px(14.)
+        .gap(10.)
+        .child(
+            line()
+                .grow(1.)
+                .h(30.)
+                .radius(8.)
+                .fill(ink(0).alpha(0.2))
+                .child(
+                    input(key, "cloud-key", "Paste your boxd key")
+                        .single_line()
+                        .secure()
+                        .font(TextStyle::new(13., 420.))
+                        .h(28.)
+                        .on_edit(|s: &mut State| s.cloud_key.get_or_insert_default())
+                        .on_submit(|s: &mut State, _| save_key(s)),
+                ),
+        )
+        .child(
+            control("Cancel", "cloud-key-no".into(), "Cancel", false, WHITE)
+                .on_press(|s: &mut State| s.cloud_key = None),
+        )
+        .child(
+            control("Save", "cloud-key-save".into(), "Save", ready, WHITE)
+                .disabled(!ready)
+                .on_press(save_key),
+        )
+}
+fn save_key(s: &mut State) {
+    let Some(key) = s.cloud_key.as_ref().map(|k| k.text.trim().to_owned()) else {
+        return;
+    };
+    if !key.is_empty() {
+        s.post(Action::Key, "sandboxes/boxd/key".into(), json!({"key":key}))
+    }
+}
+fn card(rows: impl IntoIterator<Item = El>) -> El {
+    let mut out = col()
+        .w_full()
+        .radius(13.)
+        .clip_rounded(13.)
+        .fill(ink(CARD))
+        .border(0.5, veil(0.09));
+    for (i, r) in rows.into_iter().enumerate() {
+        if i > 0 {
+            out = out.child(el().w_full().h(0.5).shrink_by(0.).fill(veil(0.1)))
+        }
+        out = out.child(r)
+    }
+    out
+}
+fn section_of(s: &State, g: &Group, accent: Color) -> El {
+    let mut out = col().w_full().gap(7.);
+    if !g.name.is_empty() {
+        out = out.child(row().px(2.).child(label(&g.name, 13., 560., WHITE)))
+    }
+    out = out.child(card(g.rows.iter().map(|r| {
+        let dim = s.spot.as_ref().is_some_and(|p| p.0 != r.id);
+        show(s, r, accent).opacity(if r.locked {
+            0.5
+        } else if dim {
+            0.3
+        } else {
+            1.
+        })
+    })));
+    if !g.note.is_empty() {
+        out = out.child(col().w_full().px(2.).child(words_of(g.note, 12.5, MUTED)))
+    }
+    out
+}
+/// A page's settings on another page: the accounts, in the guide.
+pub(super) fn sections(s: &State, groups: &[Group], accent: Color) -> El {
+    col()
+        .w_full()
+        .gap(20.)
+        .children(groups.iter().map(|g| section_of(s, g, accent)))
+}
+
+/// Who is signed in where new threads run, for the guide.
+pub(super) fn signed_in(s: &State) -> Vec<Group> {
+    pages::accounts(s, Some(s.sandbox()))
+}
+
+/// One setting that fits what was typed.
+struct Hit {
+    section: usize,
+    row: Row,
+    group: String,
+}
+fn hits(s: &State) -> Vec<Hit> {
+    let typed = search::text::fold(s.settings_query.text.trim());
+    let words: Vec<_> = typed.split_whitespace().collect();
+    if words.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![];
+    for section in std::iter::once(section::STATUS).chain(section::GENERAL..=section::ABOUT) {
+        for g in groups_of(s, section) {
+            for row in g.rows {
+                if row.label.is_empty() {
+                    continue;
+                }
+                let all = search::text::fold(&format!(
+                    "{} {} {} {} {}",
+                    row.label, row.help, row.words, g.name, SECTIONS[section]
+                ));
+                if words.iter().all(|w| all.contains(w)) {
+                    out.push(Hit {
+                        section,
+                        row,
+                        group: g.name.clone(),
+                    })
+                }
+            }
+        }
+    }
+    // The setting named closest to what was typed comes first, and its page with it.
+    let named = |h: &Hit| {
+        let name = search::text::fold(&h.row.label);
+        words.iter().filter(|w| name.contains(*w)).count()
+    };
+    let mut best = [0; SECTIONS.len()];
+    for h in &out {
+        best[h.section] = best[h.section].max(named(h))
+    }
+    out.sort_by_key(|h| std::cmp::Reverse((best[h.section], SECTIONS.len() - h.section, named(h))));
+    out
+}
+pub(super) fn show_setting(s: &mut State, section: usize, id: &str) {
+    s.section(section);
+    s.spot = Some((id.to_owned(), now() + 1600))
+}
+/// Escape closes what is open in the window before the window. Whether it did.
+pub fn settings_escape(s: &mut State) -> bool {
+    if s.setting_menu.take().is_some() || s.sure.take().is_some() || s.cloud_key.take().is_some() {
+        return true;
+    }
+    let typed = !s.settings_query.text.is_empty();
+    s.settings_query = TextEdit::default();
+    typed
+}
+/// Return opens the first setting found.
+pub fn settings_enter(s: &mut State) -> bool {
+    let Some((section, id)) = hits(s).first().map(|h| (h.section, h.row.id.clone())) else {
+        return false;
+    };
+    show_setting(s, section, &id);
+    true
+}
+fn found(s: &State) -> El {
+    let all = hits(s);
+    let typed = search::text::fold(s.settings_query.text.trim());
+    let words: Vec<_> = typed.split_whitespace().collect();
+    if all.is_empty() {
+        return row()
+            .w_full()
+            .pt(120.)
+            .justify_center()
+            .child(label(
+                format!("Nothing matches “{}”", s.settings_query.text.trim()),
+                14.,
+                420.,
+                MUTED,
+            ))
+            .key("settings-none");
+    }
+    let mut out = col().w_full().gap(20.);
+    for part in all.chunk_by(|a, b| a.section == b.section) {
+        let section = part[0].section;
+        let rows = part.iter().map(|h| {
+            let id = h.row.id.clone();
+            let about = if h.row.help.is_empty() {
+                &h.group
+            } else {
+                &h.row.help
+            };
+            let mut name = col()
+                .gap(1.)
+                .grow(1.)
+                .shrink()
+                .min_w(0.)
+                .child(search::found_in(&h.row.label, &words, 13.5, 450., WHITE));
+            if !about.is_empty() {
+                name = name.child(label(about, 12.5, 420., MUTED))
+            }
+            button(
+                line()
+                    .w_full()
+                    .min_h(46.)
+                    .px(14.)
+                    .py(7.)
+                    .gap(12.)
+                    .child(name)
+                    .child(label(h.row.now(), 13., 420., MUTED).shrink_by(0.))
+                    .child(icon(&RIGHT, 13.).color(ink(DIM))),
+                format!("found-{}", h.row.id),
+                h.row.label.clone(),
+                false,
+            )
+            .radius(0.)
+            .on_press(move |s: &mut State| show_setting(s, section, &id))
+        });
+        out = out.child(
+            col()
+                .w_full()
+                .gap(7.)
+                .child(
+                    line()
+                        .px(2.)
+                        .child(settings_icons::tile(section, 18.))
+                        .child(label(SECTIONS[section], 13., 560., WHITE)),
+                )
+                .child(card(rows)),
+        )
+    }
+    out
+}
+
+pub(super) fn id_of(section: usize) -> String {
+    SECTIONS[section].to_lowercase().replace(' ', "-")
+}
+fn side(s: &State) -> El {
+    let finding = !s.settings_query.text.trim().is_empty();
+    let search = line()
+        .w_full()
+        .h(32.)
+        .px(10.)
+        .gap(6.)
+        .radius(9.)
+        .fill(veil(0.07))
+        .child(icon(&SEARCH, 14.).color(ink(MUTED)))
+        .child(
+            input(&s.settings_query, "settings-query", "Search")
+                .label("Search settings")
+                .single_line()
+                .font(TextStyle::new(13., 420.))
+                .padding(4.)
+                .h(26.)
+                .on_edit(|s: &mut State| &mut s.settings_query),
+        );
+    let entry = |i: usize, h: f32, body: El| {
+        button(
+            body.w_full().h(h).px(9.).gap(10.),
+            format!("settings-page-{}", id_of(i)),
+            SECTIONS[i],
+            !finding && s.section == i,
+        )
+        .on_press(move |s: &mut State| s.section(i))
+    };
+    let (tone, state) = pages::health(s);
+    let mut out = col()
+        .w(232.)
+        .shrink_by(0.)
+        .h_full()
+        .px(8.)
+        .child(el().h(48.).shrink_by(0.))
+        .child(search)
+        .child(el().h(10.))
+        .child(entry(
+            section::STATUS,
+            46.,
+            line()
+                .child(settings_icons::tile(section::STATUS, 30.))
+                .child(
+                    col()
+                        .gap(2.)
+                        .child(label("capcomd", 13.5, 560., WHITE))
+                        .child(
+                            line()
+                                .gap(6.)
+                                .child(dot(if tone == Tone::Good { GREEN } else { AMBER }))
+                                .child(label(state, 12., 420., MUTED)),
+                        ),
+                ),
+        ))
+        .child(el().h(10.));
+    for (i, name) in SECTIONS.iter().enumerate().take(section::ABOUT + 1) {
+        if matches!(i, section::THREADS | section::MAC | section::ABOUT) {
+            out = out.child(el().h(12.))
+        }
+        let mut body = line()
+            .child(settings_icons::tile(i, 22.))
+            .child(label(*name, 13.5, 420., WHITE).grow(1.));
+        let look = needs_you(s, i);
+        if look {
+            body = body.child(dot(AMBER))
+        }
+        let mut e = entry(i, 32., body);
+        if look {
+            e = e.a11y_value("Needs you")
+        }
+        out = out.child(e.key(format!("settings-page-{}", id_of(i))))
+    }
+    out
+}
+pub(super) fn head(big: &str, tone: Tone, small: &str, press: Option<Press>) -> El {
+    let mut out = col()
+        .w_full()
+        .items_center()
+        .pt(14.)
+        .gap(6.)
+        .child(settings_icons::tile(section::STATUS, 64.))
+        .child(el().h(4.))
+        .child(label(big, 18., 600., WHITE).key("settings-head"))
+        .child(
+            line()
+                .gap(7.)
+                .child(dot(if tone == Tone::Good { GREEN } else { AMBER }))
+                .child(label(small, 13., 420., MUTED)),
+        );
+    if let Some(p) = press {
+        let run = p.run.clone();
+        out = out.child(el().h(4.)).child(
+            control(&p.name, p.id.clone(), &p.name, true, WHITE)
+                .on_press(move |s: &mut State, tx: &mut Tx| run(s, tx)),
+        )
+    }
+    out
+}
+fn about() -> El {
+    let link = |id: &str, name: &str, at: &str| {
+        control(name, id.into(), name, false, WHITE)
+            .href(format!("https://github.com/MarvinAmador7/capcomd{at}"))
+    };
+    col()
+        .w_full()
+        .items_center()
+        .pt(96.)
+        .gap(6.)
+        .child(super::mark(&BOT, 7.))
+        .child(el().h(8.))
+        .child(label("capcomd", 22., 600., WHITE))
+        .child(label(
+            format!("Version {}", pages::VERSION),
+            13.,
+            420.,
+            MUTED,
+        ))
+        .child(
+            line()
+                .pt(12.)
+                .child(link("about-news", "What’s New", "/releases"))
+                .child(link("about-github", "GitHub", ""))
+                .child(link("about-report", "Report a Problem", "/issues/new"))
+                .child(
+                    control("Introduction", "guide".into(), "Introduction", false, WHITE).on_press(
+                        |s: &mut State| {
+                            s.go(Page::Welcome);
+                            if client::arg("-capcomd.backdrop").is_none() {
+                                show_main(s)
+                            }
+                        },
+                    ),
+                ),
+        )
+        .child(el().h(8.))
+        .child(label("MIT License", 12.5, 420., DIM))
+}
+
+/// The open setting's choices, over the page.
+fn menu(s: &State, cx: &Cx<State>, groups: &[Group]) -> Option<El> {
+    let open = s.setting_menu.as_deref()?;
+    let row = groups.iter().flat_map(|g| &g.rows).find(|r| r.id == open)?;
+    let Kind::Choice(opts) = &row.kind else {
+        return None;
+    };
+    let wide = opts.iter().map(|o| o.name.chars().count()).max()? as f32 * 7.6 + 48.;
+    // A long list of models scrolls.
+    let tall = (opts.len() as f32 * 30.).min(360.);
+    let list = col()
+        .key("setting-options")
+        .w_full()
+        .h(tall)
+        .shrink()
+        .min_h(0.)
+        .scroll(rune::ScrollSpec::default())
+        .children(opts.iter().map(|o| {
+            let run = o.run.clone();
+            button(
+                line()
+                    .w_full()
+                    .h(30.)
+                    .px(8.)
+                    .gap(7.)
+                    .child(row_mark(o.on))
+                    .child(label(&o.name, 13., 430., WHITE)),
+                format!("{open}-{}", o.id),
+                o.name.clone(),
+                false,
+            )
+            .role("menuitemradio")
+            .checked(o.on)
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.setting_menu = None;
+                run(s, tx)
+            })
+        }));
+    Some(
+        dropdown(
+            cx,
+            "settings-menu",
+            open,
+            wide.clamp(130., 320.),
+            true,
+            false,
+            tall + 12.,
+        )
+        .role("menu")
+        .label(row.label.clone())
+        .modal(true, |s: &mut State| s.setting_menu = None)
+        .child(list),
+    )
+}
+fn row_mark(on: bool) -> El {
+    icon(&CHECK, 13.)
+        .color(ink(WHITE))
+        .opacity(if on { 1. } else { 0. })
 }
 
 pub fn settings_window(s: &State, cx: &mut Cx<State>) -> El {
-    settings(s, cx.accent()).fill(ink(GROUND))
+    settings(s, cx)
 }
-pub(super) fn settings(s: &State, accent: Color) -> El {
-    let search = line()
+pub(super) fn settings(s: &State, cx: &Cx<State>) -> El {
+    let accent = cx.accent();
+    let finding = !s.settings_query.text.trim().is_empty();
+    let toolbar = line()
         .w_full()
-        .h(28.)
-        .px(8.)
-        .gap(4.)
-        .fill(ink(0x232326))
-        .radius(7.)
-        .border(0.5, ink(0x37373b))
-        .child(icon(&SEARCH, 14.).color(ink(MUTED)))
-        .child(
-            input(&s.settings_query, "settings-query", "Search settings")
-                .single_line()
-                .font(TextStyle::new(13., 400.))
-                .padding(1.)
-                .h(24.)
-                .on_edit(|s: &mut State| &mut s.settings_query),
-        );
-    let mut side = col()
-        .w(248.)
-        .h_full()
-        .px(8.)
-        .fill(ink(PANEL))
-        .child(el().h(52.))
-        .child(search)
-        .child(el().h(10.));
-    let filter = s.settings_query.text.to_lowercase();
-    if filter.is_empty() {
-        let version = s
-            .details
-            .get("health")
-            .map(|v| field(v, "version"))
-            .unwrap_or("");
-        let status = match (s.online, version) {
-            (true, "") => "Connected".to_owned(),
-            (true, v) => format!("Connected · {v}"),
-            _ => "Offline".to_owned(),
-        };
-        let status_row = line()
-            .w_full()
-            .h(44.)
-            .px(8.)
-            .gap(10.)
-            .child(
-                el().size(28., 28.)
-                    .child(settings_icons::tile(6).size(28., 28.)),
-            )
-            .child(
-                col()
-                    .gap(2.)
-                    .child(label("capcomd", 13., 520., WHITE))
-                    .child(
-                        line()
-                            .gap(5.)
-                            .child(dot(if s.online { GREEN } else { AMBER }))
-                            .child(label(status, 11.5, 400., MUTED)),
-                    ),
-            );
-        side = side.child(status_row).child(el().h(10.));
-    }
-    for (i, name) in SECTIONS.iter().enumerate() {
-        if !name.to_lowercase().contains(&filter) {
-            continue;
-        }
-        if filter.is_empty() && matches!(i, 2 | 4 | 6) {
-            side = side.child(el().h(10.))
-        }
-        let entry = button(
-            line()
-                .w_full()
-                .h(28.)
-                .px(8.)
-                .gap(8.)
-                .child(settings_icons::tile(i))
-                .child(label(*name, 13., 400., WHITE)),
-            format!("settings-page-{}", name.to_lowercase()),
-            *name,
-            false,
-        )
-        .radius(7.)
-        .on_press(move |s: &mut State| s.section(i));
-        side = side.child(if i == s.section {
-            entry.fill(ink(0x28282c))
-        } else {
-            entry
-        });
-    }
-    let nav = row()
-        .h(28.)
-        .radius(14.)
-        .fill(ink(0x212124))
-        .border(0.5, ink(0x3b3b40))
+        .h(46.)
+        .shrink_by(0.)
+        .px(12.)
+        .gap(8.)
         .child(
             tool("back", "Back", &LEFT, false, |s| s.navigate_settings(true))
-                .h(28.)
-                .radius(14.)
                 .disabled(s.sections.is_empty())
                 .opacity(if s.sections.is_empty() { 0.35 } else { 1. }),
         )
         .child(
-            tool("forward", "Forward", &RIGHT, false, |s| {
-                s.navigate_settings(false)
-            })
-            .h(28.)
-            .radius(14.)
-            .disabled(s.forward.is_empty())
-            .opacity(if s.forward.is_empty() { 0.35 } else { 1. }),
-        );
-    let toolbar = line()
-        .w_full()
-        .h(44.)
-        .px(12.)
-        .gap(12.)
-        .child(nav)
-        .child(label(SECTIONS[s.section], 15., 600., WHITE).key("settings-title"))
+            label(
+                if finding {
+                    "Search"
+                } else {
+                    SECTIONS[s.section]
+                },
+                15.,
+                600.,
+                WHITE,
+            )
+            .key("settings-title"),
+        )
         .window_drag();
-    let mut pane = stack().max_w(670.).gap(20.);
+    let mut page = col().w_full().max_w(620.).gap(20.);
     if !s.error.is_empty() {
-        pane = pane.child(body(&s.error).color(ink(AMBER))).child(chip(
-            "dismiss-settings",
-            "Dismiss",
-            false,
-            |s| s.error.clear(),
-        ));
-    }
-    let mut card = group();
-    match s.section {
-        0 => {
-            card = card
-                .child(heading("Connection"))
-                .child(body(if s.online {
-                    "Connected to capcomd"
-                } else {
-                    &s.offline
-                }))
-                .child(chip("connection", "Connection settings", true, |s| {
-                    s.go(Page::Setup)
-                }))
-                .child(chip("guide", "Replay onboarding", false, |s| {
-                    s.go(Page::Welcome);
-                    if client::arg("-capcomd.backdrop").is_none() {
-                        show_main(s)
-                    }
-                }))
-                .child(heading("Project folder"))
-                .child(body(&s.prefs.repo))
-                .child(chip("choose", "Choose Project Folder…", true, |s| {
-                    s.go(Page::Folder)
-                }));
-            if let Some(status) = s.details.get("service") {
-                let installed = status["installed"] == true;
-                card = card
-                    .child(heading("Background service"))
-                    .child(body(if status["loaded"] == true {
-                        "The background service is loaded."
-                    } else if installed {
-                        "The background service is installed and stopped."
-                    } else {
-                        "The background service isn’t installed."
-                    }))
-                    .child(
-                        toggle(
-                            "Start capcomd when I log in",
-                            "service-login",
-                            s,
-                            accent,
-                            |p| &mut p.login,
-                        )
-                        .disabled(s.busy),
-                    );
-                if s.service_confirm {
-                    card=card.child(body("Applying this setting restarts the daemon. Wait until your runs finish before continuing."))
-                        .child(line().child(chip("service-cancel","Cancel",false,|s|s.service_confirm=false))
-                            .child(chip("service-confirm","Apply and restart",true,|s|{
-                                if !s.busy && !s.runs.iter().any(active){
-                                    s.busy=true;
-                                    s.send(Command::Setup(true,s.prefs.login))
-                                }
-                            }).disabled(s.busy || s.runs.iter().any(active))))
-                } else {
-                    card = card.child(chip(
-                        "service-start",
-                        if installed {
-                            "Apply startup setting…"
-                        } else {
-                            "Install background service…"
-                        },
-                        false,
-                        |s| s.service_confirm = true,
-                    ))
-                }
-            }
-        }
-        1 => {
-            let (notify, rest): (Vec<_>, Vec<_>) = SWITCHES
-                .iter()
-                .filter(|w| w.section == 1)
-                .partition(|w| w.key.starts_with("notify"));
-            for w in notify {
-                card = card.child(
-                    w.row(s, accent)
-                        .opacity(if s.notifications_available { 1. } else { 0.55 })
-                        .disabled(!s.notifications_available),
-                );
-            }
-            if s.permission_denied {
-                card = card.child(body(
-                    "Turn on notifications for capcomd in System Settings → Notifications.",
-                ))
-            }
-            card = card
-                .children(rest.iter().map(|w| w.row(s, accent)))
-                .child(chip("inbox", "Needs you", false, |s| s.go(Page::Team)))
-        }
-        2 => {
-            let mut layouts = line();
-            for (id, name, l) in LAYOUTS {
-                layouts = layouts.child(chip(id, name, s.prefs.layout == l, move |s| {
-                    s.set_layout(l)
-                }));
-            }
-            card = card
-                .child(heading("Layout"))
-                .child(layouts)
-                .children(
-                    SWITCHES
-                        .iter()
-                        .filter(|w| w.section == 2)
-                        .map(|w| w.row(s, accent)),
+        page = page.child(card([line()
+            .w_full()
+            .min_h(44.)
+            .px(14.)
+            .py(8.)
+            .gap(12.)
+            .child(words_of(&s.error, 13., AMBER).grow(1.).shrink().min_w(0.))
+            .child(
+                control(
+                    "Dismiss",
+                    "dismiss-settings".into(),
+                    "Dismiss",
+                    false,
+                    WHITE,
                 )
-                .child(toggle(
-                    "Follow active agents",
-                    "follow-active",
-                    s,
-                    accent,
-                    |p| &mut p.follow,
-                ))
-        }
-        3 => {
-            for (task, shortcut) in search::actions::shortcuts(s).into_iter().chain([
-                ("Switch project", "⌘1–9"),
-                ("Switch agent", "⌃1–9"),
-                ("Previous or next agent", "⌃←  ⌃→"),
-                ("Go back", "Esc"),
-                ("Quit", "⌘Q"),
-            ]) {
-                card = card.child(
-                    line()
-                        .child(body(task).grow(1.).shrink())
-                        .child(sub(shortcut)),
-                )
-            }
-        }
-        4 => {
-            card = card
-                .child(chip("models", "Planner model and effort", true, |s| {
-                    s.go(Page::Home);
-                    model_menu::open_planner(s)
-                }))
-                .child(chip("past", "Run history", false, |s| s.go(Page::History)))
-                .child(sandbox(s, "sandboxes/docker", "Isolated (Docker)"))
-                .child(sandbox(s, "sandboxes/boxd", "Cloud"))
-        }
-        5 => {
-            card = accounts(s).child(cloud(s));
-        }
-        _ => {
-            card = card
-                .child(mark(&BOT, 4.))
-                .child(heading("capcomd"))
-                .child(sub(format!(
-                    "Version {}",
-                    option_env!("CAPCOMD_APP_VERSION").unwrap_or("development")
-                )))
-                .child(sub(format!(
-                    "Daemon {}",
-                    s.details
-                        .get("health")
-                        .map(|d| field(d, "version"))
-                        .unwrap_or("offline")
-                )))
-        }
+                .on_press(|s: &mut State| s.error.clear()),
+            )]))
     }
-    row()
+    let groups = if finding {
+        vec![]
+    } else {
+        groups_of(s, s.section)
+    };
+    page = if finding {
+        page.child(found(s))
+    } else if s.section == section::ABOUT {
+        page.child(about())
+    } else {
+        if s.section == section::STATUS {
+            page = page.child(pages::hero(s))
+        }
+        page.child(sections(s, &groups, accent))
+    };
+    let root = row()
         .w_full()
         .h_full()
-        .child(side)
-        .child(el().w(1.).h_full().fill(ink(0x242427)))
+        .fill(ink(GROUND))
+        .child(side(s))
         .child(
             col()
                 .grow(1.)
                 .shrink()
                 .min_w(0.)
                 .h_full()
-                .child(toolbar)
+                .py(6.)
+                .pr(6.)
                 .child(
-                    scroll("settings-content")
-                        .items_center()
-                        .px(20.)
-                        .gap(6.)
-                        .child(el().h(0.))
-                        .child(pane.child(card))
-                        .child(el().h(24.)),
+                    col()
+                        .w_full()
+                        .grow(1.)
+                        .shrink()
+                        .min_h(0.)
+                        .radius(11.)
+                        .clip_rounded(11.)
+                        .fill(ink(PAGE))
+                        .border(0.5, veil(0.08))
+                        .child(toolbar)
+                        .child(
+                            col()
+                                .key("settings-content")
+                                .role("group")
+                                .label(SECTIONS[s.section])
+                                .w_full()
+                                .grow(1.)
+                                .shrink()
+                                .min_h(0.)
+                                .child(
+                                    // Another page starts at its top.
+                                    scroll(&format!("settings-scroll-{}-{finding}", s.section))
+                                        .w_full()
+                                        .items_center()
+                                        .px(28.)
+                                        .gap(0.)
+                                        .child(el().h(4.).shrink_by(0.))
+                                        .child(page)
+                                        .child(el().h(28.).shrink_by(0.)),
+                                ),
+                        ),
                 ),
-        )
-}
-
-pub(super) fn accounts(s: &State) -> El {
-    let sandbox = if s.prefs.sandbox.is_empty() {
-        rows(&s.options["sandboxes"])
-            .iter()
-            .find(|v| v["default"] == true)
-            .map(|v| field(v, "name"))
-            .unwrap_or("docker")
-    } else {
-        &s.prefs.sandbox
-    };
-    let local = sandbox == "host" && s.page == Page::Crew && s.guided;
-    let mut list = stack();
-    let data = s.details.get("logins").unwrap_or(&Value::Null);
-    let fx = s.details.get("logins?provider=fx").unwrap_or(&Value::Null);
-    let places: Vec<_> = rows(&data["logins"])
-        .iter()
-        .chain(rows(&fx["logins"]))
-        .collect();
-    for (provider, name) in [("claude", "Claude Code"), ("codex", "Codex"), ("fx", "fx")] {
-        let status = |sandbox: &str| {
-            places
-                .iter()
-                .find(|v| v["provider"] == provider && v["sandbox"] == sandbox)
-                .is_some_and(|v| v["loggedIn"] == true)
-        };
-        let login = |id: &str, sandbox: &'static str, place: &str| {
-            let label = format!("Log in to {name} on {place}");
-            let key = format!("login-{provider}-{id}");
-            let caption = if id == "main" {
-                format!("Log In · {place}…")
-            } else {
-                "Log In…".into()
-            };
-            col().gap(5.).child(
-                chip(&key, &caption, true, move |s| {
-                    s.login = Some((provider, sandbox));
-                    if let Err(reason) = client::Connection::new().check_login_connection() {
-                        s.login_status = reason;
-                        return;
-                    }
-                    s.login_status = "Opening Terminal…".into();
-                    s.send(Command::Login(provider, sandbox))
-                })
-                .label(label)
-                .disabled(
-                    s.login_ticks > 0 || s.login.is_some() && s.login_status == "Opening Terminal…",
-                ),
-            )
-        };
-        let key = format!("accounts-places-{provider}");
-        let open = s.expanded.contains(&key);
-        let count = ["docker", "boxd"].into_iter().filter(|p| status(p)).count();
-        let mut card = group().child(
-            line()
-                .child(marks::provider(provider, 16.))
-                .child(heading(name))
-                .child(
-                    sub(format!("{count} signed in")).key(format!("accounts-summary-{provider}")),
-                )
-                .child(space())
-                .child(chip(
-                    &key.clone(),
-                    if open { "Hide places" } else { "Places 3" },
-                    open,
-                    move |s| {
-                        if !s.expanded.remove(&key) {
-                            s.expanded.insert(key.clone());
-                        }
-                    },
-                ))
-                .child(if local {
-                    sub("Uses your Mac's own login")
-                } else if sandbox == "boxd" {
-                    login("main", "boxd", "Cloud")
-                } else {
-                    login("main", "docker", "Isolated")
-                }),
         );
-        if open {
-            card = card.child(
-                line()
-                    .child(sub("This Mac"))
-                    .child(space())
-                    .child(sub("Uses your Mac's own login")),
-            );
-            for (sandbox, place) in [("docker", "Isolated (Docker)"), ("boxd", "Cloud")] {
-                card = card.child(
-                    line()
-                        .child(sub(place))
-                        .child(space())
-                        .child(sub(if status(sandbox) {
-                            "Signed in"
-                        } else {
-                            "Signed out"
-                        }))
-                        .child(login(sandbox, sandbox, place)),
-                );
-            }
-        }
-        if let Some((ai, place)) = s.login
-            && ai == provider
-        {
-            let cmd = format!("capcomd auth login {provider} --sandbox {place}");
-            card = card
-                .child(body(format!("{}\n{cmd}", s.login_status)))
-                .child(
-                    button(
-                        line().px(8.).h(30.).child(sub("Copy command")),
-                        format!("copy-{provider}"),
-                        "Copy command",
-                        true,
-                    )
-                    .on_press(move |_: &mut State, tx: &mut Tx| tx.copy(cmd.clone())),
-                );
-        }
-        list = list.child(card)
+    let root = el().w_full().h_full().child(root);
+    match menu(s, cx, &groups) {
+        Some(m) => root.child(m),
+        None => root,
     }
-    list.child(chip("refresh", "Refresh logins", false, |s| {
-        s.login = None;
-        s.login_ticks = 0;
-        s.get(Query::Info("logins"));
-        s.get(Query::Info("logins?provider=fx"))
-    }))
-}
-
-fn sandbox(s: &State, path: &'static str, name: &str) -> El {
-    let mut list = stack().child(
-        line()
-            .child(marks::place(
-                path.rsplit("/").next().unwrap_or_default(),
-                16.,
-            ))
-            .child(heading(name)),
-    );
-    let Some(detail) = s.details.get(path) else {
-        return list.child(sub("Settings unavailable"));
-    };
-    for f in rows(&detail["settings"])
-        .iter()
-        .chain(rows(&detail["info"]))
-    {
-        let id = field(f, "id");
-        let mut item = stack().gap(4.).child(
-            line()
-                .child(sub(field(f, "label")))
-                .child(space())
-                .child(sub(field(f, "display")).shrink()),
-        );
-        if f["editable"] == true && f["type"] == "choice" {
-            let mut choices = line().w_full().scroll_x();
-            for choice in rows(&f["choices"]) {
-                let value = field(choice, "value").to_owned();
-                let id = id.to_owned();
-                choices = choices.child(
-                    chip(
-                        &format!("{path}-{id}-{value}"),
-                        field(choice, "label"),
-                        f["value"] == value,
-                        move |s| s.set_sandbox(path, &id, &value),
-                    )
-                    .disabled(s.busy),
-                );
-            }
-            item = item.child(choices)
-        }
-        if let Some(help) = f["help"].as_str() {
-            item = item.child(body(help).font(TextStyle::new(12., 420.)).color(ink(DIM)))
-        }
-        list = list.child(item);
-    }
-    list.child(chip(
-        &format!("refresh-{path}"),
-        "Refresh",
-        false,
-        move |s| s.get(Query::Info(path)),
-    ))
-}
-
-fn cloud(s: &State) -> El {
-    let mut card = group().child(heading("Cloud · boxd"));
-    let Some(data) = s.details.get(CLOUD) else {
-        return card.child(chip("cloud-check", "Check boxd connection", false, |s| {
-            s.get(Query::Info(CLOUD))
-        }));
-    };
-    let state = field(data, "state");
-    match state {
-        "connected" => {
-            card = card.child(body(format!(
-                "Connected  {}  {}",
-                field(data, "user"),
-                field(data, "org")
-            )))
-        }
-        "choose-org" => {
-            card = card.child(body("Choose the organization to bill for cloud runs."));
-            for org in rows(&data["orgs"]) {
-                let id = field(org, "id").to_owned();
-                card = card.child(
-                    chip(&format!("org-{id}"), field(org, "name"), false, move |s| {
-                        s.connect_cloud(false, Some(&id))
-                    })
-                    .disabled(s.busy),
-                );
-            }
-        }
-        "needs-install" => {
-            card = card
-                .child(body(
-                    "The boxd command-line tool is missing. Install it from boxd.sh to continue.",
-                ))
-                .child(
-                    chip("cloud-install", "Install boxd and connect", true, |s| {
-                        s.connect_cloud(true, None)
-                    })
-                    .disabled(s.busy),
-                )
-        }
-        "installing" => card = card.child(body("Installing the boxd command-line tool…")),
-        "waiting-for-signin" => card = card.child(body("Complete sign-in in your browser.")),
-        "making-key" => card = card.child(body("Creating your boxd key…")),
-        _ => {
-            if let Some(why) = data["reason"].as_str() {
-                card = card.child(body(why))
-            }
-            card=card.child(body("Connect signs in to boxd and saves a key on this Mac. Cloud runs are billed to your boxd account."))
-                .child(chip("cloud-connect","Connect boxd",true,|s|s.connect_cloud(false,None)).disabled(s.busy));
-        }
-    }
-    if !matches!(state, "connected" | "idle") {
-        card = card.child(
-            chip("cloud-cancel", "Cancel connection", false, |s| {
-                s.post(Action::Connect, format!("{CLOUD}/cancel"), Value::Null)
-            })
-            .disabled(s.busy),
-        );
-    }
-    card
 }

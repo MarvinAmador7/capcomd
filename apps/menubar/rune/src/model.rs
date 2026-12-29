@@ -404,6 +404,12 @@ pub enum Action {
     Rename,
     Sandbox(&'static str),
     Connect,
+    /// Keep a boxd key that was pasted.
+    Key,
+    /// Forget the boxd key.
+    Disconnect,
+    /// Delete a machine; the place it is in.
+    Machine(&'static str),
     Profile(String, String, &'static str),
     /// The goal as typed, and the new tab it was typed in.
     Start(String, Option<String>),
@@ -494,10 +500,18 @@ pub struct Preferences {
     pub login: bool,
     pub finished: bool,
     pub muted: bool,
-    pub notify_approvals: bool,
-    pub notify_limits: bool,
-    pub notify_finished: bool,
+    /// What not to be told about. Everything is told to begin with.
+    pub quiet_approvals: bool,
+    pub quiet_limits: bool,
+    pub quiet_finished: bool,
     pub hide_badge: bool,
+    /// Where new projects are made; empty is ~/Projects.
+    pub projects_dir: String,
+    /// New projects stop a thread at `cap` dollars.
+    pub capped: bool,
+    pub cap: u32,
+    /// New projects keep capcomd's files out of git.
+    pub ignore: bool,
     pub driver: String,
     pub sandbox: String,
     pub effort: String,
@@ -519,6 +533,13 @@ pub struct Preferences {
     pub pinned: Vec<String>,
     /// Threads marked unread by hand.
     pub unread: Vec<String>,
+}
+impl Preferences {
+    /// What a thread of a new project may spend, in dollars.
+    pub fn limit(&self) -> Option<u32> {
+        self.capped
+            .then_some(if self.cap == 0 { 20 } else { self.cap })
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overview {
@@ -561,14 +582,42 @@ pub enum Page {
     Confirm(&'static str),
 }
 pub const CLOUD: &str = "sandboxes/boxd/connect";
-pub const SECTIONS: [&str; 7] = [
+pub const SECTIONS: [&str; 11] = [
     "General",
     "Notifications",
     "Interface",
     "Shortcuts",
-    "Runs",
+    "New Threads",
     "Accounts",
+    "This Mac",
+    "Docker",
+    "Cloud",
     "About",
+    "capcomd",
+];
+/// Where the settings that are linked to are in `SECTIONS`.
+pub mod section {
+    pub const GENERAL: usize = 0;
+    pub const NOTIFICATIONS: usize = 1;
+    pub const INTERFACE: usize = 2;
+    pub const SHORTCUTS: usize = 3;
+    pub const THREADS: usize = 4;
+    pub const ACCOUNTS: usize = 5;
+    pub const MAC: usize = 6;
+    pub const DOCKER: usize = 7;
+    pub const CLOUD: usize = 8;
+    pub const ABOUT: usize = 9;
+    pub const STATUS: usize = 10;
+}
+/// The machines of each place.
+pub const MACHINES: [(usize, &str, &str); 3] = [
+    (section::MAC, "sandboxes/host", "sandboxes/host/resources"),
+    (
+        section::DOCKER,
+        "sandboxes/docker",
+        "sandboxes/docker/resources",
+    ),
+    (section::CLOUD, "sandboxes/boxd", "sandboxes/boxd/resources"),
 ];
 #[derive(Default)]
 pub struct State {
@@ -634,6 +683,16 @@ pub struct State {
     pub sections: Vec<usize>,
     pub forward: Vec<usize>,
     pub settings_query: TextEdit,
+    /// The setting whose choices are open.
+    pub setting_menu: Option<String>,
+    /// The button that was pressed once and asks to be sure.
+    pub sure: Option<String>,
+    /// The setting a search led to, and until when it is picked out.
+    pub spot: Option<(String, i64)>,
+    /// A boxd key being pasted.
+    pub cloud_key: Option<TextEdit>,
+    /// macOS opens the app at login.
+    pub opens_at_login: bool,
     pub local_menu: bool,
     /// Local was a container when the place last turned to Cloud.
     pub isolated: bool,
@@ -1013,10 +1072,32 @@ impl State {
         self.load_threads()
     }
     pub fn section(&mut self, id: usize) {
+        self.settings_query = TextEdit::default();
+        self.close_settings_parts();
         if self.section != id {
             self.sections.push(self.section);
             self.section = id;
             self.forward.clear();
+        }
+        self.load_section()
+    }
+    fn close_settings_parts(&mut self) {
+        self.setting_menu = None;
+        self.sure = None;
+        self.spot = None;
+        self.cloud_key = None;
+        // What went wrong on a page stays there.
+        self.error.clear();
+    }
+    /// What the open page shows that only the daemon knows.
+    pub fn load_section(&mut self) {
+        if let Some((_, place, machines)) = MACHINES.iter().find(|m| m.0 == self.section) {
+            self.get(Query::Info(place));
+            self.get(Query::Info(machines));
+            self.get(Query::Info("environments"));
+        }
+        if self.section == section::CLOUD && !self.busy {
+            self.get(Query::Info(CLOUD))
         }
     }
     pub fn navigate_settings(&mut self, back: bool) {
@@ -1027,7 +1108,10 @@ impl State {
         };
         if let Some(id) = from.pop() {
             to.push(self.section);
-            self.section = id
+            self.section = id;
+            self.settings_query = TextEdit::default();
+            self.close_settings_parts();
+            self.load_section()
         }
     }
     pub fn go(&mut self, p: Page) {
@@ -1050,12 +1134,22 @@ impl State {
                 "service",
                 "logins",
                 "logins?provider=fx",
+                "sandboxes/host",
                 "sandboxes/docker",
                 "sandboxes/boxd",
+                "environments",
             ] {
                 self.get(Query::Info(k))
             }
+            self.get(Query::Options(self.prefs.repo.clone()));
             self.settings_query = TextEdit::default();
+            self.setting_menu = None;
+            self.sure = None;
+            if self.notifications_available {
+                self.opens_at_login = rune::login_item_status() == rune::LoginItemStatus::Enabled;
+                crate::notices::check(self)
+            }
+            self.load_section();
             if let Some(handle) = &self.settings {
                 handle.open();
                 return;
@@ -1463,6 +1557,9 @@ impl State {
             }
             data["budgetUsd"] = json!(n);
         }
+        if self.prefs.ignore {
+            data["gitignore"] = json!(true)
+        }
         self.post(Action::Project(path.clone()), "projects".into(), data);
     }
     fn inspected(&mut self, data: Value) {
@@ -1473,7 +1570,8 @@ impl State {
                 .iter()
                 .filter_map(|v| v.as_str().map(String::from))
                 .collect();
-            self.budget = TextEdit::new("");
+            self.budget =
+                TextEdit::new(self.prefs.limit().map_or(String::new(), |n| n.to_string()));
             self.check = TextEdit::new(field(&data, "suggestedCheck"));
         }
         if (self.adding || self.page == Page::Folder) && self.take_folder(&data) {
@@ -2301,8 +2399,7 @@ impl State {
             Event::Login(result) => match result {
                 Ok(()) => {
                     self.login_ticks = 300;
-                    self.login_status =
-                        "Finish signing in in Terminal. This page refreshes automatically.".into();
+                    self.login_status = "Continue in Terminal".into();
                 }
                 Err(e) => {
                     self.login_ticks = 0;
@@ -2310,18 +2407,22 @@ impl State {
                 }
             },
             Event::Refresh => {
+                if self.spot.as_ref().is_some_and(|p| p.1 < crate::view::now()) {
+                    self.spot = None
+                }
                 if self.login_ticks > 0
                     && let Some((provider, _)) = self.login
                 {
                     self.login_ticks -= 1;
                     if self.login_ticks == 0 {
-                        self.login_status = "Refresh logins when you finish in Terminal.".into();
+                        self.login = None;
+                        self.login_status.clear()
                     }
                     if self.login_ticks.is_multiple_of(2) {
-                        self.get(Query::Info(if provider == "fx" {
-                            "logins?provider=fx"
-                        } else {
-                            "logins"
+                        self.get(Query::Info(match provider {
+                            "fx" => "logins?provider=fx",
+                            "env" => "environments",
+                            _ => "logins",
                         }));
                     }
                 }
@@ -2460,6 +2561,16 @@ impl State {
                         self.details.insert(path, v);
                     }
                     Action::Connect => self.cloud_status(v),
+                    Action::Key | Action::Disconnect => {
+                        self.cloud_key = None;
+                        self.sure = None;
+                        self.cloud_status(v);
+                        self.get(Query::Options(self.prefs.repo.clone()))
+                    }
+                    Action::Machine(place) => {
+                        self.sure = None;
+                        self.get(Query::Info(place))
+                    }
                     Action::Skill(repo) => self.get(Query::Skills(repo)),
                     Action::Souls(repo) => {
                         self.souls = Value::Null;
@@ -2510,6 +2621,7 @@ impl State {
                             self.error = "capcomd returned no run ID".into();
                             return;
                         }
+                        crate::notices::ask(self);
                         if tab.is_none() && self.goal.text == text {
                             self.goal = TextEdit::default();
                         }
@@ -2643,7 +2755,10 @@ impl State {
                             self.adding = false
                         }
                         if matches!(q, Query::Info(CLOUD)) {
-                            self.error = m;
+                            // Only someone who is connecting waits for this.
+                            if self.details.contains_key(CLOUD) {
+                                self.error = m;
+                            }
                         } else if let Query::Profile(repo, name, part) = &q {
                             if self.prefs.repo == *repo && self.member == *name {
                                 // A soul being written isn't lost to a read that failed.
@@ -2912,6 +3027,25 @@ impl State {
                     Query::Info(CLOUD) if !self.busy => self.cloud_status(data),
                     Query::Info(CLOUD) => (),
                     Query::Info(k) => {
+                        if k == "environments"
+                            && let Some(("env", place)) = self.login
+                        {
+                            let of = |v: &Value| {
+                                rows(&v["environments"])
+                                    .iter()
+                                    .find(|e| e["sandbox"] == place)
+                                    .map(|e| (field(e, "status").to_owned(), e["builtAt"].clone()))
+                                    .unwrap_or_default()
+                            };
+                            let (was, is) =
+                                (self.details.get(k).map(of).unwrap_or_default(), of(&data));
+                            // It is over when what was being built is there, or isn't.
+                            if was.0 == "building" && is.0 != "building" || was.1 != is.1 {
+                                self.login_ticks = 0;
+                                self.login = None;
+                                self.get(Query::Options(self.prefs.repo.clone()))
+                            }
+                        }
                         if self.login_ticks > 0
                             && let Some((provider, place)) = self.login
                             && rows(&data["logins"]).iter().any(|v| {

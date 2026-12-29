@@ -296,55 +296,88 @@ fn skills(s: &State) -> Vec<Item<'_>> {
 }
 
 fn settings(s: &State) -> Vec<Item<'_>> {
-    let mut out: Vec<Item> = preferences::SWITCHES
-        .iter()
-        .map(|w| {
+    let mut out = vec![];
+    for section in std::iter::once(section::STATUS).chain(section::GENERAL..=section::ABOUT) {
+        // The actions with a shortcut are here already.
+        if section != section::SHORTCUTS {
+            for g in preferences::groups_of(s, section) {
+                out.extend(
+                    g.rows
+                        .into_iter()
+                        .filter_map(|r| setting(s, section, &g.name, r)),
+                )
+            }
+        }
+        out.push(
             Item::new(
-                format!("set-{}", w.key),
-                Mark::Icon(w.icon()),
-                w.name,
-                "",
-                |s, _| (w.flip)(s),
-            )
-            .about(SECTIONS[w.section])
-            .words(w.words)
-            .switch((w.on)(&s.prefs))
-        })
-        .collect();
-    out.push(
-        Item::new("set-layout", Mark::Icon(&GEAR), "Layout…", "", |_, _| ())
-            .about("Interface")
-            .words("tabs sidebar left right above below")
-            .into_step(
-                s,
-                Step {
-                    name: "Layout",
-                    items: layouts,
+                format!("section-{section}"),
+                Mark::Icon(&GEAR),
+                format!("{} settings", SECTIONS[section]),
+                "Open",
+                move |s, _| {
+                    s.go(Page::Settings);
+                    s.section(section)
                 },
-            ),
-    );
-    out.extend(SECTIONS.iter().enumerate().map(|(i, name)| {
-        Item::new(
-            format!("section-{i}"),
-            Mark::Icon(&GEAR),
-            format!("{name} settings"),
-            "Open",
-            move |s, _| {
-                s.section(i);
-                s.go(Page::Settings)
-            },
+            )
+            .words(match section {
+                section::STATUS => "daemon service connection",
+                section::GENERAL => "login startup folder",
+                section::SHORTCUTS => "keyboard keys",
+                section::ABOUT => "version onboarding introduction",
+                _ => "",
+            }),
         )
-        .words(match i {
-            0 => "connection daemon service login startup folder onboarding",
-            1 => "alerts sounds badge",
-            2 => "layout messages",
-            3 => "keyboard keys",
-            4 => "docker cloud boxd sandbox memory machine model effort permissions",
-            5 => "login claude codex fx github boxd keys",
-            _ => "version",
-        })
-    }));
+    }
     out
+}
+/// A setting as a row of search: a switch turns right there, the rest open where they are.
+fn setting<'a>(s: &'a State, section: usize, group: &str, r: preferences::Row) -> Option<Item<'a>> {
+    use preferences::Kind;
+    if r.label.is_empty() {
+        return None;
+    }
+    let about = if section == section::ACCOUNTS {
+        format!("{group} · {}", SECTIONS[section])
+    } else {
+        SECTIONS[section].to_owned()
+    };
+    if matches!(r.kind, Kind::Layouts) {
+        return Some(
+            Item::new("set-layout", Mark::Icon(&GEAR), "Layout…", "", |_, _| ())
+                .about(about)
+                .words(r.words)
+                .into_step(
+                    s,
+                    Step {
+                        name: "Layout",
+                        items: layouts,
+                    },
+                ),
+        );
+    }
+    let id = format!("set-{}", r.id);
+    let words = format!("{} {}", r.words, r.help);
+    let easy = !r.locked_now() && section != section::STATUS;
+    if let (Kind::Switch(on, act), true) = (&r.kind, easy) {
+        let act = act.clone();
+        return Some(
+            Item::new(id, Mark::Icon(&GEAR), r.label.clone(), "", move |s, tx| {
+                act(s, tx)
+            })
+            .about(about)
+            .words(words)
+            .switch(*on),
+        );
+    }
+    let at = r.id.clone();
+    Some(
+        Item::new(id, Mark::Icon(&GEAR), r.label, "Open", move |s, _| {
+            s.go(Page::Settings);
+            preferences::show_setting(s, section, &at)
+        })
+        .about(about)
+        .words(words),
+    )
 }
 fn layouts(s: &State) -> Vec<Item<'_>> {
     preferences::LAYOUTS

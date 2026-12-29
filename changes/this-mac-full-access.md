@@ -4,7 +4,7 @@ Kind: breaking
 
 - **Breaking:** on This Mac, agents now have full access by default. They run as you with no sandbox, so web search, web
   pages, downloads, the simulator and any command work without an approval nobody could give. To confine them again,
-  choose Settings › This Mac › Agent permissions › Agent's sandbox, or set `hostSandbox: agent` in a profile. A choice you
+  choose **Limited** in **Settings → This Mac**, or set `hostSandbox: agent` in a profile. A choice you
   already made is kept, and Docker and cloud machines don't change.
 - Limits are yours to add: a profile's allowed and denied tools are kept as you wrote them. Planners no longer lose web
   tools or unlisted commands on This Mac; they still don't edit files or run your code.
