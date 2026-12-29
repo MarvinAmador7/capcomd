@@ -24,7 +24,7 @@ with `capcomd service status`.
 3. Choose where code can run. [This Mac](providers.md#this-mac) uses your account. Docker and boxd use separate Linux environments. Choose This Mac for Xcode.
 4. After signing in from Terminal, return to setup or select **Refresh logins**. Confirm the selected team and check before starting a paid run.
 
-Set the default API-key spending cap for new projects in **Settings → General → New projects**.
+New projects have no spending limit. When an agent bills an API key, you can set one while you set the project up.
 Inspect the generated [profiles](agents.md) before allowing a lead to spawn helpers.
 
 ## Follow a run

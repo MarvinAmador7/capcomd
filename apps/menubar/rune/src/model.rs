@@ -1451,9 +1451,10 @@ impl State {
             return;
         }
         let mut data = json!({"path":path,"mode":self.merge_mode,"target":self.target,"agents":self.project_agents,"check":self.check.text,"expect":{"repo":self.inspect["repo"]}});
-        if self.needs_budget() {
+        // Left empty, there is no limit.
+        if self.needs_budget() && !self.budget.text.trim().is_empty() {
             let Ok(n) = self.budget.text.trim().parse::<f64>() else {
-                self.error = "Enter a spend cap in USD.".into();
+                self.error = "Enter the limit in USD, or leave it empty for none.".into();
                 return;
             };
             if !n.is_finite() || n <= 0. {
@@ -1472,7 +1473,7 @@ impl State {
                 .iter()
                 .filter_map(|v| v.as_str().map(String::from))
                 .collect();
-            self.budget = TextEdit::new("5");
+            self.budget = TextEdit::new("");
             self.check = TextEdit::new(field(&data, "suggestedCheck"));
         }
         if (self.adding || self.page == Page::Folder) && self.take_folder(&data) {

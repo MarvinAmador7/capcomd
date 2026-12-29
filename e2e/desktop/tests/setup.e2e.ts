@@ -23,11 +23,11 @@ test('Choose Project Folder applies defaults and returns to the composer without
     await expect.poll(() => existsSync(join(folder, 'profiles', 'fx-worker.yaml'))).toBe(true);
     const config = JSON.parse(readFileSync(join(folder, 'config.json'), 'utf8'));
     expect(config.env.CAPCOMD_MERGE_TARGET).toBe('main');
-    expect(config.driver.maxRunBudget).toBe('usd=5');
+    expect(config.driver?.maxRunBudget).toBeUndefined();
     await win.getByRole('textbox', GOAL_FIELD).fill('Add a README');
     await expect(win.getByRole('button', 'Start the project')).toBeEnabled();
     await expect(win.getByRole('button', 'Set Up')).toHaveCount(0);
-    await expect(win.getByText('Spend cap', { exact: true })).toHaveCount(0);
+    await expect(win.getByText('Spending limit', { exact: true })).toHaveCount(0);
     await maybeShot(app, 'auto-setup');
     await win.getByRole('textbox', GOAL_FIELD).fill('');
   } finally {

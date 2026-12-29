@@ -481,13 +481,16 @@ fn configuration(s: &State, accent: Color) -> El {
         }));
     if s.needs_budget() {
         form = form.child(
-            line().child(sub("Spend cap")).child(sub("USD")).child(
-                input(&s.budget, "budget", "Spend cap")
-                    .single_line()
-                    .fill(ink(LINE))
-                    .on_edit(|s: &mut State| &mut s.budget)
-                    .on_submit(|s: &mut State, _| s.configure()),
-            ),
+            line()
+                .child(sub("Spending limit"))
+                .child(sub("USD, optional"))
+                .child(
+                    input(&s.budget, "budget", "No limit")
+                        .single_line()
+                        .fill(ink(LINE))
+                        .on_edit(|s: &mut State| &mut s.budget)
+                        .on_submit(|s: &mut State, _| s.configure()),
+                ),
         )
     }
     form.child(

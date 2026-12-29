@@ -11,5 +11,6 @@ Kind: feature
 - A finished page shows on its card, with **Open the page** and **Show in Finder**.
 - On a new project, type `@` to bring somebody from any of your projects. Their project comes along.
 - **Put this project on GitHub…** in ⌘K publishes a folder later, and its threads stay.
+- New projects have no spending limit unless you set one. The app used to fill in $5 when an agent billed an API key.
 - API: `POST /v1/projects/folder` opens or makes a folder project, and `POST /v1/runs/{runId}/folder` adds a result to
   it or takes it back.

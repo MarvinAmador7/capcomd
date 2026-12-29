@@ -481,21 +481,24 @@ fn changing_runs_ignores_the_previous_agents_and_thread() {
     assert!(s.agents.is_empty() && s.items.is_empty());
 }
 #[test]
-fn a_new_project_with_api_keys_gets_a_spend_cap_and_an_origin_check() {
-    let mut s = State::default();
-    s.go(Page::Folder);
-    s.automatic = false;
-    s.path = TextEdit::new("/foo");
-    s.inspect_folder();
-    s.apply(Event::Data(Query::Inspect("/foo".into()),Ok(json!({"root":"/foo","repo":"local","defaultBranch":"main","suggestedMode":"direct","suggestedAgents":["claude"],"agents":[{"provider":"claude","auth":"apikey"}]}))));
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    s.tx = Some(tx);
-    s.configure();
-    let Command::Post(_, _, data) = rx.try_recv().unwrap() else {
-        panic!()
-    };
-    assert_eq!(data["budgetUsd"], 5.0);
-    assert_eq!(data["expect"]["repo"], "local")
+fn a_new_project_with_api_keys_has_a_spending_limit_only_when_asked_and_an_origin_check() {
+    for (typed, sent) in [("", Value::Null), ("20", json!(20.0))] {
+        let mut s = State::default();
+        s.go(Page::Folder);
+        s.automatic = false;
+        s.path = TextEdit::new("/foo");
+        s.inspect_folder();
+        s.apply(Event::Data(Query::Inspect("/foo".into()),Ok(json!({"root":"/foo","repo":"local","defaultBranch":"main","suggestedMode":"direct","suggestedAgents":["claude"],"agents":[{"provider":"claude","auth":"apikey"}]}))));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        s.tx = Some(tx);
+        s.budget = TextEdit::new(typed);
+        s.configure();
+        let Command::Post(_, _, data) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(data["budgetUsd"], sent);
+        assert_eq!(data["expect"]["repo"], "local")
+    }
 }
 #[test]
 fn changing_agent_during_a_send_never_clears_the_new_text() {
