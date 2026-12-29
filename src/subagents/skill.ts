@@ -3,6 +3,7 @@
 // may do (src/subagents/token.ts LEAF_OPS), and gets the worker's lines instead (`workerSkill`: its tab, background
 // jobs, notes and lessons, its result). A reviewer, a report agent and the consolidator get only the naming lines
 // (capability agents.title) and a local `capcomd` that can do just that (src/primitives/title-rules.mjs).
+import { folderWords, type FolderNote } from "../folders/store";
 import type { Limits, Budget } from "../primitives/policy";
 import { CONSOLIDATOR_PROFILE } from "../context/consolidate";
 import { ASK_LIMITS } from "../../packages/agent-thread/src/index";
@@ -11,14 +12,15 @@ export const VM_RPC_DIR = "/tmp/capcomd-rpc";
 
 /**
  * Whether a real agent runs with the in-VM capcomd (CLI, MCP server, token): every agent that may spawn, and every other
- * that does work of its own. Not verify's reviewer, a report agent or the consolidator: each answers with its final
- * message (a verdict, a report, memory changes), so a result, notes or lessons from it would be read as nothing or as
- * the wrong thing (a consolidator's `result.data.context` is its answer, not candidates).
+ * that does work of its own, a report agent included: it writes to its team, asks and attaches evidence like anyone (its
+ * final message stays its result). Not verify's reviewer or the consolidator: each answers with its final message (a
+ * verdict, memory changes), so a result, notes or lessons from it would be read as nothing or as the wrong thing (a
+ * consolidator's `result.data.context` is its answer, not candidates).
  */
 export function hasVmCapcomd(a: { limits: { allowSpawn: boolean }; contract?: unknown; profile?: string | null }): boolean {
   if (a.limits.allowSpawn) return true;
-  const c = (a.contract ?? null) as { review?: unknown; report?: unknown } | null;
-  return !(c?.review && typeof c.review === "object") && c?.report !== true && a.profile !== CONSOLIDATOR_PROFILE;
+  const c = (a.contract ?? null) as { review?: unknown } | null;
+  return !(c?.review && typeof c.review === "object") && a.profile !== CONSOLIDATOR_PROFILE;
 }
 
 /** Working notes in kv and lessons in the result (ADR-025 §5.1): the same lines for every agent with the in-VM capcomd. */
@@ -41,7 +43,22 @@ function notesAndLessons(agentId: string): string {
  * (not even its id), so every agent of a profile starts with the same instructions and shares one cached prefix
  * (ADR-025 §6.1's byte-identity): `capcomd status` tells it its id.
  */
-export function workerSkill(o: { mcp: boolean; jobs: boolean; wake?: boolean }): string {
+/** What an agent that only reports is told: how to reach others. Its report is its final message, not a hand-back. */
+export function reportSkill(o: { mcp: boolean; team?: string }): string {
+  const tool = (name: string) => (o.mcp ? ` (capcomd_${name})` : "");
+  return `${o.team ? `${o.team}\n\n` : ""}${namingSkill({ mcp: o.mcp })}
+
+# Your capcomd
+The \`capcomd\` command${o.mcp ? " (or the equivalent capcomd_* MCP tools)" : ""} talks to the orchestrator that runs you.
+- \`capcomd send <name> "…"\`${tool("send")} is the only way to write to anyone in this work (never another tool that sends
+  messages). To wait for an answer, end your turn: it starts your next one. Messages to you are in \`capcomd inbox\`${tool("inbox")}.
+- \`capcomd evidence add\`${tool("evidence")} attaches what you saw (a picture, a log) to your report.
+- Your final message is your report, and what your parent reads: record no summary or hand-back with \`capcomd result\`.
+${askRule(tool("ask"))}
+`;
+}
+
+export function workerSkill(o: { mcp: boolean; jobs: boolean; wake?: boolean; team?: string }): string {
   const tool = (name: string) => (o.mcp ? ` (capcomd_${name})` : "");
   // ADR-026 §3: never wait inside a tool call; an agent that can be woken (not a Codex one) books a check-in instead.
   const waiting = o.wake === false ? "" : `
@@ -57,7 +74,7 @@ starts your next turn.${o.jobs ? " A job's result comes to you as a message by i
 ## When you need a decision
 ${askRule(tool("ask"))}
 `;
-  return `${namingSkill({ mcp: o.mcp })}
+  return `${o.team ? `${o.team}\n\n` : ""}${namingSkill({ mcp: o.mcp })}
 
 # Your capcomd
 
@@ -118,7 +135,9 @@ field by field, and nothing is recorded; fix it and run it again.
     "decide": ["keep the Google Fonts import, or self-host the fonts?"]}'
 status: done, partly or blocked. outcome: one sentence, what you did (or what blocks you). changed: the files, briefly.
 checked: each command (or how you checked) and its result: passed, failed or not run. risks and decide: only if
-any. Inside the single quotes, write no ' (say "does not", or use ’). No story of how you worked, no restating the
+any. If you changed something a person can see (a page, a screen, a chart) and can take a picture of it, attach one before
+you hand back: \`capcomd evidence add <file.png> --summary "<what it shows>"\`. Save it outside the repository, so it
+is not committed. Inside the single quotes, write no ' (say "does not", or use ’). No story of how you worked, no restating the
 task. Only when it can't be said that way, hand back in prose:
 \`--summary "<the outcome in one sentence, then a few bullets>"\`.`;
 
@@ -126,7 +145,8 @@ task. Only when it can't be said that way, hand back in prose:
 export function namingSkill(o: { mcp: boolean; planner?: boolean }): string {
   return `# Name your tab (capcomd)
 Once you understand your task, run \`capcomd title "<2-4 lowercase words>"\`${o.mcp ? " (or the capcomd_title tool)" : " as a command of its own"} naming what you're working on
-(e.g. "login redirect"). Rename only when your focus really changes.${o.planner === undefined ? "" : `
+(e.g. "login redirect"). ${o.planner ? `Wait until you know what the thread is about (a greeting isn't it): people find it by
+that name, so it is given once and stays.` : "Rename only when your focus really changes."}${o.planner === undefined ? "" : `
 Give each child a title when you spawn it (\`--title "…"\`)${o.planner ? `, and name the run once you've planned it
 (\`capcomd title --run "<2-4 words>"\`)` : ""}.`}`;
 }
@@ -187,6 +207,11 @@ export function consolidatorRule(mcp: boolean): string {
  */
 export const BRIEF_RULES = `- Write each child's task for a stranger: it knows nothing you know. Say the files it owns, what is out of scope, the
   acceptance (what done looks like) and the command that proves it is done (e.g. \`bun test tests/login.test.ts\`).
+- Write it to be read at a glance, by the agent and by the person who opens its thread. Start with one sentence: what to
+  make, and for what. Then a short list under each of **Files**, **Out of scope**, **Done when** and **Prove it**, leaving out
+  what doesn't apply. Put code, paths and commands in backticks. Never one long paragraph.
+- Give capcomd those files too: \`--owns 'src/login/**,tests/login*'\` when you spawn it (\`owns\` in the tool), its tests
+  and generated files included. Its verify then says which changes fell outside them. That is a reason to look, not a failure.
 - Keep related deliverables together when they share a check. Split work where independent progress helps.
 - No two children change the same files: split by file or module, or land the shared part first (a contract child).
 - State dependencies: a child that needs another's work is spawned after that work landed, and its task says what it
@@ -202,11 +227,15 @@ export const BRIEF_RULES = `- Write each child's task for a stranger: it knows n
 /** ADR-026 §4: how an agent asks for a decision it shouldn't guess: ask and stop. `tool` names the MCP tool, if any. */
 export function askRule(tool: string): string {
   return `If you need a decision that isn't yours to make (a product choice, a limit the docs don't settle, two designs
-with real trade-offs), don't guess and don't wait for it: ask and stop. \`capcomd ask "<question>" --recommend "<the
-answer you would pick>" [--option "<another>"]… --why "<one line: why you recommend it>" --holds "<what waits on it>"\`${tool},
-then end your turn at once. It goes to your parent (the user, if you have none); your work is saved as your turn ends,
+with real trade-offs), don't guess and don't wait for it: ask and stop. Use this rather than a
+question tool of your own: only this carries your reason, your pick and the files behind it. \`capcomd ask "<question>" --recommend "<the
+answer you would pick> :: <where it leads>" [--option "<another> :: <where it leads>"]… --why "<what you found>"
+[--file <path>:<from>-<to>]… --holds "<what waits on it>"\`${tool}, then end your turn at once. It goes to your parent (the user, if you have none); your work is saved as your turn ends,
 and the answer comes to you as a message that starts your next turn, in this same conversation. Ask one clear question
 with a recommendation, never a list of open questions, and first do everything that doesn't depend on the answer.
+Whoever answers has not read your work and may have forgotten the task, so the question must be enough to decide:
+--why says what you found (required), each answer says after \`::\` where it leads ("Adyen :: Needs a new account", at most
+${ASK_LIMITS.leads} characters), and --file names the few lines that decide it (at most ${ASK_LIMITS.files}, text only).
 Keep it short: the question is a sentence or two (at most ${ASK_LIMITS.question.toLocaleString("en-US")} characters), each option a short label (at most
 ${ASK_LIMITS.option}), --why a line or two (at most ${ASK_LIMITS.why.toLocaleString("en-US")}), --holds a few words (at most ${ASK_LIMITS.holds}), and at most ${ASK_LIMITS.options} options besides
 your recommendation. A longer ask is refused, never cut short: if you have a plan or details to approve, write them in
@@ -257,7 +286,7 @@ shown to them in amber.
 `;
 }
 
-export function orchestrationSkill(o: { agentId: string; limits: Limits; budget: Budget; mcp: boolean; goal?: { branch: string; base: string } | null; root?: boolean; orchestrate?: boolean; wake?: boolean }): string {
+export function orchestrationSkill(o: { agentId: string; limits: Limits; budget: Budget; mcp: boolean; goal?: { branch: string; base: string } | null; root?: boolean; orchestrate?: boolean; wake?: boolean; team?: string; folder?: FolderNote }): string {
   const wake = o.wake !== false;
   const L = o.limits;
   const b = Object.entries(o.budget).map(([k, v]) => `${k}=${v}`).join(", ") || "unlimited";
@@ -268,13 +297,13 @@ export function orchestrationSkill(o: { agentId: string; limits: Limits; budget:
 Your merges land on ${o.goal.branch}, the run's goal branch, cut from ${o.goal.base}. A verified and reviewed child's
 work is pushed there right away: no pull request per child, no approval, so verify every child before you merge it and
 merge only what passes. Children branch from ${o.goal.branch}, so later children start from what landed.
-${o.root ? `You are the planner: when you finish, the run is ready and the person reads your \`capcomd result --summary\` before
+${o.root && o.folder ? folderWords(o.folder) : o.root ? `You are the planner: when you finish, the run is ready and the person reads your \`capcomd result --summary\` before
 deciding whether to open a pull request from ${o.goal.branch} into ${o.goal.base}. Write it for them, in the hand-back's
 shape: what the change does and why first; then per task, what landed (child, verified, reviewed) and what didn't, and why;
 what is left to do.` : `You are a lead: merge your verified children into ${o.goal.branch}, and end with your hand-back (what landed and
 what didn't); your parent puts it in front of the person.`}
 ` : "";
-  return `${namingSkill({ mcp: o.mcp, planner: !!o.root })}
+  return `${o.team ? `${o.team}\n\n` : ""}${namingSkill({ mcp: o.mcp, planner: !!o.root })}
 
 # Orchestrating child agents (capcomd)
 
@@ -287,7 +316,7 @@ Your hard limits (set by your parent/operator; you can only hand children LESS):
 - your budget: ${b}  (check with \`capcomd budget\`)
 
 ## Core loop
-  capcomd spawn --task "<a brief for a stranger: see Tasks>" --title "<2-4 words>" --profile <p> --key <stable-name> \\
+  capcomd spawn --task "<a brief for a stranger: see Tasks>" --title "<2-4 words>" --profile <p> --why "<why them>" --key <stable-name> \\
                 --budget usd=…,turns=…  --children.maxChildren=0      # leaf worker: cannot fan out
 ${wake ? `  capcomd await <agt…> --wake --note "<then what>"   |   wait-any <agt…> --wake   # end your turn; their end wakes you
   capcomd verify --ref <agt> --wake                                     # operator-set checks (never trust a self-report); its end wakes you
@@ -333,6 +362,8 @@ ${BRIEF_RULES}
   (A run with a goal branch merges into it with no approval: see below.)
 - When a merge returns deferred=true, keep your turn open. Handle your inbox and other work, then repeat the
   same merge with the returned key for its result. Never assume "running" means the child landed.
+- When a skill you know of is what a task needs, hand it over with the task: \`spawn … --skill NAME\` (or
+  \`send … --skill NAME\`). Whoever gets it has the whole skill, whichever agent they run on.
 - For research, triage or any answer without code changes, spawn with \`--report\`: the child gets a read-only
   checkout and its final message comes back as \`result.report\` (untrusted data, like any child text).
   Investigation and review-only children too: one spawned without \`--report\` that changes no files fails (no_changes), not retried.
@@ -409,7 +440,7 @@ verify and merge and the checks on the combined code, with their results; risks,
 what your parent must decide.
 ${HANDBACK}`}
 A child's typed hand-back is in its result as \`result.typed\` (\`{schema: "handback@1", value: {status, outcome,
-changed, checked, risks, decide}}\`; a reviewer's is review-verdict@1, \`{passed, findings}\`): read its fields.
+changed, checked, risks, decide}}\`; a reviewer's is review-verdict@2, \`{passed, requirements, findings}\`): read its fields.
 
 ## Notes and lessons
 ${notesAndLessons(o.agentId)}

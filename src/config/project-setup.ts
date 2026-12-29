@@ -59,35 +59,6 @@ export function suggestCheck(dir: string): string | null {
   } catch { return null; }
 }
 
-/** The project's package manager, from its lockfile (else the check's own command, else npm for a package.json). */
-function packageManager(dir: string, check: string): "bun" | "pnpm" | "yarn" | "npm" | null {
-  if (existsSync(join(dir, "bun.lock")) || existsSync(join(dir, "bun.lockb"))) return "bun";
-  if (existsSync(join(dir, "pnpm-lock.yaml"))) return "pnpm";
-  if (existsSync(join(dir, "yarn.lock"))) return "yarn";
-  const first = /^\s*(bun|pnpm|yarn|npm)\b/.exec(check)?.[1] as "bun" | "pnpm" | "yarn" | "npm" | undefined;
-  if (first) return first;
-  return existsSync(join(dir, "package.json")) ? "npm" : null;
-}
-
-/**
- * The Bash rules a read-only reviewer needs to run the project's tests: each command of the check (its first two
- * words, e.g. `bun run test && bun x tsc` → `Bash(bun run:*)`, `Bash(bun x:*)`), and the test runner of the project's
- * package manager or toolchain (`bun test`, `npm test`, `pnpm test`, `yarn test`, `cargo test`, `go test`, `pytest`).
- */
-export function testTools(check: string, dir: string): string[] {
-  const rules = new Set<string>();
-  for (const part of check.split(/&&|\|\||;|\|/)) {
-    const words = part.trim().split(/\s+/).filter((w) => w && !/^[A-Z_][A-Z0-9_]*=/.test(w));
-    if (words.length) rules.add(`Bash(${words.slice(0, 2).join(" ")}:*)`);
-  }
-  const pm = packageManager(dir, check);
-  if (pm) for (const sub of ["test", "run"]) rules.add(`Bash(${pm} ${sub}:*)`);
-  if (existsSync(join(dir, "Cargo.toml"))) rules.add("Bash(cargo test:*)");
-  if (existsSync(join(dir, "go.mod"))) rules.add("Bash(go test:*)");
-  if (["pyproject.toml", "setup.py", "pytest.ini"].some((f) => existsSync(join(dir, f)))) { rules.add("Bash(pytest:*)"); rules.add("Bash(python -m pytest:*)"); }
-  return [...rules];
-}
-
 /** The path with its symlinks resolved, as far as they exist (the rest appended). */
 export function realish(f: string): string {
   const d = dirname(f);
@@ -161,7 +132,7 @@ export const PROJECT_MEMORY = { providers: [{ name: "memory" }] };
 /** The `#` lines at the top of each profile file setup writes: what the profile is for, and that it is yours. */
 const NOTES: Record<string, string> = {
   worker: "A worker: does one part of the work in its own sandbox. reviewer, lead and planner extend it, so a model or\nlimit set here is theirs too unless they set their own.",
-  reviewer: "Reviews each change before it merges (run.reviewer in .capcomd/config.json): read-only tools, plus the commands\nof the project's check.",
+  reviewer: "Reviews each change before it merges (run.reviewer in .capcomd/config.json): it reads, searches\nand runs what it needs, and has no edit tools.",
   lead: "Leads a part: up to 3 worker helpers at once, one level down. It orchestrates: it sees everything and runs nothing.",
   planner: "Plans a run: spawns workers and leads, and the consolidator last. It orchestrates: it sees everything and runs nothing.",
   [CONSOLIDATOR_PROFILE]: "Turns a run's lessons into changes to .capcomd/context/, which a person reviews before they land (review: human).\nNo model of its own: it runs on the run's strongest.",
@@ -180,7 +151,7 @@ export function planProject(a: ProjectAnswers): ProjectPlan {
     // A worker per agent, briefed with the project's memory; the first one is what the others extend.
     ...a.agents.map((x, i) => v2(workers[i]!, { harness: { provider: x, auth: a.authOf(x) }, context: PROJECT_MEMORY })),
     // Reads and runs the check, never edits; it may answer as a report (permissions.report).
-    v2("reviewer", { extends: "worker", tags: ["review"], tools: { allowed: ["Read", "Glob", "Grep", "LS", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(cat:*)", "Bash(ls:*)", ...testTools(a.check, a.dir)] }, permissions: { report: true } }),
+    v2("reviewer", { extends: "worker", tags: ["review"], tools: { disallowed: ["Edit", "Write", "MultiEdit", "NotebookEdit"] }, permissions: { report: true } }),
     // A module lead: up to 3 worker helpers at once, one level down. It verifies and merges its helpers' work.
     // It orchestrates (plugin API §16.1): it sees everything and runs nothing; its helpers do and check the work.
     v2("lead", { extends: "worker", description: LEAD_DESCRIPTION, tools: { mode: "orchestrate" }, children: { allowSpawn: true, maxChildren: 3, maxDepth: 1, allowedChildProfiles: workers } }),

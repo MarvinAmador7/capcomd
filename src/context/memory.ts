@@ -21,17 +21,28 @@ export const MEMORY_MAX_FILES = 2000, MEMORY_MAX_BYTES = 64 * 1024;
 /** A repository's files under `prefix` (`.capcomd/context/` unless said) at a branch's tip or a commit
  *  (src/api/run-files.ts FilesMirror.readTree); `only`, when given, picks the paths worth reading; a file over
  *  `maxBytes` (MEMORY_MAX_BYTES unless said) is listed with `text: null`. */
-export type TreeReader = (o: { remote: string; at: { branch: string } | { sha: string }; runId: string | null; prefix?: string; only?: (path: string) => boolean; maxBytes?: number }) =>
+export type TreeReader = (o: { remote: string; at: { branch: string } | { sha: string }; runId: string | null; agentId?: string | null; prefix?: string; only?: (path: string) => boolean; maxBytes?: number }) =>
   Promise<{ sha: string; date: string; files: Array<{ path: string; text: string | null }>; truncated: boolean } | { error: string }>;
 
 /** The kernel's reader: a repository through the daemon host's files mirror, by its URL (src/merge/host-git.ts is the
  *  only network git; the mirror fetches through it), kept where the run's settings keep capcomd's clones. */
-export const mirrorReader: TreeReader = async ({ remote, at, runId, prefix, only, maxBytes }) => {
+export const mirrorReader: TreeReader = async ({ remote, at, runId, agentId, prefix, only, maxBytes }) => {
   const { runEnv } = await import("../merge/run-config");
   const { loadMergeConfig } = await import("../merge/config");
   const cfg = loadMergeConfig({ ...(await runEnv(runId ?? undefined)), CAPCOMD_REPO: remote });
   if (!cfg) return { error: "no repository" };
   const { mirrorFor } = await import("../api/run-files");
+  // While the run is being set up its branch isn't on the remote yet: the base's reviewed commit, as the checkout has it.
+  const setup = runId && "branch" in at ? await (await import("../primitives/run-setup")).runSetup(runId).catch(() => null) : null;
+  // Its planner reads the checkout's copy on later turns too: a message to it is answered without a trip to the remote.
+  const planner = !!setup && !!agentId && agentId === (await import("../primitives/ops")).rootAgentIdFor(runId!, "planner");
+  if (setup && "branch" in at && at.branch === setup.branch && (setup.state === "pending" || planner)) {
+    const git = (await import("../merge/host-git")).hostGit(setup.checkout);
+    const tip = setup.state === "pending" ? setup.sha : (await git.run(["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${at.branch}^{commit}`])).stdout.trim() || setup.sha;
+    const here = await mirrorFor({ remote: setup.checkout, target: cfg.target, workdir: cfg.workdir }).readTree({ sha: tip }, prefix ?? CONTEXT_DIR, { maxFiles: MEMORY_MAX_FILES, maxBytes: maxBytes ?? MEMORY_MAX_BYTES, ...(only ? { only } : {}) });
+    if (!("error" in here)) return here;
+    await (await import("../primitives/run-setup")).runSetupDone(runId!);
+  }
   return mirrorFor({ remote, target: cfg.target, workdir: cfg.workdir }).readTree(at, prefix ?? CONTEXT_DIR, { maxFiles: MEMORY_MAX_FILES, maxBytes: maxBytes ?? MEMORY_MAX_BYTES, ...(only ? { only } : {}) });
 };
 
@@ -307,10 +318,12 @@ export function memoryProvider(o: { read?: TreeReader } = {}): ContextProvider {
       const index = typeof named === "string" ? named : null;
       // Agents a planner starts together are prepared together: one fetch of the tip serves them all (the mirror runs one
       // git operation at a time, so a fetch each would queue them past the router's deadline).
-      const tipKey = `${scope.repo}\0${scope.ref}\0${scope.runId ?? ""}`;
+      const root = scope.runId ? (await import("../primitives/ops")).rootAgentIdFor(scope.runId, "planner") : null;
+      const planner = !!root && scope.agentId === root;
+      const tipKey = `${scope.repo}\0${scope.ref}\0${scope.runId ?? ""}\0${planner ? "planner" : ""}`;
       let reading = tips.get(tipKey);
       if (!reading) {
-        reading = read({ remote: scope.repo, at: { branch: scope.ref }, runId: scope.runId });
+        reading = read({ remote: scope.repo, at: { branch: scope.ref }, runId: scope.runId, ...(planner ? { agentId: scope.agentId } : {}) });
         tips.set(tipKey, reading);
         const done = () => { if (tips.get(tipKey) === reading) tips.delete(tipKey); };
         reading.then(done, done);

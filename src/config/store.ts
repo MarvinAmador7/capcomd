@@ -15,6 +15,9 @@ export interface CapcomdConfig {
   /** Who the boxd key was made for (the app's Connect boxd, src/providers/boxd-account.ts): the account, the org it is
    *  fenced to and the key's name in boxd (what `boxd auth keys rm` takes). Never the key. Absent for a key given by hand. */
   boxdAccount?: { user?: string; org?: string; keyName?: string };
+  /** A project that is only a folder (project config; src/folders/store.ts): which copy is its, what happens to finished
+   *  work, and the files that look like secrets its agents may have anyway. */
+  folder?: { id: string; results: "straight" | "ask"; allow?: string[] };
   /** Defaults for `run new` when its flags are absent (project config). */
   run?: { checks?: Record<string, string>; reviewer?: string; target?: string };
   /**

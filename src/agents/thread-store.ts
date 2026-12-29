@@ -22,11 +22,11 @@ export function itemCalls(items: ItemDraft[], attachments: ThreadAttachment[], m
 	return calls;
 }
 
-/** The runner's onItems for one agent. */
-export function itemWriter(scope: Scope, agentId: string) {
+/** The runner's onItems for one agent. `stored`: called after each write. */
+export function itemWriter(scope: Scope, agentId: string, stored?: () => void) {
 	let chain: Promise<unknown> = Promise.resolve();
 	const write = (items: ItemDraft[], attachments: ThreadAttachment[]) => {
-		for (const call of itemCalls(items, attachments)) chain = chain.then(() => scope.putItems({ agentId, ...call })).catch(() => {});
+		for (const call of itemCalls(items, attachments)) chain = chain.then(() => scope.putItems({ agentId, ...call })).then(() => stored?.()).catch(() => {});
 	};
 	/** Resolves once every write so far has been tried (await it before reporting the agent finished). */
 	return Object.assign(write, { flush: () => chain });

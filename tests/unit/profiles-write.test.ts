@@ -247,12 +247,12 @@ describe("profileFields: the rows a client edits", () => {
     });
     const ps = w.load().profiles;
     const row = (n: string) => profileFields(ps[n]!).find((r) => r.id === "harness.hostSandbox")!;
-    expect(row("mac")).toMatchObject({ type: "choice", label: "On This Mac", value: null, display: "Default (Agent's sandbox)", editable: true, source: "unset" });
-    expect(row("mac").choices).toEqual([{ value: "default", label: "Default (Agent's sandbox)" }, { value: "agent", label: "Agent's sandbox" }, { value: "full", label: "Full access" }]);
+    expect(row("mac")).toMatchObject({ type: "choice", label: "On This Mac", value: null, display: "Default (Full access)", editable: true, source: "unset" });
+    expect(row("mac").choices).toEqual([{ value: "default", label: "Default (Full access)" }, { value: "agent", label: "Agent's sandbox" }, { value: "full", label: "Full access" }]);
     expect(row("mac").help).toContain("Codex's sandbox can't use the iOS Simulator");
     expect(row("full")).toMatchObject({ value: "full", display: "Full access", source: "profile" });
     // `sandbox` is its own value: a read-only Codex profile is still at the user's default on This Mac.
-    expect(row("ro")).toMatchObject({ value: null, display: "Default (Agent's sandbox)" });
+    expect(row("ro")).toMatchObject({ value: null, display: "Default (Full access)" });
     // Its own key: the row never writes `sandbox`.
     expect(editOf(ps.mac!, { "harness.hostSandbox": "full" })).toEqual({ edit: { "harness.hostSandbox": "full" } });
     expect(editOf(ps.mac!, { "harness.hostSandbox": "agent" })).toEqual({ edit: { "harness.hostSandbox": "agent" } });

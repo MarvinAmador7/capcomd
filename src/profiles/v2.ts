@@ -3,6 +3,7 @@
 // and the flat v1 spec it resolves to, which is what an agent is pinned with (./v1.ts AgentSpec). Pure: reading the
 // files and the layers is ./load.ts.
 import { AGENTS_JSON_SCHEMA, CONTEXT_LIMITS, NAME, validateContext, type AgentSpec } from "./v1";
+import { FACE_SLOTS, facePartsProblem } from "./face";
 import { INDEX_NAME } from "../context/memory";
 
 export const PROFILE_SCHEMA = "capcomd.profile/v2";
@@ -48,7 +49,7 @@ const DAYS = /^[1-9][0-9]*d$/;
 
 /** Each block and its keys. Fields the flat spec has are checked once resolved (./v1.ts validateSpec); the rest here. */
 const BLOCKS: Record<string, Record<string, object>> = {
-  identity: { title: text, persona: fileRef, avatar: { type: "object", additionalProperties: false, required: ["seed"], properties: { seed: text } } },
+  identity: { title: text, persona: fileRef, avatar: { type: "object", additionalProperties: false, minProperties: 1, properties: { seed: { ...text, description: "Any text: the bot face is drawn from it" }, parts: { type: "object", additionalProperties: false, minProperties: 1, properties: Object.fromEntries(FACE_SLOTS.map((s) => [s, text])), description: "Parts of the face chosen by hand; the rest come from the seed" } } } },
   harness: { provider: v1.provider, auth: v1.auth, model: v1.model, effort: v1.effort, hostSandbox: v1.hostSandbox, cliVersion: { ...text, maxLength: CLI_VERSION_MAX, pattern: CLI_VERSION_RANGE.source, description: "A semver range (>=2.1, ^2.1.0) the agent CLI recorded for its environment (capcomd env build) must satisfy; a spawn is refused otherwise" } },
   prompt: {
     system: { ...str, description: "Replaces the CLI's system prompt; a file name (prompt.md) in a profile directory is read from it" },
@@ -93,12 +94,14 @@ const BLOCKS: Record<string, Record<string, object>> = {
 };
 /** Where a `skills[].source` looks (./skills.ts): the profile's own `skills/<name>/SKILL.md`, the user's
  *  `~/.claude/skills` (as `capcomd send --skill`), capcomd's bundled ones. Unset: the package, then bundled. */
-export const SKILL_SOURCES = ["package", "user", "bundled"] as const;
+export const SKILL_SOURCES = ["package", "user", "bundled", "project", "plugin"] as const;
+/** A skill's name; a plugin's is `<plugin>:<skill>`. */
+const SKILL_NAME = /^[a-z0-9][a-z0-9._-]*(:[a-z0-9][a-z0-9._-]*)?$/;
 const TOP: Record<string, object> = {
   $schema: str, schema: { const: PROFILE_SCHEMA }, name, version: int(1), extends: name, default: { type: "boolean" },
   description: str, tags: names,
   skills: { type: "array", items: { type: "object", additionalProperties: false, required: ["name"], properties: {
-    name, source: { enum: SKILL_SOURCES, description: "package: the profile's skills/<name>/SKILL.md; user: ~/.claude/skills; bundled: capcomd's. Unset: package, then bundled" },
+    name: { type: "string", pattern: SKILL_NAME.source }, source: { enum: SKILL_SOURCES, description: "package: the profile's skills/<name>/SKILL.md; user: yours (~/.claude/skills and the other agents' folders); project: the repository's own (.claude/skills, .agents/skills, …); plugin: a Claude Code plugin's, as <plugin>:<skill>; bundled: capcomd's. Unset: package, then bundled" },
     hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$", description: "The SKILL.md's sha256: a changed file is refused, never taken silently" },
   } } },
 };
@@ -167,7 +170,11 @@ export function checkManifest(raw: unknown, as: "profile" | "override", fileName
   const id = block("identity");
   if (id.title != null && (typeof id.title !== "string" || !id.title)) at("identity.title", "must be a non-empty string");
   if (id.persona != null && (typeof id.persona !== "string" || !FILE_REF.test(id.persona))) at("identity.persona", "must name a .md or .txt file next to the manifest (SOUL.md)");
-  if (id.avatar != null && !(isMap(id.avatar) && Object.keys(id.avatar).every((k) => k === "seed") && typeof id.avatar.seed === "string" && id.avatar.seed)) at("identity.avatar", "must be { seed: <text> }");
+  if (id.avatar != null) {
+    const a = id.avatar, bad = isMap(a) && a.parts !== undefined ? facePartsProblem(a.parts) : null;
+    if (!isMap(a) || !Object.keys(a).length || Object.keys(a).some((k) => k !== "seed" && k !== "parts") || (a.seed !== undefined && (typeof a.seed !== "string" || !a.seed))) at("identity.avatar", "must be { seed: <text>, parts: { eyes: happy, … } }, either or both");
+    else if (bad) at("identity.avatar.parts", bad);
+  }
   const h = block("harness");
   if (h.cliVersion != null && (typeof h.cliVersion !== "string" || h.cliVersion.length > CLI_VERSION_MAX || !CLI_VERSION_RANGE.test(h.cliVersion))) at("harness.cliVersion", `must be a semver range of at most ${CLI_VERSION_MAX} characters (>=2.1, ^2.1.0, >=2.1 <3)`);
 
@@ -178,7 +185,7 @@ export function checkManifest(raw: unknown, as: "profile" | "override", fileName
         const p = `skills[${i}]`;
         if (!isMap(s)) { at(p, "must be { name, source?, hash? }"); return; }
         for (const k of Object.keys(s)) if (!["name", "source", "hash"].includes(k)) at(`${p}.${k}`, "unknown field");
-        if (typeof s.name !== "string" || !NAME.test(s.name)) at(`${p}.name`, "must be a skill's name");
+        if (typeof s.name !== "string" || !SKILL_NAME.test(s.name)) at(`${p}.name`, "must be a skill's name");
         if (s.source !== undefined && !(SKILL_SOURCES as readonly unknown[]).includes(s.source)) at(`${p}.source`, `must be ${SKILL_SOURCES.join(", ")} (unset: the profile's own skills/, then capcomd's)`);
         if (s.hash !== undefined && (typeof s.hash !== "string" || !/^sha256:[0-9a-f]{64}$/.test(s.hash))) at(`${p}.hash`, "must be sha256:<64 hex digits>");
       });

@@ -130,6 +130,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface RunOptions {
   goal: string;
+  /** Files the user gave with the goal (capability files). */
+  files?: import("../files/store").SentFile[];
+  /** Skills the user picked for the goal. */
+  skills?: import("../agents/skills").AttachedSkill[];
   runId?: string;
   /** Branch tasks merge into. Protected targets wait for `capcomd approve`. */
   targetBranch?: string;

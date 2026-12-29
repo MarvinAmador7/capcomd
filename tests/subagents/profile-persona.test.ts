@@ -149,13 +149,15 @@ test("the persona is the first text of the agent's instructions, once, pinned by
   expect(junior).toContain("Ask before a big change.");
 }, 180_000);
 
-test("a changed persona needs trust again; an agent spawned before the change keeps the text it was pinned with", async () => {
+test("a changed persona waits for the operator while new agents get the trusted one; an agent keeps the text it was pinned with", async () => {
   expect((await cj(["profiles", "trust", "critic", "--yes"])).j?.trusted?.persona?.trust).toBe("trusted");
   const run = await newRun("persona-pin");
   // Spawned, not started: it is prepared after the edit, and still gets the text it was spawned with.
   const pinned = await spawn(run, "critic", "pinned", ["--no-start"]);
   put("profiles/critic/SOUL.md", SOUL_V2);
-  expect((await trySpawn(run, "critic", "unseen")).j?.error).toMatchObject({ reason: "untrusted", message: "profile critic can't be spawned: its project persona SOUL.md (changed since you trusted it) isn't trusted" });
+  const meanwhile = await instructions(run, await spawn(run, "critic", "meanwhile"));
+  expect(meanwhile.indexOf(SOUL)).toBe(0);
+  expect(meanwhile).not.toContain("v2");
   expect((await cj(["profiles", "trust", "critic", "--yes"])).j?.trusted?.persona?.trust).toBe("trusted");
   const later = await spawn(run, "critic", "later");
   const a = await instructions(run, pinned), b = await instructions(run, later);

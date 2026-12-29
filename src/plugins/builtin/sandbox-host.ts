@@ -18,7 +18,8 @@ export const HOST_CAVEAT = "Runs on your Mac with your agent's own permissions a
 export const DESCRIPTOR = {
   name: "host", descriptorVersion: 1, label: "Local", kind: "local", vendor: "this Mac", title: "Local · This Mac", mark: "host", listed: true,
   // isolation host: commands run on this Mac as the user (listed, so the kernel treats its agents as real ones).
-  caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
+  caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "memory" },
+  // hibernate memory: a planner between messages keeps its worktree and its CLI running (src/agents/warm.ts).
   // agentMemory: the Mac's memory each agent is counted at, which caps how many run at once (src/providers/capacity.ts).
   // agentPermissions: how its agents run unless their profile says otherwise (ADR-028 §4).
   settings: ["idleLifetime", "agentMemory", "agentPermissions", "localMode"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"],

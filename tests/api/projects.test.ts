@@ -107,7 +107,7 @@ describe("GET /v1/projects/inspect", () => {
 		expect(r.body).toEqual({
 			path: join(co, "src"), root: co, name: "app", configured: false, values: null,
 			repo: "https://github.com/acme/app.git", github: "acme/app", ghReady: true, defaultBranch: "main", branches: ["capcomd/staging", "main"],
-			suggestedCheck: "bun run test", suggestedMode: "pr", suggestedAgents: ["claude"],
+			suggestedCheck: "bun run test", suggestedMode: "pr", suggestedAgents: ["claude"], folder: null,
 			agents: [
 				{ provider: "claude", label: "Claude Code", loggedIn: true, auth: "subscription", places: [{ sandbox: "docker", loggedIn: false, how: null }, { sandbox: "boxd", loggedIn: true, how: "plan" }] },
 				{ provider: "codex", label: "Codex", loggedIn: false, auth: "subscription", places: [{ sandbox: "docker", loggedIn: false, how: null }, { sandbox: "boxd", loggedIn: false, how: null }] },
@@ -405,7 +405,7 @@ describe("GET /v1/projects/known", () => {
 		expect((await w.post(answers(b))).status).toBe(200);
 		const r = await w.req("GET", "/v1/projects/known");
 		expect(r.status).toBe(200);
-		expect(r.body.projects).toEqual([{ name: "app", path: a, default: true, apple: false }, { name: expect.any(String), path: b, default: false, apple: true }]);
+		expect(r.body.projects).toEqual([{ name: "app", path: a, default: true, repo: "https://github.com/acme/app.git", apple: false, folder: false, missing: false, earlier: [] }, { name: expect.any(String), path: b, default: false, repo: "https://github.com/acme/other.git", apple: true, folder: false, missing: false, earlier: [] }]);
 		expect((await w.req("GET", "/v1/projects/known", undefined, { token: "cch_not-a-token" })).status).toBe(401);
 	});
 });

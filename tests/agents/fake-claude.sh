@@ -130,7 +130,8 @@ esac
 # [ask]: ask and stop (ADR-026 §4): its turn ends right after the ask, with nothing changed
 case "$prompt" in *"[ask]"*)
   emit '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q1","name":"Bash","input":{"command":"capcomd ask"}}]}}'
-  capcomd ask "Ship the limiter at 100 or 500 req/min?" --recommend "100 req/min" --option "500 req/min" --why "The docs set the free tier at 100." --holds "write tests" > ../ask-out.txt 2>&1
+  printf 'free tier\nlimit: 100\nburst: 20\n' > ../limits.txt
+  capcomd ask "Ship the limiter at 100 or 500 req/min?" --recommend "100 req/min :: Matches the docs" --option "500 req/min" --file ../limits.txt:2 --why "The docs set the free tier at 100." --holds "write tests" > ../ask-out.txt 2>&1
   emit '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q1","content":"asked"}]}}'
   emit '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0.01,"result":"Asked the planner which limit to ship."}'
   # The answer reached it while its CLI was still open (warm): it does the work in this same turn.

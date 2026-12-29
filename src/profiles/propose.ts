@@ -11,8 +11,9 @@ import { basename, dirname, join } from "node:path";
 import { agentSeam } from "../plugins/agents";
 import { BUNDLED_PROFILES, agentsFilePath, profileLayers, readProfiles, writeAtomic, type ProfileSet, type ResolvedProfile } from "./load";
 import { costTier } from "./describe";
-import { decodeFieldValue, fieldSpec } from "./fields";
+import { decodeFieldValue, fieldSpec, withAvatar } from "./fields";
 import { pinnedRuntime, type ProfileRuntime } from "./runtime";
+import { starterSoul } from "./soul";
 import { trustProfile } from "./trust";
 import { NAME, AgentConfigError, type AgentSpec } from "./v1";
 import { PROFILE_SCHEMA } from "./v2";
@@ -91,7 +92,7 @@ export function proposalEdit(p: Pick<ProposalInput, "extends" | "values">): Prof
     if ("message" in d) throw new ProposalError(d.message, `values.${id}`);
     edit[d.key] = d.value;
   }
-  return edit;
+  return withAvatar(edit);
 }
 
 /** The user's agents file (its profiles are All projects'), beside ~/.capcomd/profiles. */
@@ -243,6 +244,11 @@ export function createProposedProfile(p: ProposalInput, o: { place: ProposalPlac
   // Checked as the run sees its profiles first: a name it resolves is taken, wherever it is.
   previewProposal(p, { agentsFile: o.agentsFile, source, place: o.place });
   const path = fileFor(o.place, o.agentsFile, source);
+  // One that says nothing of who it is gets a first soul, the user's to rewrite; one that extends another has that one's.
+  const edit = proposalEdit(p), leads = (edit.children as { allowSpawn?: unknown } | undefined)?.allowSpawn === true || edit["children.allowSpawn"] === true;
+  const title = edit["identity.title"], called = typeof title === "string" ? title.split(" · ")[0]!.trim() : p.name;
+  const soul = p.persona ?? (p.extends || edit["prompt.append"] || edit["prompt.system"] || edit.appendSystemPrompt || edit.systemPrompt ? null : starterSoul(called || p.name, leads));
+  p = { ...p, persona: soul };
   const w = p.persona === null ? addProfileFile(p.name, proposalEdit(p), { path, source }) : addPackage(p.name, proposalEdit(p), p.persona, { path, source });
   const after = w.after, file = w.file;
   const r = (o.place === "project" ? current(path, source) : current(o.agentsFile, source)).profiles[p.name] ?? after.profiles[p.name];

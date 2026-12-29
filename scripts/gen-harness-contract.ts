@@ -57,6 +57,13 @@ const threadRef = { $ref: "#/components/schemas/ThreadItem" };
 for (const p of ["/v1/runs/{runId}/agents/{agentId}/thread", "/v1/runs/{runId}/agents/{agentId}/thread/tail"])
 	(spec as any).paths[p].get.responses["200"].content["application/json"].schema.properties.items.items = threadRef;
 payloads.AgentThreadItemChangedData = { type: "object", properties: { agentId: { type: "string" }, item: threadRef }, required: ["agentId", "item"], additionalProperties: {}, description: (EventData as any)["agent.thread_item_changed"].description, "x-event-type": "agent.thread_item_changed" };
+// A skill to read is drawn from the same blocks.
+{
+	const agent = (spec as any).paths["/v1/runs/{runId}/agents"].get.responses["200"].content["application/json"].schema.items.properties;
+	agent.brief = { type: "array", items: { $ref: "#/components/schemas/ThreadBlock" }, description: agent.brief.description };
+	const text = (spec as any).paths["/v1/skills/text"].get.responses["200"].content["application/json"].schema.properties;
+	text.blocks = { type: ["array", "null"], items: { $ref: "#/components/schemas/ThreadBlock" }, description: "The same as a thread's blocks, for Markdown; null for any other file" };
+}
 (spec as any).components = { ...(spec as any).components, schemas: { ...(spec as any).components?.schemas, Error: errorSchema, ...payloads, ...threadSchemas } };
 for (const ops of Object.values<any>(spec.paths ?? {})) for (const op of Object.values<any>(ops)) {
 	if (op.operationId === "health") continue;

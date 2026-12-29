@@ -29,6 +29,14 @@ export function capcomdSummary(op: string, input: Record<string, any>): string |
 	}
 }
 
+/** The skills a call opened: Claude's Skill tool names one; any agent opens one by reading its SKILL.md. Not a call that
+ *  changes the file, nor one that only looks for them. */
+export function skillsOf(name: string, kind: string, args: string | null): string[] {
+	if (!args || kind === "edit" || kind === "write") return [];
+	if (name === "Skill") { const m = /"skill"\s*:\s*"\/?([\w.:-]+)"/.exec(args); return m ? [m[1]!] : []; }
+	return [...new Set([...args.matchAll(/(?:^|[\/"'\s])skills\/([a-z0-9][\w.-]*)\/SKILL\.md/g)].map((m) => m[1]!))].slice(0, 8);
+}
+
 export function claudeSummary(name: string, input: Record<string, any>, rel: (p: unknown) => string): string {
 	const file = rel(input.file_path ?? input.notebook_path ?? input.path);
 	const s = (() => {
@@ -47,6 +55,7 @@ export function claudeSummary(name: string, input: Record<string, any>, rel: (p:
 			case "Task": case "Agent": return `Delegate${input.description ? `: ${str(input.description)}` : " a task"}`;
 			case "TodoWrite": return "Update the plan";
 			case "ExitPlanMode": return "Present the plan";
+			case "Skill": return `Open the ${str(input.skill) || "chosen"} skill`;
 		}
 		const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
 		if (mcp) return (mcp[1] === "capcomd" ? capcomdSummary(mcp[2]!, input) : null) ?? `${mcp[1]}: ${mcp[2]}`;

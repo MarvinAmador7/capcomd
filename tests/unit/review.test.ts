@@ -41,6 +41,17 @@ test("a scoped receipt requires live refs and explicit evidence, and cannot muta
   expect(review({ ended: "cancelled" }).verification?.verified).toBe(false);
 });
 
+test("an advised finding neither blocks its own receipt nor another verification of the same tree", () => {
+  const { op, review, snap } = fixture();
+  op.result!.obligations.push({ claimId: "c3", kind: "tests_not_weakened", key: "", required: false });
+  op.result!.claims.push({ claimId: "c3", outcome: "fail", attemptsAgree: true, evidenceIds: ["e3"] });
+  const again = { ...reviewOp(op), id: "v0" };
+  expect(again.hasFailure).toBe(false);
+  expect(review({ operations: [again, ...snap().operations] }).verification?.blockers ?? []).not.toContain("conflicting_evidence");
+  op.result!.claims[1].outcome = "fail";
+  expect(reviewOp(op).hasFailure).toBe(true);
+});
+
 test("missing obligations, an omitted requested claim, an inconclusive result and inconsistent attempts all fail closed", () => {
   for (const edit of [
     (r: any) => delete r.obligations, (r: any) => r.claims.pop(), (r: any) => r.claims.shift(),

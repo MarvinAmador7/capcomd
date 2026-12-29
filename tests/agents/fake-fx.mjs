@@ -103,6 +103,20 @@ for (;;) {
     if (text.includes("[loop]")) {
       for (let i = 0; i < 400; i++) { await tool("shell", "execute", { action: "run", command: "ls" }, () => ({ text: "README\n", exit: 0 })); await new Promise((ok) => setTimeout(ok, 50)); }
     }
+    // [ask]: fx 0.0.21's ask_user_question, as recorded: the call, a form elicitation, and the turn cancelled under it.
+    if (text.includes("[ask]") && !text.includes("1. Brown Turkey 2.")) { // not again once the conversation it continues holds the answer
+      const one = { question: "Which example fig variety should we use?", options: [{ label: "Brown Turkey", description: "Hardy, mild." }, { label: "Black Mission", description: "Rich, sweet." }] };
+      const questions = text.includes("[ask] two") ? [one, { question: "What should the title be?", options: [] }] : [one];
+      update({ sessionUpdate: "agent_message_chunk", messageId: "m-ask", content: { type: "text", text: "Asking now." } });
+      update({ sessionUpdate: "tool_call", toolCallId: "call_ask", name: "ask_user_question", title: "Asking", kind: "other", status: "pending", rawInput: { questions }, _meta: { fx: { toolCall: { internal: false } } } });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "call_ask", status: "in_progress" });
+      send({ jsonrpc: "2.0", id: 9001, method: "elicitation/create", params: { sessionId: session, toolCallId: "call_ask", mode: "form", message: "fx asks: …", requestedSchema: { type: "object", properties: {} } } });
+      const got = [await next(), await next()];
+      if (got[0]?.method !== "session/cancel" || got[1]?.id !== 9001 || got[1]?.result?.action !== "cancel") { process.stderr.write(`fake fx: unexpected ${JSON.stringify(got)}\n`); process.exit(9); }
+      update({ sessionUpdate: "tool_call_update", toolCallId: "call_ask", status: "completed", content: [{ type: "content", content: { type: "text", text: "(user cancelled the question)" } }] });
+      send({ jsonrpc: "2.0", id: m.id, result: { stopReason: "cancelled", usage: {} } });
+      continue;
+    }
     update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "The test wants a + b." } });
     await tool("shell", "execute", { action: "run", command: "ls" }, () => ({ text: "README\n", exit: 0 }));
     // [wait]: the turn takes a second more, so messages arrive while it runs.

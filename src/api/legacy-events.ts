@@ -5,7 +5,7 @@
 // SCOPE_EVENT_TYPES is the closed list scope.ts may emit (addEvent's `type` is typed by it), and
 // tests/api/legacy-events.test.ts fails when a type has no schema.
 import { z } from "zod";
-import { AttachmentRef } from "./inline-cap";
+import { AttachmentRef, SentFile } from "./inline-cap";
 import { AgentWorkspace } from "./workspace";
 import { ACTIVITY_KINDS } from "../../packages/agent-thread/src/kinds";
 import { AGENT_TITLE_SOURCES, TITLE_MAX_CHARS, TITLE_WORDS_MAX } from "../primitives/agent-title";
@@ -53,9 +53,9 @@ export const AgentResult = z.looseObject({
 const finish = { result: AgentResult, spent: U, budget: U };
 /** Which AI provider an agent runs on (harness.v1 Agent.provider, agent.spawned agent.provider). */
 export const AgentProvider = z.enum(["claude", "codex", "fx"]);
-/** The providers a run can be driven by (harness.v1 `DriverOption.provider`, POST /v1/runs `driver`) and that have plan
- *  logins (GET /v1/logins): Claude Code and Codex. */
-export const DriverProvider = z.enum(["claude", "codex"]);
+/** The providers a run can be driven by (harness.v1 `DriverOption.provider`, POST /v1/runs `driver`): Claude Code,
+ *  Codex and fx. */
+export const DriverProvider = z.enum(["claude", "codex", "fx"]);
 /** Where an agent's profile came from (harness.v1 Agent.profileSource, agent.spawned profileSource; ADR-024 §2.3): the
  *  layer its name was found in. Same values as `src/profiles/load.ts` ProfileLayer. */
 export const ProfileSource = z.enum(["project", "user", "bundled"]);
@@ -134,6 +134,7 @@ export const LegacyEventShapes = {
 		profileVersion: ProfileVersion.nullable().optional().describe(`${PROFILE_VERSION_TEXT} (Agent.profileVersion). null without a profile (a fake agent, or CAPCOMD_AGENT naming a provider). Absent from older daemons`),
 		profileSource: ProfileSource.nullable().optional().describe(`${PROFILE_SOURCE_TEXT} (Agent.profileSource). null without a profile. Absent from older daemons`),
 		avatarSeed: nS.optional().describe("Capability profiles.avatar. Its profile's `identity.avatar.seed` (Agent.avatarSeed): draw its bot from this seed, so every agent of a profile has one face. null when its profile sets none (draw it from its id). Absent from older daemons"),
+		avatarParts: z.record(z.string(), z.string()).nullable().optional().describe("Capability profiles.avatar.parts. The parts chosen for that face (Agent.avatarParts); null when none are. Absent from older daemons"),
 		budget: U, limits: U, agent: SpawnedAgent.nullable(), task: nT.describe("Task text, inline when ≤ 64 KB (UTF-8); null when stored as `taskAttachment`"), taskAttachment: AttachmentRef.nullable().optional(), key: nS, operator: z.boolean(), review: z.boolean().optional(), grant: U.optional(), workspace: AgentWorkspace.nullable().optional(),
 		title: AgentTitleText.optional().describe("Agent-written text: render as plain text, never markdown, links or actions. Capability agents.title: its title at spawn (Agent.title): its spawner's (`spawn --title`; agent.titled follows), else derived from the task. Absent when it has none, and from older daemons"),
 		titleSource: AgentTitleSource.optional(), by: S.optional().describe("Who asked for it when that is a plugin (plugin:<name>, its ctx.agents.spawn); absent for a parent's spawn (parent) and the operator's or driver's"), ...cause },
@@ -167,7 +168,7 @@ export const LegacyEventShapes = {
 	"deadlock.detected": { cycle: z.array(S) },
 	"drive.failed": { kind: S, error_kind: S, message: T, attempt: N, driver: U, consecutive: N },
 	"token.revoked": { jti: S, reason: nT },
-	"message.sent": { to: U, seq: N, bytes: N, text: nT.describe("Message body, inline when ≤ 64 KB (UTF-8); null when stored as `attachment`"), attachment: AttachmentRef.nullable().describe("Set when the body is over 64 KB: the full body is stored as this attachment"), skills: z.array(S).optional().describe("Names of the skills sent with the message (POST …/messages `skills`, `capcomd send --skill`); the agent got each one's SKILL.md with it. Empty when none; absent on events from before skill attach"), internal: z.literal(true).optional().describe("Capability agents.ask (ADR-026 §7 bookkeeping): capcomd wrote it to carry what a `question` thread item already shows (a question delivered, an answer worded by capcomd); clients leave it out of the thread unless they show bookkeeping. Absent: not bookkeeping") },
+	"message.sent": { to: U, seq: N, bytes: N, text: nT.describe("Message body, inline when ≤ 64 KB (UTF-8); null when stored as `attachment`"), attachment: AttachmentRef.nullable().describe("Set when the body is over 64 KB: the full body is stored as this attachment"), files: z.array(SentFile).optional().describe("Capability files: the files sent with it"), tagged: z.array(z.object({ agentId: S, name: S })).optional().describe("Capability agents.messages.tag: whom of the team the user wrote it to; `to` only reads of it later"), skills: z.array(S).optional().describe("Names of the skills sent with the message (POST …/messages `skills`, `capcomd send --skill`); the agent got each one's SKILL.md with it. Empty when none; absent on events from before skill attach"), internal: z.literal(true).optional().describe("Capability agents.ask (ADR-026 §7 bookkeeping): capcomd wrote it to carry what a `question` thread item already shows (a question delivered, an answer worded by capcomd); clients leave it out of the thread unless they show bookkeeping. Absent: not bookkeeping") },
 	"verify.started": { id: S },
 	"verify.passed": { id: S },
 	"verify.failed": { id: S },
@@ -221,6 +222,8 @@ export const LegacyEventShapes = {
 	"agent.model_changed": {
 		model: nS.describe("The model its next turns run with; null: unchanged"),
 		effort: nS.describe("The reasoning effort its next turns run with; null: unchanged"),
+		provider: AgentProvider.optional().describe("Capability agents.messages.provider. The agent that takes the thread over; absent: the same one"),
+		previousProvider: AgentProvider.nullable().optional().describe("With provider: the one that had it"),
 		previous: z.object({ model: nS, effort: nS }).describe("What it ran with before"),
 		by: S.describe("Who asked for it (operator, client:<id>, an agent id)"),
 		messageSeq: N.describe("The message that carried the change"),
@@ -239,8 +242,11 @@ export const LegacyEventShapes = {
 		questionId: S.describe("The question (qst-…). Its approval (kind question) carries it as subject.questionId"),
 		to: nS.describe("Who it is asked of: its parent agent, or null for the user (a root agent's)"),
 		question: T.describe("Agent-written text: render as plain text. The question"),
-		recommend: T.describe("Agent-written text: render as plain text. The answer it recommends (options[0])"),
+		recommend: T.describe("Agent-written text: render as plain text. The answer it recommends (options[0]). Empty: it recommends none (its own tool asked, and doesn't say)"),
+		questions: z.array(z.object({ question: T, options: z.array(z.object({ label: T, leads: T.optional() })) })).optional().describe("Agent-written text: several questions asked at once, each with its own answers; `question` then says them all, numbered. Absent for one"),
 		options: z.array(T).describe("Agent-written text: render as plain text. The answers it offers, the recommended one first"),
+		leads: z.array(T.nullable()).optional().describe("Agent-written text: where each option leads, in the order of options; null where it didn't say. Absent: it said none"),
+		files: z.array(z.object({ name: T, attachment: z.string() })).optional().describe("The parts of files it decided from: the path (with its lines) and the attachment that holds the text"),
 		why: nT.describe("Agent-written text: render as plain text. Why it recommends that answer, in one or two lines; null when it gave no reason"),
 		holds: nT.describe("Agent-written text: render as plain text. What waits on the answer (what it can't do until then); null when it didn't say"),
 		kind: z.literal("profile").optional().describe("Capability profiles.propose: a profile it proposed (questionId prp-…), the user's alone; absent for a question"),

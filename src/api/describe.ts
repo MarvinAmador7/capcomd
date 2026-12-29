@@ -53,7 +53,7 @@ export function describeEvent(type: string, data: Record<string, unknown>, agent
 			return `${a}'s question was withdrawn.`;
 		// ADR-026 §1: a message woke an idle agent into its next attempt; a message changed the model it runs with.
 		case "agent.continued": return `${a} picked up a message and is working again.`;
-		case "agent.model_changed": return d.applied === false ? `${a} switches model after its current turn.` : `${a}'s model changed.`;
+		case "agent.model_changed": if (d.provider) return `${d.provider} takes over ${a}${d.applied === false ? " after its current turn" : ""}.`; return d.applied === false ? `${a} switches model after its current turn.` : `${a}'s model changed.`;
 		case "run.archived": return "The run was archived: restore it to continue.";
 		case "run.restored": return "The run was restored.";
 		case "agent.status_changed": return `${a} is now ${d.status}.`;

@@ -1,6 +1,6 @@
 import type { AgentConfig, ClaudeUsage, RealAgent } from "./config";
 import type { Redactor } from "./redact";
-import type { AgentArchive, AgentSession } from "../../packages/plugin/src/seams";
+import type { AgentArchive, AgentAsk, AgentSession } from "../../packages/plugin/src/seams";
 
 export interface AgentEvent {
   type: string;
@@ -14,6 +14,8 @@ export interface AgentEvent {
   /** Plugin API §16.4: the foreground shell commands this event starts (`started`, by the CLI's call id) and the calls it
    *  ends (`ended`), so the runner knows while the agent waits on one. */
   commands?: { started?: string[]; ended?: string[] };
+  /** Its CLI's own tool asked the user something (packages/plugin AgentAsk). */
+  ask?: AgentAsk;
   raw: Record<string, unknown>;
 }
 
@@ -28,6 +30,8 @@ export interface AgentRunState {
   /** The model the CLI says it ran (claude's init and messages), when it says. */
   model?: string;
   costUsd: number;
+  /** What the CLI's process had already spent when this attempt took it over (src/agents/warm.ts). */
+  costBase?: number;
   /** Per message id, the usage claude reported so far (each content block repeats its message's usage). */
   usage?: Record<string, ClaudeUsage>;
   /** Final summary text (claude `result`, codex last agent_message). */
@@ -60,6 +64,8 @@ export interface AgentCommandCtx {
   /** Extra per-run files (e.g. codex last message). */
   dir: string;
   cfg: AgentConfig;
+  /** This Mac: the CLI runs as the user, beside their own settings, which it must leave as they are. */
+  onHost?: boolean;
   /** ADR-017: in-VM capcomd for agents allowed to spawn (MCP server script + its config). */
   capcomd?: { cli: string; mcpConfig: string };
   /** ADR-024 `tools.mcp`: its profile's MCP servers, started in the sandbox. `config` is a file with them and capcomd's

@@ -70,7 +70,7 @@ describe("CreateRunBody", () => {
 	});
 	test("published: driver and sandbox enums on POST /v1/runs; runs.options capability; GET /v1/run-options", () => {
 		const body = (spec as any).paths["/v1/runs"].post.requestBody.content["application/json"].schema;
-		expect(body.properties.driver.enum).toEqual(["claude", "codex"]);
+		expect(body.properties.driver.enum).toEqual(["claude", "codex", "fx"]);
 		// ADR-021: a string checked against the listed providers (wire-compatible: the same values are accepted)
 		expect(body.properties.sandbox.type).toBe("string");
 		expect(body.properties.sandbox.enum).toBeUndefined();
@@ -162,6 +162,12 @@ describe("GET /v1/run-options", () => {
 			drivers: [
 				{ provider: "claude", label: "Claude Code", model: "claude-opus-5-5", models: [...HARNESS_MODELS.claude], efforts: ["low", "medium", "high", "xhigh", "max"], effort: null, available: true, reason: null, default: true, sandboxes: { ...fits, host: NOT_ON_MAC("Claude Code", "claude") } },
 				{ provider: "codex", label: "Codex", model: "gpt-5-codex", models: [...HARNESS_MODELS.codex, { id: "gpt-5-codex", name: "gpt-5-codex", note: "From the codex-worker profile" }], efforts: ["minimal", "low", "medium", "high"], effort: "medium", available: true, reason: null, default: false, sandboxes: { ...fits, host: NOT_ON_MAC("Codex", "codex") } },
+				// fx runs any model its provider has: no list of capcomd's own.
+				{ provider: "fx", label: "fx", model: null, models: [], efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], effort: null, available: false, reason: "Not logged in to fx (run capcomd auth login fx)", default: false, sandboxes: {
+					docker: { available: false, reason: "Not logged in to fx for Isolated (run `capcomd auth login fx --sandbox docker`)" },
+					boxd: { available: false, reason: "Not logged in to fx for Cloud (run `capcomd auth login fx --sandbox boxd`)" },
+					host: NOT_ON_MAC("fx", "fx"),
+				} },
 			],
 			sandboxes: [
 				{ name: "docker", label: "Isolated", available: true, reason: null, default: false },
@@ -188,7 +194,7 @@ describe("GET /v1/run-options", () => {
 		]);
 		resetDockerCheck();
 		const none = await runOptions(world({ profiles: { schema: "capcomd.agents/v1", agents: { worker: { provider: "claude", auth: "apikey" } } }, env: { CAPCOMD_SANDBOX: "docker" } }), dockerUp);
-		expect(none.drivers.map((d) => [d.available, d.reason, d.default])).toEqual([[false, "No planner profile (run capcomd setup)", false], [false, "No planner profile (run capcomd setup)", false]]);
+		expect(none.drivers.map((d) => [d.available, d.reason, d.default])).toEqual(Array(3).fill([false, "No planner profile (run capcomd setup)", false]));
 		expect(none.sandboxes.map((s) => s.default)).toEqual([true, false, false]);
 		resetDockerCheck();
 	});
@@ -206,6 +212,8 @@ describe("GET /v1/run-options", () => {
 		expect(await defaultSandbox(noGit, dockerUp)).toBe("docker");
 		resetDockerCheck();
 		expect((await runOptions(anyMac, dockerUp)).sandboxes.map((s) => [s.name, s.default])).toEqual([["docker", false], ["boxd", false], ["host", true]]);
+		// A driver's own answer is the default place's: This Mac's (the user's CLI and login), not "Not logged in" to capcomd's.
+		for (const d of (await runOptions(anyMac, dockerUp)).drivers) expect({ available: d.available, reason: d.reason }).toEqual(d.sandboxes.host);
 		expect((await runOptions({ ...anyMac, CAPCOMD_LOCAL_MODE: "isolated" }, dockerUp)).sandboxes.map((s) => [s.name, s.default])).toEqual([["docker", true], ["boxd", false], ["host", false]]);
 		// Settings off (tests): nothing is chosen for the engine, as before.
 		expect((await runOptions({ ...anyMac, CAPCOMD_NO_CONFIG: "1" }, dockerUp)).sandboxes.map((s) => s.default)).toEqual([false, false, false]);
@@ -479,7 +487,7 @@ describe("effort (the driver's reasoning effort)", () => {
 		resetDockerCheck();
 		const leveled = { ...PROFILES, agents: { ...PROFILES.agents, planner: { ...PROFILES.agents.planner, effort: "high" } } };
 		const o = await runOptions(world({ profiles: leveled, logins: ["claude-code", "codex"] }), dockerUp);
-		expect(o.drivers.map((d) => [d.provider, d.efforts, d.effort])).toEqual([["claude", ["low", "medium", "high", "xhigh", "max"], "high"], ["codex", ["minimal", "low", "medium", "high"], "medium"]]);
+		expect(o.drivers.map((d) => [d.provider, d.efforts, d.effort])).toEqual([["claude", ["low", "medium", "high", "xhigh", "max"], "high"], ["codex", ["minimal", "low", "medium", "high"], "medium"], ["fx", ["none", "minimal", "low", "medium", "high", "xhigh", "max"], null]]);
 		resetDockerCheck();
 	});
 	test("POST /v1/runs effort: one of the chosen (or default) driver's levels, else 422 naming them; part of the body for idempotency", async () => {
@@ -820,7 +828,8 @@ describe("the planner's model (capability runs.options.models)", () => {
 
 	test("the curated table: each harness's models with a name and a note, ids unique; the project's profiles add theirs", () => {
 		for (const [provider, list] of Object.entries(HARNESS_MODELS)) {
-			expect({ provider, n: list.length > 0 }).toEqual({ provider, n: true });
+			// fx has no list of capcomd's own: it runs any model its provider has.
+			expect({ provider, n: list.length > 0 }).toEqual({ provider, n: provider !== "fx" });
 			expect(new Set(list.map((m) => m.id)).size).toBe(list.length);
 			for (const m of list) expect(m.id && m.name && m.note).toBeTruthy();
 		}
@@ -874,7 +883,7 @@ describe("the planner's model (capability runs.options.models)", () => {
 		resetDockerCheck();
 		const o = await runOptions(world({ logins: ["claude-code", "codex"] }), dockerUp);
 		expect(RunOptions.parse(o)).toEqual(o);
-		expect(o.drivers.map((d) => [d.provider, d.models.map((m) => m.id)])).toEqual([["claude", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]], ["codex", ["gpt-5.6", "gpt-5-codex"]]]);
+		expect(o.drivers.map((d) => [d.provider, d.models.map((m) => m.id)])).toEqual([["claude", ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]], ["codex", ["gpt-5.6", "gpt-5-codex"]], ["fx", []]]);
 		expect(CAPABILITY_NAMES).toContain("runs.options.models");
 		expect(CreateRunBody.safeParse({ goal: "go", model: "claude-opus-5-5" }).success).toBe(true);
 		expect(CreateRunBody.safeParse({ goal: "go", model: "rm -rf /" }).success).toBe(false);

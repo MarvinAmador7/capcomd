@@ -820,9 +820,11 @@ everything else this hook composes: the first text of Claude Code's appended sys
 `append`, the plugins' appends and every skill), or of the profile's replacement system prompt when it has
 `prompt.system`; the first text of the prompt for a CLI without system prompt flags (Codex). A project's persona is
 gated like a project's skills (ADR-024 decision 4): trust kind `profile`, per file (made real) and sha256, so a spawn
-before `capcomd profiles trust`, or after the file changed, is refused in the spawn checks (`config`, reason
-`untrusted`), as `capcomd run` refuses such a planner and GET /v1/run-options `planners` says it isn't ready; an agent
-already spawned keeps the text it was pinned with. The user's own persona needs no trust.
+before it is approved (`capcomd profiles trust`, or POST /v1/profiles/{name}/soul/approve) is refused in the spawn
+checks (`config`, reason `untrusted`), as `capcomd run` refuses such a planner and GET /v1/run-options `planners` says
+it isn't ready. When the file changes after that, agents are spawned with the last approved text, kept in capcomd's home
+(`souls/<sha256>.md`), until the change is approved; without that text the spawn is refused as before. An agent already
+spawned keeps the text it was pinned with. The user's own persona needs no trust.
 
 The kernel's context router (ADR-025 §6.1) is the one listener that composes context providers into `prompt.append`: the
 built-in `context` plugin (`src/plugins/context.ts`, failure open), for an agent whose pinned spec has a `context` block
@@ -1221,7 +1223,8 @@ has none reported. The `AgentConfig` a provider reads has the kernel's
 `credentialMode` values (`auto` included) and `usdPerMtok`, the operator's token rates for a CLI that reports tokens and
 not cost, and `denyCommands`, the command prefixes an orchestrate agent's CLI must refuse (§16.1). The optional, pure
 `refusal(line, redact)` reads a tool call the CLI refused from one line of its stderr, for a CLI that reports refusals
-only there (codex). `command`'s `AgentCommandCtx.mcp` (additive) carries the profile's MCP servers (ADR-024
+only there (codex). `command`'s `AgentCommandCtx.onHost` (additive) says the CLI runs as the user on their own machine
+(This Mac): it leaves their settings and shell profile as they are. `AgentCommandCtx.mcp` (additive) carries the profile's MCP servers (ADR-024
 `tools.mcp`), which the CLI starts in the sandbox: `config`, a file holding them and capcomd's own (when `capcomd` is
 set) as `{mcpServers: {<name>: {command, args}}}`, and `servers`, the list, for a CLI that takes servers as flags; a
 provider MUST start them only inside the sandbox, and approves a `trusted` one's tools up front as it does capcomd's. The kernel's runner (`src/agents/runner.ts`) stays the kernel's: it does clone,
@@ -1254,9 +1257,9 @@ is a shell line the kernel runs in the login VM after the login (behind `subscri
 `{"loggedIn": <boolean>}`, whether the CLI itself sees the login, and only that boolean leaves the VM; false fails the
 login before anything is saved. `AgentConfig.usdPerMtok` is the provider's own rates
 when the operator set them (`CAPCOMD_<PROVIDER>_USD_PER_MTOK_IN` and `_OUT`, both or neither), else codex's, as before.
-`AgentConfig.host` (additive, ADR-028) is set when the agent runs on the user's Mac (the `host` sandbox, This Mac): the
-CLI then runs in its own sandbox and permission mode and never a bypass (`sandbox` is codex's, `workspace-write` by
-default there; `host.permissionMode` and `host.settings`, a JSON string for `--settings` or null, are Claude Code's).
+`AgentConfig.host` (additive, ADR-028) is set when the agent runs on the user's Mac (the `host` sandbox, This Mac) and the
+user or its profile chose the agent's sandbox there (the default is full access, without it): the CLI then runs in its
+own sandbox and permission mode and never a bypass (`sandbox` is codex's, `workspace-write` there; `host.permissionMode` and `host.settings`, a JSON string for `--settings` or null, are Claude Code's).
 ADR-024's `harness.provider` becomes "an active agent seam's name"; `claude`, `codex` and `fx` are the built-ins
 (`agent-claude`, `agent-codex`, `agent-fx`: `src/plugins/agent-claude.ts`, `agent-codex.ts`, `agent-fx.ts`).
 
@@ -2424,7 +2427,9 @@ tool limits (`src/config/project-setup.ts` `planProject`: `planner` has `childre
    (`agent.orchestrate_failed: true`). An orchestrate agent that finishes having spawned no agents (its tools refused, or it
    gave up) ends `failed` (`result.errorKind: "orchestrate_no_children"`, with its last words), never a silent `done`:
    nothing it did can land, so a run whose planner did that doesn't report ok. Its final message is its `summary` when
-   it declared none. One exception is an agent whose turn ended because it asked a question that is still open
+   it declared none. The run's planner is who the user talks to: when its turn only replied to them (it spawned no agents
+   and declared no result), it ends `done` with `result.talked: true`, and the goal stays `working` for the user's next
+   message. The other exception is an agent whose turn ended because it asked a question that is still open
    (`capcomd ask`, ADR-026 §4: ask and stop, e.g. a planner asking for its plan's approval before it spawns anyone): it
    has not given up, it waits for the answer, so it ends as any agent that asked does (`done`, `result.asked` the
    question's id, `Agent.asked` set, the question the user's approval of kind `question`), with no `agent.failed` and no

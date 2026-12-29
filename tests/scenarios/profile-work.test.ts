@@ -19,7 +19,7 @@ beforeAll(async () => {
   w = await world("profile-work");
   // A project profile (the profiles/ next to the harness's agents.json) with a face of its own.
   mkdirSync(join(w.dir, "profiles", "scout"), { recursive: true });
-  writeFileSync(join(w.dir, "profiles", "scout", "profile.yaml"), "schema: capcomd.profile/v2\nname: scout\nidentity: { avatar: { seed: scout-face } }\nharness: { provider: claude, auth: subscription }\nlimits: { maxTurns: 10 }\n");
+  writeFileSync(join(w.dir, "profiles", "scout", "profile.yaml"), "schema: capcomd.profile/v2\nname: scout\nidentity: { avatar: { seed: scout-face, parts: { eyes: wide } } }\nharness: { provider: claude, auth: subscription }\nlimits: { maxTurns: 10 }\n");
 }, 120_000);
 afterAll(async () => { await w?.stop(); });
 
@@ -55,10 +55,10 @@ test("a profile's work across runs, newest first, with outcomes from state and r
 
   // One face per profile: agent.spawned and Agent carry the seed; an agent of a profile without one carries null.
   const spawned = new Map((await trajectory(w, runA)).filter((e) => e.type === "AGENT_SPAWNED").map((e) => [e.agentId, e.data]));
-  expect(spawned.get(a1).avatarSeed).toBe("scout-face");
+  expect(spawned.get(a1)).toMatchObject({ avatarSeed: "scout-face", avatarParts: { eyes: "wide" } });
   for (const d of spawned.values()) expect(strictEventData("agent.spawned", d)).toEqual({ ok: true });
   const listed = (await get(`/v1/runs/${runB}/agents`)).body as any[];
   for (const a of listed) expect(Agent.safeParse(a).success).toBe(true);
-  expect(listed.find((a) => a.id === b1).avatarSeed).toBe("scout-face");
+  expect(listed.find((a) => a.id === b1)).toMatchObject({ avatarSeed: "scout-face", avatarParts: { eyes: "wide" } });
   expect(listed.find((a) => a.id === other).avatarSeed).toBeNull();
 }, 120_000);

@@ -67,7 +67,8 @@ test("who gets the in-VM capcomd, and what a worker is told", async () => {
   expect(hasVmCapcomd({ limits: { allowSpawn: true } })).toBe(true);
   expect(hasVmCapcomd({ limits: leaf, contract: null, profile: "worker" })).toBe(true);
   expect(hasVmCapcomd({ limits: leaf, contract: { review: { verifyId: "vfy-1" } }, profile: "reviewer" })).toBe(false);
-  expect(hasVmCapcomd({ limits: leaf, contract: { report: true }, profile: "worker" })).toBe(false);
+  // One that only reports writes to its team and asks, like anyone.
+  expect(hasVmCapcomd({ limits: leaf, contract: { report: true }, profile: "worker" })).toBe(true);
   expect(hasVmCapcomd({ limits: leaf, contract: null, profile: "context-consolidator" })).toBe(false);
   const s = workerSkill({ mcp: true, jobs: true });
   expect(s).toContain("# Name your tab (capcomd)");
@@ -135,6 +136,9 @@ test("fence neutralizes look-alike markers; caps truncate explicitly", () => {
   expect(r.artifacts.length).toBe(50);
   expect(r.data).toBeUndefined();
   expect(r.truncated!.map((t) => t.field)).toEqual(["summary", "artifacts", "data"]);
+  // What it says in the thread is a message, not a second report.
+  expect(normalizeResult({ summary: "x", say: "@Selene it's in." }).say).toBe("@Selene it's in.");
+  expect(Buffer.byteLength(normalizeResult({ summary: "x", say: "y".repeat(5000) }).say!)).toBeLessThanOrEqual(1000);
 });
 
 test("rollups, subtree, stuck detection", () => {

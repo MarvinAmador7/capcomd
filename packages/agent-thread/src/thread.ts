@@ -7,13 +7,14 @@
 // update and complete under one id; tool steps are command_execution, file_change, mcp_tool_call and web_search. fx
 // (its ACP session as the bridge prints it): whole messages and thoughts; a tool_call opens a tool item that the
 // tool_call_update ending it (completed, failed) closes; each turn ends with a result line.
+import { CODEX_ASK, mayAsk } from "./ask";
 import { claudeToolKind, codexItemKind, fxToolKind } from "./kinds";
 import { classifyLink, workspacePath, type LinkContext } from "./links";
 import { plainBlocks, toBlocks } from "./markdown";
 import { claudeInputDiff, claudeResultDiff } from "./diff";
 import { checkImage, type StoredImage } from "./images";
 import { capBytes, oneLine, sanitize, tailBytes } from "./sanitize";
-import { claudeSummary, codexSummary, fxSummary } from "./summary";
+import { claudeSummary, skillsOf, codexSummary, fxSummary } from "./summary";
 import { isClaudeNamingCall, isCodexNamingCall, isFxNamingCall } from "./naming";
 import { BOOKKEEPING_SYSTEM, isBookkeepingCommand, isBookkeepingTool } from "./bookkeeping";
 import { THREAD_FORMAT, type BlockNode, type ItemDraft, type LinkNode, type ToolDiffT, type ToolInfoT } from "./schema";
@@ -32,6 +33,8 @@ export interface ThreadOptions {
 	now?: () => number;
 	/** Link classification context: the workspace root, attachment lookups. */
 	link?: LinkContext;
+	/** Applied to a reply still being written (its whole text so far), as each finished line is redacted before it gets here. */
+	redact?: (text: string) => string;
 	/** Store an image a tool returned (the daemon writes it as an attachment). Without it, such images become text. */
 	onImage?: (img: StoredImage) => void;
 }
@@ -63,6 +66,17 @@ const SYSTEM_SAID: Record<string, (raw: any) => string> = {
 	model_fallback: (raw) => str(raw.content) || "Switched to a fallback model",
 };
 
+/** A trailing run of this many characters with no space yet may be a secret (or a link) still being written. */
+const HOLD_TOKEN = 12;
+/** What may be shown of a text still being written: not its last word while that word is long. */
+export const settledText = (t: string): string => {
+	const last = /\S+$/.exec(t);
+	return last && last[0].length >= HOLD_TOKEN ? t.slice(0, last.index) : t;
+};
+
+/** A block Claude is writing (`--include-partial-messages`): its item once there is something to show. */
+interface Partial_ { kind: "say" | "thinking"; raw: string; id: string | null; dirty: boolean }
+
 export function threadBuilder(o: ThreadOptions) {
 	const now = o.now ?? Date.now;
 	const ctx = o.link ?? {};
@@ -74,7 +88,10 @@ export function threadBuilder(o: ThreadOptions) {
 	const editPaths = new Map<string, unknown>(); // claude file-editing call id → its input's path
 	const callItems = new Map<string, string>(); // CLI call id → item id, kept after the call closes
 	const deniedCalls = new Set<string>(); // open claude calls its permission rules refused: closed with code "refused"
+	const partials = new Map<string, Partial_>(); // the block being written, by the call it runs under ("" for the agent's own)
 	let n = 0, lastText: string | null = null;
+	let held: { text: string; at: string } | null = null; // a codex message that may be its questions written out, until the next event says
+	let asked = false; // codex just asked: a short last word about having asked is held too, and dropped if the turn ends on it
 	const rel = (p: unknown) => { const s = str(p); return workspacePath(s, ctx.root) ?? s; };
 
 	const create = (d: Omit<ItemDraft, "id" | "rev" | "at" | "format" | "durationMs" | "redacted" | "tool" | "error" | "truncated" | "child" | "blocks" | "status"> & Partial<ItemDraft>): ItemDraft => {
@@ -114,6 +131,8 @@ export function threadBuilder(o: ThreadOptions) {
 	/** `internal`: the call is bookkeeping (BOOKKEEPING_CALLS): a wake, a wait, a poll of its own state. */
 	const openTool = (callId: string, t: Omit<ToolInfoT, "callId" | "isError" | "output">, internal = false): ItemDraft => {
 		const tool: ToolInfoT = { callId, name: oneLine(t.name, 200), kind: t.kind, summary: t.summary, isError: false, args: t.args, output: null, files: t.files, diff: t.diff };
+		const opened = skillsOf(t.name, t.kind, t.args);
+		if (opened.length) tool.skills = opened;
 		const item = create({ kind: "tool", status: "open", text: tool.summary, tool, internal });
 		tools.set(callId, item.id);
 		callItems.set(callId, item.id);
@@ -159,12 +178,63 @@ export function threadBuilder(o: ThreadOptions) {
 		return { text: texts.join("\n"), blocks };
 	};
 
+	/** The block being written, as its item now: a new one (returned by `event`), or its next revision (`live`). */
+	const partialItem = (p: Partial_): ItemDraft | null => {
+		p.dirty = false;
+		const t = toBlocks((o.redact ?? ((x: string) => x))(settledText(p.raw)), ctx);
+		if (p.kind === "say" && !t.text.trim()) return null;
+		const patch = { text: t.text, blocks: t.blocks, truncated: t.truncated };
+		if (p.id) return update(p.id, patch);
+		const item = create({ kind: p.kind, status: "open", ...patch });
+		p.id = item.id;
+		return item;
+	};
+	/** Its writing stopped with no finished block (the turn failed, a retried request): it stays as far as it got. */
+	const endPartial = (key: string): ItemDraft[] => {
+		const p = partials.get(key);
+		partials.delete(key);
+		return p?.id ? [update(p.id, { status: "done" })] : [];
+	};
+	const endPartials = (): ItemDraft[] => [...partials.keys()].flatMap(endPartial);
+	/** The finished block of what was being written: the same item, closed. */
+	const finishPartial = (key: string, kind: Partial_["kind"], done: ItemDraft): ItemDraft => {
+		const p = partials.get(key);
+		if (!p?.id || p.kind !== kind) { if (p?.kind === kind) partials.delete(key); return done; }
+		partials.delete(key);
+		const open = items.get(p.id)!;
+		items.delete(done.id);
+		return update(p.id, { status: "done", kind: done.kind, text: done.text, blocks: done.blocks, truncated: done.truncated, redacted: done.redacted, error: done.error,
+			...(kind === "thinking" ? { durationMs: Math.max(0, now() - Date.parse(open.at)) } : {}) });
+	};
+	const claudePartial = (raw: any): ItemDraft[] => {
+		const ev = raw.event, key = str(raw.parent_tool_use_id);
+		if (ev?.type === "message_start") return endPartial(key);
+		if (ev?.type === "content_block_start") {
+			const bt = str(ev.content_block?.type);
+			if (bt !== "text" && bt !== "thinking") return endPartial(key);
+			const out = endPartial(key);
+			const p: Partial_ = { kind: bt === "text" ? "say" : "thinking", raw: str(ev.content_block.text ?? ev.content_block.thinking), id: null, dirty: false };
+			partials.set(key, p);
+			const item = partialItem(p);
+			return item ? [...out, item] : out;
+		}
+		const p = partials.get(key);
+		if (ev?.type !== "content_block_delta" || !p) return [];
+		const more = p.kind === "say" ? ev.delta?.text : ev.delta?.thinking;
+		if (typeof more !== "string" || !more) return [];
+		p.raw += more;
+		p.dirty = true;
+		if (p.id) return [];
+		const item = partialItem(p);
+		return item ? [item] : [];
+	};
+
 	const claude = (raw: any): ItemDraft[] => {
 		const out: ItemDraft[] = [];
 		const type = str(raw?.type);
 		const content = raw?.message?.content;
 		if (type === "assistant" && Array.isArray(content)) {
-			const mid = str(raw.message?.id);
+			const mid = str(raw.message?.id), under = str(raw.parent_tool_use_id);
 			for (const c of content) {
 				// A block the CLI repeats (same message id, same block) is one item.
 				const key = mid ? `${mid}:${json(c)}` : null;
@@ -173,9 +243,9 @@ export function threadBuilder(o: ThreadOptions) {
 				if (bt === "text") {
 					const t = str(c.text);
 					if (!t.trim()) continue;
-					out.push(raw.error ? errorItem(t, str(raw.error) || null) : markdownItem("say", t));
-				} else if (bt === "thinking") out.push(thinking(str(c.thinking), false));
-				else if (bt === "redacted_thinking") out.push(thinking("", true));
+					out.push(finishPartial(under, "say", raw.error ? errorItem(t, str(raw.error) || null) : markdownItem("say", t)));
+				} else if (bt === "thinking") out.push(finishPartial(under, "thinking", thinking(str(c.thinking), false)));
+				else if (bt === "redacted_thinking") out.push(finishPartial(under, "thinking", thinking("", true)));
 				else if (bt === "tool_use") {
 					const name = str(c.name), input = c.input && typeof c.input === "object" ? c.input : {};
 					const callId = str(c.id) || `anon-${n + 1}`;
@@ -211,14 +281,14 @@ export function threadBuilder(o: ThreadOptions) {
 				out.push(closed ?? other("A tool result for a call this thread didn't see"));
 			}
 		} else if (type === "result") {
-			out.push(...closeAll("The agent finished before this call returned"));
+			out.push(...endPartials(), ...closeAll("The agent finished before this call returned"));
 			const text = str(raw.result).trim();
 			if (raw.is_error) { if (!text || text !== lastText) out.push(errorItem(text || str(raw.subtype) || "error", str(raw.subtype) || null)); }
 			else if (text && text !== lastText) out.push(markdownItem("result", str(raw.result)));
 		} else if (type === "system") out.push(...claudeSystem(raw)); else if (type === "rate_limit_event") {
 			if (raw.rate_limit_info?.status === "rejected") out.push(other("Usage limit reached"));
-		} else if (["stream_event", "tool_progress", "tool_use_summary", "auth_status", "keep_alive", "user", "assistant"].includes(type)) {
-			// Known and not shown: partial-message deltas (token streaming is a follow-up), progress ticks, echoed input.
+		} else if (type === "stream_event") out.push(...claudePartial(raw)); else if (["tool_progress", "tool_use_summary", "auth_status", "keep_alive", "user", "assistant"].includes(type)) {
+			// Known and not shown: progress ticks, echoed input.
 		} else out.push(other(`Unknown event: ${type || "?"}`));
 		return out;
 	};
@@ -241,10 +311,15 @@ export function threadBuilder(o: ThreadOptions) {
 		return said ? [system(subtype, said(raw))] : [];
 	};
 
+	const letGo = (): ItemDraft[] => { const h = held; held = null; return h ? [Object.assign(markdownItem("say", h.text), { at: h.at })] : []; };
 	const codex = (raw: any): ItemDraft[] => {
-		const out: ItemDraft[] = [];
 		const type = str(raw?.type);
 		const item = raw?.item;
+		// The question it asks is a thread item of its own (capcomd's): neither the call nor its text is shown again.
+		if (item?.type === "tool_call" && str(item.tool) === CODEX_ASK) { held = null; asked = true; return []; }
+		if (asked && type === "turn.completed") held = null;
+		const out: ItemDraft[] = letGo();
+		if (type === "item.completed" && item?.type === "agent_message" && (mayAsk(str(item.text)) || (asked && str(item.text).trim().length <= 200))) { held = { text: str(item.text), at: new Date(now()).toISOString() }; return out; }
 		if ((type === "item.started" || type === "item.updated" || type === "item.completed") && item && typeof item === "object") {
 			const id = str(item.id) || `anon-${n + 1}`;
 			const done = type === "item.completed";
@@ -287,13 +362,14 @@ export function threadBuilder(o: ThreadOptions) {
 				default: if (done) out.push(other(`Codex ${str(item.type) || "item"}`));
 			}
 		} else if (type === "turn.failed") {
+			asked = false;
 			out.push(...closeAll("The turn failed before this call returned"));
 			out.push(errorItem(str(raw.error?.message) || "The turn failed", "turn_failed"));
 		} else if (type === "error") {
 			const m = str(raw.message) || str(raw.error?.message);
 			out.push(RETRYING.test(m) ? system("codex_retry", m) : errorItem(m || "error", null));
 		} else if (["thread.started", "turn.started", "turn.completed"].includes(type)) {
-			// Known and not shown.
+			asked = false; // Known and not shown.
 		} else out.push(other(`Unknown event: ${type || "?"}`));
 		return out;
 	};
@@ -311,8 +387,9 @@ export function threadBuilder(o: ThreadOptions) {
 			if (kind === "tool_call") {
 				const callId = str(u.toolCallId) || `anon-${n + 1}`;
 				const input = u.rawInput && typeof u.rawInput === "object" ? u.rawInput : {};
-				// Naming its tab is bookkeeping, not a step; so are fx's own internals (looking up a capability).
-				if (isFxNamingCall(u) || u._meta?.fx?.toolCall?.internal === true) { ignoredCalls.add(callId); return out; }
+				// Naming its tab is bookkeeping, not a step; so are fx's own internals (looking up a capability). A question it
+				// asks is a thread item of its own (capcomd's).
+				if (isFxNamingCall(u) || u.name === "ask_user_question" || u._meta?.fx?.toolCall?.internal === true) { ignoredCalls.add(callId); return out; }
 				const name = str(u.name), mcp = u._meta?.fx?.toolCall?.mcp ?? null;
 				const edits = name === "write_file" || name === "edit_file";
 				out.push(openTool(callId, {
@@ -342,7 +419,7 @@ export function threadBuilder(o: ThreadOptions) {
 		} else if (type === "error") out.push(errorItem(str(raw.message) || "error", str(raw.where) || null));
 		else if (type === "quota") out.push(other("Usage limit reached"));
 		else if (type === "notice") out.push(other(str(raw.text)));
-		else if (["init", "session", "permission", "steer"].includes(type)) {
+		else if (["init", "session", "permission", "steer", "ask"].includes(type)) {
 			// Known and not shown: the session starting, a refused permission (its call's failed result shows it), a message
 			// that reached it while it worked.
 		} else out.push(other(`Unknown event: ${type || "?"}`));
@@ -361,7 +438,10 @@ export function threadBuilder(o: ThreadOptions) {
 			return [...latest.values()];
 		},
 		/** The agent stopped: calls still open are closed (unfinished). */
-		finish(): ItemDraft[] { return closeAll("The agent stopped before this call returned"); },
+		finish(): ItemDraft[] { return [...letGo(), ...endPartials(), ...closeAll("The agent stopped before this call returned")]; },
+		/** What is being written now, where it changed since this was last asked (or `event` gave it): parsed here once,
+		 *  however many pieces arrived. For showing live; the finished block comes from `event`, a later rev of the same item. */
+		live(): ItemDraft[] { return [...partials.values()].flatMap((p) => (p.id && p.dirty ? partialItem(p) ?? [] : [])); },
 		/** Every item so far, in order. */
 		all(): ItemDraft[] { return [...items.values()]; },
 	};

@@ -16,6 +16,21 @@ Save the returned `id` as `V`. For an agent ref, require exit 0 and `verificatio
 For a branch ref add `--require-verified`. Checks run against the candidate integrated with the target.
 When configured, the reviewer must also pass. Inspect what the check actually covered.
 
+### What the change alone shows
+
+Each verification also reads the change itself, before anything runs:
+
+- **Tests**: a test removed, skipped or left out by an `only`, fewer or looser checks, or a changed test command.
+  A test that moved or was renamed is not reported.
+- **Files**: what changed outside the files the task owns. Name them at spawn: `--owns 'src/pager/**,tests/pager*'`
+  (`owns` in the MCP tool). A project can also set `scope` in `.capcomd/verify.json`. With neither, nothing is reported.
+
+These are reasons to look. They never fail a verification or hold back a merge, unless a project's policy requires them.
+Read them with `capcomd evidence list "$R" --vfy "$V"` (verifiers `tests-kept` and `scope`).
+
+A reviewer answers what the change had to do one requirement at a time: `met`, `unproven` or `not met`, each with its
+proof. One that is not met fails the review. One that is unproven doesn't, and the review's reasons say so.
+
 ## Recheck a receipt
 
 ```sh

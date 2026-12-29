@@ -237,6 +237,7 @@ export function validateSpec(name: string, raw: unknown, labels: SpecLabels = { 
     if (s[k] === undefined) continue;
     if (!Array.isArray(s[k]) || (s[k] as unknown[]).some((x) => typeof x !== "string" || !x)) at(`${k$(k)} must be an array of non-empty strings`);
   }
+  if (Array.isArray(s.disallowedTools) && s.disallowedTools.some((x) => typeof x === "string" && x.trim() === "*")) at(`${k$("disallowedTools")} "*" would leave the agent no tools: name those to take away, or list the ones it may use in ${k$("allowedTools")}`);
   if (Array.isArray(s.egress) && s.egress.length === 0) at(`${k$("egress")} must not be empty (boxd treats [] as unrestricted)`);
   for (const k of ["systemPrompt", "appendSystemPrompt", "description"]) if (s[k] !== undefined && typeof s[k] !== "string") at(`${k$(k)} must be a string`);
   if (s.children !== undefined) e.push(...validateChildren(name, s.children, `${labels.prefix}.children`));
@@ -333,32 +334,60 @@ export function leadText(s: Pick<AgentSpec, "children">): string | null {
  */
 export const ORCHESTRATE_TEXT = "It orchestrates: it sees everything (the code, git history and any branch, every agent's logs, verify and merge reports with their full check output) and runs nothing (no edits, commits, installs, builds or tests), so give it no task that needs it to run code itself (its helpers write and test the code). Checks run at verify and merge, and their results are readable; capcomd check runs them on the combined code when it asks";
 
+/** Claude Code's own tools, which a pattern in a tool list names (`Web*`). */
+const KNOWN_TOOLS = ["Agent", "Bash", "BashOutput", "Edit", "Glob", "Grep", "KillShell", "LS", "MultiEdit", "NotebookEdit", "NotebookRead", "Read", "Skill", "Task", "TodoWrite", "ToolSearch", "WebFetch", "WebSearch", "Write"];
+/** Whether the rule `a` covers `b`: the same rule, or a pattern over a tool's name (`*`, `Web*`, `mcp__docs__*`). What is
+ *  inside a rule's parentheses is Claude Code's own to match. */
+export function coversTool(a: string, b: string): boolean {
+  const rule = a.trim(), name = b.trim().replace(/\(.*$/s, "");
+  if (rule === b.trim()) return true;
+  if (!rule.includes("*") || rule.includes("(")) return false;
+  return new RegExp(`^${rule.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(name);
+}
+/**
+ * An allow-list as the CLI needs it: Claude Code matches no pattern over a tool's name in one (2.1.352: `*` and `Web*`
+ * allow nothing), so `*` is no list at all (every tool) and a pattern becomes the tools it names. An MCP pattern
+ * (`mcp__docs__*`) is the CLI's own, and a pattern that names no known tool is left as written.
+ */
+export function allowedList(list: readonly string[] | undefined): string[] | undefined {
+  return !list || list.some((r) => r.trim() === "*") ? undefined : namedTools(list);
+}
+/** A tool list with each pattern over a tool's name as the known tools it names. */
+export function namedTools(list: readonly string[]): string[] {
+  return [...new Set(list.flatMap((r) => {
+    if (!r.includes("*") || r.includes("(") || r.trim().startsWith("mcp__")) return [r];
+    const named = KNOWN_TOOLS.filter((k) => coversTool(r, k));
+    return named.length ? named : [r];
+  }))];
+}
+
 /**
  * Whether an allow-list leaves the agent read-only: it names tools, none of them edits files, and its shell, if any,
  * is limited to commands (`Bash(bun test:*)`, as `capcomd setup` gives a reviewer). A plain `Bash` (or `Bash(*)`),
  * and a rule that starts with a wildcard (`Bash(* *)`: the agent picks the program), can write any file.
  */
 export function readOnlyTools(allowed: readonly string[] | undefined): boolean {
-  return !!allowed?.length && !allowed.some((r) => { const t = r.trim(); return /^(Edit|Write|MultiEdit|NotebookEdit)\b/.test(t) || /^Bash(\(\s*(:?\*.*)?\))?$/.test(t); });
+  const list = allowedList(allowed);
+  return !!list?.length && !list.some((r) => { const t = r.trim(); return /^(Edit|Write|MultiEdit|NotebookEdit)\b/.test(t) || /^Bash(\(\s*(:?\*.*)?\))?$/.test(t); });
 }
 
 /**
- * Whether the profile can't edit files, from what its provider applies: Claude Code its tool allow-list
- * (readOnlyTools; it ignores `sandbox.codex`), Codex its own sandbox (`sandbox.codex: read-only`; it has no per-tool
+ * Whether the profile doesn't edit files, from what its provider applies: Claude Code its tool lists (readOnlyTools, or
+ * a deny-list with the edit tools, as `capcomd setup` gives a reviewer; it ignores `sandbox.codex`), Codex its own sandbox (`sandbox.codex: read-only`; it has no per-tool
  * allow-list, so `tools.allowed` doesn't limit it). Another provider's: not known, so not read-only. No provider (a
  * bare spec): its allow-list.
  */
-export function readOnlySpec(s: { provider?: string; allowedTools?: readonly string[]; sandbox?: string }): boolean {
+export function readOnlySpec(s: { provider?: string; allowedTools?: readonly string[]; disallowedTools?: readonly string[]; sandbox?: string }): boolean {
   const kind = s.provider === undefined ? "claude-code" : kindOf(s.provider);
-  return kind === "claude-code" ? readOnlyTools(s.allowedTools) : kind === "codex" ? s.sandbox === "read-only" : false;
+  return kind === "claude-code" ? readOnlyTools(s.allowedTools) || ["Edit", "Write"].every((t) => s.disallowedTools?.some((r) => coversTool(r, t))) : kind === "codex" ? s.sandbox === "read-only" : false;
 }
 
 /** What a profile is for, in plain words (capcomd_profiles, `capcomd profiles list`). */
-export function abilityText(s: Pick<AgentSpec, "children" | "allowedTools"> & Partial<Pick<AgentSpec, "provider" | "sandbox">> & { toolMode?: string }): string {
+export function abilityText(s: Pick<AgentSpec, "children" | "allowedTools"> & Partial<Pick<AgentSpec, "provider" | "sandbox" | "disallowedTools">> & { toolMode?: string }): string {
   const lead = leadText(s);
   const mode = s.toolMode === "orchestrate" ? `. ${ORCHESTRATE_TEXT}` : "";
   if (lead) return `leads a part: spawns ${lead}, and verifies and merges their work (spawn it with children: {maxChildren, maxDepth} to size it)${mode}`;
-  return readOnlySpec(s) ? "reads and runs its allowed commands (read-only: a reviewer); can't spawn helpers" : "does its task itself; can't spawn helpers (fan-out for it is refused)";
+  return readOnlySpec(s) ? "reads and runs commands, with no edit tools (read-only: a reviewer); can't spawn helpers" : "does its task itself; can't spawn helpers (fan-out for it is refused)";
 }
 
 /**
@@ -384,14 +413,15 @@ export function widenings(base: AgentSpec, next: AgentSpec): string[] {
   // Full access on This Mac is wider than the agent's sandbox or the user's default; an override can't grant it.
   if (next.hostSandbox === "full" && base.hostSandbox !== "full") w.push(`hostSandbox ${base.hostSandbox ?? "default"} → full`);
   const subset = (k: "egress" | "allowedTools") => {
-    if (base[k] === undefined) return; // default list; a custom list is checked at runtime against the default
+    if (base[k] === undefined || (k === "allowedTools" && !allowedList(base[k]))) return; // default list; a custom list is checked at runtime against the default
     if (next[k] === undefined) { w.push(`${k} unset (would restore the default list)`); return; }
-    const extra = next[k]!.filter((x) => !base[k]!.includes(x));
+    const has = (x: string) => (k === "allowedTools" ? base[k]!.some((b) => coversTool(b, x)) : base[k]!.includes(x));
+    const extra = next[k]!.filter((x) => !has(x));
     if (extra.length) w.push(`${k} adds ${extra.join(",")}`);
   };
   subset("egress"); subset("allowedTools");
   if (base.disallowedTools) {
-    const dropped = base.disallowedTools.filter((x) => !(next.disallowedTools ?? []).includes(x));
+    const dropped = base.disallowedTools.filter((x) => !(next.disallowedTools ?? []).some((r) => coversTool(r, x)));
     if (dropped.length) w.push(`disallowedTools drops ${dropped.join(",")}`);
   }
   const bc = base.children ?? {}, nc = next.children ?? {};

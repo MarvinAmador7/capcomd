@@ -23,7 +23,7 @@ afterEach(async () => {
   dirs.clear();
 });
 
-async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boolean; jobs?: boolean; wakes?: boolean; reportTree?: true | "progress"; treeShare?: number; env?: Record<string, string> } = {}) {
+async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boolean; stay?: number; jobs?: boolean; wakes?: boolean; reportTree?: true | "progress"; treeShare?: number; env?: Record<string, string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "capcomd-sup-"));
   dirs.add(dir);
   const repo = join(dir, "repo");
@@ -38,7 +38,7 @@ async function setup(agent: string, o: { checkpointEveryMs?: number; input?: boo
   writeFileSync(join(dir, "sup.json"), JSON.stringify({
     script: join(dir, "agent.sh"), dir, repo, jsonl, outbox, ref: "refs/capcomd/checkpoints/agt-1", agentId: "agt-1",
     heartbeatMs: 150, checkpointEveryMs: o.checkpointEveryMs ?? 400,
-    ...(o.input ? { input: { prompt: join(dir, "prompt.txt"), inbox: join(dir, "inbox.jsonl") } } : {}),
+    ...(o.input ? { input: { prompt: join(dir, "prompt.txt"), inbox: join(dir, "inbox.jsonl"), ...(o.stay ? { stay: true, owner: o.stay } : {}) } } : {}),
     ...(o.jobs ? { jobs: join(dir, "jobs") } : {}),
     ...(o.wakes ? { wakes: join(dir, "wakes") } : {}),
     ...(o.reportTree ? { reportTree: o.reportTree } : {}),
@@ -285,3 +285,25 @@ test("a supervisor receipts the child and preserves materialized symlinks in a p
     expect(await s.r.ok(["log", "-1", "--format=%an %ae %cn %ce", sha])).toBe("Project Owner owner@example.test Project Owner owner@example.test");
   } finally { rmSync(s.dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test("a CLI that stays: rested after each answer with its input open, the next message its next turn, and it ends once capcomd is gone", async () => {
+  const owner = Bun.spawn(["sleep", "60"]);
+  children.add(owner);
+  // Answers each line it reads with a result, as claude does with --input-format stream-json.
+  const s = await setup(`while IFS= read -r line; do echo "{\\"type\\":\\"result\\"}" >> $JSONL; done; echo closed > ended.txt`, { input: true, stay: owner.pid, checkpointEveryMs: 0 });
+  const outbox = join(s.dir, "outbox.jsonl");
+  const rested = () => { try { return readFileSync(outbox, "utf8").split("\n").filter((l) => l.includes('"rested"')).map((l) => JSON.parse(l).seq); } catch { return []; } };
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 600 && !ok(); i++) await Bun.sleep(50); expect(ok()).toBe(true); };
+  const done = s.run();
+  await until(() => rested().length === 1);
+  await Bun.sleep(600);
+  expect(rested()).toEqual([0]);
+  writeFileSync(join(s.dir, "inbox.jsonl"), JSON.stringify({ seq: 7, from: "operator", text: "and now?" }) + "\n");
+  await until(() => rested().length === 2);
+  expect(rested()).toEqual([0, 7]);
+  owner.kill("SIGKILL");
+  await owner.exited;
+  const { code } = await done;
+  expect(code).toBe(0);
+  expect(readFileSync(join(s.repo, "ended.txt"), "utf8")).toBe("closed\n");
+}, 60_000);

@@ -17,6 +17,7 @@ import { Engine } from "../helpers/test-engine";
 import { capcomd, testPort } from "../helpers/engine";
 import { bareRepo } from "../merge/gitfixture";
 import { addClient, loadClients } from "../../src/api/clients";
+import { CONSOLIDATOR_PROFILE } from "../../src/context/consolidate";
 import { EventData } from "../../src/api/contract";
 import { HarnessEvent } from "../../src/api/envelope";
 import { rivetSource } from "../../src/api/rivet-source";
@@ -34,7 +35,7 @@ beforeAll(async () => {
 	const r = await bareRepo({ mode: "direct" });
 	dir = mkdtempSync(join(tmpdir(), "capcomd-titles-"));
 	const agentsFile = join(dir, "agents.json");
-	writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "claude", auth: "apikey", maxTurns: 20 } } }));
+	writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "claude", auth: "apikey", maxTurns: 20 }, [CONSOLIDATOR_PROFILE]: { provider: "claude", auth: "apikey", maxTurns: 20 } } }));
 	env = {
 		...r.env,
 		CAPCOMD_HOME: join(dir, "home"),
@@ -78,8 +79,8 @@ const cj = async (args: string[]) => {
 const get = async (p: string) => (await (await app.request(p, { headers: { authorization: `Bearer ${token}` } })).json()) as any;
 
 const workDir = (id: string) => join(dir, "vm", readdirSync(join(dir, "vm")).find((d) => d.includes(id))!);
-async function finished(run: string, task: string, key: string, o: { report?: boolean } = { report: true }) {
-	const sp = await cj(["spawn", run, "--profile", "worker", "--task", task, "--key", key, ...(o.report ? ["--report"] : [])]);
+async function finished(run: string, task: string, key: string, o: { report?: boolean; profile?: string } = { report: true, profile: CONSOLIDATOR_PROFILE }) {
+	const sp = await cj(["spawn", run, "--profile", o.profile ?? "worker", "--task", task, "--key", key, ...(o.report ? ["--report"] : [])]);
 	const id = sp.j?.agentId;
 	if (!id) console.log(sp.stdout, sp.stderr);
 	expect(id).toMatch(/^agt-/);
@@ -87,7 +88,7 @@ async function finished(run: string, task: string, key: string, o: { report?: bo
 	return { id, spawned: sp.j };
 }
 
-test("a report agent names its own tab with the local shim: no RPC, the daemon reads the call; the thread leaves it out", async () => {
+test("an agent that only answers names its own tab with the local shim: no RPC, the daemon reads the call; the thread leaves it out", async () => {
 	const run = (await cj(["run", "new"])).j?.runId;
 	expect(run).toMatch(/^run-/);
 	const { id, spawned } = await finished(run, "Fix the sum helper [title:Login Redirect]", "w");

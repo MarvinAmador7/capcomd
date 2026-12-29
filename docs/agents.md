@@ -98,7 +98,8 @@ children: { allowSpawn: true, allowedChildProfiles: [worker], maxChildren: 3 }
   profiles set` or by editing the file isn't (capability `profiles.edit`).
 - What a planner reads to choose a profile (`capcomd_profiles`, `capcomd profiles list --json` and `show`, and the
   app in `GET /v1/profiles`): `identity.title` (the
-  name to show; not passed to a profile that `extends` it, nor is `identity.avatar`), `tags` (lowercase words, what
+  name to show; not passed to a profile that `extends` it, nor is `identity.avatar`: the `seed` its bot face is drawn
+  from, and the `parts` chosen for it by hand, `{ eyes: happy, accessory: cap }`), `tags` (lowercase words, what
   the profile is for: `[review, security]`), `sharing` (`source`, `license`: where the profile is published; an
   installed one's `LOCK` says where it was installed from) and
   `canReport` from `permissions.report`. capcomd adds `fit`, one line it writes from the profile's settings, never
@@ -112,10 +113,12 @@ children: { allowSpawn: true, allowedChildProfiles: [worker], maxChildren: 3 }
 - `identity.persona: SOUL.md` names a text file in the profile's directory (at most 32 KiB) that says who its agents
   are. Each agent reads it first, before the profile's prompt and its skills, with the text it had when the agent was
   spawned (a later edit reaches only agents spawned after it). A profile that extends one has its persona. A project's
-  persona (`.capcomd/profiles/<name>/`) is used only once you trust it, as a project's skills are: `capcomd profiles
-  trust <name>` shows it and asks, a spawn before that is refused (`reason: "untrusted"`), and a changed file needs
-  trusting again; until then `untrustedPersona` in `capcomd profiles list --json`, `capcomd_profiles` and
-  `GET /v1/profiles` names its file. Your own profiles' personas need no trust.
+  persona (`.capcomd/profiles/<name>/`) is used only once you approve it, in the app or with `capcomd profiles trust
+  <name>`; until then `untrustedPersona` in `capcomd profiles list --json`, `capcomd_profiles` and `GET /v1/profiles`
+  names its file. When it changes later (a pull, an agent, an editor), new agents keep the last text you approved until
+  you approve the new one. What you write in the app is approved as you write it. Text under `prompt.append` still works:
+  the app shows it as the agent's soul, and can move a project's into `SOUL.md` files (**Agents**). It needs no first
+  approval, but once you approved it, a change waits the same way. Your own profiles' personas need no trust.
 - `harness.cliVersion: ">=2.1"` is a semver range the agent's CLI must satisfy: the version the environment its
   agents boot from recorded when it was built (`capcomd env build`; its `sandbox.environment`, else the current
   build). A spawn is refused (`reason: "environment"`) when that version is outside the range, or when the environment
@@ -184,7 +187,7 @@ each starting with a comment saying what it is for:
 |---|---|
 | `worker.yaml` | `harness` (the first agent you chose, and its login), the project's memory (`context: {providers: [{name: memory}]}`), `default: true` |
 | `codex-worker.yaml` (or `claude-worker.yaml`) | the same for your second agent, when you chose both |
-| `reviewer.yaml` | `extends: worker`; read-only tools plus your check's commands, `tags: [review]`, `permissions.report: true` |
+| `reviewer.yaml` | `extends: worker`; every tool but the edit ones (`tools.disallowed`), `tags: [review]`, `permissions.report: true` |
 | `lead.yaml` | `extends: worker`; orchestrates, up to 3 worker helpers one level down |
 | `planner.yaml` | `extends: worker`; orchestrates, may spawn the workers, `lead` and the consolidator, `tags: [plan]` |
 | `context-consolidator.yaml` | its own `harness` (no model: it runs on the run's strongest), read-only, `context.review: human` |
@@ -223,6 +226,14 @@ Agents already running keep the spec they were spawned with. Commit the new file
 - It moves the agents file capcomd reads here: the project's, or your own `~/.capcomd/agents.json` into
   `~/.capcomd/profiles/`.
 
+### The skills an agent can use
+
+Every agent can use the project's skills, yours and your plugins' (your own and your plugins' only on This Mac),
+whichever folder they are in. Each agent's CLI reads only some folders (Claude Code `.claude/skills`, Codex
+`.agents/skills`, fx `.agents/skills` and `.fx/skills`), so capcomd adds a short list of the others to its instructions:
+a name, one sentence and where the file is. The agent opens one when a task calls for it. `capcomd skills` prints the
+list. A project's skill wins over yours of the same name, which stays available as `user/<name>`.
+
 ### Skills in a profile
 
 ```yaml
@@ -244,7 +255,8 @@ system prompt, Codex's prompt), after the profile's `prompt.append`, each in a `
   directory first, then the profile's, then the profiles it extends); `user` is your `~/.claude/skills`, as
   `capcomd skills` lists them; `bundled` is capcomd's. Without `source`: the profile's own, then capcomd's. A
   single-file profile (`<name>.yaml`) has no `skills/` directory. A `SKILL.md` must stay inside the profile's
-  directory (a link out of it is refused). Only `SKILL.md` goes to the agent, not the files next to it.
+  directory (a link out of it is refused). The files next to it go along too, and the agent is told where they are.
+  `project` is the project's own: `.claude/skills`, `.agents/skills`, `.codex/skills` or `.fx/skills`.
 - Skills are read when the agent is spawned, and the agent is pinned to them by the sha256 of each `SKILL.md`: one
   edited after that changes the next agents, never one already spawned (a retried or resumed agent gets the same
   text). `capcomd profiles show <name>` prints each skill's source and hash; `hash:` in the profile pins one, and a
@@ -598,6 +610,12 @@ Auth is exactly one of `apikey` (the provider's API key, from local env or a box
 
 `children`: `{allowSpawn, maxDepth, maxChildren, maxTotalDescendants, allowedChildProfiles, budgetShare}`. Children may only narrow their parent.
 
+An agent that may spawn is told of the whole team: every profile of the project with its title, `description`, what it can
+do and cost, and whether it is in `allowedChildProfiles`. A `description` that came with an installed package is left out;
+capcomd's own summary of its settings stands for it. Any agent can run `capcomd team` for the same list with what each is
+doing in the run. Profiles are read again as the run goes: the leader hears what changed with its next message, and the
+run's own planner may bring in whom its profile lists now, unless it was started with a narrower list than its profile's.
+
 `provider` is the name of an active agent provider: `claude`, `codex` and `fx` are built-in plugins (`agent-claude`, `agent-codex`, `agent-fx` in `capcomd plugins list`), and another plugin may add one. A profile naming one that isn't active is refused when it's validated. Outside the daemon (the CLI, the MCP server) "active" means built in or listed by the running daemon (`capcomd plugins list`), since a plugin may be loaded only there; with no daemon running, a name that isn't built in is a warning (`capcomd profiles validate` lists it) and the daemon checks it when an agent uses the profile. The same goes for `sandbox.provider`. `capcomd profiles add`, `set` and `rm` still refuse a change that brings in such a name unless the running daemon lists it.
 
 ### fx
@@ -643,6 +661,10 @@ capcomd profiles add fxp --provider fx --auth subscription
   fx agent on a plan login needs its login's hosts: `vercel.com`, `api.vercel.com` and `ai-gateway.vercel.sh` for
   Vercel's; `auth.x.ai`, `accounts.x.ai`, `cli-chat-proxy.grok.com` and `api.x.ai` for Grok's. The app's Accounts
   board doesn't list fx yet; `GET /v1/logins?provider=fx` has its logins.
+- **On This Mac.** Agents run the `fx` on your `PATH`, with the login it already has (`fx login`) and the provider, model
+  and effort you chose in it, unless the profile names its own. fx keeps its other files for each agent in the agent's
+  folder, so your `~/.fx` settings and your shell profile aren't changed. A worker runs with full access where This Mac's agents do, and otherwise in fx's `auto` mode, where a
+  tool call fx would ask about is refused.
 - **Messages.** `capcomd send` reaches a working fx agent: fx takes it at its next model call, or as its next turn.
 - **Limits.** `maxTurns` counts tool steps (and is fx's own step limit too); `maxBudgetUsd` is estimated from tokens at
   `CAPCOMD_FX_USD_PER_MTOK_IN` and `_OUT` (default 5 and 25 USD per million tokens: fx reports no cost, and the model

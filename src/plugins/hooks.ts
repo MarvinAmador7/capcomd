@@ -191,6 +191,7 @@ export const HOST_CONTRACT_KEYS: Readonly<Record<string, string>> = {
   orphansPolicyOverride: "set only by the operator",
   review: "review mode is verify's alone",
   from: "set by --continue",
+  direct: "the user wrote to it by name: only their own message sets it",
 };
 
 const SPAWN_LIMITS_HINT = "use the patch's budget and grant";

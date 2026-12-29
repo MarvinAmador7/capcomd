@@ -210,3 +210,8 @@ export function avatarSeed(p: { manifest: ProfileDoc }): string | null {
   const id = p.manifest.identity, av = isMap(id) ? id.avatar : undefined, seed = isMap(av) ? av.seed : undefined;
   return typeof seed === "string" && seed ? seed : null;
 }
+/** The parts chosen for that face (`identity.avatar.parts`), or null when it is drawn from its seed alone. */
+export function avatarParts(p: { manifest: ProfileDoc }): Record<string, string> | null {
+  const id = p.manifest.identity, av = isMap(id) ? id.avatar : undefined, parts = isMap(av) ? av.parts : undefined;
+  return isMap(parts) ? (parts as Record<string, string>) : null;
+}

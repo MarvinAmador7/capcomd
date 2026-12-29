@@ -211,6 +211,17 @@ describe.skipIf(!NODE)("what the bridge sets up for fx", () => {
     expect(prompts.map((p) => [p.steer, p.head])).toEqual([[false, "the task\n\na message"]]);
   }, 20_000);
 
+  test("a question fx asks the user ends its turn well, with the question on its own line; the next message is the next turn", async () => {
+    const r = await bridge({ prompt: "[ask] two", stdin: true, messages: [{ on: (l) => l.type === "result", text: "1. Brown Turkey 2. Figs" }] });
+    expect(r.code).toBe(0);
+    const asks = r.lines.filter((l) => l.type === "ask");
+    expect(asks.length).toBe(1);
+    expect(asks[0].input.questions.map((q: any) => q.options.length)).toEqual([2, 0]);
+    expect(r.lines.filter((l) => l.type === "result").map((l) => l.stopReason)).toEqual(["end_turn", "end_turn"]);
+    expect(r.lines.some((l) => l.type === "error")).toBe(false);
+    expect(r.lines.findIndex((l) => l.type === "ask")).toBeLessThan(r.lines.findIndex((l) => l.type === "result"));
+  }, 20_000);
+
   test("a missing fx binary is a setup failure: an error line and exit 2", async () => {
     const dir = mkdtempSync(join(tmpdir(), "capcomd-fx-bridge-"));
     writeFileSync(join(dir, "p.txt"), "x");

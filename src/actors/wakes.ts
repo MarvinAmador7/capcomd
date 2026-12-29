@@ -176,12 +176,12 @@ async function askedWhy(tx: RawAccess, agentId: string, d: Record<string, any>):
   if (d?.kind === "profile") return { text: `${agentId} proposed a profile to the user (${qid}) and stopped until they decide`, detail: typeof d?.proposal?.name === "string" ? `Profile: ${d.proposal.name}` : "", by: "event",
     hint: `Only the user decides it; ${agentId} continues by itself once they do. Wait on it again (\`capcomd await ${agentId} --wake\`), or carry on meanwhile.` };
   const s = (v: unknown) => (typeof v === "string" ? v : "");
-  const others = Array.isArray(d?.options) ? d.options.slice(1).map(s).filter(Boolean) : [];
-  const detail = [s(d?.question), `Recommended: ${s(d?.recommend)}${s(d?.why) ? ` (${s(d.why)})` : ""}.`, others.length ? `Other options: ${others.join("; ")}.` : "", s(d?.holds) ? `Waiting on this: ${s(d.holds)}.` : ""].filter(Boolean).join(" ");
+  const others = Array.isArray(d?.options) ? d.options.slice(s(d?.recommend) ? 1 : 0).map(s).filter(Boolean) : [];
+  const detail = [s(d?.question), s(d?.recommend) ? `Recommended: ${s(d.recommend)}${s(d?.why) ? ` (${s(d.why)})` : ""}.` : "", others.length ? `${s(d?.recommend) ? "Other options" : "Its options"}: ${others.join("; ")}.` : "", s(d?.holds) ? `Waiting on this: ${s(d.holds)}.` : ""].filter(Boolean).join(" ");
   const to = typeof d?.to === "string" ? d.to : null;
   const up = to ? (((await tx.execute("SELECT parent FROM agents_v2 WHERE agent_id = ?", to)) as any[])[0]?.parent ?? null) : null;
   return { text: `${agentId} asked a question (${qid}) and stopped until it is answered`, detail: detail.slice(0, 1500).replace(/\.$/, ""), by: "event",
-    hint: `${questionHint({ questionId: qid } as never, up)} Then wait on it again (\`capcomd await ${agentId} --wake\`).` };
+    hint: `${questionHint({ questionId: qid, recommend: s(d?.recommend) } as never, up)} Then wait on it again (\`capcomd await ${agentId} --wake\`).` };
 }
 
 /** The agents' end as a reason, or null while it isn't one (all: one still runs). `ended`: the agent that just ended. */

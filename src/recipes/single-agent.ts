@@ -3,9 +3,10 @@
 // itself (no planner splits it), and this process, the run's driver, verifies its work and merges it onto the goal
 // branch, then says the goal is done (a driver's run: no planner agent decides that). Without a goal branch
 // (--no-goal-branch) the work merges into the target, which waits for a person when the target is protected.
+import { withFiles } from "../files/store";
 import { assertEngine, client, type RunOptions, type RunResult } from "../core/relay";
 import { RelayError } from "../core/errors";
-import { awaitAgents, endRun, mergeRef, runNew, spawnAgent, verifyRef } from "../primitives/ops";
+import { awaitAgents, endRun, mergeRef, runStart, spawnAgent, verifyRef } from "../primitives/ops";
 import { TERMINAL_AGENT } from "../primitives/policy";
 import { decodeAgentRef } from "../profiles";
 
@@ -22,7 +23,7 @@ export async function runWithAgent(opts: RunOptions & { profile: string; report?
   const d = process.env.CAPCOMD_NO_CONFIG ? {} : (await import("../config/store")).runDefaults();
   const g = opts.goalBranch;
   const target = g ? g.branch : opts.targetBranch ?? d.target;
-  const run = await runNew({ runId, budget: opts.budget ?? {}, label: opts.goal, goal: opts.goal, checks: d.checks ?? {}, ...(d.reviewer ? { reviewer: d.reviewer } : {}),
+  const run = await runStart({ runId, budget: opts.budget ?? {}, label: opts.goal, goal: opts.goal, ...(opts.files?.length ? { files: opts.files } : {}), ...(opts.skills?.length ? { skills: opts.skills.map((s) => s.name) } : {}), checks: d.checks ?? {}, ...(d.reviewer ? { reviewer: d.reviewer } : {}),
     ...(g ? { goalBranch: g.branch, base: g.base } : target ? { target } : {}), ...(opts.sandbox ? { sandbox: opts.sandbox } : {}), ...(opts.pluginConfig ? { pluginConfig: opts.pluginConfig } : {}) });
   const gates = { checks: Object.keys(d.checks ?? {}), reviewer: d.reviewer ?? null, target: target ?? null, ...(g ? { base: g.base } : {}) };
   const ref = decodeAgentRef(opts.profile);
@@ -42,7 +43,7 @@ export async function runWithAgent(opts: RunOptions & { profile: string; report?
 
   let agentId: string;
   try {
-    const a = await spawnAgent({ runId, task: opts.goal, report: opts.report, key: SINGLE_AGENT_KEY, profile: ref.name, ...(ref.overrides ? { overrides: ref.overrides } : {}) });
+    const a = await spawnAgent({ runId, task: withFiles(opts.goal, opts.files), report: opts.report, key: SINGLE_AGENT_KEY, profile: ref.name, ...(opts.skills?.length ? { skills: opts.skills } : {}), ...(opts.report ? {} : { direct: true }), ...(ref.overrides ? { overrides: ref.overrides } : {}) });
     agentId = a.agentId;
   } catch (e) {
     return fail(`the agent couldn't start: ${(e as Error)?.message ?? String(e)}`, { kind: e instanceof RelayError ? e.code : "internal" }, e instanceof RelayError ? e.hint : undefined);
@@ -85,7 +86,7 @@ export async function runWithAgent(opts: RunOptions & { profile: string; report?
   }
   if (m.state !== "merged") return fail(`the merge of ${agentId} into ${m.target ?? target} didn't land: ${m.result?.reason ?? m.result?.status ?? m.state}`, { agentId, mergeId: m.id });
   if (g) await (await import("../primitives/goal")).markGoalDone(runId, { by: "operator", summary: summary || null });
-  const next = g ? `\n\nThe work is on ${g.branch}. Open a pull request into ${g.base}: capcomd pr open ${runId}  (see it first: capcomd goal ${runId})` : "";
+  const next = g && !(await import("../folders/store")).folderNote((await import("../merge/config")).loadMergeConfig()?.remote) ? `\n\nThe work is on ${g.branch}. Open a pull request into ${g.base}: capcomd pr open ${runId}  (see it first: capcomd goal ${runId})` : "";
   emit("run.completed", { state: "completed", agentId, summary, landed: true, mergeId: m.id, ...(g ? { goalBranch: g.branch, base: g.base } : {}) }, `\n✓ ${ref.name} done, merged into ${m.target}\n${summary}${next}\n\nRun ID: ${runId}  (capcomd tree ${runId})`);
   return { runId, state: "completed", ok: true };
 }

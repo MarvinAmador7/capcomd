@@ -1,4 +1,7 @@
+import { perRevision } from "../actors/revision";
 import { BoardPage } from "./contract";
+import { attachmentId } from "./inline-cap";
+import { pinnedPersona } from "../profiles/persona";
 import { goalState } from "../core/goal-state";
 // HarnessSource over the Rivet scope actors: what `capcomd serve` exposes on the harness socket.
 import { existsSync, readFileSync } from "node:fs";
@@ -14,7 +17,7 @@ import { isoTs } from "./envelope";
 import { agentActivity, describeEvent, waitActivity } from "./describe";
 import { armedData } from "../actors/wakes";
 import { inlineOrAttach, INLINE_TEXT_MAX_BYTES } from "./inline-cap";
-import { approvalIdFor, isProposalApproval, isQuestionApproval, proposalApproval, questionApproval, type ProposalOutcome, brainSendOutcome, CreateRunError, mergeApprovalText, parseApprovalId, projectIdOf, SendRefused, type ArchiveOutcome, type CreateRunInput, type GoalOutcome, type HarnessSource, type PendingApproval } from "./source";
+import { soulsFrom, approvalIdFor, isProposalApproval, isQuestionApproval, proposalApproval, questionApproval, type ProposalOutcome, brainSendOutcome, CreateRunError, mergeApprovalText, parseApprovalId, projectIdOf, SendRefused, type ArchiveOutcome, type CreateRunInput, type GoalOutcome, type HarnessSource, type PendingApproval } from "./source";
 import { applyRunPatch, hooks, principalOf, untrusted } from "../plugins/hooks";
 import { PluginError } from "../../packages/plugin/src/errors";
 import type { Principal } from "../../packages/plugin/src/shapes";
@@ -23,6 +26,7 @@ import { RelayError } from "../core/errors";
 import { startDetachedRun } from "./create-run";
 import { triggerOfRun } from "../triggers/intake";
 import { runTitle, type TitleAgent } from "./run-title";
+import { briefOf } from "./brief";
 import { workspaceOf } from "./workspace";
 import { mirrorFor, workTips } from "./run-files";
 import { RUN_REPO_KV } from "../merge/run-config";
@@ -239,7 +243,7 @@ export async function createRunAs(input: CreateRunInput, principal: Principal = 
 	if (hooks.listening("run.creating")) input = await runCreating(runId, input, principal);
 	const { repo } = await startDetachedRun({ ...input, runId });
 	// What GET /v1/runs/{runId} shows once the run's process has registered it, but for the state.
-	return { id: runId, projectId: projectIdOf(repo), label: input.goal, state: "starting", goal: input.goal, ...runTitle({ label: input.goal, goal: input.goal }), repo, createdAt: isoTs(Date.now()) };
+	return { id: runId, projectId: projectIdOf(repo), label: input.goal, state: "starting", goal: input.goal, ...(input.files?.length ? { files: input.files } : {}), ...(input.skills?.length ? { skills: input.skills } : {}), ...runTitle({ label: input.goal, goal: input.goal, skills: input.skills }), repo, createdAt: isoTs(Date.now()) };
 }
 
 const listers = new Map<string, SandboxProvider>();
@@ -262,16 +266,26 @@ function withTrigger(runId: string): { trigger?: NonNullable<ReturnType<typeof t
 /** A run as harness.v1 shows it (GET /v1/runs), from its row of the runs index (`recentRuns`); also `ctx.runs`
  *  (src/plugins/services.ts). */
 export async function runOfRow(r: ReturnType<typeof recentRuns>[number]) {
+	const run = await runRows(r.runId, JSON.stringify([r.label, r.repo, r.createdAt]), () => readRun(r));
+	return { ...run, ...withTrigger(r.runId) };
+}
+type RunShown = Awaited<ReturnType<typeof readRun>>["value"];
+/** Apps ask for the list every couple of seconds: a run that hasn't changed since isn't read again. */
+const runRows = perRevision<RunShown>();
+async function readRun(r: ReturnType<typeof recentRuns>[number]) {
 	const s = await existingScope(r.runId).catch(() => null);
-	const meta = (s ? await s.getScope({}).catch(() => null) : null) as { goal?: string | null; ended?: { state: string } | null; goalBranch?: import("../actors/scope").GoalState | null; agentTitle?: { title: string } | null; archived?: { at: number; by: string } | null } | null;
-	const agents = s && meta ? await s.listAgents({}).catch(() => []) : [];
+	const meta = (s ? await s.getScope({}).catch(() => null) : null) as { goal?: string | null; files?: import("../files/store").SentFile[]; skills?: string[]; ended?: { state: string; reason?: string | null } | null; goalBranch?: import("../actors/scope").GoalState | null; agentTitle?: { title: string } | null; archived?: { at: number; by: string } | null } | null;
+	let read = !!meta;
+	const agents = s && meta ? await s.listAgents({}).catch(() => { read = false; return []; }) : [];
 	const outcome = goalState(agents);
 	// A run that ended by itself (it couldn't start its planner, or was stopped before any agent ran): failed / cancelled.
 	const goal = meta?.goal ?? null;
-	return { id: r.runId, projectId: projectIdOf(r.repo), label: r.label, state: !meta ? "unknown" : outcome === "running" ? "running" : meta.ended ? meta.ended.state : outcome === "done" ? "idle" : outcome, goal, ...runTitle({ label: r.label, goal, agentTitle: meta?.agentTitle?.title ?? null, agents: (agents as TitleAgent[]).map((a) => ({ ...a, task: a.task ? redactShapes(String(a.task)) : null })) }), repo: r.repo, createdAt: isoTs(r.createdAt),
-		goalBranch: goalSummary(meta?.goalBranch, agents as any[], !!meta?.ended), ...withTrigger(r.runId),
+	const value = { id: r.runId, projectId: projectIdOf(r.repo), label: r.label, state: !meta ? "unknown" : outcome === "running" ? "running" : meta.ended ? meta.ended.state : outcome === "done" ? "idle" : outcome, goal, ...(meta?.files ? { files: meta.files } : {}), ...(meta?.skills ? { skills: meta.skills } : {}), ...runTitle({ label: r.label, goal, skills: meta?.skills, agentTitle: meta?.agentTitle?.title ?? null, agents: (agents as TitleAgent[]).map((a) => ({ ...a, task: a.task ? redactShapes(String(a.task)) : null })) }), repo: r.repo, createdAt: isoTs(r.createdAt),
+		...(meta?.ended?.reason && outcome !== "running" ? { reason: meta.ended.reason } : {}),
+		goalBranch: goalSummary(meta?.goalBranch, agents as any[], !!meta?.ended),
 		// Capability runs.archive: set only on an archived run.
 		...(meta?.archived ? { archived: true as const, archivedAt: isoTs(meta.archived.at) } : {}) };
+	return { value, keep: read };
 }
 
 /** POST …/archive|restore from what the op did or threw. */
@@ -334,6 +348,7 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 	const feeds = scopeEventFeeds();
 	const runsIndex = () => recentRuns(500);
 	const runs = async () => Promise.all(runsIndex().map(runOfRow));
+	const run = async (runId: string) => { const r = runsIndex().find((r) => r.runId === runId); return r ? runOfRow(r) : null; };
 	const surface = sandboxSurface({
 		// The user config (~/.capcomd/config.json `sandboxes`); off with CAPCOMD_NO_CONFIG.
 		settings: fileSettingsStore(settingsPath()),
@@ -360,7 +375,7 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 	return {
 		version: VERSION,
 		...surface,
-		runs,
+		runs, run,
 		projects: async () => {
 			const by = new Map<string, { id: string; name: string; repo: string | null; goal: string | null; runIds: string[] }>();
 			for (const r of (await runs()).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))) {
@@ -401,9 +416,9 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 				const inl = inlineOrAttach(redactShapes(String(a.task ?? "")));
 				return {
 					id: a.agentId, runId, parent: a.parent, depth: a.depth, profile: lower(a.profile),
-					profileVersion: a.profileVersion ?? null, profileSource: a.profileSource ?? null, avatarSeed: a.avatarSeed ?? null, status: a.status,
+					profileVersion: a.profileVersion ?? null, profileSource: a.profileSource ?? null, avatarSeed: a.avatarSeed ?? null, avatarParts: a.avatarParts ?? null, ...(a.contract?.direct === true ? { direct: true as const } : {}), why: typeof a.contract?.why === "string" ? redactShapes(a.contract.why) : null, status: a.status,
 					text: describeEvent("agent.status_changed", { status: a.status }, a.agentId), activity: activityOf(a),
-					task: inl.text, taskAttachment: inl.attachment, result: a.result ?? null, workspace: a.workspace ?? workspaceOf(runRepo),
+					task: inl.text, taskAttachment: inl.attachment, ...(a.parent && inl.text ? briefOf(inl.text) : {}), result: a.result ?? null, workspace: a.workspace ?? workspaceOf(runRepo),
 					...agentRuntime(a.spec), createdAt: a.createdAt ? isoTs(a.createdAt) : null, updatedAt: a.updatedAt ? isoTs(a.updatedAt) : null,
 					...shownTitle(a.titleState, inl.text ?? redactShapes(String(a.task ?? ""))),
 					// Capability agents.idle: a message woke its current attempt (while it is set up, it is waking).
@@ -411,6 +426,7 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 					// Capability agents.ask: the question it asked and stopped on, until it is answered.
 					asked: a.asked ? { questionId: a.asked.questionId, approvalId: approvalIdFor(runId, a.asked.questionId), question: a.asked.question, recommend: a.asked.recommend,
 						options: a.asked.options, why: a.asked.why ?? null, holds: a.asked.holds ?? null, to: a.asked.to ?? null, at: isoTs(a.asked.at),
+						...(a.asked.leads?.some(Boolean) ? { leads: a.asked.leads } : {}), ...(a.asked.files?.length ? { files: a.asked.files } : {}), ...(a.asked.questions?.length ? { questions: a.asked.questions } : {}),
 						// Capability profiles.propose: a profile it proposed (its approval is of kind profile).
 						...(a.asked.kind === "profile" && a.asked.proposal ? { kind: "profile" as const, proposal: { name: a.asked.proposal.name } } : {}) } : null,
 				};
@@ -474,11 +490,12 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 				} catch { return []; }
 			}).sort((a, b) => a.start.localeCompare(b.start));
 		},
-		skills: () => listSkills(),
+		skills: (repo) => listSkills(repo),
 		runOptions: async (repo) => (await import("./run-options")).runOptionsFor(repo),
 		profiles: async (repo) => (await import("./profiles")).profilesFor(repo),
 		profile: async (name, repo) => (await import("./profiles")).profileFor(name, repo),
 		updateProfile: async (name, repo, body) => (await import("./profiles")).updateProfileFor(name, repo, body),
+		feed: async () => (await import("./feed")).feed(runsIndex().map((r) => r.runId), async (runId) => { const s = await existingScope(runId); return s ? await s.feedRows() : null; }),
 		// Capability profiles.work: one `profileWork` query per listed run (with `repo`, that project's runs only).
 		profileWork: async (name, repo, limit) => {
 			const W = await import("./profile-work");
@@ -492,9 +509,20 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 				return s ? ((await s.profileWork({ profile, limit: n })) as import("./profile-work").WorkRow[]) : null;
 			}, limit);
 		},
+		souls: {
+			...soulsFrom(),
+			agent: async (runId, agentId, repo) => {
+				const s = await existingScope(runId).catch(() => null);
+				const a = s ? await s.getAgent({ agentId }).catch(() => null) : null;
+				if (!s || !a) return null;
+				const pin = pinnedPersona(a.spec), kept = pin ? await s.getAttachment({ id: attachmentId(pin.hash) }).catch(() => null) : null;
+				const text = pin ? kept?.body ?? null : (a.spec as { appendSystemPrompt?: string } | null)?.appendSystemPrompt ?? null;
+				return (await import("./souls")).agentSoulOf({ profile: a.profile, text, at: isoTs(a.createdAt) }, repo);
+			},
+		},
 		persona: async (name, repo) => (await import("./profiles")).personaFor(name, repo),
 		updatePersona: async (name, repo, body) => (await import("./profiles")).updatePersonaFor(name, repo, body),
-		skill: (name) => readSkill(name),
+		skill: async (name, at) => readSkill(name, at?.repo ?? (at?.runId ? (await (await import("../mcp/projects")).runProject(at.runId))?.path : null)),
 		logins: async (provider) => (await import("./settings")).logins(process.env, undefined, provider),
 		environments: async () => (await import("./settings")).environments(),
 		service: async () => (await import("./settings")).serviceState(),
@@ -508,7 +536,8 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 			});
 			// Capability agents.ask: every open question, whoever it is asked of (the user can always answer), oldest first.
 			const qs = (await (s?.listQuestions({ state: "open" }) ?? Promise.resolve([])).catch(() => [])) as any[];
-			return [...merges, ...qs.reverse().map((q) => (q.kind === "profile" ? proposalApproval(runId, q) : questionApproval(runId, q)))];
+			const waits = qs.length ? ((await (s as any).heldUpBy({ agentIds: qs.map((q) => q.agentId) }).catch(() => ({}))) as Record<string, string[]>) : {};
+			return [...merges, ...qs.reverse().map((q) => (q.kind === "profile" ? proposalApproval(runId, q) : questionApproval(runId, q, waits[q.agentId])))];
 		},
 		approval: async (approvalId) => {
 			const id = parseApprovalId(approvalId);
@@ -543,7 +572,7 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 				const s = await existingScope(id.runId);
 				if (!s) throw new RelayError("not_found", `run ${id.runId} not found`, "Check the approval id.");
 				const r: any = await s.answerQuestion({ questionId: id.opId, by, ...(answer !== undefined ? { answer } : { recommended: approve }), note: reason ?? null });
-				return { answer: String(r.question?.answer ?? answer ?? ""), recommended: r.question ? String(r.question.answer).trim().toLowerCase() === String(r.question.recommend).trim().toLowerCase() : answer === undefined };
+				return { answer: String(r.question?.answer ?? answer ?? ""), recommended: r.question ? !!r.question.recommend && String(r.question.answer).trim().toLowerCase() === String(r.question.recommend).trim().toLowerCase() : answer === undefined };
 			}
 			await decideMerge(id.runId, id.opId, { approve, by, ...(reason ? { reason } : {}) });
 		},
@@ -588,14 +617,23 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 				throw e;
 			}
 		},
-		send: async (runId, to, body, key, skills, turn) => {
+		writeTo: async (runId, tag, body, key, skills, files) => {
+			try { return await (await import("../primitives/ops")).writeTo(runId, { tag, body, key, ...(skills?.length ? { skills } : {}), ...(files?.length ? { files } : {}) }); }
+			catch (e) {
+				const err = e as { code?: string; reason?: string; message?: string };
+				if (err.reason === "archived" || err.code === "archived") throw new SendRefused(409, "archived", String(err.message));
+				if (e instanceof RelayError && ["usage", "config", "conflict"].includes(e.code)) throw new SendRefused(422, "invalid", e.message, "tag");
+				throw e;
+			}
+		},
+		send: async (runId, to, body, key, skills, turn, files) => {
 			try {
-				const r = await sendToAgent(runId, { to, from: "operator", body, key, ...(skills?.length ? { skills } : {}), ...(turn?.model ? { model: turn.model } : {}), ...(turn?.effort ? { effort: turn.effort } : {}) });
+				const r = await sendToAgent(runId, { to, from: "operator", body, key, ...(skills?.length ? { skills } : {}), ...(files?.length ? { files } : {}), ...(turn?.provider ? { provider: turn.provider } : {}), ...(turn?.model ? { model: turn.model } : {}), ...(turn?.effort ? { effort: turn.effort } : {}) });
 				return { seq: r.seq, note: r.note, ...((r as { continued?: boolean }).continued ? { continued: true } : {}) };
 			} catch (e) {
 				const err = e as { code?: string; reason?: string; message?: string };
 				if (err.reason === "archived" || err.code === "archived") throw new SendRefused(409, "archived", String(err.message));
-				if (err.reason === "invalid") throw new SendRefused(422, "invalid", String(err.message), /effort/.test(String(err.message)) ? "effort" : "model");
+				if (err.reason === "invalid") throw new SendRefused(422, "invalid", String(err.message), turn?.provider && !/^(model|effort) /.test(String(err.message)) ? "provider" : /effort/.test(String(err.message)) ? "effort" : "model");
 				throw e;
 			}
 		},
@@ -605,6 +643,10 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 		knownProjects: async () => { const P = await import("./projects"); return P.knownProjects(await projectDeps()); },
 		setUpProject: async (input) => { const P = await import("./projects"); return P.setUpProject(input, await projectDeps()); },
 		initGit: async (path) => { const G = await import("./project-git"); return G.initGit(path, await projectDeps()); },
+		openFolder: async (input) => {
+			const [F, P, d] = await Promise.all([import("./folder-projects"), import("./projects"), projectDeps()]);
+			return F.openFolder(input, d, (p) => P.inspectProject(p, d));
+		},
 		publishOptions: async (path) => { const G = await import("./project-git"); return G.publishOptions(path, await projectDeps()); },
 		publishProject: async (input) => { const G = await import("./project-git"); return G.publishProject(input, await projectDeps()); },
 		projectBranches: async (q) => { const P = await import("./projects"); return P.projectBranches(q, await projectDeps()); },
@@ -612,8 +654,13 @@ export function rivetSource(): HarnessSource & { eventListeners(runId?: string):
 			try { return await (await import("../primitives/goal")).goalView(runId); }
 			catch (e) { if (e instanceof RelayError && e.code === "not_found") return null; throw e; }
 		},
+		goalPatch: async (runId, path, head) => {
+			try { return await (await import("../primitives/goal")).goalPatch(runId, path, head); }
+			catch (e) { if (e instanceof RelayError && e.code === "not_found") return null; throw e; }
+		},
 		openPullRequest: (runId, by, o) => goalAction(async () => (await import("../primitives/goal")).openGoalPullRequest(runId, { by, stopped: o?.stopped === true })),
 		keepBranch: (runId, by) => goalAction(async () => (await import("../primitives/goal")).keepGoalBranch(runId, { by }) as Promise<{ runId: string; branch: string; base: string; kept: true; changed: boolean }>),
+		folderAction: (runId, o) => goalAction(async () => (await import("../primitives/goal")).folderAction(runId, o)),
 		brainProposals: async (runId) => {
 			if (!(await existingScope(runId))) return null;
 			const P = await import("../context/brain-proposals");

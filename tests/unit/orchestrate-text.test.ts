@@ -29,10 +29,29 @@ describe("the mode, explained", () => {
     const b = plannerBrief("build textstat", gates, { orchestrate: true });
     for (const t of ["You orchestrate", "run nothing", "`capcomd fetch`", "`capcomd check`", "result.combined", "A lead orchestrates as you do"]) expect(b).toContain(t);
     expect(b).not.toMatch(RUNS_CODE);
+    // It talks with the user first: a message isn't always a job, and it says who it brings in before it does.
+    for (const t of ["You lead this project", "To talk:", "Bring in no agents", "Before your first `capcomd spawn`, say"]) expect(b).toContain(t);
+    expect(b.indexOf("To talk:")).toBeLessThan(b.indexOf("1. Choose a team"));
+    expect(b).toStartWith("Goal: build textstat\n");
     // A planner that executes isn't told it orchestrates.
     const exec = plannerBrief("build textstat", gates);
     expect(exec).not.toContain("You orchestrate");
     expect(exec).not.toMatch(RUNS_CODE);
+  });
+
+  test("a project that is only a folder: no branches or pull requests, and whether the files are already there", () => {
+    const g = { ...gates, target: "capcomd/figs", base: "main" }, goal = { branch: "capcomd/figs", base: "main" };
+    for (const results of ["straight", "ask"] as const) {
+      const folder = { name: "figs", results };
+      const b = plannerBrief("a page", g, { orchestrate: true, folder });
+      const s = orchestrationSkill({ agentId: "agt-1", limits, budget: {}, mcp: true, goal, root: true, folder });
+      for (const t of [b, s]) {
+        expect(t).toContain("Never mention a branch");
+        expect(t).not.toMatch(/decides whether to open a pull request|opens the pull request's description|deciding whether to open/);
+        expect(t.includes("Add to figs")).toBe(results === "ask");
+      }
+    }
+    expect(plannerBrief("a page", g)).toContain("decides whether to open a pull request");
   });
 
   test("the lead's brief (the orchestration skill an orchestrate agent gets)", () => {

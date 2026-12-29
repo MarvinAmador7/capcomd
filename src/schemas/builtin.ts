@@ -7,6 +7,10 @@ import { registerSchema, type JsonSchema } from "./registry";
 
 export const HANDBACK = "handback@1";
 export const REVIEW_VERDICT = "review-verdict@1";
+/** @1 with the requirements answered one by one. */
+export const REVIEW_VERDICT_2 = "review-verdict@2";
+/** met: the reviewer saw it hold; unproven: it could not tell from what it had; not met: it does not hold. */
+export const REQUIREMENT_STATES = ["met", "unproven", "not met"] as const;
 
 const line = (maxLength: number, description: string): JsonSchema => ({ type: "string", minLength: 1, maxLength, description });
 
@@ -54,8 +58,29 @@ export const REVIEW_VERDICT_V1: JsonSchema = {
   required: ["passed"],
 };
 
+export const REVIEW_VERDICT_V2: JsonSchema = {
+  type: "object",
+  description: "A reviewer's verdict on a change: passed or not, each requirement with what proves it, and its findings, most severe first",
+  properties: {
+    ...REVIEW_VERDICT_V1.properties,
+    requirements: {
+      type: "array", maxItems: 12, description: "What the change had to do, one by one, in the task's order",
+      items: {
+        type: "object", required: ["text", "state"],
+        properties: {
+          text: line(200, "The requirement, in a few words"),
+          state: { type: "string", enum: [...REQUIREMENT_STATES], description: "met: the reviewer saw it hold; unproven: it could not tell from what it had; not met: it does not hold" },
+          proof: line(300, "What shows it (a file and line, a command and its result), or what is missing"),
+        },
+      },
+    },
+  },
+  required: ["passed", "requirements"],
+};
+
 registerSchema(HANDBACK, HANDBACK_V1, "An agent's typed hand-back: status, outcome, changed, checked, risks, decide");
 registerSchema(REVIEW_VERDICT, REVIEW_VERDICT_V1, "A reviewer's verdict: passed, findings");
+registerSchema(REVIEW_VERDICT_2, REVIEW_VERDICT_V2, "A reviewer's verdict: passed, requirements, findings");
 
 /** A typed payload as a result carries it: which schema, and the value that was checked against it. */
 export interface Typed { schema: string; value: Record<string, any> }

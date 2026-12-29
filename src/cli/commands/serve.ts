@@ -493,6 +493,13 @@ export async function serve(opts: { port: number; harnessSocket?: string }) {
   };
   void recover();
   setInterval(recover, 15_000).unref();
+  // Finished work goes into the folders capcomd made (src/folders), whether or not an app is open.
+  let delivering = false;
+  setInterval(async () => {
+    if (delivering) return;
+    delivering = true;
+    try { await (await import("../../primitives/goal")).settleFolders(); } catch (e) { console.error(`${serveTag()} folders: ${(e as Error).message}`); } finally { delivering = false; }
+  }, 5_000).unref();
 
 
 

@@ -7,7 +7,7 @@
 // ask the user.
 import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import type { MergeConfig } from "./config";
+import { normalizeRemote, type MergeConfig } from "./config";
 import { isProtectedBranch } from "../utils/protected";
 
 type Env = Record<string, string | undefined>;
@@ -313,6 +313,18 @@ export interface BranchListing {
   note: string | null;
 }
 
+/** A project's remote branches as the composer last listed them, so starting its run needn't ask again. Creating the goal
+ *  branch still checks the remote (ops ensureBranch), so an old answer can refuse a run but never take a branch over. */
+const listed = new Map<string, { at: number; listing: BranchListing }>();
+const LISTED_MS = 10 * 60_000;
+export function rememberBranches(remote: string, listing: BranchListing): void {
+  if (listing.source !== "local") listed.set(normalizeRemote(remote), { at: Date.now(), listing });
+}
+export function recentBranches(remote: string): BranchListing | null {
+  const l = listed.get(normalizeRemote(remote));
+  return l && Date.now() - l.at < LISTED_MS ? l.listing : null;
+}
+
 /** Tests: stand-ins for what the forge would ask the network (`github`: the user's login and the service's API; a
  *  fetch), and how long one read may take. */
 export interface ListDeps {
@@ -367,12 +379,16 @@ export async function resolveGoalBranch(o: {
   /** The project's merge settings: its forge (`merge.forge`) reads the remote, with them (§7.4). */
   merge?: MergeConfig | null;
   cwd: string; env?: Env; reuse?: string | null;
+  /** The remote's branches, already listed (recentBranches): used instead of asking the remote. */
+  listing?: BranchListing | null;
+  /** The run that will have the branch: a suggested name is claimed for it, so no other run of this machine gets it. */
+  runId?: string;
 }, deps: ListDeps = {}): Promise<{ base: string; goalBranch: string; baseSource: BaseSource; listing: BranchListing | null }> {
   const { RelayError } = await import("../core/errors");
   // A forge the project names that isn't active is refused now (§7.1), not read around.
   const off = await (await import("../plugins/forges")).inactiveForge(o.merge?.forge);
   if (off) throw new RelayError("config", off.message, off.hint, { code: "forge" });
-  let listing: BranchListing | null = null;
+  let listing: BranchListing | null = o.listing ?? null;
   const list = async () => (listing ??= await listBranches({ remote: o.remote, github: o.github ?? null, merge: o.merge ?? null, cwd: o.cwd }, deps));
   let base = o.base ?? null, baseSource: BaseSource = "given";
   if (!base && o.projectTarget) { base = o.projectTarget; baseSource = "project"; }
@@ -391,7 +407,15 @@ export async function resolveGoalBranch(o: {
       throw new RelayError("conflict", `goal branch ${o.goalBranch} already exists on the remote`, "Pick a new name: each run's work lands on a branch of its own.", { code: "goalBranch" });
     return { base, goalBranch: o.goalBranch, baseSource, listing };
   }
-  const name = suggestGoalBranch(o.goal, known, { defaultBranch: (listing as BranchListing | null)?.defaultBranch ?? null, base, project: projectNames(o.remote, o.cwd) });
+  const suggest = (taken: string[]) => suggestGoalBranch(o.goal, taken, { defaultBranch: (listing as BranchListing | null)?.defaultBranch ?? null, base, project: projectNames(o.remote, o.cwd) });
+  let name = suggest(known);
+  if (o.remote && o.runId) {
+    const { claimBranch, claimedBranches } = await import("./branch-claims");
+    // The convention is learned from the remote's branches; claims only say which names are gone.
+    const taken = claimedBranches(o.remote, o.runId);
+    name = suggest([...known, ...taken]);
+    while (!claimBranch(o.remote, name, o.runId)) { taken.push(name); name = suggest([...known, ...taken]); }
+  }
   // A suggestion that lands on a protected pattern (CAPCOMD_PROTECTED_BRANCHES="capcomd/*"): say so rather than guess.
   const gp = goalBranchProblem(name, { base, env: o.env });
   if (gp) throw new RelayError("usage", `goal branch: ${gp}`, "Name the goal branch yourself (--goal-branch).", { code: "goalBranch" });

@@ -80,7 +80,7 @@ describe("GET /v1/sandboxes (capability sandboxes)", () => {
 				caps: { isolation: "vm", snapshots: true, hostBoundSecrets: true, egressAllowlist: true, interactive: true, idleLifetime: "platform", shell: true, hibernate: "memory" },
 				settings: ["idleLifetime", "parkedRetention"], info: ["logins", "checkpoints"], resourceKinds: ["machine"], actions: ["open_terminal", "delete"], available: false, reason: "No boxd API key (run capcomd setup)", default: false },
 			{ name: "host", descriptorVersion: 1, label: "Local", kind: "local", vendor: "this Mac", title: "Local · This Mac", mark: "host", listed: true,
-				caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
+				caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "memory" },
 				settings: ["idleLifetime", "agentMemory", "agentPermissions", "localMode"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"], available: true, reason: null, default: false },
 		] });
 	});

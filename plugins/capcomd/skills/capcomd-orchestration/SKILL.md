@@ -151,7 +151,7 @@ a build) as background jobs (`capcomd job start`, the result comes back to it as
 lessons for the project's memory in its result, and ends with a typed hand-back: `result.typed` is `{schema:
 "handback@1", value: {status, outcome, changed, checked, risks, decide}}` (status done, partly or blocked; each check
 with its result, passed, failed or not run), and `result.summary` says the same in prose ("Done: …", then bullets). A
-reviewer's is review-verdict@1, `{passed, findings}` (each finding with its severity, file and line when it gave
+reviewer's is review-verdict@2, `{passed, requirements, findings}` (each finding with its severity, file and line when it gave
 them), and its summary starts with its verdict (**Approve** or **Changes needed**). Read the fields, not the prose. So
 a worker's task can say "run the whole suite and say what passed". It can't spawn, verify or merge.
 
@@ -186,6 +186,11 @@ waits for its login's usage limit to reset, so plan around it rather than spawni
 ### Writing each agent's task
 - Write it for a stranger: the agent knows nothing you know. Say the files it owns, what is out of scope, the
   acceptance, and the command that proves it is done (e.g. `bun test tests/login.test.ts`).
+- Write it to be read at a glance, by the agent and by the person who opens its thread. Start with one sentence: what to
+  make, and for what. Then a short list under each of **Files**, **Out of scope**, **Done when** and **Prove it**, leaving out
+  what doesn't apply. Put code, paths and commands in backticks. Never one long paragraph.
+- Give capcomd the files the task owns too, with `owns` when you spawn it (`src/login/**`, its tests and generated files
+  included): its verify then says which changes fell outside them. That is a reason to look, not a failure.
 - Keep related deliverables together when they share a check. Split work where independent progress helps.
 - No two tasks change the same files: split by file or module, or land the shared part first (shape 3).
 - State dependencies: a task that builds on another's work says what it builds on, and starts once that work landed.
@@ -209,7 +214,8 @@ override an explicit request for parallel work.
   can't be woken: it waits inside the call.) For a regular look, an agent books a schedule (`capcomd wake --every 30m`):
   it outlives the agent's turn, and a check-in that comes while it is idle starts its next one.
 - Agents ask instead of waiting for a decision: `capcomd ask "<question>" --recommend "<answer>" --why
-  "<one line>" --holds "<what waits on it>"` in its VM, then it ends its turn (it holds no machine while it waits). The
+  "<what makes it a choice>"` in its VM (`--why` is required; `--option "<answer> :: <where it leads>"` and
+  `--file <path>[:<from>-<to>]` let the user decide without opening the thread), then it ends its turn (it holds no machine while it waits). The
   question goes to its parent (`capcomd answer <qst> "<answer>"`, `--recommended`, or `--up` to pass it on), and a root
   agent's to you: `capcomd_await` returns `asked`, and `capcomd_status` shows the agent's `asked` (options,
   recommendation, reason). An ask is one short question: at most 1,500 characters (an option 300, `--why` 1,200,
@@ -299,7 +305,8 @@ propagates); profiles come from `capcomd profiles list --json` (or `capcomd_prof
 - Always pass `--key` on spawn, so retries after a crash are safe.
 
 **Tab titles.** Every agent names its tab: once it understands its task it runs `capcomd title "<2-4 lowercase
-words>"` (e.g. "login redirect") in its VM, and renames only when its focus really changes. Planners give each child a
+words>"` (e.g. "login redirect") in its VM. A thread is named once, so people can find it again; a helper renames only
+when its focus really changes. Planners give each child a
 title at spawn (`spawn --title "…"`) and name the run once they've planned it (`capcomd title --run "…"`). Titles are
 1-4 lowercase words, at most 32 characters; renames by an agent or its parent are limited to one per 30 s (20 per
 agent), and a title the user gave in the apps stays until they clear it.

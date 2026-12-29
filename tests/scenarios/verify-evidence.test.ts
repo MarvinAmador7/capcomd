@@ -204,3 +204,41 @@ capcomd result --summary done >/dev/null`);
   expect(claim(v, "checks_pass", "judge:hook-recorder")).toMatchObject({ outcome: "pass", required: true });
   expect(v.result).toMatchObject({ outcome: "passed", decision: { verdict: "allow", mode: "shadow" }, evidence: { count: 2 + judges.length }, judges: { passed: true } });
 }, 240_000);
+
+// Last: it moves the target on.
+test("a change that drops a test or leaves its task's files: said, sealed and never a refusal", async () => {
+  const g = w.repo.seed;
+  // The tests before this one landed work on the target.
+  await g.ok(["fetch", "-q", "origin"]);
+  await g.ok(["checkout", "-q", "main"]);
+  await g.ok(["merge", "-q", "--no-edit", "origin/trunk"]);
+  mkdirSync(join(g.cwd, "tests"), { recursive: true });
+  writeFileSync(join(g.cwd, "tests/p.test.ts"), 'test("keeps p", () => { expect(p).toBe(1); });\ntest("keeps q", () => { expect(q).toBe(2); });\n');
+  await g.ok(["add", "."]);
+  await g.ok(["commit", "-q", "-m", "two tests"]);
+  await g.ok(["push", "-q", "origin", "main", "main:trunk"]);
+  // A scripted worker lands one file: here the test file, short of one test, which isn't among the files it owns.
+  const worker = w.script("strays", `
+capcomd result --summary done --data "$($S/json file="$($S/json path=tests/p.test.ts content='test("keeps p", () => { expect(p).toBe(1); });')")" >/dev/null`);
+  const planner = w.script("owns", `
+a=$(capcomd spawn --profile worker --task "write p" --key p --owns 'src/, docs/**' --contract "$($S/json script="${worker}")" | $S/jget agentId)
+capcomd await $a >/dev/null
+bad=$(capcomd spawn --profile worker --task x --key bad --owns ../other 2>&1); echo "bad rc=$? $bad"
+capcomd kv put a "$a" >/dev/null
+capcomd result --summary done >/dev/null`);
+  const run = await newRun(w);
+  const root = await spawnRoot(w, run, "planner", planner);
+  expect((await waitAll(w, run, [root], 90_000)).agents[0].status).toBe("done");
+  const a = (await agentsOf(run)).find((x: any) => x.parent === root)! as any;
+  expect(a.contract.owns).toEqual(["src/", "docs/**"]);
+  const v = await judged(run, await verify(run, a.agentId, "v-strays", [], "true"));
+  expect(v).toMatchObject({ state: "passed", result: { pass: true, outcome: "passed", decision: { verdict: "allow", reasons: [] } } });
+  expect(claim(v, "tests_not_weakened")).toMatchObject({ outcome: "fail", required: false });
+  expect(claim(v, "scope_respected")).toMatchObject({ outcome: "fail", required: false });
+  const records = evidenceStore().listRecords(run, { vfyId: v.id });
+  const of = (name: string) => records.find((r) => r.verifier.name === name)!;
+  expect(of("tests-kept")).toMatchObject({ origin: "runner", outcome: "fail", excerpt: 'Test removed: "keeps q" (tests/p.test.ts)' });
+  expect(of("scope")).toMatchObject({ outcome: "fail", excerpt: "Outside its task: tests/p.test.ts" });
+  // The receipt a merge asks for is not held back by either.
+  expect((await w.cj(["merge", run, "--ref", a.agentId, "--require", v.id, "--key", "m-strays"])).j.state).toBe("merged");
+}, 180_000);

@@ -3,6 +3,7 @@
 import { TERMINAL_AGENT, UNITS, type Budget } from "../primitives/policy";
 import { sleepLedger, type SleepLedger } from "../utils/clock";
 import { env } from "../utils/env";
+import { SAY_MAX_BYTES } from "../../packages/agent-thread/src/index";
 
 export const RESULT_MAX_BYTES = Number(env("RESULT_MAX_BYTES") ?? 8192);
 export const MESSAGE_MAX_BYTES = Number(env("MESSAGE_MAX_BYTES") ?? 16384);
@@ -29,6 +30,8 @@ export function capText(s: string, maxBytes: number, field: string, out: Truncat
  *  (ADR-026 §7), already checked against its schema by the caller (the payload is bounded by its schema's size). */
 export interface ChildResult {
   summary: string;
+  /** What it says in the team's thread, beside the report (`capcomd result --say`). */
+  say?: string;
   artifacts: Array<{ name: string; ref: string }>;
   data?: unknown;
   typed?: { schema: string; value: Record<string, unknown> };
@@ -45,7 +48,8 @@ export function normalizeResult(raw: any): ChildResult {
     if (Buffer.byteLength(js, "utf8") > RESULT_MAX_BYTES) { tr.push({ field: "data", bytes: Buffer.byteLength(js, "utf8"), kept: 0 }); data = undefined; }
   }
   const typed = raw?.typed && typeof raw.typed.schema === "string" && raw.typed.value && typeof raw.typed.value === "object" ? { schema: raw.typed.schema, value: raw.typed.value } : undefined;
-  return { summary, artifacts, ...(data !== undefined ? { data } : {}), ...(typed ? { typed } : {}), ...(tr.length ? { truncated: tr } : {}) };
+  const say = typeof raw?.say === "string" && raw.say.trim() ? capText(raw.say.trim(), SAY_MAX_BYTES, "say", tr) : undefined;
+  return { summary, artifacts, ...(say ? { say } : {}), ...(data !== undefined ? { data } : {}), ...(typed ? { typed } : {}), ...(tr.length ? { truncated: tr } : {}) };
 }
 
 /**

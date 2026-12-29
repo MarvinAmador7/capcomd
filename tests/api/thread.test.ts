@@ -350,7 +350,7 @@ describe("bookkeeping is internal (ADR-026 §7, agents.thread_internal)", () => 
 		expect(caps).toContain("agents.thread_internal");
 		expect(caps).toContain("agents.handback_typed");
 		const s = (await (await req("/v1/schemas")).json()) as any;
-		expect(s.schemas.map((x: any) => x.id)).toEqual(["handback@1", "review-verdict@1"]);
+		expect(s.schemas.map((x: any) => x.id)).toEqual(["handback@1", "review-verdict@1", "review-verdict@2"]);
 		expect(s.schemas[0]).toMatchObject({ name: "handback", version: 1, schema: { type: "object", required: ["status", "outcome"] } });
 	});
 });

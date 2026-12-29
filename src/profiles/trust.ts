@@ -17,6 +17,7 @@ import { recordTrust, trustState } from "../install/trust";
 import type { MachineFile } from "./load";
 import type { ProfilePersona } from "./persona";
 import type { ProfileSkill } from "./skills";
+import { keepSoul, keptSoul } from "./soul-store";
 
 type Env = Record<string, string | undefined>;
 export const PROFILE_TRUST_KIND = "profile";
@@ -60,11 +61,14 @@ export function projectPersonaTrust(persona: ProfilePersona | null | undefined, 
   return { file: persona.file, path: persona.path, hash, trust: t.state, trustedHash: t.entry?.hash ?? null };
 }
 
+/** Its agents wait for the operator: never approved, or changed with no approved text kept to run with (./soul.ts). */
+const waitsForTrust = (p: PersonaTrust, env: Env) => p.trust !== "trusted" && !(p.trust === "changed" && p.trustedHash && keptSoul(p.trustedHash, env) !== null);
+
 /** Why an agent of profile `name` isn't spawned with these skills and persona, or null when every one of the project's
  *  is trusted as it is. */
 export function untrustedProfileProblem(name: string, skills: readonly ProfileSkill[], persona: ProfilePersona | null | undefined, env: Env = process.env): string | null {
   const bad = projectSkillTrust(skills, env).filter((s) => s.trust !== "trusted");
-  const p = projectPersonaTrust(persona, env), badPersona = p && p.trust !== "trusted" ? p : null;
+  const p = projectPersonaTrust(persona, env), badPersona = p && waitsForTrust(p, env) ? p : null;
   if (!bad.length && !badPersona) return null;
   const changed = (t: SkillTrust["trust"]) => (t === "changed" ? " (changed since you trusted it)" : "");
   const said = [
@@ -78,7 +82,7 @@ export function untrustedProfileProblem(name: string, skills: readonly ProfileSk
  *  its project persona when the operator hasn't trusted it as it is, which a spawn of it waits on; null otherwise. */
 export function untrustedPersona(persona: ProfilePersona | null | undefined, env: Env = process.env): string | null {
   const p = projectPersonaTrust(persona, env);
-  return p && p.trust !== "trusted" ? p.file : null;
+  return p && waitsForTrust(p, env) ? p.file : null;
 }
 
 /** A project's profile file that sets a profile's machine (./load.ts MachineFile), and whether the operator trusts it as it is. */
@@ -135,6 +139,7 @@ export function trustProfile(skills: readonly ProfileSkill[], persona: ProfilePe
     return { ...s, trust: "trusted", trustedHash: s.hash };
   });
   const p = projectPersonaTrust(persona, env);
+  if (p) keepSoul(persona!.text, env);
   if (p && p.trust !== "trusted") recordTrust({ kind: PROFILE_TRUST_KIND, name: p.file, dir: p.path, hash: p.hash, by }, env);
   const machine = projectMachineTrust(o.machine, env).map((m): MachineTrust => {
     if (m.trust !== "trusted") recordTrust({ kind: PROFILE_TRUST_KIND, name: m.file, dir: m.path, hash: m.hash, by }, env);

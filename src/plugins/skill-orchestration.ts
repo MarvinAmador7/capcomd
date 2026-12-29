@@ -37,14 +37,30 @@ export const skillKernel = {
     }
   },
   goal: async (runId: string) => (await import("../primitives/ops")).runGoal(runId).catch(() => undefined),
+  /** The project, when it is only a folder: its planner never speaks of branches. */
+  folder: async (runId: string) => {
+    const cfg = await (await import("../merge/run-config")).mergeConfigFor(runId).catch(() => null);
+    return (await import("../folders/store")).folderNote(cfg?.remote);
+  },
+  /** Its team (src/profiles/team.ts), and what it was told of it, for what changes later. */
+  team: async (runId: string, a: ScopeAgent): Promise<string> => {
+    const { rememberTeam, teamFor } = await import("../primitives/team");
+    const team = teamFor(a);
+    if (!team) return "";
+    // A continued agent keeps its first instructions: what changed since comes with its message (team.ts newsFor).
+    if (!a.continued) rememberTeam(runId, a.agentId, team).catch(() => {});
+    const reviewer = await (await import("../primitives/ops")).runReviewer(runId).catch(() => undefined);
+    return (await import("../profiles/team")).teamText(team, { profile: a.profile, reviewer });
+  },
 };
 
 /** The skill's text for agent `a` of run `runId` (also the kernel's, for an attempt no plugin prepared: src/primitives/
  *  ops.ts `unpreparedSkill`). */
 export async function skillText(runId: string, a: ScopeAgent): Promise<string> {
   const { orchestrationSkill } = await import("../subagents/skill");
+  const [goal, team, folder] = await Promise.all([skillKernel.goal(runId), skillKernel.team(runId, a), a.parent ? undefined : skillKernel.folder(runId)]);
   return orchestrationSkill({
-    agentId: a.agentId, limits: a.limits, budget: a.budget, mcp: true, goal: (await skillKernel.goal(runId)) ?? null, root: !a.parent,
+    agentId: a.agentId, limits: a.limits, budget: a.budget, mcp: true, goal: goal ?? null, team, root: !a.parent, ...(folder ? { folder } : {}),
     orchestrate: (a.spec as { toolMode?: string } | null)?.toolMode === "orchestrate",
     // ADR-026 §3: a Codex agent can't be woken (it reads no message after its prompt): it waits in the call.
     wake: (a.spec as { provider?: string } | null)?.provider !== "codex",

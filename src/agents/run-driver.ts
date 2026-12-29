@@ -11,9 +11,9 @@ import { env as envVar } from "../utils/env";
 
 type Env = Record<string, string | undefined>;
 /** The providers a run can be driven by (harness.v1 `DriverOption.provider`): the built-in ones. */
-export const DRIVERS = ["claude", "codex"] as const satisfies readonly Provider[];
+export const DRIVERS = ["claude", "codex", "fx"] as const satisfies readonly Provider[];
 export type Driver = (typeof DRIVERS)[number];
-export const DRIVER_LABEL: Record<Driver, string> = { claude: "Claude Code", codex: "Codex" };
+export const DRIVER_LABEL: Record<Driver, string> = { claude: "Claude Code", codex: "Codex", fx: "fx" };
 /** A provider as people know it (its `describe().label`). */
 const labelOf = (provider: Provider) => agentSeam(provider)?.describe().label ?? provider;
 export const DEFAULT_PLANNER = "planner";
@@ -30,7 +30,10 @@ export function credentialReady(provider: Provider, auth: AuthMode, source: Env 
   if (auth !== "apikey" && (envVar("SANDBOX", source) ?? "").toLowerCase() === "host") {
     const { userPath } = require("../providers/host") as typeof import("../providers/host");
     const bin = agentSeam(provider)?.describe().bin ?? provider;
-    if (Bun.which(bin, { PATH: userPath(source) })) return { ready: true, reason: null };
+    const at = Bun.which(bin, { PATH: userPath(source) });
+    // fx is also a JSON viewer's name, and it says whether it is logged in (Claude Code and Codex say so when they run).
+    if (at && provider === "fx") return userFx(at, source);
+    if (at) return { ready: true, reason: null };
     return { ready: false, reason: `${labelOf(provider)} isn't installed on this Mac (\`${bin}\` isn't on your PATH): install it and log in to it as you normally do` };
   }
   if (auth === "apikey") {
@@ -40,6 +43,23 @@ export function credentialReady(provider: Provider, auth: AuthMode, source: Env 
   }
   if (profileFor(providerKind(provider), source)) return { ready: true, reason: null };
   return { ready: false, reason: where ? `Not logged in to ${labelOf(provider)} for ${where.label} (run \`capcomd auth login ${provider} --sandbox ${where.name}\`)` : `Not logged in to ${labelOf(provider)} (run capcomd auth login ${provider})` };
+}
+
+const FX_STATUS_TTL_MS = 30_000;
+let fxSeen: { bin: string; at: number; result: { ready: boolean; reason: string | null } } | null = null;
+/** The user's own fx on This Mac: is it Vercel's, and logged in (its `status --json`, asked at most every 30 s)? */
+function userFx(bin: string, source: Env): { ready: boolean; reason: string | null } {
+  if (fxSeen?.bin === bin && Date.now() - fxSeen.at < FX_STATUS_TTL_MS) return fxSeen.result;
+  let auth: unknown;
+  try {
+    const p = Bun.spawnSync([bin, "status", "--json"], { cwd: "/", stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 3_000, env: { ...source, FX_AUTO_UPGRADE: "0" } as Record<string, string> });
+    const said = JSON.parse(p.stdout.toString().trim().split("\n").pop() ?? "");
+    auth = said?.kind === "status" ? said.auth ?? "missing" : undefined;
+  } catch { /* another program by that name, or one that hangs */ }
+  const result = auth === undefined ? { ready: false, reason: "The `fx` on your PATH isn't Vercel's fx (https://fx.sh): install it and log in to it" }
+    : auth === "missing" ? { ready: false, reason: "Not logged in to fx on this Mac (run `fx login`)" } : { ready: true, reason: null };
+  fxSeen = { bin, at: Date.now(), result };
+  return result;
 }
 
 /** The planner profile `capcomd run` would use, if one may spawn: `name`, else the profile named "planner". */

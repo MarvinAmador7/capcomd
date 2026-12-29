@@ -4,10 +4,11 @@
 import { agentProviderNames, agentSeam, kindOf, unknownProviderText } from "../plugins/agents";
 import { env as envVar } from "../utils/env";
 import { agentsFilePath, readProfiles, type MachineFile, type ProfileLayer } from "./load";
+import { approvedWords } from "./soul";
 import type { ProfileRuntime } from "./runtime";
 import type { ProfileSkill } from "./skills";
 import type { ProfilePersona } from "./persona";
-import { avatarSeed } from "./describe";
+import { avatarParts, avatarSeed } from "./describe";
 import { AgentConfigError, validateSpec, widenings, type AgentSpec } from "./v1";
 import { LIST_PATHS, flatOverrides } from "./v2";
 
@@ -31,6 +32,8 @@ export interface ResolvedAgent {
   /** Its profile's bot face (`identity.avatar.seed`; capability profiles.avatar), when it sets one: recorded with the
    *  agent at spawn (Agent.avatarSeed). Not pinned. */
   avatarSeed?: string;
+  /** The parts chosen for that face (`identity.avatar.parts`). Not pinned. */
+  avatarParts?: Record<string, string>;
 }
 
 /**
@@ -46,8 +49,11 @@ export function resolveAgent(name?: string | null, source: Record<string, string
     if (!r) return null;
     const pm = r.manifest.permissions as { report?: unknown } | undefined;
     const permissions = pm && typeof pm === "object" && typeof pm.report === "boolean" ? { permissions: { report: pm.report } } : {};
-    const seed = avatarSeed(r);
-    return { name: n, kind: kindOf(r.spec.provider), spec: r.spec, profile: { name: n, version: r.version, source: r.source }, ...permissions, ...(r.skills.length ? { skills: r.skills } : {}), ...(r.persona ? { persona: r.persona } : {}), ...(Object.keys(r.runtime).length ? { runtime: r.runtime } : {}), ...(r.machineFiles.length ? { machineFiles: r.machineFiles } : {}), ...(seed ? { avatarSeed: seed } : {}) };
+    const seed = avatarSeed(r), parts = avatarParts(r);
+    // Its words as a person approved them: a change of a project's soul waits, and its agents keep the last approved one.
+    const { spec, persona, problem } = approvedWords(r, source);
+    if (problem) throw new AgentConfigError(`${problem}: open its page in the app, or \`capcomd profiles trust ${n}\``);
+    return { name: n, kind: kindOf(r.spec.provider), spec, profile: { name: n, version: r.version, source: r.source }, ...permissions, ...(r.skills.length ? { skills: r.skills } : {}), ...(persona ? { persona } : {}), ...(Object.keys(r.runtime).length ? { runtime: r.runtime } : {}), ...(r.machineFiles.length ? { machineFiles: r.machineFiles } : {}), ...(seed ? { avatarSeed: seed } : {}), ...(parts ? { avatarParts: parts } : {}) };
   };
   if (name) {
     const ref = decodeAgentRef(name);

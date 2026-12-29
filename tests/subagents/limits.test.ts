@@ -270,7 +270,7 @@ test("harness API (menu bar): pause one running agent while another works on; re
     return { status: r.status, j: (await r.json()) as any };
   };
   const get = async (p: string) => (await app.request(p, { headers: { authorization: `Bearer ${token}` } })).json() as Promise<any>;
-  expect(((await (await app.request("/v1/health")).json()) as any).capabilities).toEqual(expect.arrayContaining(["steer.skills", "agent.pause"]));
+  expect(((await (await app.request("/v1/health")).json()) as any).capabilities).toEqual(expect.arrayContaining(["skills.project", "steer.skills", "agent.pause"]));
 
   const run = (await cj(["run", "new"])).j?.runId;
   const a = (await cj(["spawn", run, "--profile", "open", "--task", "[wip] long job", "--key", "ap1"])).j?.agentId;

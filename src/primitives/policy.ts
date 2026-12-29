@@ -163,6 +163,8 @@ export interface SpawnCheck {
   siblings: AgentRow[];
   childProfile: string | null;
   childSpec: AgentSpec | null;
+  /** The user wrote to this profile by name (contract.direct). */
+  direct?: boolean;
   requested?: Budget;
   /** Run budget, used when the parent is the operator. */
   runBudget: Budget;
@@ -237,6 +239,9 @@ export type SpawnDecision =
 export function checkSpawn(x: SpawnCheck): SpawnDecision {
   if (x.review) return reviewSpawn(x);
   const own = x.childSpec?.children;
+  // The user wrote to someone of the team: their choice, not the leader's, so neither its list nor its turn being over
+  // stands in the way. Paid from the leader's budget, as anyone under it.
+  if (x.direct && x.parent) return carve(available(x.parent.budget, x.parent.spent, x.siblings), x.parent.limits.budgetShare, x.requested, () => ({ limits: rootLimits(own), depth: x.parent!.depth + 1 }), x.parent.agentId, profileDefaults(x.childSpec));
   if (!x.parent) {
     const avail = available(x.runBudget, {}, x.siblings);
     const g = applyGrant(rootLimits(own), x.grant);

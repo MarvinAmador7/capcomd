@@ -20,6 +20,10 @@ export const ALL_OPS = [
   "ask", "answer",
   // Capability profiles.propose: propose a profile to the user and stop (`capcomd profile propose`).
   "profile.propose",
+  // Attach a file as evidence of its own work (`capcomd evidence add`): an exhibit, never enough for a required claim.
+  "evidence",
+  // The project's team and what each is doing in this run (`capcomd team`).
+  "team",
 ] as const;
 export type Op = (typeof ALL_OPS)[number];
 
@@ -87,7 +91,7 @@ export const JOB_OPS: readonly Op[] = ["job.start", "job.output", "job.list", "j
 /** What an agent that may not spawn may call: name its tab, read what it sees of the tree (its own subtree and its
  *  siblings'), keep notes and coordinate (kv, task, send, inbox), report progress and declare its result (where its
  *  lessons go, ADR-025). Nothing that starts, stops, lands or pays for another agent's work. */
-export const LEAF_OPS: readonly Op[] = ["title", "status", "tree", "inspect", "logs", "events", "budget", "heartbeat", "kv", "task", "inbox", "send", "result", "wake", "ask", "profile.propose"];
+export const LEAF_OPS: readonly Op[] = ["title", "status", "tree", "inspect", "logs", "events", "budget", "heartbeat", "kv", "task", "inbox", "send", "result", "wake", "ask", "profile.propose", "evidence", "team"];
 
 /**
  * Ops an agent's token carries: everything for spawners (merge stays verify-gated, never operator), LEAF_OPS and the job
@@ -113,9 +117,10 @@ const SHELL = /^Bash(\((:?\*)?\))?$/;
 export function mayRunCommands(spec: unknown): boolean {
   const s = (spec ?? {}) as { allowedTools?: unknown; disallowedTools?: unknown; sandbox?: unknown };
   const tools = (v: unknown) => (Array.isArray(v) ? v.map((t) => String(t).trim()) : null);
-  const allowed = tools(s.allowedTools), denied = tools(s.disallowedTools);
+  const { allowedList, coversTool } = require("../profiles/v1") as typeof import("../profiles/v1");
+  const allowed = allowedList(tools(s.allowedTools) ?? undefined), denied = tools(s.disallowedTools);
   if (allowed?.length && !allowed.some((t) => SHELL.test(t))) return false;
-  if (denied?.some((t) => SHELL.test(t))) return false;
+  if (denied?.some((t) => SHELL.test(t) || coversTool(t, "Bash"))) return false;
   return s.sandbox !== "read-only";
 }
 

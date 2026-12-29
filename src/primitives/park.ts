@@ -35,6 +35,8 @@ export async function parkAttempt(runId: string, a: ScopeAgent, w: any): Promise
   const own = pinnedMachine(a.spec).sandbox ?? null;
   const wk = await w.getWorker({ workerId: a.agentId }).catch(() => null);
   const sandbox: string | null = (typeof wk?.context?.sandbox === "string" && wk.context.sandbox) || (await RS.agentSandbox(runId, own));
+  // This Mac keeps only who the user talks to: any other root agent's worktree goes when its work is pushed, as before.
+  if (sandbox === "host" && (a.spec as { toolMode?: string } | null)?.toolMode !== "orchestrate") return false;
   const retentionSeconds = await RS.agentParkedRetention(runId, own, sandbox);
   const r = await w.parkWorker({ workerId: a.agentId, retentionSeconds, runId }).catch((e: unknown) => ({ parked: false, reason: String((e as Error)?.message ?? e) })) as { parked: boolean; deleteAt?: number; reason?: string };
   const log = (line: string) => client().scope.getOrCreate([runId]).appendLog({ agentId: a.agentId, stream: "agent", lines: [line] }).catch(() => {});

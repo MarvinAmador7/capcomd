@@ -58,7 +58,8 @@ export function reviewOp(op: ScopeOp, selected = true) {
     decision: r?.decision?.verdict ?? null, policy: r?.decision?.policy ?? null,
     checked: r?.combined?.checked === true && r?.combined?.passed === true && r?.checks?.passed === true,
     matched: !!s && r?.tested?.sha === s.combinedSha && r?.tested?.targetSha === s.targetSha && r?.commit === s.commit,
-    claims: selected ? claims : [], complete, hasFailure: claims.some(c => c.outcome === "fail"),
+    claims: selected ? claims : [], complete, // Only what binds: an advised finding (a test removed, a file outside the task) is a reason to look, never a refusal.
+    hasFailure: claims.some(c => c.binding && c.outcome === "fail"),
     updatedAt: op.updatedAt,
   };
 }

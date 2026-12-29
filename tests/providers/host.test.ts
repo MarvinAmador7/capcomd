@@ -8,7 +8,7 @@ import { join } from "path";
 import { HostProvider, MACHINE_TAG, machinePids, userPath } from "../../src/providers/host";
 import { hostUnavailable } from "../../src/plugins/builtin/sandbox-host";
 import { claude } from "../../src/plugins/agent-claude";
-import { hostHarness, loadAgentConfig } from "../../src/agents/config";
+import { HOST_CLAUDE_SETTINGS, hostHarness, hostSettingsWithSpool, loadAgentConfig } from "../../src/agents/config";
 import { seamConfig } from "../../src/plugins/agents";
 import { credentialReady } from "../../src/agents/run-driver";
 import { currentAgentMemory, currentAgentPermissions, fileSettingsStore } from "../../src/providers/settings";
@@ -143,17 +143,18 @@ describe("the kernel on This Mac", () => {
 
   test("codex: workspace-write by default on This Mac, danger-full-access in a VM; a profile or the env may say otherwise", () => {
     const base = { CAPCOMD_NO_CONFIG: "1", CAPCOMD_AGENT: "codex", CAPCOMD_AUTH: "apikey", OPENAI_API_KEY: "k" };
-    expect(loadAgentConfig({ ...base, CAPCOMD_SANDBOX: "host" }).codexSandbox).toBe("workspace-write");
+    expect(loadAgentConfig({ ...base, CAPCOMD_SANDBOX: "host" }).codexSandbox).toBe("danger-full-access");
+    expect(loadAgentConfig({ ...base, CAPCOMD_SANDBOX: "host", CAPCOMD_HOST_AGENT_PERMISSIONS: "agent" }).codexSandbox).toBe("workspace-write");
     expect(loadAgentConfig({ ...base, CAPCOMD_SANDBOX: "docker" }).codexSandbox).toBe("danger-full-access");
     expect(loadAgentConfig({ ...base, CAPCOMD_SANDBOX: "host", CAPCOMD_CODEX_SANDBOX: "read-only" }).codexSandbox).toBe("read-only");
   });
 
-  test("claude: no bypass on This Mac; its own permission mode, its sandbox on, prompts refused instead of waited on", () => {
+  test("claude: no bypass on This Mac in the agent's sandbox; its own permission mode, its sandbox on, prompts refused instead of waited on", () => {
     const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
     const ctx = (cfg: Record<string, unknown>) => ({ bin: "claude", repo: "/r", promptFile: "/p", jsonl: "/j", errFile: "/e", dir: "/d", cfg: { credentialMode: "subscription", ...cfg } as never });
     const vm = claude.command(ctx({}), q);
     expect(vm).toContain("--permission-mode bypassPermissions");
-    const host = seamConfig({ ...loadAgentConfig({ CAPCOMD_NO_CONFIG: "1", CAPCOMD_SANDBOX: "host" }) }, "claude");
+    const host = seamConfig({ ...loadAgentConfig({ CAPCOMD_NO_CONFIG: "1", CAPCOMD_SANDBOX: "host", CAPCOMD_HOST_AGENT_PERMISSIONS: "agent", CAPCOMD_AGENTS_FILE: join(ROOT, "no-agents.json") }) }, "claude");
     const cmd = claude.command(ctx(host as never), q);
     expect(cmd).not.toContain("bypassPermissions");
     expect(cmd).toContain("--permission-mode 'acceptEdits' --permission-prompts none --settings ");
@@ -163,7 +164,39 @@ describe("the kernel on This Mac", () => {
     expect(() => hostHarness({ CAPCOMD_HOST_CLAUDE_SETTINGS: "{nope" })).toThrow(/must be JSON/);
   });
 
-  test("permissions on This Mac: the profile's own, else the user's default, else the agent's sandbox; the env over all; VMs unchanged", () => {
+  test("claude: This Mac refuses nothing by default; a profile's own limits hold, and the user's other sessions stay out of reach", () => {
+    const q = (s: string) => `'${s}'`;
+    const cmd = (cfg: Record<string, unknown> = {}) => claude.command({ bin: "claude", repo: "/r", promptFile: "/p", jsonl: "/j", errFile: "/e", dir: "/d", onHost: true, stdinPrompt: true, cfg: { ...seamConfig(loadAgentConfig({ CAPCOMD_NO_CONFIG: "1", CAPCOMD_SANDBOX: "host", CAPCOMD_AGENTS_FILE: join(ROOT, "no-agents.json") }), "claude"), ...cfg } as never }, q);
+    expect(cmd()).toContain("--permission-mode bypassPermissions");
+    expect(cmd()).toContain("--include-partial-messages");
+    expect(cmd()).toContain("--disallowedTools 'SendMessage,ListAgents'");
+    expect(cmd()).not.toContain("--settings");
+    // A list the profile wrote is a limit, and what it leaves out is refused instead of waited on.
+    const listed = cmd({ allowedTools: ["Read", "Bash(git diff:*)"], disallowedTools: ["WebFetch"] });
+    expect(listed).toContain("--permission-prompts none --allowedTools 'Read,Bash(git diff:*)'");
+    expect(listed).not.toContain("bypassPermissions");
+    expect(listed).toContain("--disallowedTools 'WebFetch,Edit,MultiEdit,Write,NotebookEdit,WebSearch,SendMessage,ListAgents'");
+    // A planner starts open too: what it never does is denied by name. Its own list still limits it, and so does a VM's policy.
+    const agents = join(ROOT, "planners.json");
+    const lead = { provider: "claude", auth: "apikey", toolMode: "orchestrate", children: { allowSpawn: true, allowedChildProfiles: ["worker"] } };
+    writeFileSync(agents, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "claude", auth: "apikey" }, open: lead, reader: { provider: "claude", auth: "apikey", allowedTools: ["Read"] }, listed: { ...lead, allowedTools: ["Read"], children: { allowSpawn: true, allowedChildProfiles: ["reader"] } } } }));
+    const load = (n: string, sandbox = "host") => loadAgentConfig({ CAPCOMD_HOME: join(ROOT, "planners"), CAPCOMD_NO_CONFIG: "1", CAPCOMD_SANDBOX: sandbox, CAPCOMD_AGENTS_FILE: agents, ANTHROPIC_API_KEY: "k" }, n);
+    expect(load("open").allowedTools).toBeUndefined();
+    expect(load("open").disallowedTools).toEqual(expect.arrayContaining(["Edit", "Write"]));
+    expect(load("listed").allowedTools).toEqual(["Read"]);
+    expect(load("open", "docker").allowedTools).toContain("Read");
+  });
+
+  test("claude: its sandbox lets its own capcomd write requests, and not the program; the user's settings are kept", () => {
+    const dir = realpathSync(mkdtempSync(join(ROOT, "rpc-")));
+    const own = JSON.parse(hostSettingsWithSpool(hostHarness({}).settings, dir)!);
+    expect(own.sandbox.filesystem).toEqual({ allowWrite: [`${dir}/req`, `${dir}/res`, `${dir}/wakes`] });
+    expect(own.sandbox).toMatchObject(HOST_CLAUDE_SETTINGS.sandbox);
+    expect(hostSettingsWithSpool('{"sandbox":{"enabled":true}}', dir)).toBe('{"sandbox":{"enabled":true}}');
+    expect(hostSettingsWithSpool(null, dir)).toBeNull();
+  });
+
+  test("permissions on This Mac: the profile's own, else the user's default, else full access; the env over all; VMs unchanged", () => {
     const home = join(ROOT, "perm");
     mkdirSync(home, { recursive: true });
     const agents = join(home, "agents.json");
@@ -177,11 +210,15 @@ describe("the kernel on This Mac", () => {
     const claudeCmd = (env: Record<string, string>, profile: string) => claude.command({ bin: "claude", repo: "/r", promptFile: "/p", jsonl: "/j", errFile: "/e", dir: "/d", cfg: seamConfig(loadAgentConfig(env, profile), "claude") as never }, q);
     const codexMode = (env: Record<string, string>, profile: string) => loadAgentConfig(env, profile).codexSandbox;
     const host = { ...base, CAPCOMD_SANDBOX: "host" };
-    // The default: the agent's own sandbox.
-    expect(currentAgentPermissions("host", { env: host })).toEqual({ value: "agent", source: "default" });
+    // The default: full access.
+    expect(currentAgentPermissions("host", { env: host })).toEqual({ value: "full", source: "default" });
+    expect(codexMode(host, "cx")).toBe("danger-full-access");
+    expect(claudeCmd(host, "cl")).toContain("--permission-mode bypassPermissions");
+    // The user's default, from Settings (the user config), for every profile that doesn't say otherwise.
+    fileSettingsStore(join(home, "config.json")).write("host", "agentPermissions", "agent");
+    expect(currentAgentPermissions("host", { env: host })).toEqual({ value: "agent", source: "config" });
     expect(codexMode(host, "cx")).toBe("workspace-write");
     expect(claudeCmd(host, "cl")).toContain("--permission-mode 'acceptEdits'");
-    // The user's default, from Settings (the user config): full access for every profile that doesn't say otherwise.
     fileSettingsStore(join(home, "config.json")).write("host", "agentPermissions", "full");
     expect(currentAgentPermissions("host", { env: host })).toEqual({ value: "full", source: "config" });
     expect(agentPermissionsField(currentAgentPermissions("host", { env: host }))).toMatchObject({ value: "full", display: "Full access: agents run as you, no sandbox", editable: true });
@@ -231,7 +268,7 @@ describe("the kernel on This Mac", () => {
       }
       expect(flags("docker")).toEqual(before);
       // On This Mac it does change: that's the row's whole point.
-      expect(flags("host").cx).toBe(choice === "full" ? "danger-full-access" : "workspace-write");
+      expect(flags("host").cx).toBe(choice === "agent" ? "workspace-write" : "danger-full-access");
     }
   });
 
@@ -239,7 +276,7 @@ describe("the kernel on This Mac", () => {
     const proj = join(ROOT, "apple");
     mkdirSync(proj, { recursive: true });
     const agents = join(proj, "agents.json");
-    const env = { CAPCOMD_HOME: join(proj, "home"), CAPCOMD_NO_CONFIG: "1", CAPCOMD_AGENTS_FILE: agents, OPENAI_API_KEY: "k" };
+    const env = { CAPCOMD_HOME: join(proj, "home"), CAPCOMD_NO_CONFIG: "1", CAPCOMD_AGENTS_FILE: agents, CAPCOMD_HOST_AGENT_PERMISSIONS: "agent", OPENAI_API_KEY: "k" };
     writeFileSync(agents, JSON.stringify({ schema: "capcomd.agents/v1", agents: { worker: { provider: "codex", auth: "apikey" }, sim: { provider: "codex", auth: "apikey", hostSandbox: "full" } } }));
     expect(hostSimulatorHint(proj, env)).toBeNull(); // not an Apple project
     writeFileSync(join(proj, "Package.swift"), "// swift-tools-version:6.0\n");

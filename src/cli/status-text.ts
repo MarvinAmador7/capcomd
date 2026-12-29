@@ -39,11 +39,13 @@ export function openQuestionsText(runId: string, qs: RunStatus["openQuestions"] 
     lines.push(`  ${q.questionId} from ${who}, asked of ${q.to ? `${q.to} (you can answer it too)` : "you"}, ${ago(now - q.sinceMs)} (${q.since})`);
     lines.push(`    ${q.question}`);
     const others = q.options.filter((o) => o !== q.recommend);
-    lines.push(`    Recommended: ${q.recommend}${others.length ? `; other options: ${others.join(" | ")}` : ""}`);
+    if (q.recommend) lines.push(`    Recommended: ${q.recommend}${others.length ? `; other options: ${others.join(" | ")}` : ""}`);
+    else if (others.length) lines.push(`    Options: ${others.join(" | ")}`);
+    q.questions?.forEach((p, i) => { if (p.options.length) lines.push(`    Options for ${i + 1}: ${p.options.map((o) => o.label).join(" | ")}`); });
     if (q.why) lines.push(`    Why: ${q.why}`);
     if (q.holds) lines.push(`    Holds: ${q.holds}`);
     lines.push(q.kind === "profile" ? "    A profile proposal: create or decline it in the capcomd app"
-      : `    Answer: capcomd answer ${runId} ${q.questionId} "<your answer>"   (or --recommended)`);
+      : `    Answer: capcomd answer ${runId} ${q.questionId} "<your answer>"${q.recommend ? "   (or --recommended)" : ""}`);
   }
   return lines;
 }

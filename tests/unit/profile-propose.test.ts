@@ -117,13 +117,14 @@ describe("createProposedProfile: Create", () => {
     } finally { cleanup(); }
   });
 
-  test("for All projects: the user's profiles; without a persona, a single file", () => {
+  test("for All projects: the user's profiles; without a persona, a first soul of its own", () => {
     try {
       const w = world();
       // All projects can't extend this project's worker: it names its own agent.
       const p = parseProposal({ ...PROPOSAL, extends: null, persona: null, values: { ...PROPOSAL.values, "harness.provider": "claude", "harness.auth": "subscription" } });
       const c = createProposedProfile(p, { place: "user", agentsFile: w.agentsFile, source: w.source, by: "client:cli-1" });
-      expect(c).toMatchObject({ place: "user", file: w.at("U/load-checker.yaml"), version: 1 });
+      expect(c).toMatchObject({ place: "user", file: w.at("U/load-checker/profile.yaml"), version: 1 });
+      expect(readFileSync(w.at("U/load-checker/SOUL.md"), "utf8")).toStartWith("You are load-checker, a careful colleague");
       expect(readProfiles(w.agentsFile, w.source).profiles["load-checker"]).toMatchObject({ source: "user" });
       expect(existsSync(w.at("P/load-checker.yaml"))).toBe(false);
     } finally { cleanup(); }

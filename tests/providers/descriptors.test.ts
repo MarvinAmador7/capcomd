@@ -73,7 +73,7 @@ describe("the registry is derived from the sandbox plugins (plugin API §17.2 st
 		{ name: "fake-host", descriptorVersion: 1, label: "Fake host", kind: "local", vendor: "this host", title: "Fake host · this host", mark: "fake-host", listed: false,
 			caps: hostCaps, settings: [], info: [], resourceKinds: [], actions: [] },
 		{ name: "host", descriptorVersion: 1, label: "Local", kind: "local", vendor: "this Mac", title: "Local · This Mac", mark: "host", listed: true,
-			caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "none" },
+			caps: { isolation: "host", snapshots: false, hostBoundSecrets: false, egressAllowlist: false, interactive: false, idleLifetime: "sweep", shell: false, hibernate: "memory" },
 			settings: ["idleLifetime", "agentMemory", "agentPermissions", "localMode"], info: ["agentSlots"], resourceKinds: ["machine"], actions: ["delete"] },
 	];
 	test("DESCRIPTORS equals today's list, in today's order, and is what the seams describe", async () => {

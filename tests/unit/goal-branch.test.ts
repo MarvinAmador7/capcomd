@@ -410,6 +410,18 @@ describe("what landed: continued work and titles", () => {
 		expect(notLanded.map((n) => [n.agentId, n.reason, n.continues])).toEqual([["agt-c", "failed", ["agt-b", "agt-a"]]]);
 	});
 
+	test("checks that never ran aren't told as passed: the project has none configured", async () => {
+		const { landedOf, pullRequestBody } = await import("../../src/primitives/goal");
+		const verified = (combined: unknown, outcome: string) => ({ checks: { passed: true, status: "verified", evidence: { outcome } }, combined });
+		const agents = [planner, agent("agt-none"), agent("agt-ran")];
+		const ops = [op("verify", "agt-none", "passed", verified(null, "not_run")), op("merge", "agt-none", "merged"),
+			op("verify", "agt-ran", "passed", verified({ checked: true, passed: true }, "pass")), op("merge", "agt-ran", "merged")];
+		const { landed, notLanded } = landedOf(goal, agents, ops);
+		expect(landed.map((l) => l.checks)).toEqual([null, { passed: true }]);
+		expect(pullRequestBody({ runId: "run-g", branch: goal.branch, summary: null, landed, notLanded })).toContain("(agt-none, worker): no checks recorded");
+		expect(landedOf(goal, agents, [op("verify", "agt-none", "passed", verified({ checked: false }, "pass")), op("merge", "agt-none", "merged")]).landed[0]!.checks).toBeNull();
+	});
+
 	test("work is labelled by its title in the pull request, with the task as the fallback", async () => {
 		const { landedOf, pullRequestBody } = await import("../../src/primitives/goal");
 		const agents = [planner, agent("agt-clamp", { titleState: { agent: { title: "clamp helper", by: "self", setBy: "agt-clamp", at: 1 } } }),
@@ -422,4 +434,18 @@ describe("what landed: continued work and titles", () => {
 		expect(body).toContain("(agt-fix, worker, carries on agt-sign's work)");
 		expect(body).not.toContain("Not landed");
 	});
+});
+
+test("a run started from the composer uses the branches it just listed, without asking the remote again", async () => {
+  const G = await import("../../src/merge/goal");
+  const remote = "https://example.invalid/acme/listed.git", listing = { defaultBranch: "main", branches: ["feat/hi", "main"], source: "git", note: null };
+  expect(G.recentBranches(remote)).toBeNull();
+  G.rememberBranches(remote, { ...listing, source: "local" }); // the checkout's own refs don't say what the remote has
+  expect(G.recentBranches(remote)).toBeNull();
+  G.rememberBranches(remote, listing);
+  expect(G.recentBranches(remote)).toEqual(listing);
+  // The remote doesn't exist: only the listing can answer, and it keeps the taken name out.
+  const r = await G.resolveGoalBranch({ goal: "hi", base: "main", remote, cwd: process.cwd(), listing: G.recentBranches(remote) });
+  expect(r).toMatchObject({ base: "main", goalBranch: "feat/hi-2" });
+  await expect(G.resolveGoalBranch({ goal: "hi", base: "nope", remote, cwd: process.cwd(), listing })).rejects.toThrow("isn't a branch");
 });

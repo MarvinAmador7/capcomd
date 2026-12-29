@@ -37,6 +37,8 @@ export function goalStateOf(g: GoalState, agents: Array<Pick<ScopeAgent, "parent
   const planners = agents.filter(plannerTest(g.planner));
   // A driver's run it marked done with nothing landed (goal_stopped): stopped, until an agent of it works again.
   if (g.planner === null && g.stopped && !agents.some((a) => LIVE.has(a.status) || a.held)) return "stopped";
+  // It only talked with the user so far (onlyTalked): nothing stopped, the conversation is open.
+  if (g.stopped?.talked && !ended && planners.every((a) => a.status === "done")) return "working";
   // A planner that ended its turn while its agents still work (held) is still at it.
   if (ended || (planners.length > 0 && planners.every((a) => TERMINAL_AGENT.has(a.status) && !a.held))) return "stopped";
   return "working";
@@ -64,6 +66,10 @@ export function stoppedWhy(g: GoalState, agents: Array<Pick<ScopeAgent, "parent"
  *  its planner (or driver) says: there is nothing to open a pull request for. */
 export const landedOnGoal = (branch: string, ops: Array<Pick<ScopeOp, "kind" | "state" | "data">>): boolean =>
   ops.some((o) => o.kind === "merge" && o.state === "merged" && o.data.target === branch);
+
+/** Has the thread only been talk so far: no verify, merge or check, and whoever else is in it was written to by the user and answered without changing anything. */
+export const onlyTalked = (planner: string, agents: Array<Pick<ScopeAgent, "agentId" | "status" | "result" | "contract">>, ops: unknown[]): boolean =>
+  !ops.length && agents.every((a) => a.agentId === planner || (a.status === "done" && (a.contract as { direct?: unknown } | null)?.direct === true && !(a.result as { commit?: unknown } | null)?.commit));
 
 /** Why a goal whose planner finished (or whose driver marked it done) is stopped when no work landed on its branch. */
 export const nothingLanded = (branch: string): string =>
@@ -105,6 +111,9 @@ export interface NotLandedWork {
   reason: NotLandedReason; detail: string | null;
 }
 
+/** A project with no checks configured passes them with nothing run, and that proves nothing. */
+const nothingRan = (r: Record<string, any>) => r.combined?.checked === false || r.checks?.evidence?.outcome === "not_run";
+
 /** What landed on the goal branch and what didn't, from the run's agents and its verify and merge records. */
 export function landedOf(goal: { branch: string; planner?: string | null }, agents: ScopeAgent[], ops: ScopeOp[]): { landed: LandedWork[]; notLanded: NotLandedWork[] } {
   const isPlanner = plannerTest(goal.planner);
@@ -133,7 +142,7 @@ export function landedOf(goal: { branch: string; planner?: string | null }, agen
       const rv = (v?.result?.review ?? null) as Record<string, any> | null;
       landed.push({
         ...base, branch: str(merged.data.branch) ?? base.branch, mergeId: merged.id, sha: str(merged.result?.sha), verifyId: v?.id ?? null, mergedBy: str(merged.data.askedBy),
-        checks: v?.result?.checks ? { passed: v.result.checks.passed === true } : null,
+        checks: v?.result?.checks && !nothingRan(v.result) ? { passed: v.result.checks.passed === true } : null,
         review: rv ? { passed: rv.passed === true, agentId: str(rv.agentId), reasons: Array.isArray(rv.reasons) ? rv.reasons.map(String) : [] } : null,
       });
       continue;
@@ -216,6 +225,50 @@ async function scopeOf(runId: string) {
   return { s, meta, g };
 }
 
+/** The run's work and the user's folder, in a project that is only a folder (src/folders). Finished work goes straight
+ *  into a folder capcomd made; elsewhere it waits for the user. */
+async function folderPart(runId: string, remote: string | undefined, g: GoalState, agents: ScopeAgent[], state: GoalBranchState) {
+  const { folderView, settle } = await import("../folders/deliver");
+  if (state === "ready" && !agents.some((a) => LIVE.has(a.status) || (a as { held?: boolean }).held)) void settle(remote, runId, g.branch);
+  return folderView(remote, runId, g.branch);
+}
+
+/** Put a finished run's work in the folder capcomd made for it, if there is any new. For the daemon, whoever is looking. */
+export async function settleRun(runId: string): Promise<void> {
+  const { s, meta, g } = await scopeOf(runId);
+  const agents = (await s.listAgents({})) as ScopeAgent[];
+  const cfg = await (await import("../merge/run-config")).mergeConfigFor(runId).catch(() => null);
+  await folderPart(runId, cfg?.remote, g, agents, goalStateOf(g, agents, !!meta.ended));
+}
+
+/** The daemon's turn at it, with no app open: every recent run of a folder capcomd made whose work isn't in it yet. */
+const goalBranches = new Map<string, string | null>();
+export async function settleFolders(): Promise<void> {
+  const [{ recentRuns }, { folderOfRepo }, { unsettled }] = await Promise.all([import("./ops"), import("../folders/store"), import("../folders/deliver")]);
+  for (const r of recentRuns(200)) {
+    if (!r.repo || !folderOfRepo(r.repo)) continue;
+    if (!goalBranches.has(r.runId)) {
+      const g = await scopeOf(r.runId).then((x) => x.g.branch, () => undefined);
+      if (g === undefined) continue;
+      goalBranches.set(r.runId, g);
+    }
+    const branch = goalBranches.get(r.runId);
+    if (branch && unsettled(r.repo, r.runId, branch)) await settleRun(r.runId).catch((e) => console.error(`[folder] ${r.runId}: ${(e as Error)?.message ?? e}`));
+  }
+}
+
+/** POST /v1/runs/{runId}/folder: put the work in the user's folder, or take back the last time it was. */
+export async function folderAction(runId: string, o: { action: "add" | "undo"; keepBoth?: boolean; by: string }) {
+  await assertEngine();
+  const { s, g } = await scopeOf(runId);
+  if (o.action === "add") assertDecidable((await s.listAgents({})) as ScopeAgent[], g);
+  const cfg = await (await import("../merge/run-config")).mergeConfigFor(runId).catch(() => null);
+  const D = await import("../folders/deliver");
+  const r = o.action === "add" ? await D.addToFolder(cfg?.remote ?? "", runId, g.branch, { by: o.by, keepBoth: o.keepBoth === true })
+    : { ...(await D.undoInFolder(cfg?.remote ?? "", runId)) };
+  return { runId, ...r, folder: (await D.folderView(cfg?.remote, runId, g.branch))! };
+}
+
 /** The goal branch as the user sees it once the planner is done (also while it works): GET /v1/runs/{runId}/goal. */
 export async function goalView(runId: string) {
   await assertEngine();
@@ -228,6 +281,7 @@ export async function goalView(runId: string) {
   const fit = await pullRequestFit(runId, g.branch);
   const live = agents.some((a) => isPlanner(a) && LIVE.has(a.status));
   const compare = await compareOf(fit.cfg, g);
+  const folder = await folderPart(runId, fit.cfg?.remote, g, agents, state);
   const open: PullRequestFit = fit.available && live ? { available: false, reason: "The planner is still working: open a pull request when the run is ready.", repo: fit.repo }
     : fit.available && !g.decision?.pr && "ahead" in compare && compare.ahead === 0 ? { available: false, reason: `Nothing landed on ${g.branch} yet, so there is nothing to open a pull request for.`, repo: fit.repo }
     : { available: fit.available, reason: fit.reason, repo: fit.repo };
@@ -238,13 +292,14 @@ export async function goalView(runId: string) {
     runId, branch: g.branch, base: g.base, state, reason: state === "stopped" ? stoppedWhy(g, agents) : null, goal: (meta.goal as string | null) ?? null,
     readyAt: g.ready ? new Date(g.ready.at).toISOString() : null, plannerId: planner?.agentId ?? null,
     summary: planner && typeof (planner.result as any)?.summary === "string" ? String((planner.result as any).summary).slice(0, 64 * 1024) : g.ready?.summary ?? null,
+    folder,
     // A driver's run: it says the goal is done itself (capcomd_goal done: true), its summary is the driver's.
     driven: g.planner === null,
     compare: "error" in compare
-      ? { baseSha: null, headSha: null, ahead: null, behind: null, commits: [], commitsTotal: null, files: [], filesTotal: null, added: null, removed: null, error: compare.error }
+      ? { baseSha: null, headSha: null, ahead: null, behind: null, commits: [], commitsTotal: null, files: [], filesTotal: null, added: null, removed: null, conflicts: [], error: compare.error }
       : { baseSha: compare.baseSha, headSha: compare.headSha, ahead: compare.ahead, behind: compare.behind, commits: compare.commits, commitsTotal: compare.ahead,
         ...((d) => ({ files: compare.files.slice(0, GOAL_FILES_MAX).map((f) => ({ path: f.path, oldPath: f.oldPath, status: f.status, added: f.added, removed: f.removed })), filesTotal: d.filesTotal, added: d.added, removed: d.removed }))(pres(compare.files)),
-        error: null },
+        conflicts: compare.conflicts.slice(0, GOAL_FILES_MAX), error: null },
     landed, notLanded, pullRequest: pr,
     openPullRequest: { available: open.available, reason: open.reason, repo: open.repo, confirm: open.available ? stoppedQuestion(state, g.branch, agents, { landed, notLanded }, g.planner) : null }, decision,
   };
@@ -256,6 +311,16 @@ async function compareOf(cfg: import("../merge/config").MergeConfig | null, g: {
   if (!cfg) return { error: "no repository is configured for this run" };
   const { mirrorFor } = await import("../api/run-files");
   return mirrorFor({ remote: cfg.remote, target: g.base, workdir: cfg.workdir }).compare(g.base, g.branch).catch((e) => ({ error: String((e as Error)?.message ?? e).slice(0, 200) }));
+}
+
+/** What the goal branch changes in one file (GET /v1/runs/{runId}/goal/patch). */
+export async function goalPatch(runId: string, path: string, head?: string) {
+  await assertEngine();
+  const { g } = await scopeOf(runId);
+  const cfg = await (await import("../merge/run-config")).mergeConfigFor(runId).catch(() => null);
+  if (!cfg) return { error: "unavailable" as const, message: "no repository is configured for this run" };
+  const { mirrorFor } = await import("../api/run-files");
+  return mirrorFor({ remote: cfg.remote, target: g.base, workdir: cfg.workdir }).patch(g.base, g.branch, path, head);
 }
 
 /** What a person reads for a child's work: its title, else the first line of its task. */

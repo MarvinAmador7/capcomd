@@ -64,7 +64,7 @@ describe("health capabilities", () => {
 	test("health lists the features a client can detect, with no token", async () => {
 		const { app } = setup();
 		const h = await (await app.request("/v1/health")).json() as any;
-		expect(h.capabilities).toEqual(["run.controls", "agents.messages", "steer.skills", "agent.pause", "runs.options", "runs.options.repo", "runs.options.sandbox", "runs.options.models", "agent.steps", "logins", "environments", "service", "sandboxes", "sandboxes.resources", "sandboxes.settings", "sandboxes.connect", "sandboxes.actions", "projects.setup", "projects.known", "projects.git", "runs.goal_branch", "agents.title", "agents.thread_tail", "plugins", "profiles", "plugins.protocol", "triggers", "profiles.edit", "plugins.config", "profiles.facts", "runs.options.planners", "plugins.routes", "context.brain_proposals", "ops.front_door", "plugins.seam_stats", "logins.fx", "agents.setup", "agents.idle", "agents.messages.model", "runs.archive", "agents.wake", "agents.park", "agents.thread_internal", "agents.handback_typed", "agents.ask", "events.wait", "profiles.work", "profiles.persona", "profiles.avatar", "runs.planner", "profiles.propose", "runs.board", "evidence"]);
+		expect(h.capabilities).toEqual(["run.controls", "agents.messages", "skills.project", "steer.skills", "agent.pause", "agent.cancel", "runs.options", "runs.options.repo", "runs.options.sandbox", "runs.options.models", "agent.steps", "logins", "environments", "service", "sandboxes", "sandboxes.resources", "sandboxes.settings", "sandboxes.connect", "sandboxes.actions", "projects.setup", "projects.known", "projects.git", "runs.goal_branch", "agents.title", "agents.thread_tail", "plugins", "profiles", "plugins.protocol", "triggers", "profiles.edit", "plugins.config", "profiles.facts", "runs.options.planners", "plugins.routes", "context.brain_proposals", "ops.front_door", "plugins.seam_stats", "logins.fx", "agents.setup", "agents.idle", "agents.messages.tag", "agents.messages.provider", "agents.messages.model", "files", "runs.archive", "agents.wake", "agents.park", "agents.thread_internal", "agents.handback_typed", "agents.ask", "events.wait", "feed", "profiles.work", "profiles.persona", "profiles.soul", "profiles.avatar", "profiles.avatar.parts", "runs.planner", "profiles.propose", "runs.board", "evidence", "runs.fork"]);
 		expect(h.capabilities).toEqual(CAPABILITY_NAMES);
 	});
 });
@@ -202,6 +202,16 @@ describe("agent pause (agent.pause)", () => {
 		expect((await lifecycle()).filter((t) => t === "agent.resumed").length).toBe(2);
 		// A failed (409) request isn't stored: the same key looks again.
 		expect((await resume(req, "resume-001")).status).toBe(409);
+	});
+
+	test("cancel stops the agent and its descendants, and the rest of the run goes on", async () => {
+		const { req, status, lifecycle } = setup();
+		const cancel = (key: string) => req("/v1/runs/run-1/agents/a1/cancel", steer, key);
+		const r = await cancel("cancel-001");
+		expect(AgentControl.parse(await r.json())).toEqual({ runId: "run-1", agentId: "a1", action: "cancel", changed: ["a1", "a2"], pending: [] });
+		expect([status("a1"), status("a2"), status("a3"), status("b1")]).toEqual(["cancelled", "cancelled", "done", "running"]);
+		expect(await lifecycle()).not.toContain("run.cancelled");
+		expect((await cancel("cancel-002")).status).toBe(409);
 	});
 
 	test("idempotency: replay; the same key on another agent, route or client's request", async () => {

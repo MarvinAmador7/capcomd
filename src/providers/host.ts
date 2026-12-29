@@ -55,7 +55,7 @@ function userBase(env: Source): Record<string, string> {
   return base;
 }
 
-interface Machine { name: string; idemKey: string; createdAt: number; deleteAt: number; labels: Record<string, string>; dirs: string[]; processDirs?: string[] }
+interface Machine { name: string; idemKey: string; createdAt: number; deleteAt: number; labels: Record<string, string>; dirs: string[]; processDirs?: string[]; parked?: boolean }
 
 export interface HostProviderOptions {
   /** Default <CAPCOMD_HOME>/host. */
@@ -187,6 +187,11 @@ export class HostProvider implements SandboxProvider {
   async suspend(id: VmId): Promise<void> { signalMachine(this.dirsOf(id), "SIGSTOP"); }
   async resume(id: VmId): Promise<void> { signalMachine(this.dirsOf(id), "SIGCONT"); }
 
+  /** ADR-026 §6: a planner whose turn ended keeps its checkout and its CLI, still running, for the next message (the
+   *  runner's `rested` CLI, src/agents/warm.ts). Nothing to stop: this only says it isn't at work (`running`). */
+  async hibernate(id: VmId): Promise<void> { this.must(id); this.update((l) => { if (l[id]) l[id]!.parked = true; }); }
+  async wake(id: VmId): Promise<void> { this.must(id); this.update((l) => { if (l[id]) delete l[id]!.parked; }); }
+
   /** The folders a machine's processes may run in: the ones it used, and its worktrees'. */
   private dirsOf(id: VmId): string[] {
     const m = this.must(id);
@@ -239,8 +244,8 @@ export class HostProvider implements SandboxProvider {
     return gone;
   }
 
-  /** The names of the machines that exist now (the capacity's running count). */
-  running(): string[] { return Object.keys(this.ledger()).filter((n) => n.startsWith(MACHINE_PREFIX)); }
+  /** The names of the machines at work now (the capacity's running count): not a planner's between messages. */
+  running(): string[] { return Object.values(this.ledger()).filter((m) => m.name.startsWith(MACHINE_PREFIX) && !m.parked).map((m) => m.name); }
 }
 
 function killGroup(pid: number, sig: NodeJS.Signals): void {

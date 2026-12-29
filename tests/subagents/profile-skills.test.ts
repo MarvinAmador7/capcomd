@@ -112,7 +112,8 @@ test("a lead gets its profile's prompt, its profile's skill, then the orchestrat
   expect(lead.system).toContain(`<skill name="plan">\n${PLAN}\n</skill>`);
   expect(lead.system).toContain(`You are agent ${leadId}.`);
   // Each skill in a block named for it, as a message's (src/agents/skills.ts skillBlock).
-  expect(lead.system).toContain('<skill name="capcomd-orchestration">\n# Name your tab (capcomd)');
+  expect(lead.system).toContain('<skill name="capcomd-orchestration">\n## Your team');
+  expect(lead.system).toContain("# Name your tab (capcomd)");
   expect(lead.system).toContain(`<skill name="cite-files">\n${SKILL_TEXT}\n</skill>`);
   // Once each, though the profile names capcomd-orchestration and the built-in plugin attaches it.
   expect(times(lead.system, body(PLAN))).toBe(1);
