@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { daemonEnv } from '../harness/daemon.ts';
 import { readState } from '../harness/state.ts';
-import { appWindow, deskCommand, maybeShot, openConnected, projects } from './support.ts';
+import { appWindow, maybeShot, openConnected, projects } from './support.ts';
 
 // Use the same throwaway run for the CLI writer and the native reader.
 test('the run board distinguishes a blocked task, a decision and an exhibit', { tags: ['board'], timeout: 60_000 }, async ({ app, screen }) => {
@@ -43,7 +43,6 @@ test('the run board distinguishes a blocked task, a decision and an exhibit', { 
     const history = win.getByRole('button', 'Run history');
     const frame = await history.boundingBox();
     if (!frame) throw new Error('No Run history button frame');
-    deskCommand('hit @' + Math.round(frame.x + frame.width / 2) + ',' + Math.round(frame.y + frame.height / 2));
     await history.tap();
     await screen.getByRole('textbox', 'Find a run by title or ID').fill(runId);
     await maybeShot(app, 'history');

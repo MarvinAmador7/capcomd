@@ -83,4 +83,4 @@ export function globMatch(glob: string, file: string): boolean {
 }
 
 /** The files that make a `--changed` run worth doing: anything under the app's sources or the e2e directory. */
-export const relevantChange = (f: string): boolean => f.startsWith("apps/menubar/app/") || f.startsWith("apps/menubar/client/") || f.startsWith("e2e/");
+export const relevantChange = (f: string): boolean => f.startsWith("apps/menubar/") || f.startsWith("e2e/");

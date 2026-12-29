@@ -8,9 +8,7 @@
 #                                                         build/capcomd-app-<version>.zip and its .sha256
 #
 # CAPCOMD_SIGN_IDENTITY picks the code-signing identity (a name or part of one, as `codesign --sign` takes it).
-# Without it the app is signed ad hoc, which macOS treats as a new app on every build: the Keychain asks again for
-# the capcomd token after each rebuild. A stable identity keeps "Always Allow" working across rebuilds. Needs Xcode
-# or the Command Line Tools (swift, codesign, iconutil, lipo, ditto) and Bun (the icon is drawn by scripts/gen-icon.ts).
+# Without it the app is signed ad hoc. Requires Command Line Tools, Rust with Cargo and Bun.
 set -eu
 
 usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; }
@@ -31,12 +29,8 @@ done
 [ "$(uname -s)" = Darwin ] || { echo "build-app.sh: the app bundle is macOS only" >&2; exit 1; }
 menubar=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$menubar/../.." && pwd)
-pkg="$menubar/app"
 out="$menubar/build"
 app="$out/capcomd.app"
-# One app. Its bundle id is new (the menu bar app was dev.capcomd.menubar, the desktop app dev.capcomd.desktop): the
-# Keychain token is found by service and account, not by app, so it stays readable, and the app copies the old apps'
-# preferences once (Preferences.migrate in CapcomdApp/App.swift).
 bundle_id=dev.capcomd.app
 product=CapcomdApp
 archs=$(uname -m)
@@ -50,36 +44,19 @@ bun=${BUN_BIN:-$(command -v bun || true)}
 version=$(plutil -extract version raw -o - "$repo/package.json")
 build=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 1)
 
-# Release builds turn off cross-module optimization: with it, Swift 6.4's optimizer crashes deserializing a
-# CapcomdStore function into the app target (PerformanceSILLinker, CapcomdStore.WindowFit.fitted). Speed doesn't need it.
-set --
-if [ "$config" = release ]; then set -- -Xswiftc -disable-cmo; fi
-# --universal is one build for both architectures (`--arch arm64 --arch x86_64`): SwiftPM builds the build tools its
-# plugins run (the OpenAPI generator) for this Mac and the product as one universal binary. Two single-arch builds
-# don't work: the second builds the generator for the other architecture and can't run it without Rosetta.
-if [ -n "$universal" ]; then set -- "$@" --arch arm64 --arch x86_64; fi
-echo "==> swift build -c $config --product $product ($archs)"
-swift build -c "$config" --product "$product" --package-path "$pkg" "$@"
-bin=$(swift build -c "$config" --package-path "$pkg" "$@" --show-bin-path)
+echo "==> Rune desktop ($config, $archs)"
+binary=$(CAPCOMD_APP_VERSION="$version" "$menubar/scripts/build-rune.sh" "$config" "$universal")
 
 mkdir -p "$out"
 stage="$out/.partial/capcomd.app"
 rm -rf "$out/.partial" "$out/AppIcon.iconset"
 mkdir -p "$stage/Contents/MacOS" "$stage/Contents/Resources"
 exe="$stage/Contents/MacOS/$product"
-cp "$bin/$product" "$exe"
+cp "$binary" "$exe"
 for arch in $archs; do
   lipo "$exe" -verify_arch "$arch" || { echo "build-app.sh: $product has no $arch slice" >&2; exit 1; }
 done
 printf 'APPL????' > "$stage/Contents/PkgInfo"
-
-# SwiftPM resource bundles (Bundle.module) go in Contents/Resources, where the generated accessor looks inside an
-# app. None of the app's targets has resources today; test targets' bundles are skipped.
-for b in "$bin"/*.bundle; do
-  [ -e "$b" ] || continue
-  case $(basename "$b") in *Tests.bundle) continue ;; esac
-  cp -R "$b" "$stage/Contents/Resources/"
-done
 
 echo "==> icon"
 "$bun" "$menubar/scripts/gen-icon.ts" "$out/AppIcon.iconset"
@@ -148,7 +125,7 @@ if [ -n "$identity" ]; then
   echo "==> codesign (identity from CAPCOMD_SIGN_IDENTITY)"
   signed="with CAPCOMD_SIGN_IDENTITY"
 else
-  echo "==> codesign (ad hoc; set CAPCOMD_SIGN_IDENTITY to keep Keychain access across rebuilds)"
+  echo "==> codesign (ad hoc)"
   identity=-
   signed="ad hoc"
 fi

@@ -1,14 +1,15 @@
-# capcomd app (macOS)
+# capcomd desktop for macOS
 
-The capcomd app: a window (each run's agents side by side, [design/desktop](design/desktop/SPEC.md)) and a menu bar
-item (projects and approvals in a panel, [SPEC.md](SPEC.md)), talking to the daemon over its socket. The approved
-mockups are in [design/](design/README.md). The menu bar item is the app's home; the Dock icon shows while a window is
-open.
+The desktop is a standalone Rust program built with [Rune](https://github.com/anomalyco/rune). Cargo.lock pins the framework and its dependencies. The executable talks to the capcomd daemon over its Unix socket. The bundle contains the Rust binary and app icon.
 
-- `app/`: the SwiftPM package. `CapcomdApp` is the app (its `@main`, the menu bar panel and Settings); the window is
-  the `CapcomdDesk` library; both draw with `CapcomdUI` and read `CapcomdStore`.
-- `client/`: `CapcomdClient`, the transport to the daemon (generated from the OpenAPI contract).
-- `scripts/`: building the app bundle and its icon.
+- `rune/src/main.rs` owns the windows, menu bar item and keyboard commands.
+- `rune/src/view.rs` draws the interface with Rune. `avatar.rs` uses the shared bot catalog, and `mood.rs` turns what an agent is doing into its expression (render them all with `--scene moods`). `pace.rs` lets words flow in as they arrive and opens long blocks at once; `REPLAY=file cargo test replay -- --ignored --nocapture` measures how far a recorded answer makes the thread jump.
+- `rune/src/model.rs` manages selection, drafts, settings and daemon responses.
+- `rune/src/client.rs` performs pairing, authenticated requests and approval subscriptions.
+- `scripts/` builds the icon and signed app bundle.
+- `app/` and `client/` preserve the previous implementation for comparison. The app build does not compile or link either.
+
+The [desktop design](design/desktop/SPEC.md) and [menu bar spec](SPEC.md) are the parity reference. This rewrite is in development. To dictate a goal, use your Mac's Dictation shortcut. Exact visual parity and large-team scrolling performance still need comparison with the original app. The background desktop suite uses fake agents with a real daemon. It does not verify the foreground accent, a live cloud account or upgrades.
 
 ## Install
 
@@ -21,97 +22,83 @@ then **System Settings › Privacy & Security › Open Anyway** next to "capcomd
 
 ## First run
 
-The app connects by itself (`CapcomdUI/AppSession.swift`, the pure parts in `CapcomdStore/FirstRun.swift`):
+Choose **Get started** to check the connection, choose a crew and set up your first project. You can skip the project and come back through **Settings → General → Replay onboarding**.
 
-1. The token: `CAPCOMD_TOKEN`, else the file `~/.capcomd/app-token` (`$CAPCOMD_HOME/app-token`; mode 0600, in a
-   directory made 0700), else it pairs. It is a file and not the login Keychain because the app is ad hoc signed: every
-   build is a new app to the Keychain, which asked for your Mac password the first time a build read an item an older
-   one made. The old Keychain item (service `capcomd`) is never read or deleted; it can be removed in Keychain Access.
-2. Pairing: it finds the `capcomd` CLI and runs `capcomd clients pair --app mac-app --json` as you. It looks in
-   `CAPCOMD_CLI`, then the CLI the login service runs (read from its LaunchAgent,
-   `~/Library/LaunchAgents/dev.capcomd.engine.plist`: the program before `serve`, or for a Bun or npm install the
-   package entry bun runs, matched to its bin link such as `~/.bun/bin/capcomd`), then Homebrew's bins,
-   `~/.capcomd/bin`, Bun's and npm's global bins, `~/.local/bin`, and a login shell's PATH (GUI apps don't get the
-   shell's PATH). With two CLIs installed, the app therefore pairs with, starts and restarts the daemon through the
-   one that already runs it. The CLI writes the client and prints the token; the app keeps it
-   in the file above. Without the CLI the window says how to install it and checks again; pasting a token made with
-   `capcomd clients pair --app mac-app` in Terminal always works too.
-3. The daemon: when it can't be reached, **Start capcomd** runs `capcomd service install --json` (a LaunchAgent: now
-   and at every login). When it already answers (the login service, or `capcomd serve`), nothing is offered.
-4. Versions: when the app and the daemon differ in their minor version (0.x), the window and the panel say which to
-   update; **Restart capcomd** when the CLI is already new and the old daemon still runs.
+Start the daemon and pair this Mac from the connection screen if needed. Pairing runs `capcomd clients pair --app mac-app --json`. It replaces any previous pairing for that client. The app reads `CAPCOMD_TOKEN` or the private file `$CAPCOMD_HOME/app-token`. The default home is `~/.capcomd`. Rune preferences live in `desktop.json` beside the token. The previous app's UI preferences are separate.
 
-The first launch shows the onboarding ([design/onboarding](design/onboarding/onboarding.dc.html)): a borderless
-window with the intro, then Boot (the steps above, with "Start capcomd when I log in" choosing `service install` or
-`service install --no-login`; when capcomd already runs, the switch is gone and Boot runs by itself), Crew (logins and where agents work), Project, Goal and Launch. Finishing or skipping is
-stored (`capcomd.onboarding.finished`); until then it comes back, at Boot, when the app can't reach or pair with
-capcomd. Settings › General › Show Onboarding Again replays it. In development builds,
-`CAPCOMD_ONBOARDING_CONTROL=<dir>` drives it without the screen (OnboardingDebug.swift: `<dir>/cmd`, `<dir>/state.txt`,
-snapshots), and `-capcomd.onboarding.home <dir>` points its repository scan at another home folder.
+With no project chosen, what you type starts a new one in its own folder; pick another from the project menu under the box, or press ⌘O for a folder. **+** attaches files. The project and its branches appear above the goal once one is selected. Press the base branch to search the project's branches on GitHub; Return or a click chooses one. Press ⌘O to open the Project folder page, where you can browse for a folder, enter an absolute checkout path or select a known project. A new project gets the daemon's suggested settings. To change them first, choose **Review setup options** on that page. It lets you review branches, delivery, agents, checks and the API-key spend cap before saving. Suggested settings include a $5 cap when needed. The setup options also open if the suggestions can't be applied.
 
-The window and the menu bar panel are two views of one app, on the session's one store (`CapcomdStore/AppShell.swift`):
+A project with profiles of its own starts with its own planner; press the name in the goal box to choose who leads the team, or one member to work alone. Type `@` in the goal or a message to tag a teammate. A message that opens with a tag goes straight to them, and their answer comes back under their own name; a tag further on is for whoever leads to arrange. Profiles you add or change show up in a few seconds, in open threads too. In a thread led by someone with a name, each speaker's name is above their words in the color of their face, and a teammate named in a message can be pressed to open their thread. The thread shows the team's messages and one line for who is at work; press **Show work** under a message for the commands and files behind it. Enter a goal and press Return to start. Shift+Return and Option+Return insert line breaks. With tabs, scroll horizontally to read the crew’s threads side by side. The sidebar lists Home, Agents, Run history and Settings, then your projects. A project is a folder with its own icon and color; its threads sit under it, the five most recent finished ones first. Press a project to open or close it, or **+** on its row to start a thread there. Turn on **Reduce transparency** in macOS Accessibility settings for a solid window. The controls at the top right of the page split it right (⌘D) or down (⇧⌘D) and expand the focused pane. A split opens a new tab: start a new planner there, fork the current thread (a new planner that starts with the conversation so far, while the original stays as it is), or open another thread. ⌘-click an agent to place it beside the focused thread. Use ⌃← and ⌃→ to move between panes, ⇧⌘Return to expand a pane, Escape to collapse it and ⌘W to close a split. Each project keeps its own layout while the app runs.
 
-- Every panel row opens the window on its run, at its agent's column (`DeepLink`; an agent without a column lands on
-  its nearest ancestor's, else the planner's). **Open capcomd** (⌘O) opens the window; a notification click does what
-  a row does. Approve and deny stay in the panel.
-- What the window focuses is the store's `selection`; the panel marks that card and agent row. Nothing syncs.
-- The menu bar item is the app's home: closing the last window keeps the app running, and the Dock icon (with ⌘-Tab)
-  shows only while a window is open (`AppPresence` switches the activation policy). Settings › General › **Show app icon**:
-  Dock and menu bar, Dock only or Menu bar only, so one of the two always stays (`Presence`). Quit is in the panel's + menu.
+**Agents** shows every agent in every project. **Needs you** comes first, with the question that holds up the most agents open: why it's asked, the files behind it (press one to read it), where each answer leads and who is waiting. Press an answer to send it, or write your own. An agent that gave no reason says so, with **Ask why**. **Working** has a line per thread, **Since you were away** has what came back (what isn't proven or didn't finish first, with **Review** and **Send back**), and **Free** has everyone else; press a face to open that agent's page. Choose projects beside the title to see only those; one you've hidden still says when it needs you. The number beside **Agents** in the sidebar counts everything that waits for you.
 
-Notifications come from the panel's model (one banner per notice).
+Use ⌘J to move to the next request. When an agent suggests someone new for the team, you see who they are and why they're needed. Read their soul, change anything in place, choose the project or **All projects**, then **Add to the team** or **Not now**. When an agent asks several questions at once, answer each one, then press **Answer**.
 
-## Project defaults
+The project pane on the right follows the focused thread and shows its work, sorted for you: **Blocked** (a question to answer, or something that failed), **In progress**, **Up next** with what each task waits for, and **Done**, which stays folded while there is work to follow. The top line says how much is done and whether anyone needs you. A card has the task's name, what was asked, how it stands, and one line for what it is doing, what proves it or why it stopped. Answer a question right on its card. With more than eight tasks, those that are fine shrink to a line each. When the work is over, its outcome, what wasn't proven, **Open PR** and **Changes** come first. A plain chat has no pane. Press ⌘I to hide or show it; in a narrow window it slides over the page. A profile's **Title** and **Bot** (on its own page: press its face in **Agents**) are its name and face everywhere; a profile you made goes by its own name without a title, and agents in a swarm (more than three of a profile) go by their parts.
 
-**+ → Choose Project Folder** sets up a new GitHub checkout when it has a known default branch and usable agents.
-It uses the daemon's suggested agents, check and delivery mode (pull requests with a GitHub CLI login, direct
-pushes otherwise). Choosing a folder alone never starts a run. **+ → Set Up with Options** lets you review
-the choices first. Missing information or a rejected setup brings up the relevant controls.
+Press a card for the task's own page: the full brief, anything to look at (a test removed, a file changed outside the task), what it had to do with a tick and the proof for each requirement, its proof (each check with its output, what the reviewer judged and found, where it was merged, attached evidence), the files it changed and the agent's report. Pictures an agent attached show there and, small, on the card and in its report; press one to see it large (pinch, double-click or +/− to zoom, ←/→ for the next, Esc to close). **Open thread** goes to its conversation; Esc or the back arrow returns to the tasks. The **•••** menu has pause, stop, the changed files, the thread's timeline (**Activity**, ⌘T), the run board, following whoever is working, keeping the branch and archiving. In the sidebar a thread shows a count instead of its helpers: how many need you (in amber), are working, or are done.
 
-Set the default API-key spend cap ($5 per run initially) and whether to ignore `.capcomd/` under
-**Settings → General → New projects**. Existing projects keep their settings. To adjust a project's own cap,
-choose **+ → Show Project Configuration in Finder** and edit `driver.maxRunBudget` in `.capcomd/config.json`
-(for example, `"usd=10"`).
+The board shows tasks, decisions and evidence. A split starts another thread in the same project: write in its box, press **Fresh start** to make it **Knows this thread**, or press ↑ to open a thread that exists. Panes that don't fit beside each other scroll sideways. **Run history** searches by title and ID. **Settings → Interface** controls tab placement and thread layout. Use ⌘1–9 to switch projects, ⌘0 to return Home, ⌘L to message the planner and ⌘K to search.
 
-Returning from Terminal refreshes the setup card. **Refresh logins** also checks on demand.
-The daemon can cache GitHub CLI status for 30 seconds. The desktop test copy uses an isolated daemon
-with separate logins, even when a Terminal command signs in successfully on the Mac.
+**Threads in the sidebar** show one mark each: a ring while anyone in them works, a colored dot when they need you, failed or have something new, and otherwise how long ago they last moved. Right-click a thread, or press **···** on it, to stop, pin, rename, fork, mark as unread or archive it; archiving shows **Undo** for a few seconds. Double-click a name to rename it. A thread names itself once; after that only you rename it.
 
-## Run board
+When a thread has made something, a card under the last answer says what (`rune/src/view/result.rs`): the files, who reviewed it, what nobody checked and what is missing, with the next step as its main button: **Open pull request**, or **Bring it up to date** when the base branch changed the same files. **Review** opens the changes beside the thread. Press a line there to ask whoever wrote it.
 
-Click the checklist on a Home card, in the tab bar or at the foot of the sidebar. **Run history** (the clock)
-also finds earlier runs by title or ID, including runs created from the CLI with no agents. **Tasks** shows the
-owner, current holder, revisions and blockers. **Decisions** filters to work awaiting a decision by the driver.
-**Evidence** lists verification attempts and exhibits. An exhibit alone doesn't establish that a check passed.
+While anyone works and the message box is empty, its button is **Stop** (⌘.). It stops the whole thread, or only the helper whose thread you opened. Send a message to go on from there. Point at an answer to copy it; on the newest one you can also start a thread that knows the conversation.
 
-Use **Load More** for the next page or ⌘R to reload from the beginning. The board is read-only. Use
-`capcomd task show RUN TASK --json` or the MCP task tool for details before acting on a decision. Sections
-appear when the daemon advertises `runs.board` or `evidence`.
+**Search (⌘K)** finds threads, agents, projects, skills, actions and settings. Tab keeps it to one kind. The foot of the box says what Return and ⌘Return do with the selected row. Settings turn on and off in place, and whatever you type can be sent as a new thread. To add something to it, see `rune/src/view/search.rs`: a kind of thing is a function that returns `Item`s and a line in `sources::ALL`; something to do is one `Action` in `actions::ALL`, which also gives it its shortcut, its menu bar item and its line in **Settings → Shortcuts**.
 
-## Run it while developing
+Open the model dropdown beside the send button to pick a planner. Type part of a model's or agent's name to narrow the list, use ↑ and ↓ to move and press Return or click to choose. With nothing typed, ← and → change the effort. Esc closes the menu. In a thread, your choice applies from the next message on, and picking what it runs with already takes it back. The provider icon and bars show the current selection.
+
+A thread is a conversation. Your messages are on the right. The work between an agent’s messages is one line, such as “Read 3 files, ran a command”; press it to see each step. Helpers appear with their name and what they’re doing; press one to open its thread. When an agent asks you something, press an answer or write your own in the message box.
+
+Drag files, pictures or a folder anywhere over a thread, or over the goal page, to show them to the agent. Each gets its place in the message box; add words if you like, take one out with **×**, and send. Pasting a picture or a copied file works too. Hold files over a thread in the sidebar to open it. A file can be up to 100 MB, with 50 in a message. The agent reads its own copy, outside your repository; on This Mac a folder is read where it is. Press a picture to see it large, or the count over the last one to see them all.
+
+In a thread, use **+** beside the message field to attach files, and type `/` to pick up to eight skills: the project's, yours and your plugins'. Press a skill to read it beside the thread, or turn it off for the project in the list. An agent's page lists the ones they always use. Use the model dropdown next to Send to set the model and effort for the next message, or to hand the thread to another agent: it takes over from that message with the conversation so far. If sending fails, your draft and choices stay in that thread.
+
+In **Agents**, select **Details** to open a member's page: give them a task, press their face to build another one part by part (`rune/src/view/face.rs`), change their name, and see their recent work. The text on the page is their soul (`SOUL.md`): who they are and how they work. What you write there is saved when you leave it and applies to new threads. If the file changes outside the app, the page shows the difference: new threads keep the version you approved until you choose **Approve**, and **Undo** puts it back. A member that uses another's soul says whose; **Make a copy** gives it one of its own. **What … reads** lists everything the agent is given before its task, in order. **Settings** opens the rest. In a thread, press an agent's face to see whether its soul was edited since it started.
+
+When a project keeps its agents' words inside their profiles, **Agents** offers to move them into `SOUL.md` files. **See the move** shows each file before and after; nothing changes until you choose **Move all**.
+
+Changes save as you make them, in the profile's own file; press its name to find it in Finder. **Settings → Runs** shows the settings for Docker and Cloud. In **Settings → Accounts**, expand **Places** for an AI and choose **Log In…** to sign in through Terminal. The app checks login status for up to ten minutes. With an overridden connection, copy the command and run it in the appropriate shell. **Check boxd connection** lets you start boxd sign-in. Cloud runs use your boxd account.
+
+**Settings → Notifications** lets you opt into approval requests, usage limits and finished runs. macOS asks for permission on the first opt-in. You can mute alerts or hide the Dock badge separately. A thread shows what people say, and one line on what the agent is doing. Turn on **Show tool calls** in the thread's **···** menu or in **Settings → Interface** to also see the commands, files and skills behind each message, as one line of stacked icons; press it to see each step, its output and changes. Use **Preview image**, **Preview audio** or **Preview video** to load a file from the daemon on demand. The app accepts PNG and JPEG images and local MP4, MOV, M4A, MP3, WAV and FLAC recordings up to 5 MiB. Playback requires a separate click. External media links stay unloaded.
+
+## Development
+
+Run these from the repo root after `bun run setup`.
 
 ```sh
-cd apps/menubar/app
-swift run CapcomdApp
+cargo test --locked --manifest-path apps/menubar/rune/Cargo.toml
+apps/menubar/scripts/build-app.sh --debug
+bun run e2e:desktop up
+bun run e2e:desktop run --shots
+bun run e2e:desktop down
 ```
 
-A `swift run` binary has no app bundle, so Settings disables Open at login and notifications ("Available in the
-capcomd app"), the About pane says "dev", and there's no version check. The token is a file, so a rebuild
-asks for nothing. To keep a development build off your real token, pass one in the environment: `CAPCOMD_TOKEN=… swift run CapcomdApp`. `-capcomd.socketPath /path/to/harness.sock` points it at another
-daemon, `-capcomd.tokenPath /path/to/app-token` at another token file (its parent directory is made 0700 if missing; a test launch of a
-copy of the app passes it, because a GUI app's home directory ignores `$HOME` and would otherwise use the real `~/.capcomd/app-token`), and `CAPCOMD_CLI=/path/to/capcomd` at another CLI (it inherits the app's environment, so `CAPCOMD_HOME` reaches
-it). Against your real `~/.capcomd`, a development build that pairs replaces the installed app's token (the installed
-app picks the new one up from the token file on its next 401), and Start installs the real LaunchAgent.
+The [desktop harness](../../e2e/README.md) uses a separate bundle identifier, fixture projects and daemon. It passes both `-capcomd.socketPath` and `-capcomd.tokenPath`. Supplying just one of these launch arguments is an error. Test launches cannot pair, install a service, sign in to boxd or post notifications. For a normal launch, the socket defaults to `$CAPCOMD_HOME/harness.sock` and can be overridden with `CAPCOMD_HARNESS_SOCKET`. Set `CAPCOMD_CLI` to select a specific CLI.
 
-Tests: `swift test --parallel` in `app/` (a test per process, across the cores: a fraction of the serial time) and
-`swift test` in `client/`. Both start the mock daemon (`client/mock/`) with Bun: `BUN_BIN`, else `bun` on the `PATH`,
-else `~/.bun/bin/bun`. `bun client/mock/validate.ts` (after `bun install` at the repository root, for ajv) checks the
-mock's answers against `openapi/capcomd.json`; CI runs it when the client or the contract changes.
+### Interactive preview
+
+For a hands-on walkthrough, launch a separate copy with fixture projects and a temporary daemon. Run these commands from the repository root after building the debug app. Use a free port block and keep this session separate from automated tests.
+
+```sh
+export E2E_SESSION_DIR=/private/tmp/capcomd-desktop-preview
+export E2E_ENGINE_PORT=28580
+bun run e2e:desktop up
+open -n "$E2E_SESSION_DIR/app/capcomd-e2e.app" --args \
+  -capcomd.socketPath "$E2E_SESSION_DIR/h.sock" \
+  -capcomd.tokenPath "$E2E_SESSION_DIR/token" \
+  -capcomd.onboarding.finished YES
+```
+
+Open the test copy with both path arguments every time. To try the guide, choose **Settings → General → Replay onboarding**. When you finish, quit the preview and run `bun run e2e:desktop down` in the same shell to stop the daemon and remove the temporary data.
 
 ## Build the app
 
-Prerequisites: macOS 26 or later and Xcode 27 (what releases and CI build with; the app links the macOS 27 SDK and runs on macOS 26 and later) with `swift`, `codesign`, `iconutil`, `lipo` and `ditto`,
-and [Bun](https://bun.sh) (it draws the icon).
+Prerequisites: macOS 26 or later and Xcode 27 (what releases and CI build with; the app links the macOS 27 SDK and runs on macOS 26 and later) with `codesign`, `iconutil`, `lipo` and `ditto`,
+[Bun](https://bun.sh) for the icon and [Rust](https://rustup.rs/) with Cargo (CI uses 1.101.0).
+For universal builds install both Rust targets with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
 ```sh
 apps/menubar/scripts/build-app.sh                     # release build for this Mac
@@ -123,18 +110,6 @@ The app lands in `apps/menubar/build/capcomd.app` (gitignored), replacing the pr
 `build/capcomd-app-<version>.zip` (made with `ditto -c -k --keepParent`) and its `.sha256`. Its version is the
 repository's (`package.json`) and its build number the commit count. `--universal` builds arm64 and x86_64 and joins
 them with `lipo`.
-
-Run it with `open apps/menubar/build/capcomd.app`, or copy it to `~/Applications` first if you want it to stay put
-(Open at login opens the app from where it was when you turned it on). For development, the binary inside still
-takes the environment and arguments above:
-
-```sh
-CAPCOMD_TOKEN=… apps/menubar/build/capcomd.app/Contents/MacOS/CapcomdApp -capcomd.socketPath /path/to/harness.sock
-```
-
-Inside the bundle the app is `dev.capcomd.app`: Open at login and notifications work, and About shows the bundle's
-version. Its preferences live under that identifier; on its first launch it copies those of the two apps it replaces
-(`dev.capcomd.menubar`, `dev.capcomd.desktop`).
 
 The icon is drawn at build time by `scripts/gen-icon.ts`: the menu bar mark from `packages/bot-avatar` in white on a
 rounded square in the brand orange, whole pixels per cell at every size, packed with `iconutil`.
@@ -155,7 +130,16 @@ CAPCOMD_SIGN_IDENTITY="Apple Development" apps/menubar/scripts/build-app.sh
 Any code-signing identity in your login keychain works (`security find-identity -v -p codesigning` lists them): an
 Apple Development certificate, or a self-signed one made in Keychain Access › Certificate Assistant › Create a
 Certificate… with the type Code Signing. The value is whatever `codesign --sign` accepts (a unique part of the name
-is enough); the script doesn't print it. The first launch after switching identities asks once more.
+is enough); the script doesn't print it.
 
 Notarization (a Developer ID, the hardened runtime, `notarytool` and stapling) isn't set up yet. The script has the
 place for it, switched on by `CAPCOMD_NOTARIZE` (it refuses for now), with the steps in a comment there.
+
+Render a screen without opening a window, then check the image and the element tree:
+
+```sh
+target/debug/CapcomdApp --list-scenes
+target/debug/CapcomdApp --scene home --settle --size 1280x800 --scale 2 --snap home.png --tree home.json
+```
+
+Run these from `apps/menubar/rune` after `cargo build --features scenes`; the app's own builds leave these tools out. A scene that keeps moving, such as `tasks`, never settles: use `--script`, `--start` and `--strip` for timed frames instead. Scenes live in `src/scenes.rs`. A headless render draws a solid stand-in for the window material, so check translucency in the real app.

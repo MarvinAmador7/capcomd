@@ -8,6 +8,9 @@ project skill [verify-desktop](../.claude/skills/verify-desktop/SKILL.md); the u
 
 ```sh
 bun install --frozen-lockfile   # in e2e/ (its own lockfile)
+# From the repo root with Rust and Xcode installed
+apps/menubar/scripts/build-app.sh --debug
+export E2E_APP="$PWD/apps/menubar/build/capcomd.app"
 bun run e2e:desktop up          # once: second daemon + a persistent test copy of the app (about 6 s)
 bun run e2e:desktop run         # the whole suite, ~45 s; `run connect` (one file) ~2 s
 bun run e2e:desktop down        # stop everything, verify nothing is left
@@ -19,12 +22,16 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
 |---|---|
 | `up` | Start once, idempotent: the second daemon (own state, socket, `:28300` engine block, fixtures) and the persistent test bundle. Refuses on load average above 10. A second `up` finds the first. |
 | `run [file\|@tag\|--grep re\|--changed\|--shots\|--no-reset\|--accent]` | Run chosen tests against the warm session (it does `up` first if needed and leaves the session warm). One line per test, then failure screenshots. |
-| `swap [executable\|.app]` | Hot-swap a new build into the test bundle: copy the executable (and SwiftPM `*.bundle` resources), sign ad hoc. About 0.6 s; nothing if unchanged. Default: `apps/menubar/app/.build/debug/CapcomdApp`. |
-| `watch [run args]` | On a change under `apps/menubar/app/Sources`: incremental `swift build --product CapcomdApp` (ONE Swift build at a time on the Mac, through `/tmp/capcomd-swift-build.lock`, which every agent shares), swap, rerun, print GREEN/RED and the time from edit to result. `--once` does a single cycle. Debounced. |
+| `swap [executable\|.app]` | Hot-swap a new build into the test bundle: copy the executable, sign ad hoc. About 0.6 s; nothing if unchanged. Default: `apps/menubar/rune/target/debug/CapcomdApp`. |
+| `watch [run args]` | Rebuild with Cargo on changes to `apps/menubar/rune/src`, Cargo.toml or Cargo.lock, swap the debug executable, then rerun. `--once` runs one cycle. |
 | `shot [home\|sidebar\|settings\|settings:accounts\|settings:accounts-places\|project:<name>\|setup-card\|model-menu]` | Relaunch the test copy at a screen; print one screenshot path and the accessibility tree. For an agent that just wants to look (~3 s). |
 | `reset` | Put the daemon back to fixture state without restarting it: fixture projects (files and git), the user config, runs a test left (cancelled, archived), the copy's preferences. `run` does this before every run (`--no-reset` skips it). |
 | `live [--stdio]` | Print the `.mcp.json` entry for a coding agent to drive the test copy interactively through `e2e mcp` (see below). |
 | `status`, `down` | Show the session; stop everything and verify nothing is left. |
+
+A custom `E2E_SESSION_DIR` also gives the copy a separate bundle ID and preferences. Keep it set through `down`. The port block and GUI lock are still shared, so run only one daemon and one GUI test at a time.
+
+For a separate Mac preview, use a distinct `E2E_SESSION_DIR` and `E2E_ENGINE_PORT` for every command in its session. The engine needs that port and offsets 1 and 10. Teardown never signals unrelated listeners.
 
 ## What `up` makes
 
@@ -34,10 +41,10 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
   `:6420`, never `~/.capcomd`.
 - Three **fixture projects**: `plain` (set up, with a git origin), `apple` (set up, root `Package.swift`) and `unset` (a git
   repo with no `.capcomd` config).
-- A **persistent test bundle** `/private/tmp/capcomd-e2e-session/app/capcomd-e2e.app`: the installed app only as a *skeleton*
-  (`E2E_APP`, default `/Applications/capcomd.app`: its Info.plist, icon and resources are copied; it is never launched),
+- A **persistent test bundle** `/private/tmp/capcomd-e2e-session/app/capcomd-e2e.app`: the checkout build supplies the bundle
+  (`E2E_APP`, default `apps/menubar/build/capcomd.app`: its Info.plist, icon and resources are copied; it is never launched),
   with the bundle id `dev.capcomd.app.e2e` (its own preferences) and the executable of a **build with PR #329**
-  (`E2E_EXE`, default `apps/menubar/app/.build/debug/CapcomdApp`). `up` and `swap` refuse an executable that does not know
+  (`E2E_EXE`, default `apps/menubar/rune/target/debug/CapcomdApp`). `up` and `swap` refuse an executable that does not know
   `-capcomd.tokenPath`: a build without it reads the Keychain and can raise a password prompt on your screen. Such builds
   (0.15.0-beta.1 and earlier) are unsupported here.
 - The daemon's **token in a file** (`/private/tmp/capcomd-e2e-session/token`, 0600, directory 0700). The app test copy is launched with
@@ -68,7 +75,7 @@ bun run e2e:desktop down        # stop everything, verify nothing is left
   is never covered or interrupted. The accent targets are launched without it (`run --accent` needs the window in front).
 - **Scoped to the app's window.** Tests query through `appWindow(screen)` (`getByTestId('main')`). `screen` reads the
   active window of the test copy only.
-- **One at a time.** `/tmp/capcomd-e2e-gui.lock` (one GUI run: one screen), the session lock for `up`/`down`, the Swift
+- **One at a time.** `/tmp/capcomd-e2e-gui.lock` (one GUI run: one screen), the session lock for `up`/`down`, the desktop
   build lock. Test admission is independent of machine load.
 - Telemetry is off (`E2E_TELEMETRY_DISABLED=1`, set by the harness; set it yourself when you call the e2e CLI by hand).
 - **Never launch the maintainer's installed app, never point a session at it.** The engine refuses to launch a
@@ -92,7 +99,7 @@ keeps one for every test. Everything lands in `e2e/.e2e/run-<time>/` (the newest
   fixed (the tag names the bug in a comment). It never weakens the assertion.
 - **Tags** pick tests by the screen they cover: `@connect`, `@composer`, `@start`, `@place`, `@settings`, `@setup`, `@model`, `@accent`, `@smoke`
   (`run @composer`, `run @place,@settings`). `run --changed` reads `git diff --name-only` (and untracked files) and maps them to tags
-  through `desktop/changed-map.json` (a glob per row; `*` means everything; unmapped Swift files fall back to `smoke`).
+  through `desktop/changed-map.json` (a glob per row; `*` means everything; unmapped Rust files fall back to `smoke`).
 
 ## Adding a test
 
@@ -106,11 +113,7 @@ keeps one for every test. Everything lands in `e2e/.e2e/run-<time>/` (the newest
    (`settings-page-accounts`, `settings-title`).
 5. A bug found: tag the test `known-red` and say which bug. Something unreachable: `skip: true` with the reason (never a
    passing placeholder).
-6. What logical input cannot reach (the macOS folder panel: picking a project folder) goes through the app's **debug control**:
-   the test copy is launched with `-capcomd.deskControl <session>/desk-control` (a debug build only: `DeskDebug`), and
-   `tests/support.ts` has `deskCommand('folder <path>')` (a file the app reads: nothing is typed or clicked), `deskState()` and
-   `branchesLine()` (the model's state, written every half second). `openConnected` creates the folder. Its commands are listed
-   in `DeskDebug.swift`.
+6. Pick registered fixtures with the Rune project picker. For a remembered folder, `rememberProject` writes the test session's `desktop.json`. Test the system Browse dialog callback and control hit targets in the Rune runtime tests.
 
 ## Accent check (`run --accent`, not in a default run)
 
@@ -149,33 +152,16 @@ the app itself with the Mac's accent set to Graphite.
 
 ## The setup card (`@setup`)
 
-The card (Repository, Target branch, Changes land as, Agents, Cancel, Set Up) shows only for a folder the user picks in the
-macOS Open panel. `openSetupCard` (`tests/screens.ts`) does what a user does: the "+" menu's Choose Project Folder…, a click
-on the `unset` row, "Use This Project". Two facts make that reachable under logical input: the panel is the test copy's OWN
-window (testid `open-panel`; the app is not sandboxed), with its rows and buttons in the tree; and it opens in the fixtures'
-folder because the copy's `NSNavLastRootDirectory` default is set before launch (the panel's Cmd+Shift+G sheet still does not
-open). The `startRepo` preference (`rememberProject`) is NOT a way to the card: it makes the folder the composer's project at
-once, without the setup flow.
-
-What the tree tells apart (printed with `shot setup-card` on 0.15.0-beta.1 and on PR #331):
-
-| Control | hand-drawn (beta.1) | system (#331) |
-|---|---|---|
-| Target branch, Changes land as | `button` "Target branch: main" | `combobox` "Target branch: main" `value="main"` |
-| Set Up, Cancel, Log In… | `button` | `button` (no difference) |
-| Claude Code, Codex | `switch` `[checked]` | `switch` `[checked]` (no difference) |
-
-So the pop-ups are told apart by role, and the buttons only by pixels: in a BACKGROUND window a system prominent button is
-drawn inactive (grey) while the old hand-drawn one stays blue (`rgb(59,130,247)`), which `Set Up is drawn by the system` uses.
-That is not an accent check (the accent needs the app in front: `run --accent`), and it assumes the copy is never the
-frontmost app.
+The picker selects the unset fixture from the isolated daemon's known projects. Test both automatic setup and **Set Up with Options**. Check the generated project settings and profiles as well as the visible controls. Rune exposes the target and delivery choices as comboboxes and agents as switches. The background pixel check only verifies the absence of a fixed blue fill.
 
 ## The model menu (`@model`)
 
-The throwaway daemon has drivers (`harness/daemon.ts`, `driverEnv`): an agents file with a planner on Claude Code that may
-spawn, a worker, and a Codex worker, all on API keys with made-up values (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`: never sent
-anywhere, no run is started) and the repository's fake CLIs (`tests/agents/fake-claude.sh`, `fake-codex.sh`) in case a run
-starts by accident. `GET /v1/run-options` then lists Claude Code (Auto + Low, Medium, High, Extra high, Max) and Codex (Minimal,
+The throwaway daemon uses test credentials and local drivers for the Claude Code planner and the Claude Code and Codex
+workers. `desktop/harness/fake-driver.sh` routes their requests to the matching fake CLI in `tests/agents/`. The Rune
+navigation test starts a local run with a temporary Git remote and checks the simulated reply in the agent thread.
+It restores the fixture's remote and settings when the test ends.
+
+`GET /v1/run-options` then lists Claude Code (Auto + Low, Medium, High, Extra high, Max) and Codex (Minimal,
 Low, Medium, High), so the model chip is available. The menu is a `group "Planner model"` with the model rows as `button`s and
 an `Effort` heading followed by the control: a `radiogroup` of `radio`s (segments) or, from PR #333, a `combobox` (a pop-up).
 The menu group's own frame grows with overflowing content (371 pt on beta.1 for a 340 pt card), so the tests compare the Effort
@@ -190,7 +176,6 @@ the app is mostly addressed by role and label.
 ## Known limits of this first version
 
 - The setup card and the model menu's effort levels are covered now (next sections); the accent checks have still never run.
-- `watch` is written but was not run end to end (it needs a Swift build, which was not allowed on the busy Mac).
 - The desktop engine is experimental: `e2e` and `@e2e-dev/desktop` are pinned to exact versions in `package.json`. Read the
   release notes before upgrading either.
 

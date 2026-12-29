@@ -10,6 +10,7 @@ import { holder, tryLock, unlock, withLock } from "../harness/lock.ts";
 import { distance, medianColor, readPng } from "../harness/pixels.ts";
 import { formatRows, rowOf, totalLine, exitCodeOf } from "../harness/report.ts";
 import { parseRunArgs, tagsForChanged } from "../harness/select.ts";
+import { testDomain } from "../harness/paths.ts";
 import { launchArguments } from "../harness/launch.ts";
 import { TOKEN_ARG, readTokenFile, removeTokenFile, tokenFileText, writeTokenFile } from "../harness/token.ts";
 import { keychainPromptLines, logStart, newPrompts, PROMPT_PROCESSES } from "../harness/watchdog.ts";
@@ -20,6 +21,12 @@ import { statSync } from "node:fs";
 const tmp = mkdtempSync(join(tmpdir(), "e2e-selftest-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 const E2E = join(import.meta.dir, "..", "..");
+
+test("custom sessions cannot reset the default copy or each other", () => {
+  expect(testDomain("/private/tmp/capcomd-e2e-session")).toBe("dev.capcomd.app.e2e");
+  expect(testDomain(tmp)).toMatch(/^dev\.capcomd\.app\.e2e\.[a-f0-9]{12}$/);
+  expect(testDomain(tmp)).not.toBe(testDomain(tmp + "-another"));
+});
 
 describe("select", () => {
   test("parses files, tags, grep and flags", () => {
@@ -35,13 +42,20 @@ describe("select", () => {
     expect(() => parseRunArgs(["--wat"], E2E, {})).toThrow(/unknown option/);
   });
   test("changed files map to tags, unmapped ones are listed", () => {
-    const p = tagsForChanged(["apps/menubar/app/Sources/CapcomdDesk/PaneComposer.swift", "apps/menubar/app/Sources/CapcomdSettings/Pages/General.swift", "docs/x.md"], changedMap);
-    expect(p.tags).toEqual(["composer", "settings", "smoke"]);
+    const p = tagsForChanged(["apps/menubar/rune/src/view/composer.rs", "apps/menubar/rune/src/view/preferences.rs", "docs/x.md"], changedMap);
+    expect(p.tags).toEqual(["accounts", "composer", "model", "place", "settings", "setup", "smoke", "start"]);
     expect(p.unmapped).toEqual(["docs/x.md"]);
     expect(p.all).toBe(false);
   });
   test("a change under e2e/ runs everything", () => expect(tagsForChanged(["e2e/desktop/cli.ts"], changedMap).all).toBe(true));
-  test("a Swift file nothing names falls back to smoke", () => expect(tagsForChanged(["apps/menubar/app/Sources/CapcomdBot/Grid.swift"], changedMap).tags).toEqual(["smoke"]));
+  test("the dropdown, place switch and provider artwork select the relevant desktop tests", () => {
+    const tags = (file: string) => tagsForChanged([`apps/menubar/rune/src/${file}`], changedMap).tags;
+    expect(tags("planner.rs")).toContain("model");
+    expect(tags("view/model_menu.rs")).toContain("model");
+    expect(tags("view/place.rs")).toContain("place");
+    expect(tags("view/marks/claude.svg")).toContain("accounts");
+  });
+  test("a Rust module nothing names falls back to smoke", () => expect(tagsForChanged(["apps/menubar/rune/src/avatar.rs"], changedMap).tags).toEqual(["smoke"]));
 });
 
 describe("lock", () => {
@@ -103,15 +117,17 @@ describe("watchdog", () => {
 
 describe("watch helpers", () => {
   test("watched paths", () => {
-    expect(watchedPath("CapcomdDesk/Home.swift")).toBe(true);
+    expect(watchedPath("view.rs")).toBe(true);
+    expect(watchedPath("Cargo.toml")).toBe(true);
+    expect(watchedPath("src/view.rs")).toBe(true);
     expect(watchedPath("CapcomdApp/Fonts/Geist.ttf")).toBe(true);
-    expect(watchedPath(".build/x.swift")).toBe(false);
-    expect(watchedPath("CapcomdDesk/.#Home.swift")).toBe(false);
+    expect(watchedPath("target/debug/x.rs")).toBe(false);
+    expect(watchedPath("src/.#view.rs")).toBe(false);
     expect(watchedPath("notes.md")).toBe(false);
   });
   test("build errors are the error: lines, once each", () => {
-    const out = "Compiling A\n/x/Home.swift:3:4: error: cannot find 'x'\n/x/Home.swift:3:4: error: cannot find 'x'\nwarning: y\n";
-    expect(buildErrors(out)).toEqual(["/x/Home.swift:3:4: error: cannot find 'x'"]);
+    const out = "Compiling A\nerror[E0425]: cannot find value x in this scope\nerror[E0425]: cannot find value x in this scope\nwarning: y\n";
+    expect(buildErrors(out)).toEqual(["error[E0425]: cannot find value x in this scope"]);
   });
   test("debounce collapses a burst into one call", async () => {
     let n = 0;
@@ -166,15 +182,13 @@ describe("pixels and accent", () => {
     expect(judgeAccents({ what: "b", color: [10, 100, 250] }, { what: "b", color: [250, 60, 50] }).kind).toBe("fixed");
     expect(distance([0, 0, 0], [1, 2, 3])).toBe(6);
   });
-  test("every sampled control gets its own verdict row, read from <target>.json and <target>.<key>.json", () => {
+  test("every sampled control gets its own verdict row, read from <target>.<key>.json", () => {
     const dir = join(tmp, "accent-samples");
     mkdirSync(dir, { recursive: true });
     const put = (f: string, color: [number, number, number]) => writeFileSync(join(dir, f), JSON.stringify({ what: f, color }));
-    put("accent-blue.json", [10, 100, 250]); put("accent-red.json", [250, 60, 50]);          // the Follow pill follows
-    put("accent-blue.setup.json", [10, 100, 250]); put("accent-red.setup.json", [10, 100, 250]); // Set Up is a fixed blue
+    put("accent-blue.setup.json", [10, 100, 250]); put("accent-red.setup.json", [10, 100, 250]); // Set Up as a fixed blue
     const rows = compareAccents(dir, true);
-    expect(rows.map((r) => r.kind)).toEqual(["fixed", "known-red"]);
-    expect(new Set(rows.map((r) => r.title)).size).toBe(2);
+    expect(rows.map((r) => r.kind)).toEqual(["known-red"]);
     expect(compareAccents(dir, false).every((r) => r.kind === "skipped")).toBe(true);
     expect(compareAccents(join(tmp, "none"), true).every((r) => r.kind === "skipped")).toBe(true);
   });

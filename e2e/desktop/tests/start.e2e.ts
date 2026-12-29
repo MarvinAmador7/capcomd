@@ -5,7 +5,8 @@ import { readState } from '../harness/state.ts';
 import { appWindow, GOAL_FIELD, maybeShot, openConnected } from './support.ts';
 
 // The owner's report (2026-12-04): "stuck loading doesn't say much", "not working when hit enter". A start can take many
-// seconds (the daemon creates the run), and the composer showed a spinner that said nothing. Now it says what is happening.
+// seconds (the daemon creates the run), and the composer showed a spinner that said nothing. Now the conversation opens at once, with the message and the agent thinking (2026-12-26:
+// how capcomd starts an agent is not something to read).
 //
 // The slow start is a REAL one against the throwaway daemon: the daemon's processes are stopped (SIGSTOP) while Start is
 // pressed, so the request sits unanswered exactly as a busy daemon's would, and continued (SIGCONT) afterwards. The test
@@ -28,7 +29,7 @@ const signal = (pids: number[], sig: 'SIGSTOP' | 'SIGCONT') =>
     }
   });
 
-test('a start says what it is doing, says when it is slow, and keeps the goal', { tags: ['composer', 'start'] }, async ({ app, screen, desktop }) => {
+test('a start opens the conversation at once, says when it is slow, and keeps the goal', { tags: ['composer', 'start'] }, async ({ app, screen, desktop }) => {
   await openConnected(app, screen, { project: 'plain' });
   const win = appWindow(screen);
   const goal = win.getByRole('textbox', GOAL_FIELD);
@@ -39,17 +40,16 @@ test('a start says what it is doing, says when it is slow, and keeps the goal', 
   signal(pids, 'SIGSTOP');
   try {
     await desktop.keyboard.press('Enter');
-    // At once: what is happening, in words. The Start button is a spinner now and cannot be pressed again.
-    await expect(win.getByText('Starting your run…')).toBeVisible();
-    await expect(win.getByRole('progressbar', 'Starting')).toBeVisible();
+    // At once: the message, and the agent at it. There is no Start button to press again.
+    await expect(win.getByText('say hello').first()).toBeVisible();
+    await expect(win.getByRole('status', 'Thinking')).toBeVisible();
     await expect(win.getByRole('button', 'Start the project')).toHaveCount(0);
-    // A few seconds on, a second line says it is still going. The goal is still in the field.
-    await expect(win.getByText(/^Still starting\./)).toBeVisible({ timeout: 15_000 });
-    await expect(goal).toHaveValue('say hello');
+    // A few seconds on, a line says it is still going, and that the message is safe.
+    await expect(win.getByText(/^This is taking longer than usual\./)).toBeVisible({ timeout: 15_000 });
     await maybeShot(app, 'slow-start');
   } finally {
     signal(pids, 'SIGCONT');
   }
-  // The daemon answers (it made the run): the progress gives way to what happened next.
-  await expect(win.getByText('Starting your run…')).toHaveCount(0, { timeout: 30_000 });
+  // The daemon answers (it made the run): the line goes.
+  await expect(win.getByText(/^This is taking longer than usual\./)).toHaveCount(0, { timeout: 30_000 });
 });

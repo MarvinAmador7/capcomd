@@ -11,11 +11,10 @@ export interface Sample { what: string; color: Rgb }
 export const TITLE = "accent: the primary control follows the system accent";
 /** The controls the accent test samples: each writes `<target>.json` (or `<target>.<key>.json`) for this to compare. */
 export const CONTROLS: Array<{ key: string; title: string }> = [
-  { key: "", title: TITLE },
   { key: "setup", title: "accent: the setup card's Set Up button follows the system accent" },
 ];
 /** A fixed colour shows the same in both accents; a followed one differs in hue by at least this many degrees. Hue, not channel
- *  distance: a control that tints its fill with the accent (the Follow pill: a dark blue-grey vs a dark red-grey) is close in
+ *  distance: a control that tints its fill with the accent (a dark blue-grey vs a dark red-grey) is close in
  *  RGB but plainly followed, and a fixed colour has the same hue under both. */
 export const MIN_HUE_DEGREES = 40;
 /** Below this spread between the largest and smallest channel a colour is grey: it has no hue to compare (an inactive window). */

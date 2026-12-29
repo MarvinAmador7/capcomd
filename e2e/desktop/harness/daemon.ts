@@ -7,7 +7,10 @@ import { dirname, join, resolve } from "node:path";
 import { REPO_DIR, sessionPaths } from "./paths.ts";
 import { alive, listeners, sh, sleep, waitExit } from "./sh.ts";
 
-export const ENGINE_PORT = 28300;
+export const ENGINE_PORT = Number(process.env.E2E_ENGINE_PORT ?? 28300);
+if (!Number.isInteger(ENGINE_PORT) || ENGINE_PORT < 1024 || ENGINE_PORT > 65525) {
+  throw new Error("E2E_ENGINE_PORT must be between 1024 and 65525");
+}
 /** The engine takes a block: the engine itself, its peer, and metrics. All three must be free, and are ours. */
 export const PORTS = [ENGINE_PORT, ENGINE_PORT + 1, ENGINE_PORT + 10];
 
@@ -61,8 +64,8 @@ export const agentProfiles = () => ({
 
 /**
  * What makes `GET /v1/run-options` list Claude Code (six effort levels with Auto) and Codex (four) as available, so the app's
- * model chip has a menu to open: an agents file with the profiles above, API-key logins (made-up keys: never sent anywhere, no
- * run is started) and the repository's fake agent CLIs, so that even a run started by accident runs no real agent.
+ * model chip has a menu to open: an agents file with the profiles above, test credentials and the repository's fake agent CLIs.
+ * Local runs exercise the real daemon without calling a model provider.
  */
 export function driverEnv(sessionDir: string): Record<string, string> {
   const p = sessionPaths(sessionDir);
@@ -72,7 +75,7 @@ export function driverEnv(sessionDir: string): Record<string, string> {
     ANTHROPIC_API_KEY: "e2e-fake-key-not-a-secret",
     OPENAI_API_KEY: "e2e-fake-key-not-a-secret",
     CAPCOMD_AGENT_CLAUDE_BIN: join(fakes, "fake-claude.sh"),
-    CAPCOMD_AGENT_BIN: join(fakes, "fake-codex.sh"),
+    CAPCOMD_AGENT_BIN: join(REPO_DIR, "e2e", "desktop", "harness", "fake-driver.sh"),
   };
 }
 
@@ -252,12 +255,10 @@ export async function stopDaemon(pid: number, socket: string): Promise<string[]>
       if (!(await waitExit(pid, 15_000))) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } await waitExit(pid, 5_000); }
     }
   }
-  // The engine is the daemon's child and should go with it; anything still listening on OUR port block is its leftover.
-  for (let i = 0; i < 20 && PORTS.some((p) => listeners(p).length); i++) await sleep(500);
-  for (const port of PORTS) for (const l of listeners(port)) {
-    notes.push(`leftover listener ${l} on :${port}: SIGINT`);
-    try { process.kill(l, "SIGINT"); } catch { /* gone */ }
-    await waitExit(l, 10_000);
+  // A busy port can belong to a different session, especially after a failed
+  // start. Wait for our daemon's children, but never signal by port alone.
+  if (pid > 0) {
+    for (let i = 0; i < 20 && PORTS.some((p) => listeners(p).length); i++) await sleep(500);
   }
   if (existsSync(socket)) notes.push(`socket ${socket} still exists`);
   return notes;

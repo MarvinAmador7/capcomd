@@ -3,7 +3,7 @@
 //   up                       start the second daemon and the persistent test bundle (once; idempotent)
 //   run [file|@tag|--grep re|--changed|--shots|--no-reset]   run tests against the warm session
 //   swap [executable|.app]   hot-swap a new build into the test bundle (default: the debug build's executable)
-//   watch [run args]         on a source change: incremental swift build (one at a time), swap, rerun   (--once: one cycle)
+//   watch [run args]         on a source change: incremental Rune build (one at a time), swap, rerun   (--once: one cycle)
 //   shot [screen]            relaunch the test copy at a screen: one screenshot + the accessibility tree
 //   reset                    put the daemon, fixtures and the copy's preferences back, without restarting
 //   live [--stdio]           print the .mcp.json entry (or, with --stdio, serve `e2e mcp` on the test copy)
@@ -46,7 +46,7 @@ async function main(argv: string[]): Promise<number> {
     case "run": return runTests(rest, log);
     case "swap": {
       const s = await up(log);
-      const from = rest[0] ?? join(APP_PKG, ".build", "debug", "CapcomdApp");
+      const from = rest[0] ?? join(APP_PKG, "target", "debug", "CapcomdApp");
       const r = swapBundle(s.bundlePath, from);
       console.log(`swap: ${r.changed ? "swapped" : "nothing to do"} in ${r.ms} ms (${r.detail})`);
       return 0;

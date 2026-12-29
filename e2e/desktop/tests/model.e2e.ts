@@ -14,14 +14,8 @@ import { appWindow, maybeShot, openConnected, type Screen } from './support.ts';
 const TOLERANCE = 1; // points: the rounding of a frame
 
 async function rowsExtent(screen: Screen) {
-  const rows = appWindow(screen).getByRole('group', 'Planner model').getByRole('button');
-  const n = await rows.count();
-  expect(n).toBeGreaterThan(0);
-  let left = Infinity, right = -Infinity;
-  for (let i = 0; i < n; i++) {
-    const b = (await rows.nth(i).boundingBox())!;
-    left = Math.min(left, b.x); right = Math.max(right, b.x + b.width);
-  }
+  const list = (await appWindow(screen).getByTestId('model-list').boundingBox())!;
+  const [left, right] = [list.x, list.x + list.width];
   return { left, right };
 }
 
@@ -35,19 +29,25 @@ async function expectEffortInsideMenu(screen: Screen) {
 }
 
 test('the model menu is available and offers Claude Code and Codex with an Effort control', { tags: ['model'] }, async ({ app, screen }) => {
-  await openConnected(app, screen);
+  await openConnected(app, screen, { project: 'plain' });
   const chip = modelChip(screen);
   await expect(chip).toBeEnabled();
+  const trigger = (await chip.boundingBox())!;
   await chip.tap();
-  const menu = appWindow(screen).getByRole('group', 'Planner model');
+  const menu = appWindow(screen).getByRole('dialog', 'Planner model');
   await expect(menu.getByRole('heading', 'Claude Code')).toBeVisible();
   await expect(menu.getByRole('heading', 'Codex')).toBeVisible();
   await effortControl(screen);
+  const card = (await menu.boundingBox())!;
+  expect(Math.abs(card.width - 340)).toBeLessThanOrEqual(TOLERANCE);
+  expect(Math.abs(card.x + card.width - trigger.x - trigger.width)).toBeLessThanOrEqual(TOLERANCE);
+  // The goal box sits at the bottom of the window, so the menu opens upwards.
+  expect(Math.abs(trigger.y - card.y - card.height - 6)).toBeLessThanOrEqual(TOLERANCE);
 });
 
 // Claude Code: Auto, Low, Medium, High, Extra high, Max.
 test("Claude Code's Effort control (six choices) fits inside the model menu", { tags: ['model'] }, async ({ app, screen }) => {
-  await openConnected(app, screen);
+  await openConnected(app, screen, { project: 'plain' });
   await modelChip(screen).tap();
   const { role, locator } = await effortControl(screen);
   if (role === 'radiogroup') await expect(locator.getByRole('radio')).toHaveCount(6);
@@ -57,7 +57,7 @@ test("Claude Code's Effort control (six choices) fits inside the model menu", { 
 
 // Whatever form the control takes, all six choices are there to pick (a pop-up that fits must still list every level).
 test("Claude Code's Effort control lists Auto, Low, Medium, High, Extra high and Max", { tags: ['model'] }, async ({ app, screen }) => {
-  await openConnected(app, screen);
+  await openConnected(app, screen, { project: 'plain' });
   const win = appWindow(screen);
   await modelChip(screen).tap();
   const { role, locator } = await effortControl(screen);
@@ -73,7 +73,7 @@ test("Claude Code's Effort control lists Auto, Low, Medium, High, Extra high and
 });
 
 test("Claude Code's Effort control can pick Max, whatever form it takes", { tags: ['model'] }, async ({ app, screen }) => {
-  await openConnected(app, screen);
+  await openConnected(app, screen, { project: 'plain' });
   const win = appWindow(screen);
   await modelChip(screen).tap();
   const { role, locator } = await effortControl(screen);
@@ -90,14 +90,43 @@ test("Claude Code's Effort control can pick Max, whatever form it takes", { tags
 
 // Codex: Minimal, Low, Medium, High (no Auto).
 test("Codex's Effort control (four choices) fits inside the model menu", { tags: ['model'] }, async ({ app, screen }) => {
-  await openConnected(app, screen);
+  await openConnected(app, screen, { project: 'plain' });
   const win = appWindow(screen);
   await modelChip(screen).tap();
-  await win.getByRole('button', /^GPT-5\.6/).tap(); // picking a model closes the menu
+  await win.getByTestId('model-list').getByText(/^GPT-5\.6/).first().tap(); // picking a model closes the menu
   await expect(modelChip(screen)).toHaveAccessibleName(/Codex/);
   await modelChip(screen).tap();
   const { role, locator } = await effortControl(screen);
   if (role === 'radiogroup') await expect(locator.getByRole('radio')).toHaveCount(4);
   await maybeShot(app, 'effort-codex');
   await expectEffortInsideMenu(screen);
+});
+
+test('the planner menu accepts arrow keys and returns to the same draft', { tags: ['model'] }, async ({ app, screen, desktop }) => {
+  await openConnected(app, screen, { project: 'plain' });
+  const win = appWindow(screen);
+  const goal = win.getByTestId('goal');
+  await goal.fill('Keep my draft');
+  await modelChip(screen).tap();
+  const menu = win.getByRole('dialog', 'Planner model');
+  await menu.waitFor();
+  await desktop.keyboard.press('ArrowRight');
+  await expect(menu.getByRole('radio', 'Low')).toBeChecked();
+  await desktop.keyboard.press('ArrowDown');
+  await desktop.keyboard.press('Enter');
+  await expect(modelChip(screen)).toHaveAccessibleName(/Sonnet 5\.5, Low effort/);
+  await modelChip(screen).tap();
+  await menu.waitFor();
+  // The caret is in the search: words narrow the list and Return takes the best match.
+  for (const letter of 'gpt') await desktop.keyboard.press(letter);
+  await expect(menu.getByText(/^Sonnet/)).toHaveCount(0);
+  await maybeShot(app, 'model-search');
+  await desktop.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(modelChip(screen)).toHaveAccessibleName(/Codex/);
+  await modelChip(screen).tap();
+  await menu.waitFor();
+  await desktop.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(goal).toHaveValue('Keep my draft');
 });
