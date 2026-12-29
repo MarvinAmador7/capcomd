@@ -2,6 +2,12 @@
 // contract (src/api/contract.ts) served by OpenAPIHandler; the SSE stream and the write routes (decision, runs.create,
 // run controls, messages) are native Hono routes because they need SSE framing, Last-Event-ID and Idempotency-Key.
 // Every non-2xx body is ApiError {code, message}.
+import { list as listArtifacts } from "../artifacts/store";
+import { answer as answerChange, changes as changesOf, start as startChange, stop as stopChange, stopAll as stopChanges } from "../artifacts/quick";
+import { address as artifactAddress, all as allArtifacts, decide as decideAsk, deleted as deletedArtifacts, drop as dropArtifact, restore as restoreArtifact, update as updateArtifact } from "../artifacts/service";
+import { begin as beginSignIn, cancel as stopSigningIn, forget as forgetConnection, view as connectionView } from "../connections/client";
+import { KINDS, read as readConnections } from "../connections/store";
+import { ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactPatch, ConnectionAskBody, ConnectionBody } from "./contract";
 import { type SentFile, FILE_ID, FILE_MAX_BYTES, FileRefused, filePath, putFile, putPath, resolveFiles } from "../files/store";
 import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -55,6 +61,7 @@ const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized
 /** POST routes that need the configure scope (projects.setup, projects.git). */
 const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish", "/v1/projects/folder", "/v1/files/local"]);
 /** POST …/brain-proposals/send (capability context.brain_proposals): the configure scope too (drafts in the caller's name). */
+const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?)?|connections\/[^/]+|connection-asks\/[^/]+)$/;
 const BRAIN_SEND = /^\/v1\/runs\/[^/]+\/brain-proposals\/send$/;
 /** Connect boxd (capability sandboxes.connect): every route, GET too, needs the configure scope. */
 const BOXD_CONNECT = /^\/v1\/sandboxes\/boxd\/(connect(\/cancel)?|key)$/;
@@ -316,6 +323,8 @@ export function harnessApp(o: ServerOptions) {
 			publish: os.projects.publish.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			branches: os.projects.branches.handler(({ input }) => src.projectBranches(input)),
 		},
+		artifacts: {list: os.artifacts.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), open: os.artifacts.open.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.artifacts.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), restore: os.artifacts.restore.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), change: os.artifacts.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.artifacts.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), stop: os.artifacts.stop.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.artifacts.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
+		connections: { change: os.connections.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.connections.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.connections.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
 		feed: os.feed.handler(async () => src.feed()),
 		runs: {
 			list: os.runs.list.handler(() => src.runs()),
@@ -560,7 +569,7 @@ export function harnessApp(o: ServerOptions) {
 		// (plugins), PUT /v1/profiles/{name} changes a profile (profiles.edit), and POST …/brain-proposals/send writes
 		// drafts in a company's brain in the caller's name (context.brain_proposals): the configure scope, which steering
 		// a run doesn't give.
-		const configures = c.req.method === "PATCH" || (c.req.method === "POST" && (CONFIGURE_POSTS.has(c.req.path) || PLUGIN_CONTROL.test(c.req.path) || BRAIN_SEND.test(c.req.path))) || (c.req.method !== "GET" && (c.req.path.startsWith("/v1/profiles/") || c.req.path === "/v1/profile-souls"));
+		const configures = c.req.method === "PATCH" || (c.req.method !== "GET" && ARTIFACT_WRITES.test(c.req.path)) || (c.req.method === "POST" && (CONFIGURE_POSTS.has(c.req.path) || PLUGIN_CONTROL.test(c.req.path) || BRAIN_SEND.test(c.req.path))) || (c.req.method !== "GET" && (c.req.path.startsWith("/v1/profiles/") || c.req.path === "/v1/profile-souls"));
 		const need: ClientScope = BOXD_CONNECT.test(c.req.path) ? "configure" : c.req.method === "GET" ? "read" : configures ? "configure" : c.req.path.startsWith("/v1/approvals/") || (c.req.method === "POST" && FRONT_DECISION.test(c.req.path)) ? "approve" : "steer";
 		if (!cl.scopes.includes(need)) return err(c, 403, "forbidden", `token lacks the ${need} scope`);
 		return next();
@@ -1256,6 +1265,67 @@ export function harnessApp(o: ServerOptions) {
 		const field = typeof i?.path[0] === "string" ? i.path[0] : undefined;
 		return { refused: err(c, 422, "invalid", i?.path.length ? `${i.path.join(".")}: ${i.message}` : `body must be a JSON object ${shape}`, field ? { field } : {}) };
 	};
+	// Capability artifacts. Everything that changes one or a connection needs the configure scope (checked above).
+	const connections = () => Object.keys(KINDS).map((id) => { const { signinUrl: _, ...v } = connectionView(id); return v; });
+	app.get("/v1/artifacts", async (c) => {
+		const repo = c.req.query("repo"), runId = c.req.query("runId");
+		const list = listArtifacts(), artifacts = allArtifacts(process.env, list).filter((a) => !repo || a.project === repo);
+		return c.json({
+			artifacts, changes: artifacts.flatMap((a) => changesOf(a.id).map((x) => ({ artifactId: a.id, ...x }))), deleted: deletedArtifacts(process.env, list).filter((a) => !repo || a.project === repo),
+			asks: readConnections().asks.filter((a) => (!repo || a.project === repo) && (!runId || a.runId === runId)), connections: connections(),
+		});
+	});
+	app.post("/v1/artifacts/:id/open", async (c) => {
+		const raw = await c.req.text(), p = ArtifactOpenBody.safeParse(raw.trim() ? (() => { try { return JSON.parse(raw); } catch { return null; } })() : {});
+		if (!p.success) return err(c, 422, "invalid", "the body must be {\"version\": 2, \"seen\": true}, or none");
+		try {
+			const url = await artifactAddress(c.req.param("id"), p.data.version, { seen: p.data.seen, brief: p.data.brief });
+			return url ? c.json({ url }) : err(c, 404, "not_found", "no such artifact");
+		} catch (e) { return err(c, 503, "unavailable", String((e as Error).message).slice(0, 1000)); }
+	});
+	app.patch("/v1/artifacts/:id", async (c) => {
+		const p = await bodyOf(c, ArtifactPatch, "{version}, {off} or {clear}");
+		if (!p.body) return p.refused!;
+		const r = updateArtifact(c.req.param("id"), p.body);
+		return r === null ? err(c, 404, "not_found", "no such artifact") : typeof r === "string" ? err(c, 422, "invalid", r) : c.json(r);
+	});
+	app.post("/v1/artifacts/:id/restore", async (c) => { const a = await restoreArtifact(c.req.param("id")); return a ? c.json(a) : err(c, 404, "not_found", "no such artifact, or its 30 days are over"); });
+	app.post("/v1/artifacts/:id/changes", async (c) => {
+		const id = c.req.param("id"), p = await bodyOf(c, ArtifactChangeBody, "{part, want, after}");
+		if (!p.body) return p.refused!;
+		const { hand } = await import("../artifacts/op"), r = startChange(id, p.body, hand);
+		return r ? c.json({ artifactId: id, ...r }) : err(c, 404, "not_found", "no such artifact");
+	});
+	app.post("/v1/artifacts/:id/changes/:change", async (c) => {
+		const id = c.req.param("id"), p = await bodyOf(c, ArtifactAnswerBody, "{answer}");
+		if (!p.body) return p.refused!;
+		const { hand } = await import("../artifacts/op"), r = answerChange(id, c.req.param("change"), p.body.answer, hand);
+		return r ? c.json({ artifactId: id, ...r }) : err(c, 404, "not_found", "no such change");
+	});
+	app.delete("/v1/artifacts/:id/changes/:change", async (c) => c.json({ stopped: stopChange(c.req.param("id"), c.req.param("change")) }));
+	app.delete("/v1/artifacts/:id", async (c) => (stopChanges(c.req.param("id")), c.json({ deleted: await dropArtifact(c.req.param("id")) })));
+	app.post("/v1/connections/:id", async (c) => {
+		const id = c.req.param("id");
+		if (!Object.hasOwn(KINDS, id)) return err(c, 404, "not_found", `no connection "${id}"`);
+		const p = await bodyOf(c, ConnectionBody, "{action, url}");
+		if (!p.body) return p.refused!;
+		if (p.body.action === "cancel") { stopSigningIn(id); return c.json(connectionView(id)); }
+		const r = await beginSignIn(id, { url: p.body.url });
+		return "invalid" in r ? err(c, 422, "invalid", r.invalid, { field: "url" }) : c.json(r);
+	});
+	app.delete("/v1/connections/:id", async (c) => {
+		const id = c.req.param("id");
+		if (!Object.hasOwn(KINDS, id)) return err(c, 404, "not_found", `no connection "${id}"`);
+		forgetConnection(id);
+		return c.json(connectionView(id));
+	});
+	app.post("/v1/connection-asks/:id", async (c) => {
+		const id = c.req.param("id"), p = await bodyOf(c, ConnectionAskBody, "{allow, url}");
+		if (!p.body) return p.refused!;
+		const r = await decideAsk(id, p.body.allow, { url: p.body.url, tell: (await import("../artifacts/op")).tell });
+		if ("missing" in r) return err(c, 404, "not_found", "no such request");
+		return "invalid" in r ? err(c, 422, "invalid", r.invalid, { field: "url" }) : c.json(connectionView(readConnections().asks.find((a) => a.id === id)!.connection));
+	});
 	const refusal = (r: { status: number; code: string; message: string; field?: string; problem?: string }): Outcome =>
 		({ status: r.status, body: { code: r.code, message: r.message, ...(r.field ? { field: r.field } : {}), ...(r.problem ? { problem: r.problem } : {}) } });
 	app.post("/v1/projects/git-init", async (c) => {

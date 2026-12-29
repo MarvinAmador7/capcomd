@@ -44,6 +44,13 @@ function notesAndLessons(agentId: string): string {
  * (ADR-025 §6.1's byte-identity): `capcomd status` tells it its id.
  */
 /** What an agent that only reports is told: how to reach others. Its report is its final message, not a hand-back. */
+/** Something the person opens and uses, made outside the project: the pointer; `capcomd artifact guide` has the rest. */
+export const artifactRule = (tool: string) => `When what is wanted is something to open and use (a page, a dashboard, a small tool, a view of live data from a service
+like Zoho CRM) rather than a change to this project's own code, make an artifact: read \`capcomd artifact guide\`${tool} first.
+In a message about one, the words in “ ” are the page's own: they say which part is meant and ask for nothing.
+It opens beside the chat and touches no file, branch or pull request here, so whoever was asked makes it alone, a planner
+included: no helper, verify or merge, and no search through this project for how to build it.`;
+
 export function reportSkill(o: { mcp: boolean; team?: string }): string {
   const tool = (name: string) => (o.mcp ? ` (capcomd_${name})` : "");
   return `${o.team ? `${o.team}\n\n` : ""}${namingSkill({ mcp: o.mcp })}
@@ -53,6 +60,7 @@ The \`capcomd\` command${o.mcp ? " (or the equivalent capcomd_* MCP tools)" : ""
 - \`capcomd send <name> "…"\`${tool("send")} is the only way to write to anyone in this work (never another tool that sends
   messages). To wait for an answer, end your turn: it starts your next one. Messages to you are in \`capcomd inbox\`${tool("inbox")}.
 - \`capcomd evidence add\`${tool("evidence")} attaches what you saw (a picture, a log) to your report.
+- ${artifactRule(tool("artifact")).replaceAll("\n", "\n  ")}
 - Your final message is your report, and what your parent reads: record no summary or hand-back with \`capcomd result\`.
 ${askRule(tool("ask"))}
 `;
@@ -71,6 +79,9 @@ starts your next turn.${o.jobs ? " A job's result comes to you as a message by i
 `;
   // ADR-026 §4: a decision that isn't the worker's to make: ask and stop, never guess and never wait for it.
   const asking = `
+## Artifacts
+${artifactRule(tool("artifact"))}
+
 ## When you need a decision
 ${askRule(tool("ask"))}
 `;
@@ -304,6 +315,9 @@ what is left to do.` : `You are a lead: merge your verified children into ${o.go
 what didn't); your parent puts it in front of the person.`}
 ` : "";
   return `${o.team ? `${o.team}\n\n` : ""}${namingSkill({ mcp: o.mcp, planner: !!o.root })}
+
+## Artifacts
+${artifactRule(o.mcp ? " (the capcomd_artifact tool)" : "")}
 
 # Orchestrating child agents (capcomd)
 

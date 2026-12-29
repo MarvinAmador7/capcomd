@@ -1,0 +1,8 @@
+import type { ZodType } from 'zod'
+export { z } from 'zod'
+export type Caller = { kind: 'person' | 'agent'; name: string }
+type Run = (input: any, uses: any) => unknown
+/** Something the page shows. It runs each time the page is opened or refreshed. */
+export const view = (v: { about: string; run: Run }) => ({ ...v, kind: 'view' as const })
+/** Something a person or an agent can do. */
+export const action = (a: { about: string; input?: ZodType; run: Run }) => ({ ...a, kind: 'action' as const })

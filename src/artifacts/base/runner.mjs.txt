@@ -1,0 +1,17 @@
+// Serves one built artifact on a socket, to whoever has its key: capcomd.
+import { rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+const out = process.env.ARTIFACT_OUT, socket = process.env.ARTIFACT_SOCKET, key = process.env.DOOR_TOKEN
+// capcomd holds the other end: when it goes, however it goes, so does this.
+;(async () => { try { for await (const _ of Bun.stdin.stream()); } catch {} rmSync(dirname(socket), { recursive: true, force: true }); process.exit(0) })()
+const app = (await import(join(out, 'server/server.js'))).default
+Bun.serve({ unix: socket, idleTimeout: 120, async fetch(request) {
+  if (request.headers.get('x-door') !== key) return new Response('not found', { status: 404 })
+  const { pathname } = new URL(request.url)
+  if (pathname.startsWith('/assets/') && !pathname.includes('..')) {
+    const file = Bun.file(join(out, 'client', pathname))
+    if (await file.exists()) return new Response(file)
+  }
+  return app.fetch(request)
+} })
+console.log('ready')

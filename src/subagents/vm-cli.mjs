@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 
 const DIR = process.env.CAPCOMD_RPC_DIR || "/tmp/capcomd-rpc";
@@ -196,6 +196,9 @@ export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is
         With --say "<one to three sentences>" on a team: your message in the thread, beside the report
   evidence add <file> --summary "<one line: what it shows>" [--name N]   attach a file that proves your work (a screenshot, a
         log; at most 4 MB); the person sees an image itself, on your task
+  artifact guide   how to make something the person opens and uses (a page, a dashboard, a small tool); read it first
+  artifact make <folder> [--id ID] [--name N] [--note "<what changed>"] | get <id> <folder> | list
+  artifact connect <service> --why "<what for>" | read <service> [tool] [--args JSON] | use <id> <name> [--args JSON]
   task schema [verb] | work [--brief] [--next ACTION] [--since-seq N] | show|history <wrk-id> | wait <wrk-id> --since-seq N [--wake]
        For verify.handbacks, return each owned output, revision and submission in handbacks before integration verification.
        work and show list submit.required per outcome. Complete submit.data and pass --epoch E separately.
@@ -354,6 +357,16 @@ export function toCall(argv) {
       if (pos.shift() !== "add" || !pos[0] || typeof fl.summary !== "string" || fl.summary === "true") usage('evidence add <file> --summary "<one line: what it shows>"');
       return { op: "evidence", args: exhibit(pos[0], fl.summary, fl.name) };
     }
+    case "artifact": {
+      const action = pos.shift() ?? "guide", str = (v) => (typeof v === "string" && v !== "true" ? v : undefined);
+      if (action === "guide" || action === "list") return { op: "artifact", args: { action } };
+      if (action === "make") { if (!pos[0]) usage("artifact make <folder>"); return { op: "artifact", args: { action, files: folder(pos[0]), id: str(fl.id), name: str(fl.name), note: str(fl.note) } }; }
+      if (action === "get") { if (!pos[0] || !pos[1]) usage("artifact get <id> <folder>"); return { op: "artifact", args: { action, id: pos[0] }, saveTo: pos[1] }; }
+      if (action === "connect") { if (!pos[0] || !str(fl.why)) usage('artifact connect <service> --why "<what for>"'); return { op: "artifact", args: { action, service: pos[0], why: fl.why } }; }
+      if (action === "read") { if (!pos[0]) usage("artifact read <service> [tool] [--args JSON]"); return { op: "artifact", args: { action, service: pos[0], tool: pos[1], input: json(fl.args, "--args") } }; }
+      if (action === "use") { if (!pos[0] || !pos[1]) usage("artifact use <id> <name> [--args JSON]"); return { op: "artifact", args: { action, id: pos[0], name: pos[1], input: json(fl.args, "--args") } }; }
+      return usage("artifact guide|make|get|list|connect|read|use");
+    }
     case "kv": {
       const action = pos.shift();
       if (action === "get" || action === "del") return { op: "kv", args: { action, k: pos[0], ...(fl.expect !== undefined ? { expect: Number(fl.expect) } : {}) } };
@@ -412,6 +425,23 @@ function exhibit(file, summary, name) {
   try { if (!bytes.includes(0)) text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { /* not text */ }
   const safe = String(name ?? file.split("/").pop()).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 120) || "file";
   return { name: safe, summary: String(summary).slice(0, 240), mediaType: text === null ? "application/octet-stream" : "text/plain", ...(text === null ? { data: bytes.toString("base64") } : { text }) };
+}
+
+/** The files of an artifact's folder: text as text, a picture in base64. */
+function folder(dir) {
+  let names;
+  try { names = readdirSync(dir, { recursive: true, withFileTypes: true }); } catch { usage(`artifact: can't read the folder ${dir}`); }
+  const files = names.filter((f) => f.isFile()).map((f) => join(f.parentPath ?? f.path, f.name)).map((p) => ({ p, path: p.slice(join(dir, "/").length) })).filter(({ path }) => !path.split("/").some((x) => x.startsWith(".") || x === "node_modules"));
+  if (files.length > 60) usage(`artifact: ${dir} has ${files.length} files: give it a folder of its own`);
+  return files.map(({ p, path }) => {
+    const bytes = readFileSync(p);
+    try { if (!bytes.includes(0)) return { path, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; } catch { /* not text */ }
+    return { path, data: bytes.toString("base64") };
+  });
+}
+function saveFiles(dir, files) {
+  for (const f of files) { const p = join(dir, f.path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, f.text ?? Buffer.from(f.data, "base64")); }
+  return files.map((f) => f.path);
 }
 
 /** A file a question is about, or its lines (`path:40-60`, `path:12`). */
@@ -512,6 +542,7 @@ export const TOOLS = [
   ["job_kill", "Stop one of your background jobs (SIGTERM, then SIGKILL after 5 s).", S({ job: str, reason: str }, ["job"])],
   ["inspect", "Everything about one agent: record, children, awaits, VM, logs, events.", S({ agent: str, tail: num }, ["agent"])],
   ["logs", "Tail an agent's logs (fenced).", S({ agent: str, tail: num }, ["agent"])],
+  ["artifact", "Make something the person opens and uses beside the chat (a page, a dashboard, a small tool), with live data if it needs it. It isn't a change to the project. action: guide (read it first: what to write), make (files: [{path, text}]; id to change one, note: what changed), get (id: its files), list, connect (service, why: asks the person to let the project read it; end your turn when it answers `asked`), read (service: what can be read; with tool and input: tries it), use (id, name, input: runs one of its views or actions).", S({ action: str, files: { type: "array", items: S({ path: str, text: str }, ["path", "text"]) }, id: str, name: str, note: str, service: str, why: str, tool: str, input: { type: "object" } }, ["action"])],
   ["evidence", "Attach a file that proves your work: a screenshot of what you changed, a log. The person sees an image itself, on your task. file: its path; summary: one line, what it shows. At most 4 MB.", S({ file: str, summary: str, name: str }, ["file", "summary"])],
   ["heartbeat", "Report progress (keeps you from being flagged stuck).", S({ note: str })],
   ["result", "Declare your result before you exit: your typed hand-back (`handback`, handback@1: checked before it is recorded; a payload that doesn't fit is refused with what to fix) or a `summary` in prose; say: your message in the team's thread, one to three sentences; artifacts, data.", S({ handback: HANDBACK_SCHEMA, schema: str, summary: str, say: str, artifacts: { type: "array", items: S({ name: str, ref: str }) }, data: {} })],
@@ -570,6 +601,7 @@ async function main() {
   else if (c.op === "merge") r = await mergeCall(c.args);
   else if (c.wake) r = noteWake(await call(c.op, c.args));
   else if (c.killJob) r = dropJobWakes(await call(c.op, c.args), c.killJob);
+  else if (c.saveTo) { r = await call(c.op, c.args); if (r.ok) r = { ok: true, result: { ...r.result, files: saveFiles(c.saveTo, r.result.files), folder: c.saveTo } }; }
   else r = c.loop ? await awaitLoop(c.op, c.args) : c.verifyLoop ? await verifyLoop(c.args) : c.checkLoop ? await checkLoop(c.args) : await call(c.op, c.args);
   console.log(JSON.stringify(r.ok ? { ok: true, ...(r.result && typeof r.result === "object" ? r.result : { result: r.result }) } : { ok: false, error: r.error }));
   return exitFor(r);

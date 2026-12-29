@@ -1,0 +1,12 @@
+import { createFileRoute } from '@tanstack/react-router'
+// How capcomd and agents use the same actions the page has.
+export const Route = createFileRoute('/actions/$name')({
+  server: { handlers: { POST: async ({ request, params }) => {
+    const { run, list, views } = await import('../sdk/server')
+    if (request.headers.get('x-capcomd') !== process.env.DOOR_TOKEN) return Response.json({ error: 'not found' }, { status: 404 })
+    try {
+      const { input, caller } = await request.json()
+      return Response.json({ value: params.name === '@list' ? list() : params.name === '@views' ? await views(caller) : await run(params.name, input, caller) })
+    } catch (e: any) { return Response.json({ error: String(e?.message ?? e), code: e?.code }, { status: 400 }) }
+  } } },
+})

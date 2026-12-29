@@ -1,0 +1,39 @@
+import * as actions from '@artifact/actions'
+import manifest from '@artifact/artifact.json'
+import type { Caller } from './index'
+
+// The page's only way out: one door, which holds the sign-ins and checks what was allowed.
+async function door(what: string, method: string, args: unknown[]) {
+  const r = await fetch(`${process.env.DOOR}/${what}/${encodeURIComponent(method)}`, { method: 'POST', headers: { authorization: `Bearer ${process.env.DOOR_TOKEN}` }, body: JSON.stringify(args) })
+  const j = await r.json() as any
+  if (!r.ok) throw Object.assign(new Error(j.error), { code: j.code })
+  return j.value
+}
+const uses = (caller: Caller) => ({
+  caller,
+  data: { get: (k: string) => door('data', 'get', [k]), put: (k: string, v: unknown) => door('data', 'put', [k, v]), delete: (k: string) => door('data', 'delete', [k]) },
+  ...Object.fromEntries(Object.keys((manifest as any).needs ?? {}).filter((n) => n !== 'data').map((n) => [n, { call: (tool: string, args: unknown = {}) => door(n, tool, [args]) }])),
+})
+const all = () => Object.entries(actions as Record<string, any>).filter(([, a]) => a?.kind)
+export async function run(name: string, input: unknown, caller: Caller) {
+  const a = all().find(([n]) => n === name)?.[1]
+  if (!a) throw new Error(`no action "${name}"`)
+  return a.run(a.input ? a.input.parse(input) : input, uses(caller))
+}
+/** Every view's value. One that fails keeps the last value it had, and says so. */
+export async function views(caller: Caller) {
+  const out: Record<string, any> = {}
+  await Promise.all(all().filter(([, a]) => a.kind === 'view').map(async ([name, a]) => {
+    try {
+      const value = (await a.run(undefined, uses(caller))) ?? null
+      out[name] = { value }
+      await door('@page', 'keep', [name, value])
+    } catch (e: any) {
+      const last = await door('@page', 'last', [name]).catch(() => null)
+      out[name] = { ...(last ?? { value: null, missing: true }), error: String(e?.message ?? e), code: e?.code }
+    }
+  }))
+  await door('@page', 'drawn', [Object.fromEntries(Object.entries(out).filter(([, v]) => v.error).map(([n, v]) => [n, { error: v.error, code: v.code, missing: !!v.missing }]))]).catch(() => {})
+  return out
+}
+export const list = () => all().map(([name, a]) => ({ name, kind: a.kind, about: a.about, input: !!a.input }))

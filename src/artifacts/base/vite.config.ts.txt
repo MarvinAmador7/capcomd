@@ -1,0 +1,22 @@
+import { defineConfig } from 'vite'
+import { tanstackStart } from '@tanstack/react-start/plugin/vite'
+import react from '@vitejs/plugin-react'
+const source = process.env.ARTIFACT_SOURCE!, here = import.meta.dirname
+export default defineConfig({
+  logLevel: 'warn',
+  cacheDir: process.env.ARTIFACT_OUT + '/.vite',
+  build: { outDir: process.env.ARTIFACT_OUT, emptyOutDir: true },
+  ssr: { noExternal: true },
+  resolve: {
+    alias: [
+      { find: 'capcomd/artifact/ui', replacement: here + '/src/sdk/ui.tsx' },
+      { find: 'capcomd/artifact', replacement: here + '/src/sdk/index.ts' },
+      { find: '@artifact', replacement: source },
+      // What an artifact imports by name comes from here: its own folder has no packages.
+      ...['react', 'react-dom', 'zod'].map((name) => ({ find: new RegExp(`^${name}(/.*)?$`), replacement: here + `/node_modules/${name}$1` })),
+    ],
+    dedupe: ['react', 'react-dom'],
+  },
+  server: { fs: { allow: [here, source] } },
+  plugins: [tanstackStart(), react()],
+})

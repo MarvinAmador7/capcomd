@@ -401,6 +401,10 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const r = await addExhibit(openStore(stateDir()), run, { ...body.data, mediaType: media }, c.sub);
       return { evidenceId: r.evidenceId, name: r.artifacts[0]!.name, mediaType: r.artifacts[0]!.mediaType };
     }
+    case "artifact": {
+      const { artifactOp } = await import("../artifacts/op");
+      return artifactOp(run, c.sub, args);
+    }
     case "kv": {
       const action = String(args.action ?? "get"), k = String(args.k ?? "");
       if (action !== "get" && action !== "list" && RESERVED_KV.some((p) => k.startsWith(p))) deny(`kv key "${k}" is reserved for the orchestrator`, `Don't write keys starting with ${RESERVED_KV.join(", ")}.`);

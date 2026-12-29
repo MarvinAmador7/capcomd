@@ -934,6 +934,46 @@ export const RunArchive = z.object({
 const WRITE_DOC = "Needs the steer scope. `Idempotency-Key` (8-200 chars) is scoped to the calling client and kept 24h: same key + same request: 200 with the first result (replay); " +
 	"same key on a different request (another route, run, agent or body): 409 `idempotency_conflict`. Errors: 404 `not_found` (unknown run or agent), 409 `conflict` (state), 422 `invalid`.";
 
+// Capability artifacts (src/artifacts, src/connections).
+export const ArtifactVersion = z.object({ n: z.number().int(), at: Timestamp, note: z.string().nullable().describe("What changed, in the words of the agent that made it"), runId: z.string() });
+export const Artifact = z.object({
+	id: z.string(), name: z.string(), project: z.string().describe("The project's folder"),
+	runId: z.string().describe("The thread it was last made in"), agentId: z.string(), createdAt: Timestamp, changedAt: Timestamp,
+	version: z.number().int().describe("The version people open"), kind: z.enum(["page", "app"]).describe("page: plain files; app: live data or actions"),
+	versions: z.array(ArtifactVersion).describe("Newest first"),
+	uses: z.array(z.object({ id: z.string(), name: z.string(), on: z.boolean() })).describe("The services it reads; `on: false`: a person turned it off for this artifact"),
+	keeps: z.number().int().describe("How many things it remembers"),
+	fresh: Timestamp.nullable().describe("When everything on it was last read from its services; null: never, or it reads nothing"),
+	problem: z.object({ code: z.enum(["signin", "away", "broken"]), message: z.string(), missing: z.boolean().describe("Part of it has nothing to show, not even what it had last") }).nullable().describe("What went wrong the last time it was opened: signin: the service signed out; away: the service didn't answer; broken: anything else"),
+	seen: z.object({ version: z.number().int(), at: Timestamp }).nullable().describe("The newest version a person has had open, and when they last did; null: nobody has"),
+	deletedAt: Timestamp.nullable().describe("When a person deleted it: it can be put back for 30 days"),
+});
+export const Connection = z.object({
+	id: z.string(), name: z.string(), reads: z.string().describe("What it lets a project do, for a person"), where: z.string().describe("Where a person finds its link"),
+	state: z.enum(["off", "waiting", "on", "signed-out"]).describe("waiting: a person is signing in"),
+	known: z.boolean().describe("Its link is saved: signing in needs none"), projects: z.array(z.string()).describe("The projects that may read it"),
+	signinUrl: z.string().optional().describe("The page to sign in on: only in the answer to a request that started it"),
+	error: z.string().optional().describe("Why the last sign-in didn't work"), connectedAt: Timestamp.optional(),
+});
+export const ConnectionAsk = z.object({ id: z.string(), connection: z.string(), runId: z.string(), agentId: z.string(), project: z.string(), why: z.string(), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]) });
+export const ArtifactChange = z.object({
+	artifactId: z.string(), id: z.string(), part: z.object({ where: z.string(), words: z.string() }).nullable().describe("The part it is about; null: the whole page"), want: z.string(), at: z.string(),
+	state: z.enum(["waiting", "working", "asking", "handed", "done", "failed"]).describe("waiting: for another change of the same part; asking: `ask` wants an answer; handed: it was too big, and whoever made the artifact has it in its thread"),
+	says: z.string().nullable().describe("What is being done, then what was, in a few words"),
+	ask: z.object({ question: z.string(), answers: z.array(z.string()) }).nullable(), version: z.number().int().nullable().describe("The version it is in"), endedAt: z.string().nullable(),
+}).describe("A small change asked for on the page itself: several run at once, each lands when it is ready. A done one is listed for ten minutes");
+export const Artifacts = z.object({ changes: z.array(ArtifactChange), artifacts: z.array(Artifact), deleted: z.array(Artifact).describe("Deleted in the last 30 days, the last one first"), asks: z.array(ConnectionAsk), connections: z.array(Connection) });
+export const ArtifactsQuery = z.object({ repo: z.string().optional().describe("Only this project's"), runId: z.string().optional().describe("Only this thread's requests") });
+export const ArtifactPatch = z.object({ version: z.number().int().positive().optional().describe("Make this version the one people open"), off: z.array(z.string()).optional().describe("The services it may not read"), clear: z.literal(true).optional().describe("Forget what it remembers") }).strict();
+export const ArtifactOpenBody = z.object({ version: z.number().int().positive().optional(), seen: z.literal(true).optional().describe("A person has it in front of them: `seen` says so from now on"), brief: z.literal(true).optional().describe("Only for a look, such as a picture: it closes soon after") }).strict();
+export const ArtifactChangeBody = z.object({ part: z.object({ where: z.string().min(1).max(1000), words: z.string().max(400) }).optional().describe("The part pressed: a CSS selector in the page, and its words"), want: z.string().trim().min(1).max(4000), after: z.string().optional().describe("The change this one corrects: \"not quite\"") }).strict();
+export const ArtifactAnswerBody = z.object({ answer: z.string().trim().min(1).max(4000) }).strict();
+export const ConnectionAskBody = z.object({ allow: z.boolean(), url: z.string().max(4000).optional().describe("The service's link, when it isn't known") }).strict();
+export const ConnectionBody = z.object({ action: z.enum(["connect", "cancel"]), url: z.string().max(4000).optional() }).strict();
+const ARTIFACTS_DOC = "Capability artifacts. What agents made to be opened and used (a page, a dashboard, a small tool), oldest first, the services they read and the agents' requests to read one. An artifact belongs to a project, not to its repository.";
+const ARTIFACT_OPEN_DOC = "Open an artifact on this machine: an address on 127.0.0.1 with a key in it, good while it is open (15 minutes after its last use). It may reach nothing but the services a person allowed. In a browser other than the app's own, nothing asks before the page follows a link out, so what it shows could go along in the address. Needs the steer scope.";
+const CONNECTION_DOC = "Sign in to a service (its answer's `signinUrl` is the page to open; GET /v1/artifacts `connections` says when it worked), or stop signing in. capcomd keeps the sign-in and only ever reads.";
+
 /**
  * GET /v1/health `capabilities`: features added to harness.v1 after clients shipped, so a client checks for one
  * instead of guessing from the version. A name is never reused for something else; a client ignores names it doesn't know.
@@ -942,6 +982,7 @@ export const CAPABILITIES = {
 	"run.controls": "POST /v1/runs/{runId}/pause, /resume and /cancel",
 	"agents.messages": "POST /v1/runs/{runId}/agents/{agentId}/messages: steer an agent with a message",
 	"skills.project": "GET /v1/skills takes `repo`: the skills of that project, the user and their plugins, whichever agent uses them, with `id`, `scripts`, `guides` and `off`; GET /v1/skills/text reads one; POST /v1/skills turns one off in a project; POST /v1/runs takes `skills`; Message.skills, Run.skills. A skill sent with a message or goal goes with the files it comes with",
+	artifacts: "Pages, dashboards and small tools an agent made for a project, opened on this machine: GET /v1/artifacts, POST /v1/artifacts/{artifactId}/open, PATCH and DELETE /v1/artifacts/{artifactId}, POST …/restore, POST …/changes for small changes made at once; the services they read (GET /v1/artifacts `connections`, POST and DELETE /v1/connections/{connection}); and an agent's request to read one (`asks`, POST /v1/connection-asks/{askId})",
 	"steer.skills": "POST …/agents/{agentId}/messages takes `skills`: names from GET /v1/skills, sent to the agent with the message",
 	"agent.pause": "POST /v1/runs/{runId}/agents/{agentId}/pause and /resume: one agent and its descendants",
 	"agent.cancel": "POST /v1/runs/{runId}/agents/{agentId}/cancel: stop one agent and its descendants; a message starts it again",
@@ -1975,6 +2016,31 @@ export const contract = {
 		publish: oc.route({ method: "POST", path: "/v1/projects/publish", inputStructure: "detailed", description: PROJECTS_PUBLISH_DOC })
 			.input(z.object({ headers: IdempotencyHeaders, body: ProjectPublishBody })).output(ProjectInspect),
 		branches: oc.route({ method: "GET", path: "/v1/projects/branches", description: PROJECT_BRANCHES_DOC }).input(ProjectBranchesQuery).output(ProjectBranches),
+	},
+	artifacts: {
+		list: oc.route({ method: "GET", path: "/v1/artifacts", description: ARTIFACTS_DOC }).input(ArtifactsQuery).output(Artifacts),
+		open: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/open", inputStructure: "detailed", description: ARTIFACT_OPEN_DOC })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactOpenBody.optional() })).output(z.object({ url: z.string() })),
+		update: oc.route({ method: "PATCH", path: "/v1/artifacts/{artifactId}", inputStructure: "detailed", description: "Go back to a version, turn a service off for it, or make it forget what it remembers. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactPatch })).output(Artifact),
+		restore: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/restore", description: "Put a deleted artifact back as it was. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string() })).output(Artifact),
+		change: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/changes", inputStructure: "detailed", description: "Ask for a small change of a part of an artifact. It gets a helper of its own (the person's Claude Code or Codex on this machine) and lands as a new version, usually in seconds; ask for others meanwhile. GET /v1/artifacts `changes` follows them. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactChangeBody })).output(ArtifactChange),
+		answer: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/changes/{changeId}", inputStructure: "detailed", description: "Answer what a change asked. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string(), changeId: z.string() }), body: ArtifactAnswerBody })).output(ArtifactChange),
+		stop: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}/changes/{changeId}", description: "Stop one change, or put away one that is over. The others go on. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string(), changeId: z.string() })).output(z.object({ stopped: z.boolean() })),
+		remove: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}", description: "Delete an artifact. It can be put back for 30 days (GET /v1/artifacts `deleted`, POST …/restore); then every version and what it remembers is gone. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string() })).output(z.object({ deleted: z.boolean() })),
+	},
+	connections: {
+		change: oc.route({ method: "POST", path: "/v1/connections/{connection}", inputStructure: "detailed", description: `${CONNECTION_DOC} Needs the configure scope.` })
+			.input(z.object({ params: z.object({ connection: z.string() }), body: ConnectionBody })).output(Connection),
+		remove: oc.route({ method: "DELETE", path: "/v1/connections/{connection}", description: "Disconnect a service: its link and sign-in are forgotten here. Needs the configure scope." })
+			.input(z.object({ connection: z.string() })).output(Connection),
+		answer: oc.route({ method: "POST", path: "/v1/connection-asks/{askId}", inputStructure: "detailed", description: `An agent's request to read a service for its project: allow it (signing in first when needed, as POST /v1/connections/{connection} does) or not. The agent goes on once it is answered. Needs the configure scope.` })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: ConnectionAskBody })).output(Connection),
 	},
 	feed: oc.route({ method: "GET", path: "/v1/feed", description: FEED_DOC }).output(Feed),
 	runs: {

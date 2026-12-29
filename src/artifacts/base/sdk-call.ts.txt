@@ -1,0 +1,8 @@
+import { createServerFn } from '@tanstack/react-start'
+export const call = createServerFn({ method: 'POST' })
+  .validator((d: { name: string; input?: any }) => d)
+  .handler(async ({ data }): Promise<any> => {
+    const { run, views } = await import('./server')
+    const caller = { kind: 'person' as const, name: process.env.ARTIFACT_PERSON ?? 'you' }
+    return data.name === '@views' ? views(caller) : run(data.name, data.input, caller)
+  })

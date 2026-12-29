@@ -24,6 +24,8 @@ export const ALL_OPS = [
   "evidence",
   // The project's team and what each is doing in this run (`capcomd team`).
   "team",
+  // Something the person opens and uses, made outside the project (`capcomd artifact`).
+  "artifact",
 ] as const;
 export type Op = (typeof ALL_OPS)[number];
 
@@ -91,7 +93,7 @@ export const JOB_OPS: readonly Op[] = ["job.start", "job.output", "job.list", "j
 /** What an agent that may not spawn may call: name its tab, read what it sees of the tree (its own subtree and its
  *  siblings'), keep notes and coordinate (kv, task, send, inbox), report progress and declare its result (where its
  *  lessons go, ADR-025). Nothing that starts, stops, lands or pays for another agent's work. */
-export const LEAF_OPS: readonly Op[] = ["title", "status", "tree", "inspect", "logs", "events", "budget", "heartbeat", "kv", "task", "inbox", "send", "result", "wake", "ask", "profile.propose", "evidence", "team"];
+export const LEAF_OPS: readonly Op[] = ["title", "status", "tree", "inspect", "logs", "events", "budget", "heartbeat", "kv", "task", "inbox", "send", "result", "wake", "ask", "profile.propose", "evidence", "team", "artifact"];
 
 /**
  * Ops an agent's token carries: everything for spawners (merge stays verify-gated, never operator), LEAF_OPS and the job

@@ -65,6 +65,7 @@ import { allowedCheck, redGreenVerifier } from "../verification/verifiers/red-gr
 import { limited, parseOwns, scopeVerifier } from "../verification/verifiers/scope";
 import { testsKeptVerifier } from "../verification/verifiers/tests-kept";
 import { isInternalActorError } from "../utils/actor-errors";
+import { madeBy as madeArtifact } from "../artifacts/store";
 export { startDriver };
 
 /** An agent's worker for one attempt: each resume (epoch) gets a fresh worker, so a new VM and a new push. */
@@ -1343,7 +1344,8 @@ async function settlePushed(runId: string, a: ScopeAgent, w: any, out: Extract<A
   // The run's planner is who the user talks to: a turn that only replied to them (no agent, no declared result) is a
   // conversation, not a job it gave up on.
   const idle = orchestrate && !limit && !waiting && !(await s.hasOrchestrated({ agentId, epoch: a.epoch }));
-  const talked = idle && !blocker && !!lastWords && !declared.summary && (await s.isPlanner({ agentId }));
+  // An artifact is something it made for the person, with nothing to land: that turn did its job too.
+  const talked = idle && !blocker && (madeArtifact(runId, agentId, a.epoch) || (!!lastWords && !declared.summary && (await s.isPlanner({ agentId }))));
   const blocked = blocker ?? (idle && !talked
     ? { error: `${agentId} is an orchestrate agent and spawned no agents, so nothing it did can land${lastWords ? `. It said: ${lastWords.slice(0, 500)}` : ""}`, errorKind: "orchestrate_no_children" } : {});
   // An agent that declared no summary (`capcomd result --summary`) has its final message as one, so its parent reads
