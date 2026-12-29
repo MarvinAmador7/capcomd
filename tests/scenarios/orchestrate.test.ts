@@ -57,7 +57,7 @@ test("a Codex router waiting on A can answer B and start C while A is still runn
   const slow = w.script("slow", 'while [ ! -f "$S/release" ]; do sleep 0.1; done\n' + WORKER);
   const asking = w.script("asking", `
 while [ ! -f "$S/ask" ]; do sleep 0.1; done
-capcomd ask "Which time source?" --recommend "event time" --key clock >/dev/null
+capcomd ask "Which time source?" --recommend "event time" --why "both exist" --key clock >/dev/null
 while [ ! -f "$S/release" ]; do sleep 0.1; done
 ${WORKER}`);
   const worker = w.script("fresh", WORKER);

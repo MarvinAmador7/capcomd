@@ -100,7 +100,7 @@ test("a report awaiting an answer stays open across a wait interval, then comple
   const script = w.script("ask-once", `
 if [ ! -f "${marker}" ]; then
   touch "${marker}"
-  capcomd ask "Which parser?" --recommend "JSON" >/dev/null
+  capcomd ask "Which parser?" --recommend "JSON" --why "both work" >/dev/null
 else
   capcomd result --summary "reviewed JSON" >/dev/null
 fi`);
