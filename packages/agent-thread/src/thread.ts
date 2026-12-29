@@ -359,6 +359,8 @@ export function threadBuilder(o: ThreadOptions) {
 					break;
 				}
 				case "error": if (done || type === "item.started") { const m = str(item.message); out.push(RETRYING.test(m) ? system("codex_retry", m) : errorItem(m || "error", null)); } break;
+				// Codex's own wrapper around the steps it runs (0.180: `exec`): it says nothing, and each step inside has its row.
+				case "tool_call": break;
 				default: if (done) out.push(other(`Codex ${str(item.type) || "item"}`));
 			}
 		} else if (type === "turn.failed") {

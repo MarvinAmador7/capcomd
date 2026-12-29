@@ -99,6 +99,14 @@ describe("claude", () => {
 });
 
 describe("codex", () => {
+	test("Codex's wrapper around a step is not a row; the step inside it is, in plain words", () => {
+		const wrap = { id: "w", type: "tool_call", tool: "exec" }, step = { id: "s", type: "mcp_tool_call", server: "capcomd", tool: "capcomd_artifact", arguments: { action: "make" } };
+		const { items } = run("codex", [
+			{ type: "item.started", item: wrap }, { type: "item.started", item: step },
+			{ type: "item.completed", item: { ...step, status: "completed" } }, { type: "item.completed", item: wrap },
+		]);
+		expect(items.map((i) => [i.kind, i.tool?.summary])).toEqual([["tool", "Make the page"]]);
+	});
 	test("reconnect notices are other items, real errors are errors", () => {
 		const { items } = run("codex", [{ type: "error", message: "Reconnecting... 2/5" }, { type: "error", message: "unexpected status 401" }]);
 		expect(items.map((i) => i.kind)).toEqual(["other", "error"]);

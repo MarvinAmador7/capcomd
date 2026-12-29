@@ -15,7 +15,9 @@ export function shellCommand(cmd: string): string {
 }
 
 /** capcomd's own tools (MCP tool name or in-VM op) as a phrase. */
+const ARTIFACT_STEP: Record<string, string> = { guide: "Read how artifacts are made", make: "Make the page", get: "Open the page's files", list: "Look at the project's artifacts", connect: "Ask to connect a service", read: "Read from a connected service", use: "Try the page" };
 export function capcomdSummary(op: string, input: Record<string, any>): string | null {
+	if (op.replace(/^capcomd_/, "") === "artifact") return ARTIFACT_STEP[str(input.action)] ?? "Work on an artifact";
 	switch (opKind(op)) {
 		case "spawn": return op.replace(/^capcomd_/, "") === "handoff" ? "Hand off the work" : `Spawn ${typeof input.profile === "string" ? `a ${oneLine(input.profile, 40)}` : "an agent"}`;
 		case "wait": return "Wait for agents";
