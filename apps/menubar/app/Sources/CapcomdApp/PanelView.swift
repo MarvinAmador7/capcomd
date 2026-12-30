@@ -145,14 +145,14 @@ struct RecentRow: View {
     let run = project.latestRun
     let root = run.flatMap { r in r.agents.values.filter { $0.parent == nil }.min { ($0.spawnedAtMs, $0.id) < ($1.spawnedAtMs, $1.id) } }
     // A run that never had agents still gets a bot, seeded by the run: a blank tile read as a broken image.
-    let bot = run.flatMap { r in root.flatMap { model.bot(runId: r.id, agentId: $0.id) } }
-      ?? run.flatMap { botTeam([(seed: $0.id, role: "planner")]).first }
+    let av = run.flatMap { r in root.flatMap { model.avatar(runId: r.id, agentId: $0.id) } }
+      ?? run.flatMap { resolveAvatar(seed: $0.id, role: "planner", defaultStyle: AvatarBridge.defaultStyle(from: model.store.prefs)) }
     let outcome = model.outcome(project)
     Button { if let run { model.open(run: run.id) } } label: {
       HStack(spacing: 12) {
-        BotAvatar(traits: bot, size: .small)
+        BotAvatar(avatar: av, size: .small)
           .frame(width: Theme.Composer2.tile, height: Theme.Composer2.tile)
-          .background(RoundedRectangle(cornerRadius: Theme.Composer2.tileRadius, style: .continuous).fill(Self.tile(bot)))
+          .background(RoundedRectangle(cornerRadius: Theme.Composer2.tileRadius, style: .continuous).fill(Self.tile(av)))
           .overlay(RoundedRectangle(cornerRadius: Theme.Composer2.tileRadius, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
         VStack(alignment: .leading, spacing: 2) {
           Text(verbatim: project.title).font(Theme.Composer2.rowTitle).foregroundStyle(Theme.Ask.text).lineLimit(1).truncationMode(.tail)
@@ -182,10 +182,10 @@ struct RecentRow: View {
   }
 
   /// The tile takes the bot's own body colours, darkened a touch so the bot reads on it.
-  static func tile(_ t: BotTraits?) -> LinearGradient {
-    let p = t.flatMap { try? BotCatalog.standard.part(.palette, $0.palette) }
-    let a = p?.colors?["body1"].flatMap(Color.init(hex:)) ?? Theme.Polish.brand
-    let b = p?.colors?["body2"].flatMap(Color.init(hex:)) ?? Theme.Polish.brand
+  static func tile(_ av: ResolvedAvatar?) -> LinearGradient {
+    let p = av.map { AvatarCatalogV2.standard.paletteColors($0.palette) }
+    let a = p.flatMap { Color(hex: $0.body1) } ?? Theme.Polish.brand
+    let b = p.flatMap { Color(hex: $0.body2) } ?? Theme.Polish.brand
     return LinearGradient(colors: [a.opacity(0.85), b.opacity(0.85)], startPoint: .top, endPoint: .bottom)
   }
 }

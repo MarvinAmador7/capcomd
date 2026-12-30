@@ -133,6 +133,49 @@ package final class SettingsModel {
     get { _ = revision; return store.prefs.botFaces }
     set { store.prefs.botFaces = newValue; bump() }
   }
+  package var defaultAvatarCollection: AvatarCollection {
+    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).collection }
+    set {
+      store.prefs.defaultAvatarCollection = newValue == .pixel ? nil : newValue.rawValue
+      bump(); desk?.refreshAvatarDefaults()
+    }
+  }
+  package var defaultAvatarFinish: SurfaceFinish {
+    get {
+      _ = revision
+      let col = defaultAvatarCollection
+      let raw = store.prefs.defaultAvatarFinish.flatMap { SurfaceFinish(rawValue: $0) }
+      return raw ?? AvatarCatalogV2.standard.meta(col).defaultSurface.finish
+    }
+    set {
+      store.prefs.defaultAvatarFinish = newValue.rawValue
+      bump(); desk?.refreshAvatarDefaults()
+    }
+  }
+  package var defaultAvatarTexture: SurfaceTexture {
+    get {
+      _ = revision
+      let col = defaultAvatarCollection
+      let raw = store.prefs.defaultAvatarTexture.flatMap { SurfaceTexture(rawValue: $0) }
+      return raw ?? AvatarCatalogV2.standard.meta(col).defaultSurface.texture
+    }
+    set {
+      store.prefs.defaultAvatarTexture = newValue.rawValue
+      bump(); desk?.refreshAvatarDefaults()
+    }
+  }
+  package var defaultAvatarBackdrop: BackdropStyle {
+    get {
+      _ = revision
+      let col = defaultAvatarCollection
+      let raw = store.prefs.defaultAvatarBackdrop.flatMap { BackdropStyle(rawValue: $0) }
+      return raw ?? AvatarCatalogV2.standard.meta(col).defaultSurface.backdrop
+    }
+    set {
+      store.prefs.defaultAvatarBackdrop = newValue.rawValue
+      bump(); desk?.refreshAvatarDefaults()
+    }
+  }
   package var menuBarMark: MenuBarMark {
     get { _ = revision; return MenuBarMark(stored: store.prefs.menuBarMark) }
     set { store.prefs.menuBarMark = newValue == .dome ? nil : newValue.rawValue; bump() }

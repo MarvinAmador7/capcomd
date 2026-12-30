@@ -54,3 +54,114 @@ export function artFor(p: Part, size: Size): unknown;
 export function tone(lx: number, ly: number, w: number, h: number, x: number, y: number, style: "flat" | "checker" | "bayer" | "scan", bayer: number[][]): 0 | 1 | 2;
 export function rng(seed: string, stream: string): () => number;
 export function markSvg(rows: string[], o?: { scale?: number; color?: string; label?: string }): string;
+
+// Engine v2 (avatar/2) -----------------------------------------------------------------------------------------------
+export type AvatarCollection = "pixel" | "sculpted" | "geometric" | "aura";
+export type SurfaceFinish = "flat" | "matte" | "ceramic" | "metallic" | "glass" | "blueprint";
+export type SurfaceTexture = "none" | "grain" | "dither" | "scanline" | "brushed" | "grid" | "holo";
+export type TextureIntensity = "low" | "med" | "high";
+export type BackdropStyle = "none" | "squircle" | "disc" | "plinth";
+
+export interface SurfaceSpec {
+  finish: SurfaceFinish;
+  texture: SurfaceTexture;
+  textureIntensity: TextureIntensity;
+  backdrop: BackdropStyle;
+}
+
+export interface AvatarSpec {
+  version?: 2;
+  collection?: AvatarCollection;
+  seed: string;
+  role?: string | null;
+  palette?: string;
+  surface?: Partial<SurfaceSpec>;
+  traits?: Record<string, string>;
+}
+
+export interface DefaultAvatarStyle {
+  collection?: AvatarCollection;
+  surface?: Partial<SurfaceSpec>;
+}
+
+export interface ResolvedAvatar {
+  format: "avatar/2";
+  collection: AvatarCollection;
+  seed: string;
+  role: Role;
+  name: string;
+  palette: string;
+  surface: SurfaceSpec;
+  traits: Record<string, string>;
+  overrides: string[];
+}
+
+export interface PaletteColors {
+  body0: string;
+  body1: string;
+  body2: string;
+  body3: string;
+  accent0: string;
+  accent1: string;
+  screen0: string;
+  screen1: string;
+  eye: string;
+  outline: string;
+  blush: string;
+}
+
+export interface CollectionPartOption {
+  id: string;
+  label: string;
+  weight?: number;
+  roles?: Partial<Record<Role, number>>;
+}
+
+export interface CollectionSlotDef {
+  id: string;
+  label: string;
+  parts: CollectionPartOption[];
+}
+
+export interface CollectionMeta {
+  id: AvatarCollection;
+  label: string;
+  tagline: string;
+  defaultSurface: SurfaceSpec;
+  slots: CollectionSlotDef[];
+}
+
+export interface AvatarPreset {
+  id: string;
+  label: string;
+  collection: AvatarCollection;
+  palette?: string;
+  surface: Partial<SurfaceSpec>;
+  traits?: Record<string, string>;
+}
+
+export interface CatalogV2 {
+  format: "avatar-catalog/2";
+  collections: Record<AvatarCollection, CollectionMeta>;
+  palettes: Array<{ id: string; label: string; weight?: number; roles?: Partial<Record<Role, number>>; colors: PaletteColors }>;
+  presets: AvatarPreset[];
+}
+
+export const AVATAR_V2_FORMAT: "avatar/2";
+export const COLLECTIONS: readonly AvatarCollection[];
+export const SURFACE_FINISHES: readonly SurfaceFinish[];
+export const SURFACE_TEXTURES: readonly SurfaceTexture[];
+export const TEXTURE_INTENSITIES: readonly TextureIntensity[];
+export const BACKDROPS: readonly BackdropStyle[];
+export const CATALOG_V2: CatalogV2;
+
+export function normalizeCollection(c?: string | null): AvatarCollection;
+export function normalizeSurface(collection: AvatarCollection, s?: Partial<SurfaceSpec>, cat?: CatalogV2): SurfaceSpec;
+export function paletteColors(paletteId: string, cat?: CatalogV2): PaletteColors;
+export function resolveAvatar(input: AvatarSpec | { seed: string; role?: string | null; defaultStyle?: DefaultAvatarStyle }, cat?: CatalogV2): ResolvedAvatar;
+export function withAvatarTrait(av: ResolvedAvatar, slot: string, id: string, cat?: CatalogV2): ResolvedAvatar;
+export function switchCollection(av: ResolvedAvatar, nextCollection: AvatarCollection, rememberedTraits?: Record<string, string>, cat?: CatalogV2): ResolvedAvatar;
+export function pixelTraitsOf(av: ResolvedAvatar): BotTraits;
+export function withAvatarOverrides(av: ResolvedAvatar, o?: { mood?: Mood; pose?: string; accessory?: string }, cat?: CatalogV2): ResolvedAvatar;
+export function avatarSvg(input: { avatar: AvatarSpec | ResolvedAvatar; size: Size; scale?: number; label?: string; decorative?: boolean; mood?: Mood; pose?: string; accessory?: string }, cat?: CatalogV2): string;
+export function toProfileAvatarSpec(av: ResolvedAvatar): AvatarSpec;

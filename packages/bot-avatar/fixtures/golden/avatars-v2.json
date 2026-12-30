@@ -1,0 +1,706 @@
+{
+ "format": "avatar-golden/2",
+ "catalog": "avatar-catalog/2",
+ "cases": [
+  {
+   "collection": "pixel",
+   "seed": "agt-pl01",
+   "role": "planner",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "pixel",
+    "seed": "agt-pl01",
+    "role": "planner",
+    "name": "Glint",
+    "palette": "orange",
+    "surface": {
+     "finish": "flat",
+     "texture": "dither",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "antenna": "crown",
+     "accessory": "none",
+     "head": "round",
+     "ears": "pod",
+     "screen": "plum",
+     "eyes": "dots",
+     "mouth": "smile",
+     "blush": "on",
+     "torso": "round",
+     "plate": "logo",
+     "pose": "float",
+     "legs": "hover",
+     "dither": "scan"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 0,
+   "xsShapeCount": 0,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "pixel",
+   "seed": "agt-ld01",
+   "role": "lead",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "pixel",
+    "seed": "agt-ld01",
+    "role": "lead",
+    "name": "Mote",
+    "palette": "orange-purple",
+    "surface": {
+     "finish": "flat",
+     "texture": "dither",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "antenna": "flag",
+     "accessory": "none",
+     "head": "capsule",
+     "ears": "bolt",
+     "screen": "night",
+     "eyes": "wink",
+     "mouth": "smile",
+     "blush": "on",
+     "torso": "round",
+     "plate": "heart",
+     "pose": "wave",
+     "legs": "boots",
+     "dither": "bayer"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 0,
+   "xsShapeCount": 0,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "pixel",
+   "seed": "agt-wk01",
+   "role": "worker",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "pixel",
+    "seed": "agt-wk01",
+    "role": "worker",
+    "name": "Ion",
+    "palette": "ivory",
+    "surface": {
+     "finish": "flat",
+     "texture": "dither",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "antenna": "ball",
+     "accessory": "none",
+     "head": "square",
+     "ears": "bolt",
+     "screen": "lilac",
+     "eyes": "sleepy",
+     "mouth": "small",
+     "blush": "on",
+     "torso": "slim",
+     "plate": "heart",
+     "pose": "float",
+     "legs": "boots",
+     "dither": "flat"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 0,
+   "xsShapeCount": 0,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "pixel",
+   "seed": "agt-cr01",
+   "role": "critic",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "pixel",
+    "seed": "agt-cr01",
+    "role": "critic",
+    "name": "Servo",
+    "palette": "lavender",
+    "surface": {
+     "finish": "flat",
+     "texture": "dither",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "antenna": "ball",
+     "accessory": "none",
+     "head": "dome",
+     "ears": "disc",
+     "screen": "night",
+     "eyes": "wink",
+     "mouth": "cat",
+     "blush": "none",
+     "torso": "round",
+     "plate": "heart",
+     "pose": "float",
+     "legs": "boots",
+     "dither": "checker"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 0,
+   "xsShapeCount": 0,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#5EE6FF"
+  },
+  {
+   "collection": "sculpted",
+   "seed": "agt-pl01",
+   "role": "planner",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "sculpted",
+    "seed": "agt-pl01",
+    "role": "planner",
+    "name": "Glint",
+    "palette": "orange",
+    "surface": {
+     "finish": "ceramic",
+     "texture": "none",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "form": "dome",
+     "visor": "wide",
+     "eyes": "dots",
+     "mouth": "minimal",
+     "ears": "rings",
+     "topper": "crown",
+     "torso": "barrel",
+     "emblem": "initial",
+     "pose": "float"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 21,
+   "xsShapeCount": 11,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "sculpted",
+   "seed": "agt-ld01",
+   "role": "lead",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "sculpted",
+    "seed": "agt-ld01",
+    "role": "lead",
+    "name": "Mote",
+    "palette": "orange",
+    "surface": {
+     "finish": "ceramic",
+     "texture": "none",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "form": "cube-soft",
+     "visor": "wide",
+     "eyes": "wink",
+     "mouth": "line",
+     "ears": "rings",
+     "topper": "flag",
+     "torso": "egg",
+     "emblem": "initial",
+     "pose": "float"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 22,
+   "xsShapeCount": 12,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "sculpted",
+   "seed": "agt-wk01",
+   "role": "worker",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "sculpted",
+    "seed": "agt-wk01",
+    "role": "worker",
+    "name": "Ion",
+    "palette": "mint",
+    "surface": {
+     "finish": "ceramic",
+     "texture": "none",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "form": "dome",
+     "visor": "pill",
+     "eyes": "ring-optic",
+     "mouth": "line",
+     "ears": "none",
+     "topper": "orb-antenna",
+     "torso": "barrel",
+     "emblem": "pulse-bar",
+     "pose": "wave"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 23,
+   "xsShapeCount": 12,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#7BFCE2"
+  },
+  {
+   "collection": "sculpted",
+   "seed": "agt-cr01",
+   "role": "critic",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "sculpted",
+    "seed": "agt-cr01",
+    "role": "critic",
+    "name": "Servo",
+    "palette": "purple-orange",
+    "surface": {
+     "finish": "ceramic",
+     "texture": "none",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "form": "cube-soft",
+     "visor": "split",
+     "eyes": "wink",
+     "mouth": "smile",
+     "ears": "rings",
+     "topper": "dual-pins",
+     "torso": "egg",
+     "emblem": "pulse-bar",
+     "pose": "float"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 25,
+   "xsShapeCount": 14,
+   "visorCenter": [
+    0.5,
+    0.38
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "geometric",
+   "seed": "agt-pl01",
+   "role": "planner",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "geometric",
+    "seed": "agt-pl01",
+    "role": "planner",
+    "name": "Glint",
+    "palette": "orange",
+    "surface": {
+     "finish": "matte",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "base": "diamond",
+     "division": "concentric",
+     "core": "dot",
+     "orbit": "satellites",
+     "roleMark": "crown-bars",
+     "symmetry": "bilateral",
+     "stroke": "bold-ink"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 12,
+   "xsShapeCount": 9,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "geometric",
+   "seed": "agt-ld01",
+   "role": "lead",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "geometric",
+    "seed": "agt-ld01",
+    "role": "lead",
+    "name": "Mote",
+    "palette": "purple",
+    "surface": {
+     "finish": "matte",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "base": "squircle",
+     "division": "quarter-arcs",
+     "core": "minimal-eyes",
+     "orbit": "satellites",
+     "roleMark": "flag-chevron",
+     "symmetry": "rotational-90",
+     "stroke": "bold-ink"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 11,
+   "xsShapeCount": 8,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "geometric",
+   "seed": "agt-wk01",
+   "role": "worker",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "geometric",
+    "seed": "agt-wk01",
+    "role": "worker",
+    "name": "Ion",
+    "palette": "orange-purple",
+    "surface": {
+     "finish": "matte",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "base": "squircle",
+     "division": "half-split",
+     "core": "prism",
+     "orbit": "satellites",
+     "roleMark": "modular-stud",
+     "symmetry": "stacked",
+     "stroke": "clean"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 9,
+   "xsShapeCount": 6,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "geometric",
+   "seed": "agt-cr01",
+   "role": "critic",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "geometric",
+    "seed": "agt-cr01",
+    "role": "critic",
+    "name": "Servo",
+    "palette": "cobalt",
+    "surface": {
+     "finish": "matte",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "base": "arch",
+     "division": "nested-grid",
+     "core": "dot",
+     "orbit": "ring",
+     "roleMark": "lens-notch",
+     "symmetry": "rotational-90",
+     "stroke": "hairline"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 9,
+   "xsShapeCount": 8,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#6EE7FF"
+  },
+  {
+   "collection": "aura",
+   "seed": "agt-pl01",
+   "role": "planner",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "aura",
+    "seed": "agt-pl01",
+    "role": "planner",
+    "name": "Glint",
+    "palette": "cobalt",
+    "surface": {
+     "finish": "glass",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "silhouette": "squircle-orb",
+     "flow": "horizon",
+     "core": "constellation",
+     "rim": "crisp-glass",
+     "accent": "halo",
+     "depth": "floating"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 14,
+   "xsShapeCount": 13,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#6EE7FF"
+  },
+  {
+   "collection": "aura",
+   "seed": "agt-ld01",
+   "role": "lead",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "aura",
+    "seed": "agt-ld01",
+    "role": "lead",
+    "name": "Mote",
+    "palette": "orange",
+    "surface": {
+     "finish": "glass",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "silhouette": "ring-torus",
+     "flow": "radial-core",
+     "core": "pure",
+     "rim": "soft-bloom",
+     "accent": "beacon",
+     "depth": "floating"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 9,
+   "xsShapeCount": 8,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#36D6DE"
+  },
+  {
+   "collection": "aura",
+   "seed": "agt-wk01",
+   "role": "worker",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "aura",
+    "seed": "agt-wk01",
+    "role": "worker",
+    "name": "Ion",
+    "palette": "cobalt",
+    "surface": {
+     "finish": "glass",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "silhouette": "squircle-orb",
+     "flow": "radial-core",
+     "core": "minimal-eyes",
+     "rim": "double-ring",
+     "accent": "orbit-dot",
+     "depth": "recessed"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 12,
+   "xsShapeCount": 11,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#6EE7FF"
+  },
+  {
+   "collection": "aura",
+   "seed": "agt-cr01",
+   "role": "critic",
+   "resolved": {
+    "format": "avatar/2",
+    "collection": "aura",
+    "seed": "agt-cr01",
+    "role": "critic",
+    "name": "Servo",
+    "palette": "mint",
+    "surface": {
+     "finish": "glass",
+     "texture": "grain",
+     "textureIntensity": "med",
+     "backdrop": "none"
+    },
+    "traits": {
+     "silhouette": "faceted-gem",
+     "flow": "aurora",
+     "core": "constellation",
+     "rim": "crisp-glass",
+     "accent": "none",
+     "depth": "layered"
+    },
+    "overrides": []
+   },
+   "fullShapeCount": 14,
+   "xsShapeCount": 14,
+   "visorCenter": [
+    0.5,
+    0.5
+   ],
+   "accentGlowColor": "#7BFCE2"
+  }
+ ],
+ "team": [
+  {
+   "seed": "agt-pl01",
+   "name": "Glint",
+   "collection": "sculpted",
+   "palette": "orange",
+   "traits": {
+    "form": "dome",
+    "visor": "wide",
+    "eyes": "dots",
+    "mouth": "minimal",
+    "ears": "rings",
+    "topper": "crown",
+    "torso": "barrel",
+    "emblem": "initial",
+    "pose": "float"
+   }
+  },
+  {
+   "seed": "agt-ld01",
+   "name": "Mote",
+   "collection": "sculpted",
+   "palette": "orange",
+   "traits": {
+    "form": "cube-soft",
+    "visor": "wide",
+    "eyes": "wink",
+    "mouth": "line",
+    "ears": "rings",
+    "topper": "flag",
+    "torso": "egg",
+    "emblem": "initial",
+    "pose": "float"
+   }
+  },
+  {
+   "seed": "agt-wk01",
+   "name": "Ion",
+   "collection": "sculpted",
+   "palette": "mint",
+   "traits": {
+    "form": "dome",
+    "visor": "pill",
+    "eyes": "ring-optic",
+    "mouth": "line",
+    "ears": "none",
+    "topper": "orb-antenna",
+    "torso": "barrel",
+    "emblem": "pulse-bar",
+    "pose": "wave"
+   }
+  },
+  {
+   "seed": "agt-wk01",
+   "name": "Mica",
+   "collection": "sculpted",
+   "palette": "mint",
+   "traits": {
+    "form": "pebble",
+    "visor": "round",
+    "eyes": "happy-arcs",
+    "mouth": "smile",
+    "ears": "pods",
+    "topper": "orb-antenna",
+    "torso": "barrel",
+    "emblem": "pulse-bar",
+    "pose": "wave"
+   }
+  }
+ ],
+ "moment": {
+  "format": "avatar/2",
+  "collection": "sculpted",
+  "seed": "agt-wk02",
+  "role": "worker",
+  "name": "Probe",
+  "palette": "steel",
+  "surface": {
+   "finish": "ceramic",
+   "texture": "none",
+   "textureIntensity": "med",
+   "backdrop": "none"
+  },
+  "traits": {
+   "form": "totem",
+   "visor": "wide",
+   "eyes": "happy-arcs",
+   "mouth": "grin",
+   "ears": "none",
+   "topper": "halo",
+   "torso": "collar",
+   "emblem": "capcomd-ring",
+   "pose": "cheer"
+  },
+  "overrides": []
+ }
+}

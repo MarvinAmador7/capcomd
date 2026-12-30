@@ -138,6 +138,26 @@ public final class UIPreferences {
     get { store.string(forKey: "dockIcon") }
     set { store.set(newValue, forKey: "dockIcon") }
   }
+  /// Settings › General › Bot Avatars: global default collection for unpinned agents ("pixel", "sculpted", "geometric", "aura").
+  public var defaultAvatarCollection: String? {
+    get { store.string(forKey: "defaultAvatarCollection") }
+    set { store.set(newValue, forKey: "defaultAvatarCollection") }
+  }
+  /// Settings › General › Bot Avatars: optional default surface finish ("flat", "matte", "ceramic", "metallic", "glass", "blueprint").
+  public var defaultAvatarFinish: String? {
+    get { store.string(forKey: "defaultAvatarFinish") }
+    set { store.set(newValue, forKey: "defaultAvatarFinish") }
+  }
+  /// Settings › General › Bot Avatars: optional default surface texture ("none", "grain", "dither", "scanline", "brushed", "grid", "holo").
+  public var defaultAvatarTexture: String? {
+    get { store.string(forKey: "defaultAvatarTexture") }
+    set { store.set(newValue, forKey: "defaultAvatarTexture") }
+  }
+  /// Settings › General › Bot Avatars: optional default backdrop ("none", "squircle", "disc", "plinth").
+  public var defaultAvatarBackdrop: String? {
+    get { store.string(forKey: "defaultAvatarBackdrop") }
+    set { store.set(newValue, forKey: "defaultAvatarBackdrop") }
+  }
   /// Whether this notice may be posted (Settings › Notifications).
   public func allows(_ n: Notice) -> Bool {
     switch n {

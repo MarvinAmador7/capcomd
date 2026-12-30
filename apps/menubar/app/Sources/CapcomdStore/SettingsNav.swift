@@ -100,6 +100,8 @@ public enum SettingsSearch {
       g("Menu bar icon", "general.appIcon", ["app icon", "dome", "antenna", "ring", "mark"]),
       g("Show app icon", "general.appIcon", ["dock", "menu bar"]),
       g("Menu bar moods", "general.appIcon", ["bot faces", "face"]),
+      g("Bot avatar style", "general.avatars", ["avatar", "collection", "pixel", "sculpted", "geometric", "aura", "bot"]),
+      g("Avatar surface", "general.avatars", ["finish", "texture", "backdrop", "ceramic", "metallic", "matte", "glass", "grain"]),
       g("Open at login", "general.launch", ["launch", "startup"]),
       g("Keep .capcomd/ out of git", "general.newProjects", ["gitignore", "new projects"]),
       g("Spend cap per run", "general.newProjects", ["budget", "api keys"]),

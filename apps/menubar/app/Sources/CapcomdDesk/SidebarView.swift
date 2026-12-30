@@ -379,7 +379,7 @@ struct ProjectLabel: View {
       Text(verbatim: group.title).font(Theme.Desk.Side.labelFont).foregroundStyle(hover ? Theme.Desk.secondary : Theme.Desk.tertiary)
         .lineLimit(1).truncationMode(.tail)
       Spacer(minLength: 4)
-      if folded { HeadStack(bots: group.rows.prefix(3).map(\.bot)) }
+      if folded { HeadStack(avatars: group.rows.prefix(3).map(\.avatar), bots: group.rows.prefix(3).map(\.bot)) }
     }
     .padding(.leading, 8).padding(.trailing, 6)
     .frame(height: folded ? SidebarMetrics.foldedLabel : SidebarMetrics.label)
@@ -402,11 +402,12 @@ struct ProjectLabel: View {
 
 /// A folded project's heads, stacked (RexStates `.stk`).
 struct HeadStack: View {
+  let avatars: [ResolvedAvatar?]
   let bots: [BotTraits?]
   var body: some View {
     HStack(spacing: -9) {
-      ForEach(Array(bots.enumerated()), id: \.offset) { _, b in
-        BotAvatar(traits: b, size: .xs, cell: 1)
+      ForEach(Array(bots.enumerated()), id: \.offset) { i, b in
+        BotAvatar(avatar: avatars.indices.contains(i) ? avatars[i] : nil, traits: b, size: .xs, cell: 1)
           .frame(width: 18, height: 18)
           .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.Desk.Side.headFill))
           .background(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Theme.Desk.ground, lineWidth: 3))
@@ -434,7 +435,7 @@ struct AgentRow: View {
       // ⌘-click opens it beside the focused pane (RexStates "Splits").
       Button { if NSEvent.modifierFlags.contains(.command) { model.openInSplit(runId: row.runId, agentId: row.id) } else { model.selectRow(row) } } label: {
         HStack(spacing: 8) {
-          RowHead(bot: row.bot, provider: row.provider).opacity(dim ? 0.55 : 1)
+          RowHead(avatar: row.avatar, bot: row.bot, provider: row.provider).opacity(dim ? 0.55 : 1)
           Text(verbatim: row.title).font(Theme.Desk.Side.rowFont).foregroundStyle(titleColor)
             .lineLimit(1).truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -470,10 +471,11 @@ struct AgentRow: View {
 
 /// The row's head: 14 pt catalog bot in an 18 pt box, the provider's mark on its corner (RexMain `.hd`, `.pb`).
 struct RowHead: View {
+  let avatar: ResolvedAvatar?
   let bot: BotTraits?
   let provider: Provider?
   var body: some View {
-    BotAvatar(traits: bot, size: .xs, cell: 1)
+    BotAvatar(avatar: avatar, traits: bot, size: .xs, cell: 1)
       .frame(width: 18, height: 18)
       .overlay(alignment: .bottomTrailing) {
         if let provider {

@@ -103,16 +103,20 @@ struct AgentTreeRow: View {
 
   /// The bot, with a still glow behind its visor while it runs (item 2) and a blink when the pointer arrives (item 3).
   @ViewBuilder private func avatar(_ node: AgentNode) -> some View {
-    let traits = model.bot(runId: runId, agentId: node.id)
-    let shown = blinking ? traits.flatMap { try? withOverrides($0, mood: .sleepy) } : traits
-    BotAvatar(traits: shown, size: .xs)
+    let av = model.avatar(runId: runId, agentId: node.id)
+    let shown = blinking ? av.map { withAvatarOverrides($0, mood: .sleepy) } : av
+    BotAvatar(avatar: shown, traits: model.bot(runId: runId, agentId: node.id), size: .xs)
       .background {
-        if node.status == .running, let t = traits, let glow = BotVisor.glow(t, size: .xs) {
+        if node.status == .running, let av {
+          let scene = avatarScene(av, size: .xs)
+          let glowColor = Color(hex: scene.accentGlowColor) ?? Theme.Polish.brand
           let side = CGFloat(BotAvatar.cells(.xs))
-          Ellipse().fill(RadialGradient(colors: [glow.color.opacity(Theme.Polish.glowOpacity), glow.color.opacity(0)], center: .center,
+          let cx = CGFloat(scene.visorCenter.x / scene.viewBox) * side
+          let cy = CGFloat(scene.visorCenter.y / scene.viewBox) * side
+          Ellipse().fill(RadialGradient(colors: [glowColor.opacity(Theme.Polish.glowOpacity), glowColor.opacity(0)], center: .center,
                                         startRadius: 0, endRadius: Theme.Polish.glowSize.width / 2))
             .frame(width: Theme.Polish.glowSize.width, height: Theme.Polish.glowSize.height)
-            .offset(x: glow.center.x - side / 2, y: glow.center.y - side / 2)
+            .offset(x: cx - side / 2, y: cy - side / 2)
             .allowsHitTesting(false)
         }
       }

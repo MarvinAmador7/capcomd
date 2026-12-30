@@ -15,6 +15,12 @@ package struct DeskWindowContent: View {
       .environment(model)
       // The thread renderer reads bots, media and navigation through the model's narrowly observed slices.
       .environment(\.threadHost, ThreadHostBox(host: model))
+      .sheet(isPresented: Binding(get: { model.avatarBuilder != nil }, set: { if !$0 { model.avatarBuilder = nil } })) {
+        if let builder = model.avatarBuilder {
+          AvatarBuilderView(builder: builder) { model.avatarBuilder = nil }
+            .preferredColorScheme(.dark)
+        }
+      }
       .frame(minWidth: Self.minSize.width, minHeight: Self.minSize.height)
       .background(WindowChrome())
       .preferredColorScheme(.dark)

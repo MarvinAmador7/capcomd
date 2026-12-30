@@ -94,7 +94,9 @@ struct QuestionCard: View {
   /// "request limiter  worker · asked planner", with its bot.
   private var who: some View {
     HStack(spacing: 6) {
-      if let b = model.agent(card.askerId)?.bot { BotAvatar(traits: b, size: .xs).frame(width: 16, height: 16) }
+      if let s = model.agent(card.askerId), s.avatar != nil || s.bot != nil {
+        BotAvatar(avatar: s.avatar, traits: s.bot, size: .xs).frame(width: 16, height: 16)
+      }
       Text(verbatim: card.askerName).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.AskCard.t1).lineLimit(1)
       Text(verbatim: card.whoLine).font(.system(size: 12)).foregroundStyle(Theme.AskCard.t3).lineLimit(1)
     }

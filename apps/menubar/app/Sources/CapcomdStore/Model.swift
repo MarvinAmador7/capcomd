@@ -103,6 +103,10 @@ public struct Agent: Sendable, Hashable, Identifiable {
   public var title: UntrustedText? = nil
   /// Where `title` comes from: user, self, parent, driver or derived (`Agent.titleSource`).
   public var titleSource: String? = nil
+  /// Capability `profiles.avatar`: its profile's `identity.avatar.seed` at spawn; nil when unset.
+  public var avatarSeed: String? = nil
+  /// Capability `profiles.avatar.v2`: its profile's full avatar/2 spec at spawn; nil when unset.
+  public var avatar: ProfileAvatar? = nil
   /// The title as a tab or row shows it: one plain line, nil when there is none.
   public var titleText: String? { AgentTitle.shown(title) }
   public var kind: ProfileKind { ProfileKind(profile: profile) }

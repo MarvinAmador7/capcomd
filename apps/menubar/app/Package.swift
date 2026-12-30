@@ -47,7 +47,7 @@ let package = Package(
     // (the prototype's own script, run by scripts/gen-onboarding-golden.ts).
     .testTarget(name: "CapcomdOnboardingTests", dependencies: ["CapcomdOnboarding"], exclude: ["Fixtures"]),
     // The desktop window's models, panes and sidebar, driven on generated worlds (Support/Fixtures.swift), no daemon.
-    .testTarget(name: "CapcomdDeskTests", dependencies: ["CapcomdStore", "CapcomdThread", "CapcomdDesk", "CapcomdSettings"]),
+    .testTarget(name: "CapcomdDeskTests", dependencies: ["CapcomdStore", "CapcomdThread", "CapcomdBot", "CapcomdDesk", "CapcomdSettings"]),
   ],
   // The sources are written for Swift 5 language mode; tools version 6 would default to Swift 6.
   swiftLanguageModes: [.v5])

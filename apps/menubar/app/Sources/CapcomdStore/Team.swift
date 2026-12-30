@@ -16,6 +16,8 @@ extension Capability {
   public static let profilesPersona = "profiles.persona"
   /// `avatarSeed` on profile rows, set with PUT's `identity.avatar.seed`: one face per profile.
   public static let profilesAvatar = "profiles.avatar"
+  /// `avatar` on profile rows, Agent and agent.spawned, set with PUT's `identity.avatar` (JSON): Avatar Engine v2.
+  public static let profilesAvatarV2 = "profiles.avatar.v2"
   /// `POST /v1/runs` takes `planner`: a run planned by that profile.
   public static let runsPlanner = "runs.planner"
 }
@@ -34,6 +36,62 @@ public struct ProfileFile: Codable, Sendable, Hashable {
   public var layer: String?
   public var path: String?
   public init(as a: String, name: String, layer: String? = nil, path: String? = nil) { self.as = a; self.name = name; self.layer = layer; self.path = path }
+}
+
+/// Wire surface options for capability `profiles.avatar.v2`.
+public struct ProfileAvatarSurface: Codable, Sendable, Hashable {
+  public var finish: String?
+  public var texture: String?
+  public var textureIntensity: String?
+  public var backdrop: String?
+  public init(finish: String? = nil, texture: String? = nil, textureIntensity: String? = nil, backdrop: String? = nil) {
+    self.finish = finish; self.texture = texture; self.textureIntensity = textureIntensity; self.backdrop = backdrop
+  }
+}
+
+/// Wire avatar/2 specification carried by `ProfileRow.avatar`, `Agent.avatar`, and `agent.spawned.avatar`.
+public struct ProfileAvatar: Codable, Sendable, Hashable {
+  public var version: Int?
+  public var seed: String
+  public var collection: String?
+  public var palette: String?
+  public var surface: ProfileAvatarSurface?
+  public var traits: [String: String]?
+
+  public init(version: Int? = 2, seed: String, collection: String? = nil, palette: String? = nil,
+              surface: ProfileAvatarSurface? = nil, traits: [String: String]? = nil) {
+    self.version = version; self.seed = seed; self.collection = collection; self.palette = palette
+    self.surface = surface; self.traits = traits
+  }
+
+  public init?(_ j: JSONValue?) {
+    guard case .object(let o) = j, let seed = o["seed"]?.string, !seed.isEmpty else { return nil }
+    var surf: ProfileAvatarSurface?
+    if case .object(let so) = o["surface"] {
+      surf = ProfileAvatarSurface(finish: so["finish"]?.string, texture: so["texture"]?.string,
+                                  textureIntensity: so["textureIntensity"]?.string, backdrop: so["backdrop"]?.string)
+    }
+    var tr: [String: String]?
+    if case .object(let to) = o["traits"] {
+      var m: [String: String] = [:]
+      for (k, v) in to { if let s = v.string { m[k] = s } }
+      if !m.isEmpty { tr = m }
+    }
+    self.init(version: o["version"]?.int, seed: seed, collection: o["collection"]?.string,
+              palette: o["palette"]?.string, surface: surf, traits: tr)
+  }
+
+  public static func decode(jsonString: String) -> ProfileAvatar? {
+    guard let data = jsonString.data(using: .utf8) else { return nil }
+    return try? JSONDecoder().decode(ProfileAvatar.self, from: data)
+  }
+
+  public func encodeJSON() -> String? {
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.sortedKeys]
+    guard let data = try? enc.encode(self) else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
 }
 
 /// One profile as GET /v1/profiles lists it. Every field but the name is optional: an older daemon sends fewer.
@@ -66,19 +124,21 @@ public struct ProfileRow: Codable, Sendable, Hashable {
   public var skills: [ProfileSkill]?
   /// Its bot's seed (profiles.avatar); nil: the app's own derivation.
   public var avatarSeed: String?
+  /// Its full avatar/2 spec (profiles.avatar.v2); nil when unset or on older daemons.
+  public var avatar: ProfileAvatar?
   enum CodingKeys: String, CodingKey {
     case name, version, source, path, isDefault = "default", description, tags, provider, model, defaultModel, effort, toolMode, canSpawn, canLead, does
-    case ready, readiness, applied, title, fit, canReport, skills, avatarSeed
+    case ready, readiness, applied, title, fit, canReport, skills, avatarSeed, avatar
   }
   public init(name: String, version: Int? = nil, source: String? = nil, path: String? = nil, isDefault: Bool? = nil, description: String? = nil,
               tags: [String]? = nil, provider: String? = nil, model: String? = nil, effort: String? = nil, toolMode: String? = nil,
               canSpawn: Bool? = nil, canLead: String? = nil, does: String? = nil, ready: Bool? = nil, readiness: String? = nil,
               applied: [ProfileFile]? = nil, title: String? = nil, fit: String? = nil, canReport: Bool? = nil, skills: [ProfileSkill]? = nil,
-              avatarSeed: String? = nil, defaultModel: ModelInfo? = nil) {
+              avatarSeed: String? = nil, avatar: ProfileAvatar? = nil, defaultModel: ModelInfo? = nil) {
     self.name = name; self.version = version; self.source = source; self.path = path; self.isDefault = isDefault; self.description = description
     self.tags = tags; self.provider = provider; self.model = model; self.effort = effort; self.toolMode = toolMode; self.canSpawn = canSpawn
     self.canLead = canLead; self.does = does; self.ready = ready; self.readiness = readiness; self.applied = applied; self.title = title
-    self.fit = fit; self.canReport = canReport; self.skills = skills; self.avatarSeed = avatarSeed; self.defaultModel = defaultModel
+    self.fit = fit; self.canReport = canReport; self.skills = skills; self.avatarSeed = avatarSeed; self.avatar = avatar; self.defaultModel = defaultModel
   }
 
   /// The model its agents run: its own, else the daemon's default for its harness (fx's); nil: the CLI picks one.
@@ -291,11 +351,13 @@ public struct TeamMember: Sendable, Hashable, Identifiable {
   public var provider: String?
   /// The daemon's seed for its bot (profiles.avatar), else nil.
   public var avatarSeed: String?
+  /// The daemon's full avatar/2 spec (profiles.avatar.v2), else nil.
+  public var avatar: ProfileAvatar?
   public var ready: Bool
   public var readiness: String?
   public init(row: ProfileRow, repo: String?) {
     id = TeamKey.make(repo: repo, name: row.name); name = row.name; title = row.displayName; role = TeamRole.of(row); self.repo = repo
-    provider = row.provider; avatarSeed = row.avatarSeed; ready = row.ready ?? true; readiness = row.readiness
+    provider = row.provider; avatarSeed = row.avatarSeed; avatar = row.avatar; ready = row.ready ?? true; readiness = row.readiness
   }
 }
 
@@ -380,7 +442,7 @@ public enum TeamSummary {
 /// value comes from.
 public enum TeamFields {
   /// Shown elsewhere on the page: the title (the header), the bot, the persona (SOUL.md).
-  public static let elsewhere: Set<String> = ["identity.title", "identity.avatar.seed", "identity.persona"]
+  public static let elsewhere: Set<String> = ["identity.title", "identity.avatar.seed", "identity.avatar", "identity.persona"]
   public static func rows(_ d: ProfileDetail) -> [ProfileField] { d.fields.filter { !elsewhere.contains($0.id) } }
 
   /// The caption under a row's label: the profile it inherits the value from ("from reviewer"), or the layer of the

@@ -4,6 +4,7 @@
 // files and the layers is ./load.ts.
 import { AGENTS_JSON_SCHEMA, CONTEXT_LIMITS, NAME, validateContext, type AgentSpec } from "./v1";
 import { INDEX_NAME } from "../context/memory";
+import { AVATAR_JSON_SCHEMA, checkAvatarBlock } from "./avatar";
 
 export const PROFILE_SCHEMA = "capcomd.profile/v2";
 
@@ -48,7 +49,7 @@ const DAYS = /^[1-9][0-9]*d$/;
 
 /** Each block and its keys. Fields the flat spec has are checked once resolved (./v1.ts validateSpec); the rest here. */
 const BLOCKS: Record<string, Record<string, object>> = {
-  identity: { title: text, persona: fileRef, avatar: { type: "object", additionalProperties: false, required: ["seed"], properties: { seed: text } } },
+  identity: { title: text, persona: fileRef, avatar: AVATAR_JSON_SCHEMA },
   harness: { provider: v1.provider, auth: v1.auth, model: v1.model, effort: v1.effort, hostSandbox: v1.hostSandbox, cliVersion: { ...text, maxLength: CLI_VERSION_MAX, pattern: CLI_VERSION_RANGE.source, description: "A semver range (>=2.1, ^2.1.0) the agent CLI recorded for its environment (capcomd env build) must satisfy; a spawn is refused otherwise" } },
   prompt: {
     system: { ...str, description: "Replaces the CLI's system prompt; a file name (prompt.md) in a profile directory is read from it" },
@@ -167,7 +168,10 @@ export function checkManifest(raw: unknown, as: "profile" | "override", fileName
   const id = block("identity");
   if (id.title != null && (typeof id.title !== "string" || !id.title)) at("identity.title", "must be a non-empty string");
   if (id.persona != null && (typeof id.persona !== "string" || !FILE_REF.test(id.persona))) at("identity.persona", "must name a .md or .txt file next to the manifest (SOUL.md)");
-  if (id.avatar != null && !(isMap(id.avatar) && Object.keys(id.avatar).every((k) => k === "seed") && typeof id.avatar.seed === "string" && id.avatar.seed)) at("identity.avatar", "must be { seed: <text> }");
+  if (id.avatar != null) {
+    const err = checkAvatarBlock(id.avatar);
+    if (err) at("identity.avatar", err);
+  }
   const h = block("harness");
   if (h.cliVersion != null && (typeof h.cliVersion !== "string" || h.cliVersion.length > CLI_VERSION_MAX || !CLI_VERSION_RANGE.test(h.cliVersion))) at("harness.cliVersion", `must be a semver range of at most ${CLI_VERSION_MAX} characters (>=2.1, ^2.1.0, >=2.1 <3)`);
 

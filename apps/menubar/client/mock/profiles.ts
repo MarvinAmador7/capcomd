@@ -11,7 +11,7 @@
 
 export type ProfilesScene = { name: string; caps: string[]; avatars: boolean; conflictOnce: boolean };
 
-const ALL = ["profiles", "profiles.edit", "profiles.facts", "profiles.work", "profiles.persona", "profiles.avatar", "runs.planner", "projects.known",
+const ALL = ["profiles", "profiles.edit", "profiles.facts", "profiles.work", "profiles.persona", "profiles.avatar", "profiles.avatar.v2", "runs.planner", "projects.known",
   "runs.options", "runs.options.models"];
 
 export function profilesScene(name: string): ProfilesScene {
@@ -38,7 +38,7 @@ function row(s: ProfilesScene, name: string, source: string, o: Partial<{ title:
     provider: o.provider ?? "claude", auth: "subscription", model: o.model === undefined ? "claude-opus-5-5" : o.model, effort: o.effort === undefined ? "high" : o.effort,
     toolMode: o.mode ?? "execute", canSpawn: !!o.lead || o.mode === "orchestrate", canLead: o.lead ?? null, does: fit, ready: true, readiness: "ready", applied,
     title: o.title ?? null, fit, cost: "high", canReport: true, skills: (o.skills ?? []).map((n) => ({ name: n, source, hash: `sha256:${n}`, trusted: true, changed: false })),
-    untrustedSkills: [], untrustedPersona: null, untrustedSandbox: [], ...(s.avatars ? { avatarSeed: `${name}-seed` } : {}),
+    untrustedSkills: [], untrustedPersona: null, untrustedSandbox: [], ...(s.avatars ? { avatarSeed: `${name}-seed`, avatar: { version: 2, seed: `${name}-seed`, collection: name === "security-critic" ? "geometric" : name === "atlas" ? "sculpted" : name === "signal" ? "aura" : "pixel" } } : {}),
   };
 }
 
@@ -135,7 +135,13 @@ export async function profilesRoute(url: URL, s: ProfilesScene, req: Request): P
     const changes: any[] = [];
     for (const [id, v] of Object.entries<any>(body.values ?? {})) {
       const f = d.fields.find((x) => x.id === id);
-      if (id === "identity.avatar.seed") { changes.push({ path: id, from: d.profile.avatarSeed ?? null, to: v }); d.profile = { ...d.profile, avatarSeed: v }; continue; }
+      if (id === "identity.avatar.seed") { changes.push({ path: id, from: d.profile.avatarSeed ?? null, to: v }); d.profile = { ...d.profile, avatarSeed: v, avatar: v ? { version: 1, seed: v, collection: "pixel" } : null }; continue; }
+      if (id === "identity.avatar") {
+        const parsed = v === null ? null : JSON.parse(v);
+        changes.push({ path: id, from: d.profile.avatar ? JSON.stringify(d.profile.avatar) : null, to: v });
+        d.profile = { ...d.profile, avatar: parsed, avatarSeed: parsed?.seed ?? null };
+        continue;
+      }
       if (!f) return err(422, "invalid", `${id} is not a value of this profile`, { field: id });
       if (f.type === "number" && v !== null && !/^\d+(\.\d+)?$/.test(v)) return err(422, "invalid", `${f.label} must be a number`, { field: id });
       changes.push({ path: id, from: f.value, to: v });

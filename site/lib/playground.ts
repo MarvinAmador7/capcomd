@@ -1,8 +1,11 @@
 // The bot playground's logic, on top of the avatar engine (packages/bot-avatar, vendored). Pure functions; the PNG
 // helpers need a browser canvas. Nothing here adds a trait the engine doesn't have.
 import {
-  CATALOG, ROLES, botGrid, botTraits, candidates, compatible, gridSvg, tone, weightOf, withPart,
-  type BotGrid, type BotTraits, type Part, type PartSlot, type Role, type Size, type Slot,
+  CATALOG, CATALOG_V2, COLLECTIONS, SURFACE_FINISHES, SURFACE_TEXTURES, TEXTURE_INTENSITIES, BACKDROPS,
+  ROLES, avatarSvg, botGrid, botTraits, candidates, compatible, gridSvg, normalizeCollection, pixelTraitsOf,
+  resolveAvatar, tone, weightOf, withPart,
+  type AvatarCollection, type BackdropStyle, type BotGrid, type BotTraits, type Part, type PartSlot,
+  type ResolvedAvatar, type Role, type Size, type Slot, type SurfaceFinish, type SurfaceTexture, type TextureIntensity,
 } from "./vendor/bot-avatar.js";
 
 /** The slots a player can set, in the engine's pick order (name comes from the seed). */
@@ -224,4 +227,167 @@ export function partIcon(t: BotTraits, slot: PartSlot): string {
   const cx = x1 - x0 + 1 > ICON_CELLS ? x0 + half - 1 : Math.round((x0 + x1 + 1) / 2);
   const cy = y1 - y0 + 1 > ICON_CELLS ? y0 + half - 1 : Math.round((y0 + y1 + 1) / 2);
   return windowSvg(g, Math.max(0, Math.min(g.w - ICON_CELLS, cx - half)), Math.max(0, Math.min(g.h - ICON_CELLS, cy - half)));
+}
+
+// Engine v2 (avatar/2) playground helpers -----------------------------------------------------------------------------
+
+export { COLLECTIONS, SURFACE_FINISHES, SURFACE_TEXTURES, TEXTURE_INTENSITIES, BACKDROPS };
+export type { AvatarCollection, BackdropStyle, ResolvedAvatar, SurfaceFinish, SurfaceTexture, TextureIntensity };
+
+export const FINISH_LABEL: Record<SurfaceFinish, string> = {
+  flat: "Flat", matte: "Matte", ceramic: "Ceramic", metallic: "Metallic", glass: "Glass", blueprint: "Blueprint",
+};
+export const TEXTURE_LABEL: Record<SurfaceTexture, string> = {
+  none: "None", grain: "Grain", dither: "Dither", scanline: "Scanline", brushed: "Brushed", grid: "Grid", holo: "Holo",
+};
+export const INTENSITY_LABEL: Record<TextureIntensity, string> = {
+  low: "Low", med: "Medium", high: "High",
+};
+export const BACKDROP_LABEL: Record<BackdropStyle, string> = {
+  none: "None", squircle: "Squircle", disc: "Disc", plinth: "Plinth",
+};
+
+export interface SharedV2 { avatar: ResolvedAvatar; size: Size }
+
+const isPureDefaultPixel = (av: ResolvedAvatar): boolean =>
+  av.collection === "pixel" &&
+  CATALOG.slots.palette.some((p) => p.id === av.palette) &&
+  av.surface.finish === "flat" &&
+  (av.surface.texture === "dither" || av.surface.texture === "none") &&
+  av.surface.backdrop === "none";
+
+export function encodeV2(av: ResolvedAvatar, size: Size): string {
+  if (isPureDefaultPixel(av)) {
+    return encode(pixelTraitsOf(av), size);
+  }
+  const q = new URLSearchParams({
+    v: "2",
+    c: av.collection,
+    s: av.seed,
+    r: av.role,
+    p: av.palette,
+    f: av.surface.finish,
+    x: av.surface.texture,
+    i: av.surface.textureIntensity,
+    b: av.surface.backdrop,
+    z: size,
+  });
+  const pinned = av.overrides.filter((k) => k !== "palette" && av.traits[k]);
+  if (pinned.length > 0) {
+    q.set("tr", pinned.map((k) => `${k}:${av.traits[k]}`).join(","));
+  }
+  return q.toString();
+}
+
+export function decodeAny(hash: string): SharedV2 | null {
+  const q = new URLSearchParams(hash.replace(/^#/, ""));
+  if (q.get("v") === "2") {
+    const seed = q.get("s");
+    if (!seed || seed.length > 64) return null;
+    const role = (ROLES as readonly string[]).includes(q.get("r") ?? "") ? (q.get("r") as Role) : "other";
+    const z = q.get("z");
+    const size: Size = z === "xs" || z === "small" || z === "full" ? z : "full";
+    const collection = normalizeCollection(q.get("c"));
+    const finish = (SURFACE_FINISHES as readonly string[]).includes(q.get("f") ?? "") ? (q.get("f") as SurfaceFinish) : undefined;
+    const texture = (SURFACE_TEXTURES as readonly string[]).includes(q.get("x") ?? "") ? (q.get("x") as SurfaceTexture) : undefined;
+    const textureIntensity = (TEXTURE_INTENSITIES as readonly string[]).includes(q.get("i") ?? "") ? (q.get("i") as TextureIntensity) : undefined;
+    const backdrop = (BACKDROPS as readonly string[]).includes(q.get("b") ?? "") ? (q.get("b") as BackdropStyle) : undefined;
+    const palette = q.get("p") ?? undefined;
+    const traits: Record<string, string> = {};
+    const tr = q.get("tr");
+    if (tr) {
+      for (const pair of tr.split(",")) {
+        const idx = pair.indexOf(":");
+        if (idx > 0) traits[pair.slice(0, idx)] = pair.slice(idx + 1);
+      }
+    }
+    const avatar = resolveAvatar({
+      version: 2,
+      collection,
+      seed,
+      role,
+      palette,
+      surface: { finish, texture, textureIntensity, backdrop },
+      traits: Object.keys(traits).length ? traits : undefined,
+    });
+    return { avatar, size };
+  }
+  const v1 = decode(hash);
+  if (!v1) return null;
+  const traits: Record<string, string> = {};
+  for (const s of PART_SLOTS) if (s !== "palette") traits[s] = v1.traits[s];
+  const avatar = resolveAvatar({
+    version: 2,
+    collection: "pixel",
+    seed: v1.traits.seed,
+    role: v1.traits.role,
+    palette: v1.traits.palette,
+    surface: { finish: "flat", texture: "dither", textureIntensity: "med", backdrop: "none" },
+    traits,
+  });
+  return { avatar, size: v1.size };
+}
+
+export function describeV2(av: ResolvedAvatar): string {
+  if (isPureDefaultPixel(av)) return describe(pixelTraitsOf(av));
+  const meta = CATALOG_V2.collections[av.collection];
+  const pal = CATALOG_V2.palettes.find((p) => p.id === av.palette)?.label.toLowerCase() ?? av.palette;
+  const bits = [
+    `${meta.label.toLowerCase()} style`,
+    `${pal} palette`,
+    `${FINISH_LABEL[av.surface.finish].toLowerCase()} finish`,
+    av.surface.texture !== "none" ? `${TEXTURE_LABEL[av.surface.texture].toLowerCase()} texture` : "",
+    av.surface.backdrop !== "none" ? `${BACKDROP_LABEL[av.surface.backdrop].toLowerCase()} backdrop` : "",
+  ].filter(Boolean);
+  return `${av.name}, a ${av.role} bot: ${bits.join(", ")}.`;
+}
+
+export const fileNameV2 = (av: ResolvedAvatar) =>
+  `${av.name}-${av.collection}-${av.role}-${av.seed}`.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-+/g, "-").slice(0, 64);
+
+function svgToImage(svg: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+    img.src = url;
+  });
+}
+
+export async function avatarPng(av: ResolvedAvatar, size: Size, scale: number, kind: Backdrop): Promise<Blob> {
+  if (isPureDefaultPixel(av)) {
+    return botPng(pixelTraitsOf(av), size, scale, kind);
+  }
+  const base = CATALOG.frames[size].w;
+  const px = base * scale;
+  const c = document.createElement("canvas");
+  c.width = px; c.height = px;
+  const ctx = c.getContext("2d")!;
+  backdrop(ctx, px, px, scale, kind);
+  const img = await svgToImage(avatarSvg({ avatar: av, size, scale, label: "", decorative: true }));
+  ctx.imageSmoothingEnabled = av.collection !== "pixel";
+  ctx.drawImage(img, 0, 0, px, px);
+  return new Promise((r, e) => c.toBlob((b) => (b ? r(b) : e(new Error("png"))), "image/png"));
+}
+
+export async function crewV2Png(crew: ResolvedAvatar[], scale = 6): Promise<Blob> {
+  const cw = 32 * scale, gap = 4 * scale, pad = 8 * scale;
+  const c = document.createElement("canvas");
+  c.width = pad * 2 + crew.length * cw + (crew.length - 1) * gap;
+  c.height = pad + 32 * scale + 2 * scale;
+  const ctx = c.getContext("2d")!;
+  backdrop(ctx, c.width, c.height, scale, "floor");
+  for (let i = 0; i < crew.length; i++) {
+    const av = crew[i]!;
+    if (isPureDefaultPixel(av)) {
+      ctx.imageSmoothingEnabled = false;
+      paint(ctx, botGrid(pixelTraitsOf(av), "full"), pad + i * (cw + gap), pad, scale);
+    } else {
+      const img = await svgToImage(avatarSvg({ avatar: av, size: "full", scale, label: "", decorative: true }));
+      ctx.imageSmoothingEnabled = av.collection !== "pixel";
+      ctx.drawImage(img, pad + i * (cw + gap), pad, cw, cw);
+    }
+  }
+  return new Promise((r, e) => c.toBlob((b) => (b ? r(b) : e(new Error("png"))), "image/png"));
 }

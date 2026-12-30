@@ -392,7 +392,7 @@ struct TeamWork: View {
   var body: some View {
     let t = Theme.Desk.Team.self
     let name = TeamKey.split(slice.key).name
-    let bot = model.team.bot(name: name, role: slice.row.map(TeamRole.of) ?? .builds, seed: slice.avatarSeed)
+    let av = model.profileAvatar(name: name, role: slice.row.map(TeamRole.of) ?? .builds, seed: slice.avatarSeed, avatar: slice.avatar)
     let r = RoundedRectangle(cornerRadius: Theme.Affect.cardRadius, style: .continuous)
     let now = Int(Date().timeIntervalSince1970 * 1000)
     return VStack(alignment: .leading, spacing: t.sectionGap) {
@@ -403,7 +403,7 @@ struct TeamWork: View {
           let (word, tone) = w.outcomeWord
           Button { model.show(run: w.runId, agent: w.agentId) } label: {
             HStack(spacing: t.fieldGap) {
-              BotAvatar(traits: bot, size: .xs, cell: 1).frame(width: t.rowBot, height: t.rowBot)
+              BotAvatar(avatar: av, size: .xs, cell: 1).frame(width: t.rowBot, height: t.rowBot)
               (Text(verbatim: w.title ?? word).foregroundColor(Theme.Affect.t1)
                + Text(verbatim: w.project.map { " · " + $0 } ?? "").foregroundColor(Theme.Affect.t3))
                 .font(t.workFont).lineLimit(1).truncationMode(.tail)

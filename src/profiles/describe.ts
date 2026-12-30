@@ -11,6 +11,7 @@ import { FX_DEFAULT_MODEL, FX_DEFAULT_MODEL_NAME } from "../plugins/agent-fx";
 import { agentSeam } from "../plugins/agents";
 import { abilityText, leadText, readOnlySpec, type AgentSpec, type AuthMode } from "./v1";
 import { PROFILE_JSON_SCHEMA, type ProfileDoc } from "./v2";
+import { normalizeProfileAvatar, type ProfileAvatar } from "./avatar";
 import type { AppliedFile, ProfileLayer, ProfileSet, ResolvedProfile } from "./load";
 
 export interface ProfileRow {
@@ -209,4 +210,10 @@ export function profileFacts(p: Pick<ResolvedProfile, "manifest" | "spec">): Pro
 export function avatarSeed(p: { manifest: ProfileDoc }): string | null {
   const id = p.manifest.identity, av = isMap(id) ? id.avatar : undefined, seed = isMap(av) ? av.seed : undefined;
   return typeof seed === "string" && seed ? seed : null;
+}
+
+/** A profile's full v2 avatar specification (`identity.avatar`; capability profiles.avatar.v2), or null when unset. */
+export function profileAvatar(p: { manifest: ProfileDoc }): ProfileAvatar | null {
+  const id = p.manifest.identity, av = isMap(id) ? id.avatar : undefined;
+  return normalizeProfileAvatar(av);
 }

@@ -32,6 +32,32 @@ struct GeneralPage: View {
           .opacity(model.showAppIcon == .dockOnly ? 0.45 : 1)
       }
 
+      SGroup("Bot Avatars", id: "general.avatars") {
+        AvatarCollectionPicker()
+        SRow("Default finish") {
+          Picker("Default finish", selection: $model.defaultAvatarFinish) {
+            ForEach(SurfaceFinish.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
+          }
+          .labelsHidden().pickerStyle(.menu).fixedSize()
+        }
+        SSep()
+        SRow("Default texture") {
+          Picker("Default texture", selection: $model.defaultAvatarTexture) {
+            ForEach(SurfaceTexture.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
+          }
+          .labelsHidden().pickerStyle(.menu).fixedSize()
+        }
+        SSep()
+        SRow("Default backdrop") {
+          Picker("Default backdrop", selection: $model.defaultAvatarBackdrop) {
+            ForEach(BackdropStyle.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
+          }
+          .labelsHidden().pickerStyle(.menu).fixedSize()
+        }
+      } foot: {
+        SFoot(verbatim: "Applied to bots without a profile-pinned avatar. Customize individual profiles in Team.")
+      }
+
       SGroup("Launch", id: "general.launch") {
         openAtLoginRow
       } foot: {
@@ -184,6 +210,28 @@ struct IconTile<Art: View>: View {
     .accessibilityLabel("\(group): \(title)")
     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     .accessibilityAction { pick() }
+  }
+}
+
+/// Settings › General › Bot Avatars: 4 live-rendered collection tiles (Pixel, Sculpted, Geometric, Aura).
+struct AvatarCollectionPicker: View {
+  @Environment(SettingsModel.self) private var model
+  var body: some View {
+    HStack(alignment: .top, spacing: 10) {
+      ForEach(AvatarCollection.allCases, id: \.self) { col in
+        let sample = resolveAvatar(AvatarSpec(version: 2, collection: col, seed: "capcomd-lead", role: .planner))
+        IconTile(title: col.label, on: model.defaultAvatarCollection == col, group: "Bot avatar style") {
+          BotAvatar(avatar: sample, size: .full, cell: 42.0 / 32.0)
+            .frame(width: 42, height: 42)
+        } pick: {
+          model.defaultAvatarCollection = col
+        }
+        .accessibilityIdentifier("settings-avatar-collection-\(col.rawValue)")
+      }
+    }
+    .padding(.top, 10).padding(.horizontal, 12).padding(.bottom, 12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay(alignment: .bottom) { Rectangle().fill(ST.hair).frame(height: 0.5) }
   }
 }
 #endif

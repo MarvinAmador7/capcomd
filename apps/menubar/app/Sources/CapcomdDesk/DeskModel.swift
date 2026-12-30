@@ -22,6 +22,7 @@ package final class AgentSlice {
   func focusBox() { boxFocus += 1 }
   package private(set) var header: ColumnHeader
   package private(set) var bot: BotTraits?
+  package private(set) var avatar: ResolvedAvatar?
   /// The approval this agent waits on, if any.
   package private(set) var approval: PendingApproval?
   /// The question it asked and stopped on (capability agents.ask), as its card: asked of you or of an agent.
@@ -65,6 +66,7 @@ package final class AgentSlice {
   func set(focused f: Bool) { if focused != f { focused = f } }
   func set(_ h: ColumnHeader) { if header != h { header = h } }
   func set(bot b: BotTraits?) { if bot != b { bot = b } }
+  func set(avatar a: ResolvedAvatar?) { if avatar != a { avatar = a } }
   func set(approval a: PendingApproval?) { if approval != a { approval = a } }
   func set(question q: QuestionCardModel?) { if question != q { question = q } }
 }
@@ -242,6 +244,11 @@ package final class DeskModel {
   /// The Needs you reel (NeedsYou.swift): every asking agent, across projects.
   @ObservationIgnored package let needs = NeedsReel()
   @ObservationIgnored private var teams: [String: (sig: String, bots: [String: BotTraits])] = [:]
+  @ObservationIgnored private var avatarTeams: [String: (sig: String, avatars: [String: ResolvedAvatar])] = [:]
+  /// Active Bot Avatar Builder studio sheet (opened from Team profile pages or Proposal cards).
+  package var avatarBuilder: AvatarBuilderModel?
+  /// Bumped whenever the global default avatar style changes so Team & Home views refresh immediately.
+  package private(set) var avatarStyleRevision = 0
   @ObservationIgnored private var knownAsks: Set<String> = []
   /// The open run's failed agents, once its columns were first read (nil: not yet).
   @ObservationIgnored private var knownFailures: Set<String>?
@@ -375,6 +382,7 @@ package final class DeskModel {
       let ids = cols.map(\.agentId)
       defer { syncFlags() }
       let bots = all ? team(runId) : nil
+      let avatars = all ? avatarTeam(runId) : nil
       let asks = all ? Dictionary(store.approvals(forRun: runId).compactMap { a in store.waitingAgent(a).map { ($0, a) } }, uniquingKeysWith: { a, _ in a }) : nil
       // Slices first, added in one assignment, then the columns: a column or tab that read `agents` mid-way would
       // render empty first and then once per agent added.
@@ -386,6 +394,7 @@ package final class DeskModel {
         s.set(composer: store.paneComposer(runId: runId, agentId: h.agentId, name: h.name))
         s.set(question: store.questionCard(runId: runId, agentId: h.agentId))
         if let bots { s.set(bot: bots[h.agentId]) }
+        if let avatars { s.set(avatar: avatars[h.agentId]) }
         if let asks { s.set(approval: asks[h.agentId]) }
       }
       if !added.isEmpty { agents.merge(added) { a, _ in a } }
@@ -457,10 +466,40 @@ package final class DeskModel {
     let list = run.agents.values.sorted { ($0.spawnedAtMs, $0.id) < ($1.spawnedAtMs, $1.id) }
     let sig = list.map { "\($0.id):\($0.kind.rawValue)" }.joined(separator: ",")
     if let t = teams[runId], t.sig == sig { return t.bots }
-    let traits = botTeam(list.map { (seed: $0.id, role: Optional($0.kind.rawValue)) })
+    let traits = botTeam(list.map { (seed: $0.avatarSeed ?? $0.id, role: Optional($0.kind.rawValue)) })
     let bots = Dictionary(uniqueKeysWithValues: zip(list.map(\.id), traits))
     teams[runId] = (sig, bots)
     return bots
+  }
+
+  /// Resolved v2 avatars for every agent of the run, combining per-agent pinned specs with the user's global default style.
+  package func avatarTeam(_ runId: String) -> [String: ResolvedAvatar] {
+    guard let run = store.runs[runId] else { return [:] }
+    let def = AvatarBridge.defaultStyle(from: store.prefs)
+    let list = run.agents.values.sorted { ($0.spawnedAtMs, $0.id) < ($1.spawnedAtMs, $1.id) }
+    let defSig = "\(def.collection.rawValue):\(def.surface?.finish?.rawValue ?? ""):\(def.surface?.texture?.rawValue ?? ""):\(def.surface?.backdrop?.rawValue ?? "")"
+    let sig = defSig + "|" + list.map { "\($0.id):\($0.kind.rawValue):\($0.avatarSeed ?? ""):\($0.avatar?.encodeJSON() ?? "")" }.joined(separator: ",")
+    if let t = avatarTeams[runId], t.sig == sig { return t.avatars }
+    let members = list.map { a in
+      AvatarTeamMember(
+        seed: a.avatarSeed ?? a.id,
+        role: a.kind.rawValue,
+        pinned: AvatarBridge.spec(from: a.avatar, fallbackSeed: a.avatarSeed ?? a.id, role: a.kind.rawValue)
+      )
+    }
+    let resolved = CapcomdBot.avatarTeam(members, defaultStyle: def)
+    let map = Dictionary(uniqueKeysWithValues: zip(list.map(\.id), resolved))
+    avatarTeams[runId] = (sig, map)
+    return map
+  }
+
+  /// Global default avatar style changed (from Settings or the Avatar Studio): drop cached teams and refresh every visible view.
+  package func refreshAvatarDefaults() {
+    avatarTeams.removeAll()
+    sidebarRowsByRun.removeAll()
+    BotImages.clear()
+    avatarStyleRevision &+= 1
+    apply([.all])
   }
 
   // MARK: projects and columns
@@ -518,6 +557,7 @@ package final class DeskModel {
 
   /// A folded deck's heads: its run's bots, cached per run until its agents change.
   package func heads(_ deck: DeckInfo) -> [BotTraits] { let t = team(deck.runId); return deck.agentIds.compactMap { t[$0] } }
+  package func avatarHeads(_ deck: DeckInfo) -> [ResolvedAvatar] { let t = avatarTeam(deck.runId); return deck.agentIds.compactMap { t[$0] } }
 
   /// Bring a column on screen and focus it. `animated` only for Follow and clicks, never for the keyboard (SPEC §4).
   package func scroll(to agentId: String, animated: Bool = true) {
@@ -753,6 +793,7 @@ extension DeskModel: ThreadHost {
   /// reel opened or closed) and nothing computed per call (a `team(runId)` fallback cost the project reel ~9 % CPU per
   /// step: a test's rows may name agents that have no slice).
   package func bot(runId: String, agentId: String) -> BotTraits? { agents[agentId]?.bot ?? needs.slice(agentId)?.bot }
+  package func avatar(runId: String, agentId: String) -> ResolvedAvatar? { agents[agentId]?.avatar ?? needs.slice(agentId)?.avatar }
   package func agentProvider(runId: String, agentId: String) -> Provider? { (agents[agentId] ?? needs.slice(agentId))?.header.provider }
   package func role(runId: String, agentId: String) -> String? { (agents[agentId] ?? needs.slice(agentId))?.header.name }
   package func media(_ key: MediaKey) -> Fetched<Data>? { mediaSlice.items[key] }

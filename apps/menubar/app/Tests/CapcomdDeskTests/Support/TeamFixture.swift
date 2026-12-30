@@ -10,7 +10,7 @@ import CapcomdStore
 /// A daemon with the profile routes. Its changes last for its own life (PUT writes, bumps the version and the rev).
 public final class TeamFixtureDaemon: ProfilesPort, DaemonInfoFetching, KnownProjectsListing, @unchecked Sendable {
   public static let all: Set<String> = [Capability.profiles, Capability.profilesEdit, Capability.profilesWork, Capability.profilesPersona,
-                                        Capability.profilesAvatar, Capability.runsPlanner, Capability.projectsKnown, Capability.runsOptions,
+                                        Capability.profilesAvatar, Capability.profilesAvatarV2, Capability.runsPlanner, Capability.projectsKnown, Capability.runsOptions,
                                         Capability.runsOptionsModels, "profiles.facts"]
   public let capabilities: Set<String>
   private let lock = NSLock()
@@ -156,6 +156,7 @@ public final class TeamFixtureDaemon: ProfilesPort, DaemonInfoFetching, KnownPro
         switch id {
         case "identity.title": r.title = v ?? nil
         case "identity.avatar.seed": r.avatarSeed = v ?? nil
+        case "identity.avatar": r.avatar = v.flatMap { ProfileAvatar.decode(jsonString: $0) }
         case "harness.model": r.model = v ?? nil
         case "harness.effort": r.effort = v ?? nil
         case "tools.mode": r.toolMode = v ?? "execute"

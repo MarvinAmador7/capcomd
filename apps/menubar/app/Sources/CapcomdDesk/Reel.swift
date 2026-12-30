@@ -575,7 +575,7 @@ struct ColumnHead: View {
   var body: some View {
     let h = slice.header
     return HStack(spacing: 8) {
-      ProvidedBot(traits: slice.bot, size: .xs, cell: 1.5, provider: h.provider)
+      ProvidedBot(avatar: slice.avatar, traits: slice.bot, size: .xs, cell: 1.5, provider: h.provider)
       // The text runs together, so each "·" has one space on either side.
       HStack(spacing: 0) {
         Text(verbatim: h.name).font(Theme.Desk.name).foregroundStyle(Theme.Desk.text).fixedSize()

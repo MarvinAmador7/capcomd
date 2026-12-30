@@ -76,13 +76,25 @@ package struct ProviderMark: View {
 /// their trailing column instead.
 package struct ProvidedBot: View {
   package let traits: BotTraits?
+  package let avatar: ResolvedAvatar?
   package let size: BotSize
   package var cell: CGFloat = 1
   package let provider: Provider?
-  package init(traits: BotTraits?, size: BotSize, cell: CGFloat = 1, provider: Provider?) { self.traits = traits; self.size = size; self.cell = cell; self.provider = provider }
+  package init(traits: BotTraits?, size: BotSize, cell: CGFloat = 1, provider: Provider?) {
+    self.traits = traits; self.avatar = nil; self.size = size; self.cell = cell; self.provider = provider
+  }
+  package init(avatar: ResolvedAvatar?, size: BotSize, cell: CGFloat = 1, provider: Provider?) {
+    self.traits = nil; self.avatar = avatar; self.size = size; self.cell = cell; self.provider = provider
+  }
+  package init(avatar: ResolvedAvatar?, traits: BotTraits?, size: BotSize, cell: CGFloat = 1, provider: Provider?) {
+    self.traits = traits; self.avatar = avatar; self.size = size; self.cell = cell; self.provider = provider
+  }
   package var body: some View {
     let side = CGFloat(BotAvatar.cells(size)) * cell, disc = Theme.Provider.badge(side)
-    BotAvatar(traits: traits, size: size, cell: cell)
+    Group {
+      if let avatar { BotAvatar(avatar: avatar, size: size, cell: cell) }
+      else { BotAvatar(traits: traits, size: size, cell: cell) }
+    }
       .overlay(alignment: .bottomTrailing) {
         if let provider, disc > 0 {
           ProviderMark(provider: provider, size: disc * Theme.Provider.markRatio)

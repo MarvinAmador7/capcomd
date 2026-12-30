@@ -301,6 +301,92 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "null"
       ]
     },
+    "avatar": {
+      "description": "Capability profiles.avatar.v2. Its profile's full avatar/2 specification (`identity.avatar`) at spawn (Agent.avatar). null when unset; absent from older daemons",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "seed": {
+          "type": "string"
+        },
+        "collection": {
+          "type": "string",
+          "enum": [
+            "pixel",
+            "sculpted",
+            "geometric",
+            "aura"
+          ]
+        },
+        "palette": {
+          "type": "string"
+        },
+        "surface": {
+          "type": "object",
+          "properties": {
+            "finish": {
+              "type": "string",
+              "enum": [
+                "flat",
+                "matte",
+                "ceramic",
+                "metallic",
+                "glass",
+                "blueprint"
+              ]
+            },
+            "texture": {
+              "type": "string",
+              "enum": [
+                "none",
+                "grain",
+                "dither",
+                "scanline",
+                "brushed",
+                "grid",
+                "holo"
+              ]
+            },
+            "textureIntensity": {
+              "type": "string",
+              "enum": [
+                "low",
+                "med",
+                "high"
+              ]
+            },
+            "backdrop": {
+              "type": "string",
+              "enum": [
+                "none",
+                "squircle",
+                "disc",
+                "plinth"
+              ]
+            }
+          }
+        },
+        "traits": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "seed"
+      ]
+    },
     "budget": {},
     "limits": {},
     "agent": {
@@ -3509,6 +3595,92 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
                     "string",
                     "null"
                   ]
+                },
+                "avatar": {
+                  "description": "Capability profiles.avatar.v2. Its full avatar/2 specification (`identity.avatar`: seed, collection, palette, surface, traits). Set it with PUT /v1/profiles/{name} (field identity.avatar as JSON; null removes it). Not inherited. null when unset; absent from older daemons",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "seed": {
+                      "type": "string"
+                    },
+                    "collection": {
+                      "type": "string",
+                      "enum": [
+                        "pixel",
+                        "sculpted",
+                        "geometric",
+                        "aura"
+                      ]
+                    },
+                    "palette": {
+                      "type": "string"
+                    },
+                    "surface": {
+                      "type": "object",
+                      "properties": {
+                        "finish": {
+                          "type": "string",
+                          "enum": [
+                            "flat",
+                            "matte",
+                            "ceramic",
+                            "metallic",
+                            "glass",
+                            "blueprint"
+                          ]
+                        },
+                        "texture": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "grain",
+                            "dither",
+                            "scanline",
+                            "brushed",
+                            "grid",
+                            "holo"
+                          ]
+                        },
+                        "textureIntensity": {
+                          "type": "string",
+                          "enum": [
+                            "low",
+                            "med",
+                            "high"
+                          ]
+                        },
+                        "backdrop": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "squircle",
+                            "disc",
+                            "plinth"
+                          ]
+                        }
+                      }
+                    },
+                    "traits": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "seed"
+                  ]
                 }
               },
               "required": [
@@ -6039,6 +6211,92 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               "null"
             ]
           },
+          "avatar": {
+            "description": "Capability profiles.avatar.v2. Its profile's full avatar/2 specification (`identity.avatar`: seed, collection, palette, surface, traits) as it was when it was spawned. null when its profile sets none or before capcomd recorded it; absent from older daemons",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "seed": {
+                "type": "string"
+              },
+              "collection": {
+                "type": "string",
+                "enum": [
+                  "pixel",
+                  "sculpted",
+                  "geometric",
+                  "aura"
+                ]
+              },
+              "palette": {
+                "type": "string"
+              },
+              "surface": {
+                "type": "object",
+                "properties": {
+                  "finish": {
+                    "type": "string",
+                    "enum": [
+                      "flat",
+                      "matte",
+                      "ceramic",
+                      "metallic",
+                      "glass",
+                      "blueprint"
+                    ]
+                  },
+                  "texture": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "grain",
+                      "dither",
+                      "scanline",
+                      "brushed",
+                      "grid",
+                      "holo"
+                    ]
+                  },
+                  "textureIntensity": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "med",
+                      "high"
+                    ]
+                  },
+                  "backdrop": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "squircle",
+                      "disc",
+                      "plinth"
+                    ]
+                  }
+                }
+              },
+              "traits": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "seed"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -7193,6 +7451,92 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                         "type": [
                           "string",
                           "null"
+                        ]
+                      },
+                      "avatar": {
+                        "description": "Capability profiles.avatar.v2. Its full avatar/2 specification (`identity.avatar`: seed, collection, palette, surface, traits). Set it with PUT /v1/profiles/{name} (field identity.avatar as JSON; null removes it). Not inherited. null when unset; absent from older daemons",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "version": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "seed": {
+                            "type": "string"
+                          },
+                          "collection": {
+                            "type": "string",
+                            "enum": [
+                              "pixel",
+                              "sculpted",
+                              "geometric",
+                              "aura"
+                            ]
+                          },
+                          "palette": {
+                            "type": "string"
+                          },
+                          "surface": {
+                            "type": "object",
+                            "properties": {
+                              "finish": {
+                                "type": "string",
+                                "enum": [
+                                  "flat",
+                                  "matte",
+                                  "ceramic",
+                                  "metallic",
+                                  "glass",
+                                  "blueprint"
+                                ]
+                              },
+                              "texture": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "grain",
+                                  "dither",
+                                  "scanline",
+                                  "brushed",
+                                  "grid",
+                                  "holo"
+                                ]
+                              },
+                              "textureIntensity": {
+                                "type": "string",
+                                "enum": [
+                                  "low",
+                                  "med",
+                                  "high"
+                                ]
+                              },
+                              "backdrop": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "squircle",
+                                  "disc",
+                                  "plinth"
+                                ]
+                              }
+                            }
+                          },
+                          "traits": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "seed"
                         ]
                       }
                     },

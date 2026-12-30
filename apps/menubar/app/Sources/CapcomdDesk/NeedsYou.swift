@@ -180,7 +180,10 @@ package final class NeedsReel {
         headers[a.runId] = Dictionary(model.store.reelColumns(runId: a.runId).map { ($0.agentId, $0) }, uniquingKeysWith: { a, _ in a })
       }
       if let h = headers[a.runId]?[id] { s.set(h) }
-      if bots { s.set(bot: model.team(a.runId)[id]) }
+      if bots {
+        s.set(bot: model.team(a.runId)[id])
+        s.set(avatar: model.avatarTeam(a.runId)[id])
+      }
       s.set(approval: a.approval)
       s.set(limit: a.limit)
       s.set(focused: id == model.focusedAgent)

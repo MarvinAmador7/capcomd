@@ -6,8 +6,8 @@ import { Reveals } from "@/components/Reveals";
 import { SITE } from "@/lib/site";
 import { ROLES, countCombinations, type Role } from "@/lib/vendor/bot-avatar.js";
 
-const title = "Bot playground · capcomd";
-const description = "Every capcomd agent gets a pixel bot drawn from its id. Pull one, change any of its 14 parts, keep a crew, and download or share it.";
+const title = "Bot Avatar Studio · capcomd";
+const description = "Design capcomd agent avatars across four starter collections — Pixel, Sculpted, Geometric, and Aura — with procedural finishes, textures, traits, crew export, and share links.";
 
 export const metadata: Metadata = {
   title, description,
@@ -30,7 +30,7 @@ export default function BotsPage() {
         <Nav home={false} current="bots" />
         <div className="pg-head__copy">
           <h1 className="pg-head__title">Pull a bot.</h1>
-          <p className="pg-head__lead" data-load style={{ ["--d" as string]: "80ms" }}>Every capcomd agent gets a pixel bot drawn from its id. Pull one, change any of its 14 parts, keep a crew, take it with you.</p>
+          <p className="pg-head__lead" data-load style={{ ["--d" as string]: "80ms" }}>Every capcomd agent gets a deterministic avatar across four collections — Pixel, Sculpted, Geometric, and Aura. Tune finishes, textures, and traits, keep a crew, or take it with you.</p>
         </div>
       </header>
       <main id="main" tabIndex={-1} className="pg-main">

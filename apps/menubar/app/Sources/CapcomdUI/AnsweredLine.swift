@@ -137,8 +137,13 @@ package struct QuestionLineView<Accessory: View>: View {
     let h = host?.host
     return Button { h?.openAgent(runId: runId, agentId: line.askerId) } label: {
       HStack(spacing: Theme.Rows.gap) {
-        ProvidedBot(traits: h?.bot(runId: runId, agentId: line.askerId), size: .xs, provider: h?.agentProvider(runId: runId, agentId: line.askerId))
-          .frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot)
+        if let av = h?.avatar(runId: runId, agentId: line.askerId) {
+          ProvidedBot(avatar: av, size: .xs, provider: h?.agentProvider(runId: runId, agentId: line.askerId))
+            .frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot)
+        } else {
+          ProvidedBot(traits: h?.bot(runId: runId, agentId: line.askerId), size: .xs, provider: h?.agentProvider(runId: runId, agentId: line.askerId))
+            .frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot)
+        }
         Text(verbatim: line.askerName).font(Theme.Rows.whoName).foregroundStyle(Theme.Rows.whoNameText).lineLimit(1).fixedSize()
       }
       .contentShape(Rectangle())

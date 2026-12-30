@@ -98,6 +98,13 @@ package final class TeamProfileSlice {
   package func value(_ f: ProfileField) -> String? { pending[f.id] ?? f.value }
   /// The bot's seed now: a new one on its way, else the daemon's.
   package var avatarSeed: String? { pending["identity.avatar.seed"] ?? row?.avatarSeed }
+  /// The bot's v2 avatar now: a new one on its way, else the daemon's.
+  package var avatar: ProfileAvatar? {
+    if let p = pending["identity.avatar"] {
+      return p.flatMap { ProfileAvatar.decode(jsonString: $0) }
+    }
+    return row?.avatar
+  }
   package var title: String {
     if case .some(.some(let t)) = pending["identity.title"], !t.isEmpty { return t }
     return row?.displayName ?? TeamKey.split(key).name
@@ -252,6 +259,46 @@ extension DeskModel {
   package func newFace(_ key: String) {
     let name = TeamKey.split(key).name
     setProfile(key, ["identity.avatar.seed": "\(name)-\(String(UInt32.random(in: 0...UInt32.max), radix: 36))"])
+  }
+
+  /// Resolves a profile's v2 avatar (combining its pinned `identity.avatar` with the user's global default style).
+  package func profileAvatar(name: String, role: TeamRole, seed: String?, avatar: ProfileAvatar?) -> ResolvedAvatar {
+    _ = avatarStyleRevision
+    let def = AvatarBridge.defaultStyle(from: store.prefs)
+    return AvatarBridge.resolve(seed: seed ?? "profile:\(name)", role: role.botRole, profileAvatar: avatar, defaultStyle: def)
+  }
+
+  /// Opens the Bot Avatar Builder studio for a Team profile (or a proposal draft open in Team).
+  package func openAvatarBuilder(profileKey key: String) {
+    if let draft = TeamKey.draftApproval(key), let card = store.proposalCard(approvalId: draft) {
+      openProposalAvatarBuilder(card)
+      return
+    }
+    let slice = team.slice(key)
+    let name = slice.row?.name ?? TeamKey.split(key).name
+    let role = slice.row.map(TeamRole.of) ?? .builds
+    let initial = profileAvatar(name: name, role: role, seed: slice.avatarSeed, avatar: slice.avatar)
+    let botRole = BotRole(rawValue: role.botRole) ?? .implementer
+    avatarBuilder = AvatarBuilderModel(
+      profileKey: key,
+      profileTitle: slice.title,
+      role: botRole,
+      initial: initial,
+      onSave: { [weak self] next in
+        guard let self else { return }
+        if self.store.team.has(Capability.profilesAvatarV2) {
+          let wire = AvatarBridge.profileAvatar(from: next)
+          self.setProfile(key, ["identity.avatar": wire.encodeJSON()])
+        } else {
+          self.setProfile(key, ["identity.avatar.seed": next.seed])
+        }
+      },
+      onApplyDefault: { [weak self] next in
+        guard let self else { return }
+        AvatarBridge.applyDefaultStyle(next, to: self.store.prefs)
+        self.refreshAvatarDefaults()
+      }
+    )
   }
 
   package func savePersona(_ key: String, text: String) {

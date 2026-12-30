@@ -99,7 +99,8 @@ public final class TeamStore {
   /// The row the roster has, with what the detail says newer (its title and bot after a change).
   private func merged(_ old: ProfileRow?, _ new: ProfileRow) -> ProfileRow {
     var r = new
-    if r.avatarSeed == nil { r.avatarSeed = old?.avatarSeed }
+    if r.avatar == nil && r.avatarSeed == nil { r.avatarSeed = old?.avatarSeed; r.avatar = old?.avatar }
+    else if r.avatar == nil, let seed = r.avatarSeed, seed == old?.avatarSeed { r.avatar = old?.avatar }
     return r
   }
 
@@ -128,7 +129,7 @@ public final class TeamStore {
     guard let rev = details[key]?.rev else { settle(key, values); return }
     do {
       let d = try await port.updateProfile(name, repo: repo, values: values, rev: rev, idempotencyKey: store.makeKey())
-      details[key] = d; rows[key] = merged(rows[key], d.profile)
+      details[key] = d; rows[key] = d.profile
       refusals[key] = nil
       settle(key, values)
       updateRoster(key, d.profile)
@@ -158,7 +159,7 @@ public final class TeamStore {
     var changedAny = false
     for (gi, g) in roster.enumerated() {
       for (mi, m) in g.members.enumerated() where m.id == key {
-        let next = TeamMember(row: merged(rows[key], row), repo: m.repo)
+        let next = TeamMember(row: row, repo: m.repo)
         if next != m { roster[gi].members[mi] = next; changedAny = true }
       }
     }
@@ -251,6 +252,13 @@ extension TeamStore {
     var row = p.profile
     row.name = d.name
     if case .some(.some(let seed)) = d.values["identity.avatar.seed"] { row.avatarSeed = seed }
+    if case .some(.some(let rawAvatar)) = d.values["identity.avatar"], let av = ProfileAvatar.decode(jsonString: rawAvatar) {
+      row.avatar = av
+      row.avatarSeed = av.seed
+    } else if case .some(.none) = d.values["identity.avatar"] {
+      row.avatar = nil
+      row.avatarSeed = nil
+    }
     if case .some(.some(let t)) = d.values["identity.title"] { row.title = t }
     let fields = p.fields.map { f -> ProfileField in
       var g = f

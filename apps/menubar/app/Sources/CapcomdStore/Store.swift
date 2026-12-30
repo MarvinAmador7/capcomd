@@ -444,6 +444,8 @@ public final class CapcomdStore {
       ag.activityAtMs = epochMs(iso: a.activity?.at) ?? old?.activityAtMs
       ag.read(result: a.result)
       ag.title = a.title.map(UntrustedText.init) ?? old?.title; ag.titleSource = a.titleSource ?? old?.titleSource
+      ag.avatarSeed = a.avatarSeed ?? old?.avatarSeed
+      ag.avatar = a.avatar ?? old?.avatar
       ag.continuedAtMs = epochMs(iso: a.continued?.at) ?? old?.continuedAtMs
       ag.asked = AskedQuestion(a.asked)
       runs[a.runId]?.agents[a.id] = ag
@@ -534,6 +536,8 @@ public final class CapcomdStore {
       a.model = d["agent"]?["model"]?.string
       a.createdAtMs = e.epochMs
       a.title = d["title"]?.string.map(UntrustedText.init); a.titleSource = d["titleSource"]?.string
+      a.avatarSeed = d["avatarSeed"]?.string
+      a.avatar = ProfileAvatar(d["avatar"])
       runs[runId]?.agents[id] = a
       upsertStep(runId: runId, Step(id: "agent:\(id)", seq: e.seq, epochMs: e.epochMs, agentId: id, kind: .agent,
                                     phase: Self.phase(a.kind), text: a.displayName, detail: a.task, status: .queued))

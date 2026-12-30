@@ -1,12 +1,16 @@
-// Writes fixtures/catalog.json and fixtures/golden/bots.json. --check fails when either is stale
-// (refresh: bun packages/bot-avatar/scripts/golden.ts). A change that alters any golden bot is a catalog version bump:
-// existing agents would get a different face.
+// Writes fixtures/catalog.json, fixtures/golden/bots.json, fixtures/catalog-v2.json, and fixtures/golden/avatars-v2.json.
+// --check fails when any fixture is stale (refresh: bun packages/bot-avatar/scripts/golden.ts).
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { catalogJson, goldenJson } from "../test/golden-lib";
+import { catalogJson, catalogV2Json, goldenJson, goldenV2Json } from "../test/golden-lib";
 
 const dir = join(import.meta.dir, "..", "fixtures");
-const out = [[join(dir, "catalog.json"), catalogJson()], [join(dir, "golden", "bots.json"), goldenJson()]] as const;
+const out = [
+	[join(dir, "catalog.json"), catalogJson()],
+	[join(dir, "golden", "bots.json"), goldenJson()],
+	[join(dir, "catalog-v2.json"), catalogV2Json()],
+	[join(dir, "golden", "avatars-v2.json"), goldenV2Json()],
+] as const;
 if (process.argv.includes("--check")) {
 	const stale = out.filter(([p, c]) => { try { return readFileSync(p, "utf8") !== c; } catch { return true; } }).map(([p]) => p);
 	if (stale.length) { console.error(`stale golden files (run bun packages/bot-avatar/scripts/golden.ts):\n${stale.join("\n")}`); process.exit(1); }
