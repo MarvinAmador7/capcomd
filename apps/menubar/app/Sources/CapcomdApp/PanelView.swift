@@ -183,9 +183,9 @@ struct RecentRow: View {
 
   /// The tile takes the bot's own body colours, darkened a touch so the bot reads on it.
   static func tile(_ av: ResolvedAvatar?) -> LinearGradient {
-    let p = av.map { AvatarCatalogV2.standard.paletteColors($0.palette) }
-    let a = p.flatMap { Color(hex: $0.body1) } ?? Theme.Polish.brand
-    let b = p.flatMap { Color(hex: $0.body2) } ?? Theme.Polish.brand
+    let hex = av.map { $0.mode == .flat ? $0.colorHex : (BoopCatalog.standard.skin($0.skin).baseGrad.last?.color ?? $0.colorHex) }
+    let a = hex.flatMap { Color(hex: $0) } ?? Theme.Polish.brand
+    let b = a
     return LinearGradient(colors: [a.opacity(0.85), b.opacity(0.85)], startPoint: .top, endPoint: .bottom)
   }
 }

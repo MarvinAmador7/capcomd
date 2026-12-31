@@ -133,46 +133,24 @@ package final class SettingsModel {
     get { _ = revision; return store.prefs.botFaces }
     set { store.prefs.botFaces = newValue; bump() }
   }
-  package var defaultAvatarCollection: AvatarCollection {
-    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).collection }
+  package var defaultAvatarMode: AvatarMode {
+    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).mode ?? .skin }
     set {
-      store.prefs.defaultAvatarCollection = newValue == .pixel ? nil : newValue.rawValue
+      store.prefs.defaultAvatarMode = newValue == .skin ? nil : newValue.rawValue
       bump(); desk?.refreshAvatarDefaults()
     }
   }
-  package var defaultAvatarFinish: SurfaceFinish {
-    get {
-      _ = revision
-      let col = defaultAvatarCollection
-      let raw = store.prefs.defaultAvatarFinish.flatMap { SurfaceFinish(rawValue: $0) }
-      return raw ?? AvatarCatalogV2.standard.meta(col).defaultSurface.finish
-    }
+  package var defaultAvatarView: AvatarView {
+    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).view ?? (defaultAvatarMode == .flat ? .twoD : .threeD) }
     set {
-      store.prefs.defaultAvatarFinish = newValue.rawValue
+      store.prefs.defaultAvatarView = newValue.rawValue
       bump(); desk?.refreshAvatarDefaults()
     }
   }
-  package var defaultAvatarTexture: SurfaceTexture {
-    get {
-      _ = revision
-      let col = defaultAvatarCollection
-      let raw = store.prefs.defaultAvatarTexture.flatMap { SurfaceTexture(rawValue: $0) }
-      return raw ?? AvatarCatalogV2.standard.meta(col).defaultSurface.texture
-    }
+  package var defaultAvatarEyeStyle: AvatarEyeStyle {
+    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).eyeStyle ?? .classic }
     set {
-      store.prefs.defaultAvatarTexture = newValue.rawValue
-      bump(); desk?.refreshAvatarDefaults()
-    }
-  }
-  package var defaultAvatarBackdrop: BackdropStyle {
-    get {
-      _ = revision
-      let col = defaultAvatarCollection
-      let raw = store.prefs.defaultAvatarBackdrop.flatMap { BackdropStyle(rawValue: $0) }
-      return raw ?? AvatarCatalogV2.standard.meta(col).defaultSurface.backdrop
-    }
-    set {
-      store.prefs.defaultAvatarBackdrop = newValue.rawValue
+      store.prefs.defaultAvatarEyeStyle = newValue.rawValue
       bump(); desk?.refreshAvatarDefaults()
     }
   }

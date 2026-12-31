@@ -8,56 +8,64 @@ final class AvatarPropagationTests: XCTestCase {
   func testProfileAvatarRoundTripsJSON() throws {
     let av = ProfileAvatar(
       version: 2,
-      collection: "sculpted",
       seed: "planner-alpha",
-      palette: "signal",
-      surface: ProfileAvatarSurface(finish: "metallic", texture: "brushed", textureIntensity: "med", backdrop: "disc"),
-      traits: ["silhouette": "helm", "visor": "bar"]
+      shape: "squircle",
+      roundness: 64,
+      mode: "skin",
+      skin: "adularia-moon",
+      view: "3d",
+      eyeStyle: "capsule",
+      crest: true
     )
     let json = try XCTUnwrap(av.encodeJSON())
     let decoded = try XCTUnwrap(ProfileAvatar.decode(jsonString: json))
     XCTAssertEqual(decoded, av)
   }
 
+  func testLegacyProfileAvatarStillDecodes() throws {
+    let json = #"{"version":2,"seed":"legacy","collection":"sculpted","palette":"cobalt","surface":{"finish":"ceramic"}}"#
+    let decoded = try XCTUnwrap(ProfileAvatar.decode(jsonString: json))
+    XCTAssertEqual(decoded.collection, "sculpted")
+    XCTAssertEqual(decoded.palette, "cobalt")
+    XCTAssertEqual(decoded.surface?.finish, "ceramic")
+  }
+
   func testSnapshotAndSpawnedAgentPropagateAvatar() throws {
     let store = CapcomdStore()
-    let snapJSON = #"""
-    {
-      "scope": "lifecycle:run-av",
-      "seq": 1,
-      "snapshot": {
-        "run": { "id": "run-av", "goal": "Test avatars", "status": "running", "projectId": "prj-1" },
-        "agents": [
-          {
-            "id": "agt-1",
-            "name": "planner",
-            "kind": "planner",
-            "status": "running",
-            "spawnedAtMs": 1000,
-            "avatarSeed": "lead-seed",
-            "avatar": {
-              "version": 2,
-              "collection": "aura",
-              "seed": "lead-seed",
-              "surface": { "finish": "glass", "texture": "grain", "backdrop": "squircle" }
-            }
-          }
-        ]
-      }
-    }
-    """#
-    let frame = try JSONDecoder().decode(SnapshotFrame.self, from: Data(snapJSON.utf8))
-    store.receive(.snapshot(frame), scope: "lifecycle:run-av")
+    let key = CapcomdStore.lifecycleKey("run-av")
+    store.receive(.reset(snapshotSeq: 1, reason: "compacted"), scope: key)
+    let run = try JSONDecoder().decode(SnapshotRun.self, from: Data(#"{"id":"run-av","projectId":"prj-1","state":"running","goal":"Test avatars"}"#.utf8))
+    store.receive(.snapshotRun(run), scope: key)
+    let agents = try JSONDecoder().decode([SnapshotAgent].self, from: Data(#"""
+      [{
+        "id": "agt-1",
+        "runId": "run-av",
+        "parent": null,
+        "depth": 0,
+        "profile": "planner",
+        "status": "running",
+        "avatarSeed": "lead-seed",
+        "avatar": {
+          "version": 2,
+          "seed": "lead-seed",
+          "shape": "cloud",
+          "mode": "skin",
+          "skin": "sea-glass-jade",
+          "view": "3d"
+        }
+      }]
+      """#.utf8))
+    store.receive(.snapshotAgents(agents), scope: key)
+    store.receive(.snapshotEnd(snapshotSeq: 1), scope: key)
 
     let a1 = try XCTUnwrap(store.runs["run-av"]?.agents["agt-1"])
     XCTAssertEqual(a1.avatarSeed, "lead-seed")
-    XCTAssertEqual(a1.avatar?.collection, "aura")
-    XCTAssertEqual(a1.avatar?.surface?.finish, "glass")
+    XCTAssertEqual(a1.avatar?.shape, "cloud")
+    XCTAssertEqual(a1.avatar?.skin, "sea-glass-jade")
 
-    // Live agent.spawned event carries avatar + avatarSeed
     let ev = Envelope(
       id: "ev-2",
-      scope: "lifecycle:run-av",
+      scope: key,
       seq: 2,
       entity: "agt-2",
       type: "agent.spawned",
@@ -66,42 +74,40 @@ final class AvatarPropagationTests: XCTestCase {
       runId: "run-av",
       agentId: "agt-2",
       data: [
-        "name": .string("reviewer"),
-        "kind": .string("reviewer"),
+        "profile": .string("critic"),
         "parent": .string("agt-1"),
         "avatarSeed": .string("rev-seed"),
         "avatar": .object([
           "version": .number(2),
-          "collection": .string("geometric"),
           "seed": .string("rev-seed"),
+          "shape": .string("hexagon"),
         ]),
       ]
     )
-    store.receive(.event(ev), scope: "lifecycle:run-av")
+    store.receive(.event(ev), scope: key)
 
     let a2 = try XCTUnwrap(store.runs["run-av"]?.agents["agt-2"])
     XCTAssertEqual(a2.avatarSeed, "rev-seed")
-    XCTAssertEqual(a2.avatar?.collection, "geometric")
+    XCTAssertEqual(a2.avatar?.shape, "hexagon")
   }
 
   func testDefaultAvatarPreferencesStoreAndClear() {
     let prefs = UIPreferences(store: InMemoryPreferences())
-    XCTAssertNil(prefs.defaultAvatarCollection)
-    XCTAssertNil(prefs.defaultAvatarFinish)
-    XCTAssertNil(prefs.defaultAvatarTexture)
-    XCTAssertNil(prefs.defaultAvatarBackdrop)
+    XCTAssertNil(prefs.defaultAvatarMode)
+    XCTAssertNil(prefs.defaultAvatarView)
+    XCTAssertNil(prefs.defaultAvatarEyeStyle)
 
-    prefs.defaultAvatarCollection = "sculpted"
-    prefs.defaultAvatarFinish = "ceramic"
-    prefs.defaultAvatarTexture = "brushed"
-    prefs.defaultAvatarBackdrop = "squircle"
+    prefs.defaultAvatarMode = "flat"
+    prefs.defaultAvatarView = "2d"
+    prefs.defaultAvatarEyeStyle = "wide"
+    prefs.defaultAvatarCrest = true
 
-    XCTAssertEqual(prefs.defaultAvatarCollection, "sculpted")
-    XCTAssertEqual(prefs.defaultAvatarFinish, "ceramic")
-    XCTAssertEqual(prefs.defaultAvatarTexture, "brushed")
-    XCTAssertEqual(prefs.defaultAvatarBackdrop, "squircle")
+    XCTAssertEqual(prefs.defaultAvatarMode, "flat")
+    XCTAssertEqual(prefs.defaultAvatarView, "2d")
+    XCTAssertEqual(prefs.defaultAvatarEyeStyle, "wide")
+    XCTAssertEqual(prefs.defaultAvatarCrest, true)
 
-    prefs.defaultAvatarCollection = nil
-    XCTAssertNil(prefs.defaultAvatarCollection)
+    prefs.defaultAvatarMode = nil
+    XCTAssertNil(prefs.defaultAvatarMode)
   }
 }

@@ -278,7 +278,7 @@ extension DeskModel {
     let name = slice.row?.name ?? TeamKey.split(key).name
     let role = slice.row.map(TeamRole.of) ?? .builds
     let initial = profileAvatar(name: name, role: role, seed: slice.avatarSeed, avatar: slice.avatar)
-    let botRole = BotRole(rawValue: role.botRole) ?? .implementer
+    let botRole = BotRole(rawValue: role.botRole) ?? .worker
     avatarBuilder = AvatarBuilderModel(
       profileKey: key,
       profileTitle: slice.title,

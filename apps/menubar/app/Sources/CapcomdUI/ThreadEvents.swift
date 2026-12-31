@@ -212,7 +212,7 @@ package struct SteerBubble: View {
     let text = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor(Theme.Thread.pillText)])
     let h = Theme.Thread.pillHeight, side = CGFloat(BotAvatar.cells(.xs))
     let botImage = avatar.flatMap { BotImages.image($0, size: .xs, points: side) } ?? bot.flatMap { BotImages.image($0, size: .xs) }
-    let isPixel = avatar.map(BotImages.isPureV1Pixel) ?? true
+    let isPixel = avatar == nil
     let lead = botImage == nil ? Theme.Thread.pillTrailing : Theme.Thread.pillLeading + side + Theme.Thread.pillGap
     let w = (lead + text.size().width + Theme.Thread.pillTrailing).rounded(.up)
     let fill = NSColor(Theme.Thread.pillFill), stroke = NSColor(Theme.Thread.pillStroke)
