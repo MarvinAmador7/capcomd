@@ -92,6 +92,11 @@ export async function carryLogin(p: P, agent: ProfileAgent, o: CarryOptions): Pr
   const files = new Map<string, Uint8Array>();
   let made = false;
   try {
+    // Another capcomd's login: when that one has moved it already, this one follows.
+    if (prof.shared && (await p.snapshotGet(target))?.status === "ready") {
+      writeAuthLedger({ ...readAuthLedger(o.ledgerPath), [agent]: { ...prof, snapshot: target, env: o.envSnapshot, carriedFrom: prof.env, carriedAt: new Date().toISOString() } }, o.ledgerPath);
+      return res("moved", `plan login for ${cliName(agent)} moved to the new environment (${target})`, target);
+    }
     if (!(await p.snapshotGet(prof.snapshot))) throw new Error(`its image ${prof.snapshot} is gone`);
     // 1. The credential files, read from a container of the old login image (only these leave it).
     const from = await bootVm(p, a, prof.snapshot, "auth-carry-read", t0);
@@ -122,7 +127,7 @@ export async function carryLogin(p: P, agent: ProfileAgent, o: CarryOptions): Pr
     const cur = l[agent];
     if (!cur || cur.snapshot !== prof.snapshot) throw new Error("the login changed while it was being moved");
     writeAuthLedger({ ...l, [agent]: { ...cur, snapshot: target, env: o.envSnapshot, carriedFrom: prof.env, carriedAt: new Date().toISOString() } }, o.ledgerPath);
-    if (prof.snapshot !== target) await p.snapshotDelete(prof.snapshot).catch((e) => log(`couldn't remove the old login image ${prof.snapshot}: ${why(e)}`));
+    if (prof.snapshot !== target && !prof.shared) await p.snapshotDelete(prof.snapshot).catch((e) => log(`couldn't remove the old login image ${prof.snapshot}: ${why(e)}`));
     log(`plan login for ${cliName(agent)} moved to ${o.envSnapshot} (${target}, ${now() - t0}ms)`);
     return res("moved", `plan login for ${cliName(agent)} moved to the new environment (${target})`, target);
   } catch (e) {

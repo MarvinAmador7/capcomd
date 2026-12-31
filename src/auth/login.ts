@@ -26,6 +26,10 @@ export interface LoginOptions {
   now?: () => number;
   /** Which of the provider's plan logins (`describe().logins`: fx's vercel or grok); absent: its first. */
   login?: string;
+  /** Make a new login even when the account has a working one (it replaces that one for every capcomd using it). */
+  force?: boolean;
+  /** Called when a person has to log in (not when a login already there is used). */
+  asking?: () => void;
 }
 export interface LoginResult { profile: AuthProfile; verified: boolean; loginMs: number; totalMs: number }
 
@@ -124,6 +128,31 @@ export async function verifyLogin(p: P, id: string, a: AgentAdapter, cfg: AgentC
   return { ok: false, detail: `verify failed (exit ${res.code}): ${out.slice(-300)}${billing}` };
 }
 
+/** A login already on this account that this capcomd has no record of (another one made it), when it works: used as it is. Saving a new one under its name
+ *  would replace it for that capcomd too. Null: none, or it no longer answers. */
+async function adoptLogin(p: P, agent: ProfileAgent, a: AgentAdapter, login: string | undefined, o: LoginOptions, t0: number, log: (s: string) => void): Promise<AuthProfile | null> {
+  const secret = agent === "claude-code" && o.store !== "snapshot" && isSecretPlatform(p) && (await p.secretList().catch(() => [])).some((s) => s.name === CLAUDE_TOKEN_SECRET);
+  const image = authSnapshotName(agent, o.envSnapshot);
+  const snapshot = !secret && o.store !== "secret" && (await p.snapshotGet(image))?.status === "ready" ? image : undefined;
+  if (!secret && !snapshot) return null;
+  const id = await bootVm(p, a, snapshot ?? o.envSnapshot, "auth-login", t0, loginEgressFor(a, login));
+  try {
+    const home = agentHome(o.cfg);
+    const env = { PATH: agentPath(home), HOME: home };
+    const bin = await findBin(p, id, a, o.cfg, env);
+    let v = await verifyLogin(p, id, a, o.cfg, bin);
+    if (!v.ok) v = await verifyLogin(p, id, a, o.cfg, bin); // once more: a new login would replace it for everyone
+    if (!v.ok) { log(`the login already on this account no longer answers (${v.detail}); logging in again`); return null; }
+    // fx keeps each login in its own file: the one asked for must be the one that's there.
+    if (login && !new RegExp(`\\b${login}\\b`).test((await p.exec(id, ["sh", "-c", a.subscriptionCheck(home, sq)], { env })).stdout)) {
+      throw new Error(`this account already has another ${cliName(agent)} login. To replace it with ${loginLabel(a, login)}: capcomd auth login ${cliName(agent)} ${login} --force`);
+    }
+    log(`this account already has a working ${cliName(agent)} login; using it (${v.detail})`);
+  } finally { await destroyVm(p, id); }
+  const at = new Date().toISOString();
+  return { agent, snapshot, store: secret ? "secret" : "snapshot", method: agent === "claude-code" ? "setup-token" : login === "grok" ? "browser-code" : "device-auth", ...(login ? { login } : {}), env: o.envSnapshot, createdAt: at, verifiedAt: at, verified: true, shared: true };
+}
+
 export async function authLogin(p: P, agent: ProfileAgent, o: LoginOptions): Promise<LoginResult> {
   const now = o.now ?? Date.now;
   const t0 = now();
@@ -133,7 +162,16 @@ export async function authLogin(p: P, agent: ProfileAgent, o: LoginOptions): Pro
   const login = parseLoginArg(agent, o.login);
   const home = agentHome(o.cfg);
   const env = { PATH: agentPath(home), HOME: home, CODEX_HOME: `${home}/.codex`, TERM: "xterm-256color" };
+  const mine = readAuthLedger(o.ledgerPath)[agent];
+  if (!o.force && (!mine || mine.shared)) {
+    const profile = await adoptLogin(p, agent, a, login, o, t0, log);
+    if (profile) {
+      writeAuthLedger({ ...readAuthLedger(o.ledgerPath), [agent]: profile }, o.ledgerPath);
+      return { profile, verified: true, loginMs: 0, totalMs: now() - t0 };
+    }
+  }
   if (!hasInteractive(p)) throw new Error("this sandbox has no interactive exec (need boxd streamExec)");
+  o.asking?.();
   const id = await bootVm(p, a, o.envSnapshot, "auth-login", t0, loginEgressFor(a, login));
   log(`login vm ready from ${o.envSnapshot} (${now() - t0}ms)`);
   try {
@@ -208,7 +246,7 @@ export async function authLogin(p: P, agent: ProfileAgent, o: LoginOptions): Pro
       }
       log(`auth profile snapshot ${snapshot} ready (private to your boxd account)`);
     }
-    if (old?.snapshot && old.snapshot !== snapshot) await p.snapshotDelete(old.snapshot).catch(() => {});
+    if (old?.snapshot && !old.shared && old.snapshot !== snapshot) await p.snapshotDelete(old.snapshot).catch(() => {});
     const method: AuthProfile["method"] = agent === "claude-code" ? "setup-token" : login === "grok" ? "browser-code" : "device-auth";
     const profile: AuthProfile = { agent, snapshot, store, method, ...(login ? { login } : {}), env: o.envSnapshot, createdAt: new Date().toISOString(), verifiedAt: new Date().toISOString(), verified: true };
     writeAuthLedger({ ...l, [agent]: profile }, o.ledgerPath);
@@ -254,12 +292,13 @@ export async function authStatus(p: P, cfg: AgentConfig, o: { ledgerPath?: strin
   return out;
 }
 
-export async function authLogout(p: P, agent: ProfileAgent, o: { ledgerPath?: string } = {}): Promise<string[]> {
+export async function authLogout(p: P, agent: ProfileAgent, o: { ledgerPath?: string; force?: boolean } = {}): Promise<string[]> {
   const l = readAuthLedger(o.ledgerPath);
   const prof = l[agent];
   const removed: string[] = [];
-  if (prof?.snapshot) { await p.snapshotDelete(prof.snapshot).catch((e) => { if (!/not.?found/i.test(String(e?.message))) throw e; }); removed.push(prof.snapshot); }
-  if (prof?.store === "secret" && p.secretDelete) { await p.secretDelete(CLAUDE_TOKEN_SECRET).catch(() => {}); removed.push(`secret ${CLAUDE_TOKEN_SECRET}`); }
+  const keep = prof?.shared && !o.force;
+  if (prof?.snapshot && !keep) { await p.snapshotDelete(prof.snapshot).catch((e) => { if (!/not.?found/i.test(String(e?.message))) throw e; }); removed.push(prof.snapshot); }
+  if (prof?.store === "secret" && !keep && p.secretDelete) { await p.secretDelete(CLAUDE_TOKEN_SECRET).catch(() => {}); removed.push(`secret ${CLAUDE_TOKEN_SECRET}`); }
   delete l[agent];
   writeAuthLedger(l, o.ledgerPath);
   return removed;

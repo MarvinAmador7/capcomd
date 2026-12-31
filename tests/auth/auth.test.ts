@@ -97,6 +97,36 @@ describe("capcomd auth login|status|logout", () => {
     expect(s.p.secrets.has("CLAUDE_CODE_OAUTH_TOKEN")).toBe(false);
   }, 30_000);
 
+  test("a second capcomd on the account uses the login that's there: no sign-in, never replaced, logging out only forgets it", async () => {
+    const s = setup("claude-code"), t = terminal("BROWSERCODE\n"), second = join(s.workdir, "second.json");
+    const o = { cfg: s.cfg, envSnapshot: ENV_SNAP, stdout: t.stdout, stdin: t.stdin, pollMs: 1 };
+    await authLogin(s.p as any, "claude-code", { ...o, ledgerPath: s.ledger });
+    s.p.secrets.get("CLAUDE_CODE_OAUTH_TOKEN")!.domains = ["the-first-one"];
+    let asked = 0;
+    const res = await authLogin(s.p as any, "claude-code", { ...o, ledgerPath: second, asking: () => asked++ });
+    expect(res.profile).toMatchObject({ store: "secret", shared: true, verified: true });
+    expect([asked, s.p.secrets.get("CLAUDE_CODE_OAUTH_TOKEN")!.domains]).toEqual([0, ["the-first-one"]]);
+    expect(await authLogout(s.p as any, "claude-code", { ledgerPath: second })).toEqual([]);
+    expect([readAuthLedger(second), s.p.secrets.has("CLAUDE_CODE_OAUTH_TOKEN")]).toEqual([{}, true]);
+    await authLogin(s.p as any, "claude-code", { ...o, ledgerPath: second });
+    expect(await authLogout(s.p as any, "claude-code", { ledgerPath: second, force: true })).toEqual(["secret CLAUDE_CODE_OAUTH_TOKEN"]);
+    expect(await s.p.list("")).toEqual([]);
+  }, 30_000);
+
+  test("a second capcomd: a login image that works is used and kept; one that stopped answering is logged in again", async () => {
+    const s = setup("codex"), t = terminal(), second = join(s.workdir, "second.json"), logs: string[] = [];
+    const o = { cfg: s.cfg, envSnapshot: ENV_SNAP, stdout: t.stdout, stdin: t.stdin, pollMs: 1, log: (l: string) => logs.push(l) };
+    const first = await authLogin(s.p as any, "codex", { ...o, ledgerPath: s.ledger });
+    let asked = 0;
+    expect((await authLogin(s.p as any, "codex", { ...o, ledgerPath: second, asking: () => asked++ })).profile).toMatchObject({ snapshot: first.profile.snapshot, shared: true });
+    expect(await authLogout(s.p as any, "codex", { ledgerPath: second })).toEqual([]);
+    expect([asked, s.p.snapshots.has(first.profile.snapshot!)]).toEqual([0, true]);
+    rmSync(join(s.home, ".codex/auth.json"));
+    const again = await authLogin(s.p as any, "codex", { ...o, ledgerPath: second, asking: () => asked++ });
+    expect([asked, again.profile.shared]).toEqual([1, undefined]);
+    expect(logs.join("\n")).toContain("no longer answers");
+  }, 30_000);
+
   test("claude: wrong code → login fails, nothing saved", async () => {
     const s = setup("claude-code");
     const t = terminal("nope\n");
