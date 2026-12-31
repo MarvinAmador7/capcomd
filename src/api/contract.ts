@@ -974,6 +974,25 @@ const ARTIFACTS_DOC = "Capability artifacts. What agents made to be opened and u
 const ARTIFACT_OPEN_DOC = "Open an artifact on this machine: an address on 127.0.0.1 with a key in it, good while it is open (15 minutes after its last use). It may reach nothing but the services a person allowed. In a browser other than the app's own, nothing asks before the page follows a link out, so what it shows could go along in the address. Needs the steer scope.";
 const CONNECTION_DOC = "Sign in to a service (its answer's `signinUrl` is the page to open; GET /v1/artifacts `connections` says when it worked), or stop signing in. capcomd keeps the sign-in and only ever reads.";
 
+// Capability vault (src/vault).
+const VaultWho = z.object({ name: z.string(), runId: z.string(), agentId: z.string(), project: z.string() });
+export const VaultKey = z.object({
+	id: z.string().describe("What agents call it"), name: z.string().describe("For a person, without the word key: Resend"), does: z.string(),
+	sites: z.array(z.string()).describe("The hosts it may be sent to"), projects: z.array(z.string()).nullable().describe("The projects that may use it; null: all of them"),
+	readable: z.boolean().describe("A command an agent runs may read it"), by: VaultWho.nullable().describe("The agent that made it; null: a person gave it"),
+	createdAt: Timestamp, changedAt: Timestamp, uses: z.number().int(), last: z.object({ at: Timestamp, by: z.string(), runId: z.string() }).nullable(),
+	refusedAt: Timestamp.nullable().describe("The service has refused it since then"),
+}).describe("Never its value: nothing returns that");
+export const VaultAsk = z.object({
+	id: z.string(), kind: z.enum(["new", "replace", "widen"]).describe("new and replace need `value`; widen: a key that is saved, for one more project, site or use"),
+	key: z.string(), name: z.string(), does: z.string(), sites: z.array(z.string()).describe("What allowing it adds; replace: every site the key goes to. An ask never changes: another request is another ask"), readable: z.boolean().describe("A command is to read it (replace: one may already)"), why: z.string(),
+	runId: z.string(), agentId: z.string(), project: z.string(), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]),
+});
+export const Vault = z.object({ keys: z.array(VaultKey), asks: z.array(VaultAsk) });
+export const VaultKeyBody = z.object({ name: z.string().min(1).max(80), does: z.string().max(200).optional(), sites: z.array(z.string().max(300)).max(8), projects: z.array(z.string()).nullable().describe("null: all of them"), readable: z.boolean().optional(), value: z.string().max(20_000) }).strict();
+export const VaultKeyPatch = z.object({ value: z.string().max(20_000).optional(), sites: z.array(z.string().max(300)).max(8).optional(), projects: z.array(z.string()).nullable().optional(), readable: z.boolean().optional() }).strict();
+export const VaultAskBody = z.object({ allow: z.boolean(), value: z.string().max(20_000).optional(), everywhere: z.literal(true).optional().describe("For every project, not only the one that asked") }).strict();
+
 /**
  * GET /v1/health `capabilities`: features added to harness.v1 after clients shipped, so a client checks for one
  * instead of guessing from the version. A name is never reused for something else; a client ignores names it doesn't know.
@@ -983,6 +1002,7 @@ export const CAPABILITIES = {
 	"agents.messages": "POST /v1/runs/{runId}/agents/{agentId}/messages: steer an agent with a message",
 	"skills.project": "GET /v1/skills takes `repo`: the skills of that project, the user and their plugins, whichever agent uses them, with `id`, `scripts`, `guides` and `off`; GET /v1/skills/text reads one; POST /v1/skills turns one off in a project; POST /v1/runs takes `skills`; Message.skills, Run.skills. A skill sent with a message or goal goes with the files it comes with",
 	artifacts: "Pages, dashboards and small tools an agent made for a project, opened on this machine: GET /v1/artifacts, POST /v1/artifacts/{artifactId}/open, PATCH and DELETE /v1/artifacts/{artifactId}, POST …/restore, POST …/changes for small changes made at once; the services they read (GET /v1/artifacts `connections`, POST and DELETE /v1/connections/{connection}); and an agent's request to read one (`asks`, POST /v1/connection-asks/{askId})",
+	vault: "Keys agents use without seeing them: GET /v1/vault, POST /v1/vault/keys, PATCH and DELETE /v1/vault/keys/{keyId}; and an agent's request for one (`asks`, POST /v1/vault/asks/{askId})",
 	"steer.skills": "POST …/agents/{agentId}/messages takes `skills`: names from GET /v1/skills, sent to the agent with the message",
 	"agent.pause": "POST /v1/runs/{runId}/agents/{agentId}/pause and /resume: one agent and its descendants",
 	"agent.cancel": "POST /v1/runs/{runId}/agents/{agentId}/cancel: stop one agent and its descendants; a message starts it again",
@@ -2041,6 +2061,17 @@ export const contract = {
 			.input(z.object({ connection: z.string() })).output(Connection),
 		answer: oc.route({ method: "POST", path: "/v1/connection-asks/{askId}", inputStructure: "detailed", description: `An agent's request to read a service for its project: allow it (signing in first when needed, as POST /v1/connections/{connection} does) or not. The agent goes on once it is answered. Needs the configure scope.` })
 			.input(z.object({ params: z.object({ askId: z.string() }), body: ConnectionAskBody })).output(Connection),
+	},
+	vault: {
+		list: oc.route({ method: "GET", path: "/v1/vault", description: "Capability vault. The keys people gave capcomd, never their values, and agents' requests for one. An agent uses a key by name: capcomd sends the request, only to the key's own sites." }).output(Vault),
+		add: oc.route({ method: "POST", path: "/v1/vault/keys", inputStructure: "detailed", description: "Save a key. 422 `invalid` with `field` when it can't be one. Needs the configure scope." })
+			.input(z.object({ body: VaultKeyBody })).output(VaultKey),
+		update: oc.route({ method: "PATCH", path: "/v1/vault/keys/{keyId}", inputStructure: "detailed", description: "Replace a key's value, or change where it may be used. Needs the configure scope." })
+			.input(z.object({ params: z.object({ keyId: z.string() }), body: VaultKeyPatch })).output(VaultKey),
+		remove: oc.route({ method: "DELETE", path: "/v1/vault/keys/{keyId}", description: "Forget a key here. The service still takes it: revoke it there too. Needs the configure scope." })
+			.input(z.object({ keyId: z.string() })).output(z.object({ removed: z.boolean() })),
+		answer: oc.route({ method: "POST", path: "/v1/vault/asks/{askId}", inputStructure: "detailed", description: "Answer an agent's request for a key. The agent goes on once it is answered, and never sees the value. Needs the configure scope." })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: VaultAskBody })).output(Vault),
 	},
 	feed: oc.route({ method: "GET", path: "/v1/feed", description: FEED_DOC }).output(Feed),
 	runs: {

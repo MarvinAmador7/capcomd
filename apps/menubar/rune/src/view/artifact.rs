@@ -53,6 +53,8 @@ pub enum Call {
     Answer(String),
     /// A service's own sign-in.
     Connect(String),
+    /// Something about a key (vault.rs), by the request or key it is for.
+    Vault(String),
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Why {
@@ -241,6 +243,7 @@ impl State {
         let old = (self.artifacts.read).is_none_or(|t| t.elapsed() > Duration::from_secs(idle));
         if busy || waiting || settled || old {
             self.artifacts.read = Some(Instant::now());
+            self.get(Query::Vault);
             self.get(Query::Artifacts)
         }
     }
@@ -420,6 +423,7 @@ impl State {
     /// What came of a call.
     pub fn called(&mut self, call: Call, result: Result<Value, String>) {
         match call {
+            Call::Vault(key) => self.vault_called(key, result),
             Call::Open(id, n, Why::Picture) => match result {
                 Ok(v) => self.shoot(&picture(&id, n), field(&v, "url")),
                 Err(_) => self.no_shot(&picture(&id, n)),
@@ -586,6 +590,15 @@ impl State {
             "POST",
             format!("connections/{}", seg(id)),
             json!({"action":action}),
+        )
+    }
+    pub(super) fn disconnect(&mut self, id: &str) {
+        self.artifacts.going.insert(id.into());
+        self.call(
+            Call::Connect(id.into()),
+            "DELETE",
+            format!("connections/{}", seg(id)),
+            Value::Null,
         )
     }
     fn patch_artifact(&mut self, id: &str, body: Value) {
@@ -769,6 +782,12 @@ impl State {
                 return;
             }
             Did::Ask { part, want, after } => {
+                if self.has_key(&want) {
+                    // Kept as it was being written.
+                    let draft = Draft { part, want, after };
+                    self.artifacts.drafts.insert(id.into(), draft);
+                    return;
+                }
                 self.artifacts.drafts.remove(id);
                 self.artifacts.asks_made += 1;
                 let made = format!("new-{}", self.artifacts.asks_made);
@@ -792,6 +811,9 @@ impl State {
                 )
             }
             Did::Answer(change, answer) => {
+                if self.has_key(&answer) {
+                    return;
+                }
                 if let Some(c) = (self.artifacts.changes.iter_mut())
                     .find(|c| field(c, "id") == change && field(c, "state") == "asking")
                 {
@@ -1168,17 +1190,7 @@ pub(super) fn cards(
     let Some(last) = all.len().checked_sub(1) else {
         return vec![];
     };
-    let spoke = |t: &Turn| matches!(t, Turn::Said(v) if matches!(field(v, "kind"), "say" | "handoff") && !field(v, "text").is_empty());
-    // Below the steps of that word, too.
-    let below = |mut i: usize| {
-        while matches!(
-            all.get(i + 1),
-            Some(Turn::Work(..) | Turn::Tools(_) | Turn::Tool(_))
-        ) {
-            i += 1
-        }
-        i
-    };
+    let below = |i: usize| below(all, i);
     let mut out = vec![];
     for a in &s.artifacts.asks {
         if field(a, "runId") != run || !root && field(a, "agentId") != agent {
@@ -1218,6 +1230,19 @@ pub(super) fn cards(
         }
     }
     out
+}
+pub(super) fn spoke(t: &Turn) -> bool {
+    matches!(t, Turn::Said(v) if matches!(field(v, "kind"), "say" | "handoff") && !field(v, "text").is_empty())
+}
+/// Below the steps of a word, too.
+pub(super) fn below(all: &[Turn], mut i: usize) -> usize {
+    while matches!(
+        all.get(i + 1),
+        Some(Turn::Work(..) | Turn::Tools(_) | Turn::Tool(_))
+    ) {
+        i += 1
+    }
+    i
 }
 /// The little square with a chart in it.
 pub(super) fn badge(size: f32) -> El {
@@ -1259,7 +1284,7 @@ pub(super) fn act(key: String, name: &str, main: bool) -> El {
         b.fill(veil(0.1))
     }
 }
-fn boxed(key: String, name: &str) -> El {
+pub(super) fn boxed(key: String, name: &str) -> El {
     col()
         .key(key)
         .role("group")

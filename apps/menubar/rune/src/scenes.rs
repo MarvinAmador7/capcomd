@@ -88,6 +88,47 @@ pub const ALL: &[Scene] = &[
     ("chat-work", chat_work),
     ("chat-work-live", chat_work_live),
     ("chat-work-tools", chat_work_tools),
+    ("vault-ask", |s| vault_ask(s, "new", false)),
+    ("vault-typed", |s| {
+        vault_ask(s, "new", false);
+        let t = rune::TextEdit::new("re_made_up_key_1234567890");
+        s.vault.typed.insert("vka-1".into(), t);
+    }),
+    ("vault-reads", |s| vault_ask(s, "new", true)),
+    ("vault-replace", |s| vault_ask(s, "replace", false)),
+    ("vault-widen", |s| vault_ask(s, "widen", false)),
+    ("vault-done", |s| {
+        vault_ask(s, "new", false);
+        s.vault.asks[0]["state"] = json!("allowed");
+        s.vault.keys = vault_keys()[2..].to_vec();
+    }),
+    ("vault-caught", |s| {
+        vault_ask(s, "new", false);
+        s.vault.asks.clear();
+        s.vault_known = true;
+        let d = rune::TextEdit::new("use this for the emails re_Ab12Cd34Ef56Gh78Ij90_4kQ");
+        s.drafts.insert(("r1".into(), "a1".into()), d);
+        s.message("a1")
+    }),
+    ("vault-caught-home", |s| {
+        home(s);
+        s.vault_known = true;
+        s.goal = rune::TextEdit::new("Send emails with re_Ab12Cd34Ef56Gh78Ij90_4kQ");
+        s.start()
+    }),
+    ("vault-keys", |s| {
+        vault_settings(s);
+        s.vault.open = Some("resend".into())
+    }),
+    ("vault-keys-empty", |s| {
+        vault_settings(s);
+        s.vault.keys.clear();
+        s.artifacts.connections.clear()
+    }),
+    ("vault-keys-add", |s| {
+        vault_settings(s);
+        s.vault.adding = Some(Default::default())
+    }),
     ("artifact-ask", |s| artifact_ask(s, "off", "asked")),
     ("artifact-link", |s| {
         artifact_ask(s, "off", "asked");
@@ -2147,6 +2188,82 @@ fn artifact_ask(s: &mut State, connection: &str, ask: &str) {
             "where":"In Zoho CRM: Setup, Developer Hub, MCP for AI Agents. Install crm-data-insights and copy its link.",
             "state":connection,"known":connection == "on","projects":[]}]}));
     s.select_agent("a1".into())
+}
+/// Selene is asked for welcome emails, and needs a key to send them.
+fn vault_ask(s: &mut State, kind: &str, reads: bool) {
+    artifact_ask(s, "off", "declined");
+    s.artifacts.asks.clear();
+    s.runs[0]["goal"] = json!("Send a welcome email when someone signs up");
+    let (said, name, does, site) = match (kind, reads) {
+        (_, true) => (
+            "Cloudflare’s own tool puts the site online, and it needs the key.",
+            "Cloudflare",
+            "Puts atlas online",
+            None,
+        ),
+        ("replace", _) => (
+            "Emails stopped at 9:40.",
+            "Resend",
+            "Sends email",
+            Some("api.resend.com"),
+        ),
+        ("widen", _) => (
+            "212 went out. The 9 to Europe need another server, so I left them for you.",
+            "Resend",
+            "Sends email",
+            Some("api.eu.resend.com"),
+        ),
+        _ => (
+            "I need a Resend key to send them.",
+            "Resend",
+            "Sends email",
+            Some("api.resend.com"),
+        ),
+    };
+    s.items
+        .insert("a1".into(), vec![say(3, "2026-12-28T09:01:00.000Z", said)]);
+    let keys = match kind {
+        "new" => vec![],
+        _ => {
+            let mut k = vault_keys()[0].clone();
+            if kind == "replace" {
+                k["refusedAt"] = json!("2026-12-28T09:40:00.000Z")
+            }
+            vec![k]
+        }
+    };
+    s.take_vault(json!({"keys":keys,"asks":[{"id":"vka-1","kind":kind,"key":"resend","name":name,"does":does,"sites":site.into_iter().collect::<Vec<_>>(),"readable":reads,
+        "why":"","runId":"r1","agentId":"a1","project":"/me/atlas","at":"2026-12-28T09:00:00.000Z","state":"asked"}]}))
+}
+fn vault_keys() -> Vec<Value> {
+    let key = |id: &str, name: &str, does: &str, site: &str| {
+        json!({"id":id,"name":name,"does":does,"sites":[site],"projects":["/me/atlas"],"readable":false,"by":null,
+        "createdAt":"2026-12-28T09:02:00.000Z","changedAt":"2026-12-28T09:02:00.000Z","uses":212,"last":{"at":"2026-12-28T09:40:00.000Z","by":"Selene","runId":"r1"},"refusedAt":null})
+    };
+    let mut tool = key("cloudflare", "Cloudflare", "Puts atlas online", "");
+    tool["sites"] = json!([]);
+    tool["readable"] = json!(true);
+    let mut made = key(
+        "stripe-webhook",
+        "Stripe webhook",
+        "Tells atlas about payments",
+        "api.stripe.com",
+    );
+    made["by"] = json!({"name":"Selene","runId":"r1","agentId":"a1","project":"/me/atlas"});
+    made["last"] = Value::Null;
+    vec![
+        key("resend", "Resend", "Sends email", "api.resend.com"),
+        tool,
+        made,
+    ]
+}
+fn vault_settings(s: &mut State) {
+    artifact_ask(s, "on", "allowed");
+    s.prefs.repo = "/me/atlas".into();
+    s.vault_known = true;
+    s.vault.keys = vault_keys();
+    s.page = crate::Page::Settings;
+    s.section = section::KEYS
 }
 fn artifact_card(s: &mut State) {
     artifact_ask(s, "on", "allowed");

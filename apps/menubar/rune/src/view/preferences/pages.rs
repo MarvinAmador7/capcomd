@@ -45,6 +45,7 @@ pub(in crate::view) fn groups_of(s: &State, page: usize) -> Vec<Group> {
         section::SHORTCUTS => shortcuts(s),
         section::THREADS => threads(s),
         section::ACCOUNTS => accounts(s, None),
+        section::KEYS => keys(s),
         section::MAC => mac(s),
         section::DOCKER => docker(s),
         section::CLOUD => cloud(s),
@@ -609,6 +610,75 @@ fn title_of(m: &Value) -> &str {
 
 // ---- Accounts ----
 /// Who is signed in where; `only` keeps to one place.
+/// The keys agents use by name, and the services they read.
+fn keys(s: &State) -> Vec<Group> {
+    let words = "api key secret token password vault credential resend stripe";
+    let mut all: Vec<Row> = (s.vault.keys.iter())
+        .map(|k| Row {
+            kind: Kind::Held(field(k, "id").into()),
+            ..Row::new(
+                format!("vault-{}", field(k, "id")),
+                format!("{} key", field(k, "name")),
+            )
+            .help(vault::about(k))
+            .words(words)
+            .status(Tone::Plain, vault::used(k))
+        })
+        .collect();
+    if s.vault.adding.is_some() {
+        all.push(Row {
+            kind: Kind::AddKey,
+            ..Row::new("vault-adding", "New key")
+        })
+    } else {
+        all.push(
+            Row::new(
+                "vault-add",
+                if all.is_empty() {
+                    "No keys yet"
+                } else {
+                    "Another key"
+                },
+            )
+            .help("Or wait: an agent asks when it needs one")
+            .words(words)
+            .locked(!s.vault_known)
+            .press(Press::with("vault-add-key", "Add…", |s, tx| {
+                s.vault.adding = Some(Default::default());
+                tx.focus("vault-name", false)
+            })),
+        )
+    }
+    let mut out = vec![Group::new("Keys", all).note(
+        "Agents use these by name and don’t see them. Other programs on this Mac could still read them, so save limited keys that are easy to replace.",
+    )];
+    let on: Vec<Row> = (s.artifacts.connections.iter())
+        .filter(|c| c["known"] == true)
+        .map(|c| {
+            let id = field(c, "id").to_owned();
+            let name = field(c, "name").to_owned();
+            let (tone, state) = match field(c, "state") {
+                "on" => (Tone::Good, "Connected"),
+                "waiting" => (Tone::Look, "Signing in"),
+                "signed-out" => (Tone::Look, "Signed out"),
+                _ => (Tone::Off, "Not connected"),
+            };
+            Row::new(format!("service-{id}"), &name)
+                .help(field(c, "reads"))
+                .status(tone, state)
+                .press(
+                    Press::new(format!("service-off-{id}"), "Disconnect…", move |s| {
+                        s.disconnect(&id)
+                    })
+                    .sure(format!("Forget the {name} link and sign-in?")),
+                )
+        })
+        .collect();
+    if !on.is_empty() {
+        out.push(Group::new("Connections", on))
+    }
+    out
+}
 pub(super) fn accounts(s: &State, only: Option<&str>) -> Vec<Group> {
     AGENTS
         .iter()

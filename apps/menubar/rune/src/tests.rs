@@ -5719,6 +5719,196 @@ fn calls(
         .collect()
 }
 #[test]
+fn a_key_is_given_from_the_thread_and_forgotten_here() {
+    use view::artifact::Call;
+    let (mut rt, mut rx) = staged("vault-ask");
+    assert!(shows(&rt, "Sends email, only through api.resend.com"));
+    assert!(shows(&rt, "Only in atlas"));
+    press(&mut rt, "key-yes-vka-1");
+    assert!(calls(&mut rx).is_empty(), "nothing to save yet");
+    let (mut rt, mut rx) = staged("vault-typed");
+    let secret = "re_made_up_key_1234567890";
+    assert!(!shows(&rt, secret), "what is pasted never shows");
+    press(&mut rt, "key-where-vka-1");
+    assert!(shows(&rt, "In every project"));
+    press(&mut rt, "key-yes-vka-1");
+    press(&mut rt, "key-yes-vka-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        (sent[0].1, sent[0].2.as_str()),
+        ("POST", "vault/asks/vka-1")
+    );
+    assert_eq!(
+        sent[0].3,
+        json!({"allow":true,"value":secret,"everywhere":true})
+    );
+    // Refused: it says why and keeps what was pasted. Saved: it is gone from here.
+    rt.update(|s, _| {
+        s.apply(Event::Called(
+            Call::Vault("vka-1".into()),
+            Err("That’s too short to be a key.".into()),
+        ))
+    });
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "That’s too short to be a key."));
+    assert!(rt.state.vault.typed.contains_key("vka-1"));
+    rt.update(|s, _| s.apply(Event::Called(Call::Vault("vka-1".into()), Ok(json!({})))));
+    assert!(rt.state.vault.typed.is_empty());
+    let (mut rt, mut rx) = staged("vault-widen");
+    assert!(shows(&rt, "Also through api.eu.resend.com"));
+    assert!(rt.find("key-vka-1").is_none(), "no key to paste again");
+    press(&mut rt, "key-yes-vka-1");
+    assert_eq!(calls(&mut rx)[0].3, json!({"allow":true}));
+    // The card says all that allowing it does.
+    rt.update(|s, _| s.vault.asks[0]["state"] = json!("asked"));
+    rt.update(|s, _| s.vault.keys[0]["projects"] = json!(["/me/other"]));
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "Also through api.eu.resend.com, and in atlas"));
+    let (mut rt, _) = staged("vault-replace");
+    assert!(shows(
+        &rt,
+        "Resend refused the last one. Only through api.resend.com"
+    ));
+    assert!(shows(&rt, "Selene uses it without seeing it"));
+    rt.update(|s, _| {
+        s.vault.keys[0]["readable"] = json!(true);
+        s.vault.keys[0]["refusedAt"] = Value::Null
+    });
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "Selene will be able to read this one"));
+    assert!(shows(
+        &rt,
+        "Selene says the last one stopped working. Only through api.resend.com"
+    ));
+    let (mut rt, mut rx) = staged("vault-reads");
+    assert!(shows(&rt, "Selene will be able to read this one"));
+    press(&mut rt, "key-no-vka-1");
+    assert_eq!(calls(&mut rx)[0].3, json!({"allow":false}));
+    let (rt, _) = staged("vault-done");
+    assert!(shows(&rt, "Resend key saved") && shows(&rt, "Selene saved a Stripe webhook key"));
+}
+#[test]
+fn a_key_in_a_message_waits_and_is_saved_in_its_place() {
+    use view::{artifact::Call, vault::spot};
+    for no in [
+        "re_export_everything_from_here_please",
+        "see re_1",
+        "sk-ant-",
+        "https://api.resend.com/emails",
+        "the re_Render_Loop_In_The_Composer is slow",
+        "",
+    ] {
+        assert!(spot(no).is_none(), "{no}");
+    }
+    let key = "re_Ab12Cd34Ef56Gh78Ij90_4kQ";
+    for yes in [
+        format!("RESEND_API_KEY=\"{key}\""),
+        format!("it is {key}."),
+        format!("({key})"),
+    ] {
+        assert_eq!(spot(&yes).unwrap().0, key);
+    }
+    let (mut rt, mut rx) = staged("vault-caught");
+    let posts = |rx: &mut _| posted(rx).map(|p| p.1["body"].clone());
+    assert!(shows(&rt, "That’s a key  re_••••••••4kQ"));
+    assert!(posts(&mut rx).is_none(), "nothing was sent");
+    rt.update(|s, _| {
+        s.known = json!({"projects":[{"path":"/me/atlas","name":"atlas","repo":"https://github.com/acme/atlas.git"}]})
+    });
+    press(&mut rt, "key-save-it");
+    let sent = calls(&mut rx);
+    assert_eq!((sent[0].1, sent[0].2.as_str()), ("POST", "vault/keys"));
+    assert_eq!(sent[0].3["value"], key);
+    assert_eq!(sent[0].3["sites"], json!(["api.resend.com"]));
+    rt.update(|s, _| s.apply(Event::Called(Call::Vault("caught".into()), Ok(json!({})))));
+    let said = posts(&mut rx).unwrap();
+    assert_eq!(
+        said,
+        "use this for the emails (my Resend key, saved in the vault)"
+    );
+    let (mut rt, mut rx) = staged("vault-caught");
+    press(&mut rt, "key-send-anyway");
+    assert!(posts(&mut rx).unwrap().as_str().unwrap().contains(key));
+    assert!(rt.state.vault.caught.is_none());
+    // One that is already saved is only replaced when it says so.
+    let (mut rt, _) = staged("vault-caught");
+    assert!(shows(&rt, "Save it"));
+    rt.update(|s, _| s.vault.keys = vec![json!({"id":"resend","name":"Resend","projects":null})]);
+    rt.frame(1. / 60.);
+    assert!(
+        shows(&rt, "You already have a Resend key  re_••••••••4kQ") && shows(&rt, "Replace it")
+    );
+    // Where there is no place to offer it, it stays unsent once.
+    rt.update(|s, _| {
+        assert!(s.has_key(&format!("use {key}")) && s.error.contains("Resend key"));
+        assert!(!s.has_key(&format!("use {key}")) && !s.has_key("no key here"));
+    });
+    // A new thread, too.
+    let (rt, mut rx) = staged("vault-caught-home");
+    assert!(rt.find("caught-key").is_some() && posted(&mut rx).is_none());
+    // With no project yet, the one that is made gets the key.
+    let mut s = rt.state;
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    s.tx = Some(tx);
+    s.prefs.repo.clear();
+    let mut rt = Runtime::new(s, view, (1280., 1400.), Env::new(true, 2.));
+    rt.frame(0.);
+    press(&mut rt, "key-save-it");
+    assert_eq!(calls(&mut rx)[0].3["projects"], json!([]));
+    rt.update(|s, _| {
+        s.apply(Event::Called(Call::Vault("caught".into()), Ok(json!({}))));
+        s.prefs.repo = "/me/figs".into();
+        s.repo_checked = true;
+        s.busy = false;
+        s.key_joins()
+    });
+    let sent = calls(&mut rx);
+    let last = sent.last().unwrap();
+    assert_eq!((last.1, last.2.as_str()), ("PATCH", "vault/keys/resend"));
+    assert_eq!(last.3, json!({"projects":["/me/figs"]}));
+}
+#[test]
+fn keys_are_added_replaced_and_removed_in_settings() {
+    let (mut rt, mut rx) = staged("vault-keys");
+    assert!(shows(&rt, "Agents’ commands can read this one") && shows(&rt, "Zoho CRM"));
+    press(&mut rt, "vault-remove");
+    assert!(calls(&mut rx).is_empty());
+    press(&mut rt, "vault-remove-yes");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].1, sent[0].2.as_str()),
+        ("DELETE", "vault/keys/resend")
+    );
+    let (mut rt, mut rx) = staged("vault-keys");
+    press(&mut rt, "vault-replace");
+    rt.update(|s, _| s.vault.typed.get_mut("resend").unwrap().text = "re_new_one_123".into());
+    rt.frame(1. / 60.);
+    press(&mut rt, "vault-replace-yes");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].1, sent[0].2.as_str()),
+        ("PATCH", "vault/keys/resend")
+    );
+    assert_eq!(sent[0].3, json!({"value":"re_new_one_123"}));
+    rt.update(|s, _| s.section(section::GENERAL));
+    assert!(rt.state.vault.typed.is_empty(), "leaving forgets it");
+    let (mut rt, mut rx) = staged("vault-keys-empty");
+    press(&mut rt, "vault-add-key");
+    rt.update(|s, _| {
+        let a = s.vault.adding.as_mut().unwrap();
+        a.name.text = "Resend".into();
+        a.site.text = "api.resend.com".into();
+        a.key.text = "re_new_one_123".into()
+    });
+    rt.frame(1. / 60.);
+    press(&mut rt, "vault-add-yes");
+    assert_eq!(
+        calls(&mut rx)[0].3,
+        json!({"name":"Resend","sites":["api.resend.com"],"projects":["/me/atlas"],"value":"re_new_one_123"})
+    );
+}
+#[test]
 fn a_service_is_connected_from_the_thread_and_its_link_is_asked_for_once() {
     let (mut rt, mut rx) = staged("artifact-ask");
     press(&mut rt, "ask-yes-cna-1");

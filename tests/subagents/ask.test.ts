@@ -35,6 +35,7 @@ beforeAll(async () => {
   const agentsFile = join(dir, "agents.json");
   writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: {
     lead: { provider: "claude", auth: "apikey", maxTurns: 40, children: { allowSpawn: true, maxDepth: 2, maxChildren: 2, allowedChildProfiles: ["lead", "worker"] } },
+    conductor: { provider: "claude", auth: "apikey", toolMode: "orchestrate", children: { allowSpawn: true, maxChildren: 3, maxDepth: 1, allowedChildProfiles: ["worker"] } },
     worker: { provider: "claude", auth: "apikey", maxTurns: 20 },
   } }));
   env = {
@@ -217,6 +218,19 @@ const tree = async (run: string) => {
   return { P, L, W: await sp("W", L, "worker") };
 };
 const ASK = { question: "Which limit?", recommend: "100 req/min", options: ["500 req/min", "100 req/min"], why: "the docs", holds: "tests" };
+
+test("the vault: a worker asks and lists; a command with a key is only for who may run commands", async () => {
+  const run = await newRun();
+  const { W } = await tree(run);
+  const lead = (await (await O()).spawnAgent({ runId: run, task: "[steady] plan", key: "conductor", profile: "conductor", start: false })).agentId;
+  const asked = await rpc(run, W, "vault", { action: "ask", name: "Resend", sites: ["api.resend.com"], does: "Sends email", why: "to send the welcome emails" });
+  expect(asked).toMatchObject({ ok: true });
+  expect((await rpc(run, W, "vault", { action: "list" })).ok).toBe(true);
+  expect((await rpc(run, W, "vault", { action: "run", name: "resend" }, ["vault"])).error.message).toMatch(/may not run commands/);
+  expect((await rpc(run, lead, "vault", { action: "run", name: "resend" })).error.message).toMatch(/may not run commands/);
+  // Who may run commands gets as far as the key itself.
+  expect((await rpc(run, W, "vault", { action: "run", name: "resend" })).error.message).not.toMatch(/may not run commands/);
+}, 60_000);
 
 test("one open question per agent; what it may answer; a person's answer wins; a child's message isn't its parent's answer", async () => {
   const run = await newRun();

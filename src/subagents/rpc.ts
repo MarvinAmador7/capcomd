@@ -70,7 +70,12 @@ export async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<RpcRe
     // Never store a capability token (or other known secret shapes) an agent pasted into its args.
     const asked = typeof req?.holdMs === "number" ? req.holdMs : NaN;
     const holdMs = Number.isFinite(asked) && asked >= 0 ? Math.min(VERIFY_HOLD_MS, asked) : VERIFY_HOLD_MS;
-    let result = await dispatch(claims, req.op as Op, redactShapes(req.args ?? {}), id, { ...ctx, holdMs });
+    const args = redactShapes(req.args ?? {}) as Record<string, any>;
+    // The one place a secret is meant to arrive: it goes from here into the vault and nowhere else.
+    if (req.op === "vault" && req.args?.action === "save") args.value = req.args.value;
+    // A request that would go out changed is not sent: what was taken out may be what the service needs.
+    if (req.op === "vault" && req.args?.action === "call" && JSON.stringify(args.request) !== JSON.stringify(req.args.request)) throw new RelayError("usage", "that request has a key or token written in it", "Leave it out: --auth puts the key in. For one a service gave you, keep it with capcomd vault save and use it by name.");
+    let result = await dispatch(claims, req.op as Op, args, id, { ...ctx, holdMs });
     const js = JSON.stringify(result ?? null);
     const bytes = Buffer.byteLength(js);
     if (bytes > RESPONSE_MAX_BYTES) {
@@ -404,6 +409,12 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
     case "artifact": {
       const { artifactOp } = await import("../artifacts/op");
       return artifactOp(run, c.sub, args);
+    }
+    case "vault": {
+      // A command with a key is still a command: only for who may run any (as `job start`).
+      if (args.action === "run" && (!c.ops.includes("job.start") || ((await O.getAgentOrThrow(run, c.sub)).spec as { toolMode?: unknown } | null)?.toolMode === "orchestrate")) deny("you may not run commands, so not one with a key either", "Use capcomd vault call, or have a helper that runs commands do it.");
+      const { vaultOp } = await import("../vault/op");
+      return vaultOp(run, c.sub, args, reqId);
     }
     case "kv": {
       const action = String(args.action ?? "get"), k = String(args.k ?? "");

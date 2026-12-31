@@ -7,7 +7,9 @@ import { answer as answerChange, changes as changesOf, start as startChange, sto
 import { address as artifactAddress, all as allArtifacts, decide as decideAsk, deleted as deletedArtifacts, drop as dropArtifact, restore as restoreArtifact, update as updateArtifact } from "../artifacts/service";
 import { begin as beginSignIn, cancel as stopSigningIn, forget as forgetConnection, view as connectionView } from "../connections/client";
 import { KINDS, read as readConnections } from "../connections/store";
-import { ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactPatch, ConnectionAskBody, ConnectionBody } from "./contract";
+import { ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactPatch, ConnectionAskBody, ConnectionBody, VaultAskBody, VaultKeyBody, VaultKeyPatch } from "./contract";
+import * as K from "../vault/keys";
+import { read as readVault, VaultError } from "../vault/store";
 import { type SentFile, FILE_ID, FILE_MAX_BYTES, FileRefused, filePath, putFile, putPath, resolveFiles } from "../files/store";
 import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
@@ -61,7 +63,7 @@ const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized
 /** POST routes that need the configure scope (projects.setup, projects.git). */
 const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish", "/v1/projects/folder", "/v1/files/local"]);
 /** POST …/brain-proposals/send (capability context.brain_proposals): the configure scope too (drafts in the caller's name). */
-const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?)?|connections\/[^/]+|connection-asks\/[^/]+)$/;
+const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?)?|connections\/[^/]+|connection-asks\/[^/]+|vault\/(keys(\/[^/]+)?|asks\/[^/]+))$/;
 const BRAIN_SEND = /^\/v1\/runs\/[^/]+\/brain-proposals\/send$/;
 /** Connect boxd (capability sandboxes.connect): every route, GET too, needs the configure scope. */
 const BOXD_CONNECT = /^\/v1\/sandboxes\/boxd\/(connect(\/cancel)?|key)$/;
@@ -325,6 +327,7 @@ export function harnessApp(o: ServerOptions) {
 		},
 		artifacts: {list: os.artifacts.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), open: os.artifacts.open.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.artifacts.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), restore: os.artifacts.restore.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), change: os.artifacts.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.artifacts.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), stop: os.artifacts.stop.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.artifacts.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
 		connections: { change: os.connections.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.connections.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.connections.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
+		vault: { list: os.vault.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), add: os.vault.add.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.vault.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.vault.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.vault.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }) },
 		feed: os.feed.handler(async () => src.feed()),
 		runs: {
 			list: os.runs.list.handler(() => src.runs()),
@@ -1325,6 +1328,36 @@ export function harnessApp(o: ServerOptions) {
 		const r = await decideAsk(id, p.body.allow, { url: p.body.url, tell: (await import("../artifacts/op")).tell });
 		if ("missing" in r) return err(c, 404, "not_found", "no such request");
 		return "invalid" in r ? err(c, 422, "invalid", r.invalid, { field: "url" }) : c.json(connectionView(readConnections().asks.find((a) => a.id === id)!.connection));
+	});
+	// Capability vault. A value comes in here and never goes out: every answer is K.view.
+	const vault = () => { const f = readVault(); return { keys: f.keys.map(K.view), asks: f.asks }; };
+	const vaulted = async (c: Context, fn: () => unknown) => {
+		try { const r = await fn(); return r === null ? err(c, 404, "not_found", "no such key") : c.json(r as object); } catch (e) {
+			if (e instanceof VaultError) return err(c, 422, "invalid", [e.message, e.hint].filter(Boolean).join(" "));
+			throw e;
+		}
+	};
+	// A project is what its threads carry: its repository's address, or its folder when it has none. Clients may send the folder.
+	const homes = async <T extends { projects?: string[] | null }>(b: T): Promise<T> => {
+		if (!b.projects) return b;
+		const { launchContext } = await import("./create-run");
+		return { ...b, projects: [...new Set(b.projects.map((p) => { try { return p.startsWith("/") && !p.endsWith(".git") ? launchContext(p).repo || p : p; } catch { return p; } }))] };
+	};
+	const telling = async () => (await import("../artifacts/op")).tell;
+	app.get("/v1/vault", (c) => vaulted(c, vault));
+	app.post("/v1/vault/keys", async (c) => {
+		const p = await bodyOf(c, VaultKeyBody, "{name, value, sites, projects}");
+		return p.body ? vaulted(c, async () => { const k = K.add(await homes(p.body!)); await K.settle(k.id, true, await telling()); return K.view(k); }) : p.refused!;
+	});
+	app.patch("/v1/vault/keys/:id", async (c) => {
+		const p = await bodyOf(c, VaultKeyPatch, "{value}, {sites}, {projects} or {readable}");
+		return p.body ? vaulted(c, async () => { const k = K.update(c.req.param("id"), await homes(p.body!)); if (k) await K.settle(k.id, p.body!.value !== undefined, await telling()); return k && K.view(k); }) : p.refused!;
+	});
+	app.delete("/v1/vault/keys/:id", (c) => vaulted(c, () => ({ removed: K.forget(c.req.param("id")) })));
+	app.post("/v1/vault/asks/:id", async (c) => {
+		const p = await bodyOf(c, VaultAskBody, "{allow, value}");
+		if (!p.body) return p.refused!;
+		return vaulted(c, async () => { const r = await K.decide(c.req.param("id"), { ...p.body!, tell: await telling() }); return "missing" in r ? null : vault(); });
 	});
 	const refusal = (r: { status: number; code: string; message: string; field?: string; problem?: string }): Outcome =>
 		({ status: r.status, body: { code: r.code, message: r.message, ...(r.field ? { field: r.field } : {}), ...(r.problem ? { problem: r.problem } : {}) } });

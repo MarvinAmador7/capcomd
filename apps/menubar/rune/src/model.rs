@@ -328,6 +328,7 @@ pub enum Query {
     Patch(String, String, String),
     /// What agents made to be opened, and what they ask to read.
     Artifacts,
+    Vault,
 }
 impl Query {
     pub fn path(&self) -> String {
@@ -395,6 +396,7 @@ impl Query {
                 format!("runs/{}/goal/patch?head={head}&path={}", seg(r), seg(path))
             }
             Self::Artifacts => "artifacts".into(),
+            Self::Vault => "vault".into(),
             Self::Info(n) => n.to_string(),
             // What a question was asked from is served whole.
             Self::Slice(p) if p.contains("/attachments/") => p.clone(),
@@ -591,13 +593,14 @@ pub enum Page {
     Confirm(&'static str),
 }
 pub const CLOUD: &str = "sandboxes/boxd/connect";
-pub const SECTIONS: [&str; 11] = [
+pub const SECTIONS: [&str; 12] = [
     "General",
     "Notifications",
     "Interface",
     "Shortcuts",
     "New Threads",
     "Accounts",
+    "Keys",
     "This Mac",
     "Docker",
     "Cloud",
@@ -612,11 +615,12 @@ pub mod section {
     pub const SHORTCUTS: usize = 3;
     pub const THREADS: usize = 4;
     pub const ACCOUNTS: usize = 5;
-    pub const MAC: usize = 6;
-    pub const DOCKER: usize = 7;
-    pub const CLOUD: usize = 8;
-    pub const ABOUT: usize = 9;
-    pub const STATUS: usize = 10;
+    pub const KEYS: usize = 6;
+    pub const MAC: usize = 7;
+    pub const DOCKER: usize = 8;
+    pub const CLOUD: usize = 9;
+    pub const ABOUT: usize = 10;
+    pub const STATUS: usize = 11;
 }
 /// The machines of each place.
 pub const MACHINES: [(usize, &str, &str); 3] = [
@@ -716,6 +720,9 @@ pub struct State {
     pub results: HashMap<String, (String, Value)>,
     pub patches: HashMap<Query, Value>,
     pub artifacts: crate::view::artifact::Artifacts,
+    pub vault: crate::view::vault::Vault,
+    /// The daemon has one: an older one doesn't.
+    pub vault_known: bool,
     /// The changes open beside a thread.
     pub review: Option<crate::view::Review>,
     /// Threads whose changes couldn't be read, and when that was.
@@ -1106,6 +1113,7 @@ impl State {
         self.sure = None;
         self.spot = None;
         self.cloud_key = None;
+        crate::view::vault::leave(self);
         // What went wrong on a page stays there.
         self.error.clear();
     }
@@ -1115,6 +1123,10 @@ impl State {
             self.get(Query::Info(place));
             self.get(Query::Info(machines));
             self.get(Query::Info("environments"));
+        }
+        if self.section == section::KEYS {
+            self.get(Query::Vault);
+            self.get(Query::Artifacts)
         }
         if self.section == section::CLOUD && !self.busy {
             self.get(Query::Info(CLOUD))
@@ -1176,7 +1188,12 @@ impl State {
                 return;
             }
             if let Some(app) = &self.app {
-                self.settings = Some(app.open_shared_window(crate::settings_spec()));
+                let win = app.open_shared_window(crate::settings_spec());
+                if crate::client::arg("-capcomd.backdrop").is_some() {
+                    // As the main window: low in the corner, where a strip of it stays in sight.
+                    win.set_position((0, 600))
+                }
+                self.settings = Some(win);
                 return;
             }
         } else if let Some(handle) = &self.settings {
@@ -1668,6 +1685,9 @@ impl State {
         if self.hold().is_some() {
             return;
         }
+        if self.catch_key(&place, &goal) {
+            return;
+        }
         if self.prefs.repo.is_empty() {
             self.start_fresh();
             return;
@@ -1677,6 +1697,7 @@ impl State {
             self.inspect_folder();
             return;
         }
+        self.key_joins();
         let Some(files) = self.outgoing(&place) else {
             return;
         };
@@ -1884,6 +1905,9 @@ impl State {
             );
             return;
         };
+        if self.catch_key(&place, &goal) {
+            return;
+        }
         let Some(files) = self.outgoing(&place) else {
             return;
         };
@@ -1967,7 +1991,7 @@ impl State {
         let (sent, picked) = (said(d), picked(d));
         let place = (run.clone(), id.to_owned());
         let pin = self.pins.get(&place).cloned();
-        if !self.sendable(&place, &text) {
+        if !self.sendable(&place, &text) || self.catch_key(&place, &text) {
             return;
         }
         let Some(files) = self.outgoing(&place) else {
@@ -2075,6 +2099,13 @@ impl State {
                 return;
             };
             data["answer"] = json!(text);
+        }
+        let words: Vec<String> = ["answer", "reason"]
+            .iter()
+            .filter_map(|k| Some(data[*k].as_str()?.to_owned()))
+            .collect();
+        if words.iter().any(|w| self.has_key(w)) {
+            return;
         }
         self.post(
             Action::Decision(id.into()),
@@ -2901,6 +2932,10 @@ impl State {
                     }
                     Query::Feed => self.take_feed(data),
                     Query::Artifacts => self.take_artifacts(data),
+                    Query::Vault => {
+                        self.vault_known = true;
+                        self.take_vault(data)
+                    }
                     Query::Known => {
                         self.known = data;
                         // Their profiles name the agents, in every thread.

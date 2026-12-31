@@ -104,7 +104,8 @@ pub(super) fn composer(s: &State, d: &TextEdit, key: DraftKey) -> El {
             col()
                 .w_full()
                 .children(result::pinned(s, &key))
-                .child(composer),
+                .child(composer)
+                .children(vault::caught(s, &key)),
         )
         .key(format!("box-message-{id}"))
         .fill(ink(0).alpha(0.22))

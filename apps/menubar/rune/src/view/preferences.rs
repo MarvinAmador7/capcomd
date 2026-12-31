@@ -90,6 +90,9 @@ pub enum Kind {
     Radio(bool, Act),
     Layouts,
     Key,
+    /// A saved key, by its id.
+    Held(String),
+    AddKey,
 }
 pub struct Row {
     pub id: String,
@@ -320,8 +323,11 @@ fn show(s: &State, r: &Row, accent: Color) -> El {
     if matches!(r.kind, Kind::Layouts) {
         return layouts::tiles(s, accent);
     }
-    if matches!(r.kind, Kind::Key) {
-        return key_field(s);
+    match &r.kind {
+        Kind::Key => return key_field(s),
+        Kind::Held(id) => return vault::setting(s, id),
+        Kind::AddKey => return vault::adding(s),
+        _ => (),
     }
     out = out.child(words);
     if !r.status.1.is_empty() {

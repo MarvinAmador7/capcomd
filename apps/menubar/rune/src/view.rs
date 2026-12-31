@@ -81,6 +81,7 @@ pub(crate) mod model_menu;
 mod overview;
 mod steps;
 pub(crate) mod tasks;
+pub(crate) mod vault;
 pub(crate) mod viewer;
 pub(crate) use steps::{millis, now};
 /// Shown as a verdict, not as words.

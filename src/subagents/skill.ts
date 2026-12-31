@@ -51,6 +51,10 @@ In a message about one, the words in “ ” are the page's own: they say which 
 It opens beside the chat and touches no file, branch or pull request here, so whoever was asked makes it alone, a planner
 included: no helper, verify or merge, and no search through this project for how to build it.`;
 
+/** Keys: the pointer; `capcomd vault guide` has the rest. */
+export const vaultRule = (tool: string) => `Keys (an API key, a token) live in the person's vault, and you use them by name: read \`capcomd vault guide\`${tool} before
+work that needs one. Never ask for a key in a message, or write one in code, a file or a report.`;
+
 export function reportSkill(o: { mcp: boolean; team?: string }): string {
   const tool = (name: string) => (o.mcp ? ` (capcomd_${name})` : "");
   return `${o.team ? `${o.team}\n\n` : ""}${namingSkill({ mcp: o.mcp })}
@@ -61,6 +65,7 @@ The \`capcomd\` command${o.mcp ? " (or the equivalent capcomd_* MCP tools)" : ""
   messages). To wait for an answer, end your turn: it starts your next one. Messages to you are in \`capcomd inbox\`${tool("inbox")}.
 - \`capcomd evidence add\`${tool("evidence")} attaches what you saw (a picture, a log) to your report.
 - ${artifactRule(tool("artifact")).replaceAll("\n", "\n  ")}
+- ${vaultRule(tool("vault")).replaceAll("\n", "\n  ")}
 - Your final message is your report, and what your parent reads: record no summary or hand-back with \`capcomd result\`.
 ${askRule(tool("ask"))}
 `;
@@ -81,6 +86,9 @@ starts your next turn.${o.jobs ? " A job's result comes to you as a message by i
   const asking = `
 ## Artifacts
 ${artifactRule(tool("artifact"))}
+
+## Keys
+${vaultRule(tool("vault"))}
 
 ## When you need a decision
 ${askRule(tool("ask"))}
@@ -318,6 +326,9 @@ what didn't); your parent puts it in front of the person.`}
 
 ## Artifacts
 ${artifactRule(o.mcp ? " (the capcomd_artifact tool)" : "")}
+
+## Keys
+${vaultRule(o.mcp ? " (the capcomd_vault tool)" : "")}
 
 # Orchestrating child agents (capcomd)
 

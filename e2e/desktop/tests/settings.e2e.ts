@@ -4,7 +4,7 @@ import { appWindow, maybeShot, openConnected } from './support.ts';
 
 // The Settings window carries accessibility identifiers (`settings-page-<name>`, `settings-title`): the model for the
 // rest of the app.
-const PAGES = ['capcomd', 'General', 'Notifications', 'Interface', 'Shortcuts', 'New Threads', 'Accounts', 'This Mac', 'Docker', 'Cloud', 'About'];
+const PAGES = ['capcomd', 'General', 'Notifications', 'Interface', 'Shortcuts', 'New Threads', 'Accounts', 'Keys', 'This Mac', 'Docker', 'Cloud', 'About'];
 
 test.for(PAGES)('Settings opens the %s page without a crash', { tags: ['settings'] }, async (page, { app, screen, desktop }) => {
   const id = page.toLowerCase().replaceAll(' ', '-');
@@ -51,4 +51,27 @@ test('Settings search leads to one setting, and a choice is made in its menu', {
   await expect(screen.getByTestId('cap')).toHaveValue('$50');
   await screen.getByTestId('capped').tap();
   await expect(screen.getByTestId('cap')).toHaveCount(0);
+});
+
+test('A key is added in Settings, never shown again, and removed', { tags: ['settings', 'vault'] }, async ({ app, screen, desktop }) => {
+  await openConnected(app, screen);
+  await desktop.waitForWindow(() => appWindow(screen).getByRole('button', 'Settings').tap());
+  await screen.getByTestId('settings-page-keys').tap();
+  await expect(screen.getByText('No keys yet')).toBeVisible();
+  await screen.getByTestId('vault-add-key').tap();
+  await expect(screen.getByTestId('vault-add-yes')).toBeDisabled();
+  await screen.getByTestId('vault-name').fill('Fakemail');
+  await screen.getByTestId('vault-site').fill('not a site');
+  await screen.getByTestId('vault-key').fill('fm_made_up_0123456789');
+  await screen.getByTestId('vault-add-yes').tap();
+  await expect(screen.getByText(/isn't a site a key can go to/)).toBeVisible(); // the daemon says why, and nothing is lost
+  await screen.getByTestId('vault-site').fill('api.fakemail.test');
+  await screen.getByTestId('vault-add-yes').tap();
+  await screen.getByTestId('vault-fakemail').tap();
+  await expect(screen.getByText('api.fakemail.test')).toBeVisible();
+  await expect(screen.getByText(/fm_made_up/)).toHaveCount(0);
+  await maybeShot(app, 'settings-keys-open');
+  await screen.getByTestId('vault-remove').tap();
+  await screen.getByTestId('vault-remove-yes').tap();
+  await expect(screen.getByText('No keys yet')).toBeVisible();
 });

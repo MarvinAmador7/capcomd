@@ -15,7 +15,7 @@ export async function projectOf(runId: string): Promise<string | null> {
 	return recentRuns(100_000).find((r) => r.runId === runId)?.repo ?? null;
 }
 /** Who it is, as the person knows them. */
-async function whoIs(runId: string, agentId: string): Promise<{ name: string; epoch?: number }> {
+export async function whoIs(runId: string, agentId: string): Promise<{ name: string; epoch?: number }> {
 	const a = await client().scope.getOrCreate([runId]).getAgent({ agentId }).catch(() => null);
 	const { teamFor } = await import("../primitives/team"), { called } = await import("../profiles/team");
 	const me = a && teamFor(a)?.members.find((m) => m.profile === a.profile);

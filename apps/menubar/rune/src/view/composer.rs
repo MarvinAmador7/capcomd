@@ -167,6 +167,7 @@ pub(super) fn card(s: &State, key: &str, to: &files::Place, editor: El, tools: E
         )
         .child(attach::boxed(s, to, editor))
         .child(tools)
+        .children(vault::caught(s, to))
 }
 
 /// Where a goal is typed. On a member's page it is a task for them, so there is nobody to choose.
@@ -274,7 +275,10 @@ pub(super) fn goal_box(s: &State, accent: Color, who: Option<&str>) -> El {
                 veil(0.14)
             },
         );
-    card = card.child(attach::boxed(s, &to, editor)).child(tools);
+    card = card
+        .child(attach::boxed(s, &to, editor))
+        .child(tools)
+        .children(vault::caught(s, &to));
     if s.goal.focused {
         card = card.shadow(0., 3., accent.alpha(0.22))
     }

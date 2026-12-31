@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 const DIR = process.env.CAPCOMD_RPC_DIR || "/tmp/capcomd-rpc";
 const TOKEN_FILE = process.env.CAPCOMD_TOKEN_FILE || join(DIR, "token");
@@ -199,6 +199,10 @@ export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is
   artifact guide   how to make something the person opens and uses (a page, a dashboard, a small tool); read it first
   artifact make <folder> [--id ID] [--name N] [--note "<what changed>"] | get <id> <folder> | list
   artifact connect <service> --why "<what for>" | read <service> [tool] [--args JSON] | use <id> <name> [--args JSON]
+  vault guide      how to use the person's keys (an API key, a token) without seeing them; read it first
+  vault list | call <name> <url> [--method M] [--header "Name: value"]… [--data BODY|@file] [--auth HOW]
+  vault ask <name> --site <host> --does "…" --why "…" [--command] [--again] | run <name> [--env NAME] -- <command…>
+  vault save <name> --site <host> --does "…" < file
   task schema [verb] | work [--brief] [--next ACTION] [--since-seq N] | show|history <wrk-id> | wait <wrk-id> --since-seq N [--wake]
        For verify.handbacks, return each owned output, revision and submission in handbacks before integration verification.
        work and show list submit.required per outcome. Complete submit.data and pass --epoch E separately.
@@ -367,6 +371,22 @@ export function toCall(argv) {
       if (action === "use") { if (!pos[0] || !pos[1]) usage("artifact use <id> <name> [--args JSON]"); return { op: "artifact", args: { action, id: pos[0], name: pos[1], input: json(fl.args, "--args") } }; }
       return usage("artifact guide|make|get|list|connect|read|use");
     }
+    case "vault": {
+      const action = pos.shift() ?? "guide", str = (v) => (typeof v === "string" && v !== "true" ? v : undefined);
+      if (action === "guide" || action === "list") return { op: "vault", args: { action } };
+      if (!pos[0]) usage(`vault ${action} needs the key's name`);
+      const about = { action, name: pos[0], sites: arr(fl.site).map(String), does: str(fl.does), command: fl.command !== undefined };
+      if (action === "ask") { if (!str(fl.why)) usage('vault ask <name> --site <host> --does "<what it does>" --why "<what for>"'); return { op: "vault", args: { ...about, why: fl.why, again: fl.again !== undefined } }; }
+      if (action === "save") { if (process.stdin.isTTY) usage("vault save reads the key from standard input"); return { op: "vault", args: { ...about, value: readFileSync(0, "utf8") } }; }
+      if (action === "call") {
+        if (!pos[1]) usage("vault call <name> <url>");
+        const headers = {};
+        for (const h of arr(fl.header)) { const i = String(h).indexOf(":"); if (i < 1) usage(`vault call: --header "Name: value", not ${h}`); headers[String(h).slice(0, i).trim()] = String(h).slice(i + 1).trim(); }
+        return { op: "vault", args: { action, name: pos[0], request: { url: pos[1], method: str(fl.method), headers, body: sent(str(fl.data)), auth: str(fl.auth) } } };
+      }
+      if (action === "run") { if (!rest.length) usage("vault run <name> [--env NAME] -- <command…>"); return { op: "vault", args: { action, name: pos[0], env: str(fl.env), program: rest[0] }, runWith: rest }; }
+      return usage("vault guide|list|call|ask|run|save");
+    }
     case "kv": {
       const action = pos.shift();
       if (action === "get" || action === "del") return { op: "kv", args: { action, k: pos[0], ...(fl.expect !== undefined ? { expect: Number(fl.expect) } : {}) } };
@@ -442,6 +462,38 @@ function folder(dir) {
 function saveFiles(dir, files) {
   for (const f of files) { const p = join(dir, f.path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, f.text ?? Buffer.from(f.data, "base64")); }
   return files.map((f) => f.path);
+}
+
+/** What a request sends: as written, or a file's text. */
+function sent(data) {
+  if (!data?.startsWith("@")) return data;
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(data.slice(1))); } catch { return usage(`vault call: can't read ${data.slice(1)} as text`); }
+}
+/** Run one command with a key in its environment; what it prints comes back without it. The key is in no answer. */
+const PRINTED = 60_000;
+async function runWithKey(args, cmd) {
+  const r = await call("vault", args);
+  if (!r.ok) return r;
+  const { env, value, name } = r.result, b = Buffer.from(value);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env)) return { ok: false, error: { code: "usage", message: `--env ${env} isn't a variable's name` } };
+  const forms = [value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1), b.toString("base64"), b.toString("base64url"), b.toString("hex"), ...value.split("\n").filter((l) => l.trim().length >= 16)].sort((x, y) => y.length - x.length);
+  const clean = (t) => forms.reduce((s, f) => s.replaceAll(f, `[${name} key]`), t);
+  return new Promise((done) => {
+    const out = { stdout: [], stderr: [] }, child = spawn(cmd[0], cmd.slice(1), { env: { ...process.env, [env]: value }, stdio: ["ignore", "pipe", "pipe"] });
+    for (const k of ["stdout", "stderr"]) child[k].on("data", (d) => out[k].push(d));
+    // Cleaned whole, then cut: a cut first could leave half a key at its edge.
+    const said = (k) => { const t = clean(Buffer.concat(out[k]).toString("utf8")); return t.length > PRINTED ? `… ${t.slice(-PRINTED)}` : t; };
+    child.on("error", (e) => done({ ok: false, error: { code: "usage", message: `${cmd[0]} can't be run: ${clean(String(e.message))}` } }));
+    child.on("close", (code, signal) => done({ ok: true, result: { exit: code ?? signal, stdout: said("stdout"), stderr: said("stderr") } }));
+  });
+}
+/** The vault tool's arguments; `run` happens here, on the agent's own machine. */
+async function vaultCall(a) {
+  const { command, ...rest } = a;
+  if (a.action === "save") return { ok: false, error: { code: "usage", message: "save reads the key from standard input: capcomd vault save <name> --site <host> < file" } };
+  if (a.action !== "run") return call("vault", { ...rest, command: command === true || (Array.isArray(command) && command.length > 0) });
+  if (!Array.isArray(command) || !command.length) return { ok: false, error: { code: "usage", message: "run needs command: [program, …arguments]" } };
+  return runWithKey({ action: "run", name: a.name, env: a.env, program: String(command[0]) }, command.map(String));
 }
 
 /** A file a question is about, or its lines (`path:40-60`, `path:12`). */
@@ -543,6 +595,7 @@ export const TOOLS = [
   ["inspect", "Everything about one agent: record, children, awaits, VM, logs, events.", S({ agent: str, tail: num }, ["agent"])],
   ["logs", "Tail an agent's logs (fenced).", S({ agent: str, tail: num }, ["agent"])],
   ["artifact", "Make something the person opens and uses beside the chat (a page, a dashboard, a small tool), with live data if it needs it. It isn't a change to the project. action: guide (read it first: what to write), make (files: [{path, text}]; id to change one, note: what changed), get (id: its files), list, connect (service, why: asks the person to let the project read it; end your turn when it answers `asked`), read (service: what can be read; with tool and input: tries it), use (id, name, input: runs one of its views or actions).", S({ action: str, files: { type: "array", items: S({ path: str, text: str }, ["path", "text"]) }, id: str, name: str, note: str, service: str, why: str, tool: str, input: { type: "object" } }, ["action"])],
+  ["vault", "Use the person's keys (an API key, a token) by name, without seeing them. Never ask for a key in a message. action: guide (read it first), list (the keys this project may use), call (name, request: {url, method, headers, body, auth}: capcomd sends it with the key and gives you the answer), ask (name, sites, does, why: the person gets a card to paste it in; end your turn when it answers `asked`; command: true when a command-line tool must read the key itself; again: true when the service refused it), run (name, command: [program, …arguments], env: only for keys asked for with command). To keep a key you created, run `capcomd vault save` with the key on standard input, never as an argument here.", S({ action: str, name: str, request: S({ url: str, method: str, headers: { type: "object" }, body: str, auth: str }), sites: { type: "array", items: str }, does: str, why: str, again: { type: "boolean" }, command: { anyOf: [{ type: "boolean" }, { type: "array", items: str }] }, env: str }, ["action"])],
   ["evidence", "Attach a file that proves your work: a screenshot of what you changed, a log. The person sees an image itself, on your task. file: its path; summary: one line, what it shows. At most 4 MB.", S({ file: str, summary: str, name: str }, ["file", "summary"])],
   ["heartbeat", "Report progress (keeps you from being flagged stuck).", S({ note: str })],
   ["result", "Declare your result before you exit: your typed hand-back (`handback`, handback@1: checked before it is recorded; a payload that doesn't fit is refused with what to fix) or a `summary` in prose; say: your message in the team's thread, one to three sentences; artifacts, data.", S({ handback: HANDBACK_SCHEMA, schema: str, summary: str, say: str, artifacts: { type: "array", items: S({ name: str, ref: str }) }, data: {} })],
@@ -582,7 +635,7 @@ async function mcp() {
         const r = name === "merge" ? await mergeCall(args)
           : name === "job.kill" ? dropJobWakes(await call(name, args), a0.job)
           : name === "wake" || name === "job.start" || a0.wake === true ? noteWake(await call(name, name === "verify" ? { ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` } : args))
-          : name === "await" || name === "wait-any" ? await awaitLoop(name, args) : name === "verify" ? await verifyLoop({ ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }) : name === "check" ? await checkLoop(args) : await call(name, args);
+          : name === "await" || name === "wait-any" ? await awaitLoop(name, args) : name === "verify" ? await verifyLoop({ ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }) : name === "check" ? await checkLoop(args) : name === "vault" ? await vaultCall(args) : await call(name, args);
         send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: JSON.stringify(r.ok ? r.result : r.error) }], isError: !r.ok } });
       } else if (m.method === "ping") send({ jsonrpc: "2.0", id: m.id, result: {} });
       else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `unknown method ${m.method}` } });
@@ -601,6 +654,7 @@ async function main() {
   else if (c.op === "merge") r = await mergeCall(c.args);
   else if (c.wake) r = noteWake(await call(c.op, c.args));
   else if (c.killJob) r = dropJobWakes(await call(c.op, c.args), c.killJob);
+  else if (c.runWith) r = await runWithKey(c.args, c.runWith);
   else if (c.saveTo) { r = await call(c.op, c.args); if (r.ok) r = { ok: true, result: { ...r.result, files: saveFiles(c.saveTo, r.result.files), folder: c.saveTo } }; }
   else r = c.loop ? await awaitLoop(c.op, c.args) : c.verifyLoop ? await verifyLoop(c.args) : c.checkLoop ? await checkLoop(c.args) : await call(c.op, c.args);
   console.log(JSON.stringify(r.ok ? { ok: true, ...(r.result && typeof r.result === "object" ? r.result : { result: r.result }) } : { ok: false, error: r.error }));

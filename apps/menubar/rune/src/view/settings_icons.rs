@@ -7,7 +7,7 @@ struct Tile {
     bottom: u32,
     layers: &'static [(u32, [u16; 14])],
 }
-const TILES: [Tile; 11] = [
+const TILES: [Tile; 12] = [
     // general
     Tile {
         top: 0xa7adb8,
@@ -86,6 +86,18 @@ const TILES: [Tile; 11] = [
             [
                 0x0000, 0x00c0, 0x00c0, 0x07f8, 0x0ffc, 0x0804, 0x0b34, 0x0b34, 0x0804, 0x09e4,
                 0x0ffc, 0x07f8, 0x0000, 0x0000,
+            ],
+        )],
+    },
+    // keys
+    Tile {
+        top: 0xffd257,
+        bottom: 0xd8920a,
+        layers: &[(
+            0xffffff,
+            [
+                0x0000, 0x0000, 0x0000, 0x0f00, 0x1980, 0x30fe, 0x30fe, 0x198a, 0x0f0a, 0x0000,
+                0x0000, 0x0000, 0x0000, 0x0000,
             ],
         )],
     },
@@ -192,7 +204,7 @@ fn paint(tile: &Tile) -> rune::Pixels {
 }
 
 pub(super) fn tile(index: usize, size: f32) -> El {
-    static ICONS: std::sync::OnceLock<[rune::Pixels; 11]> = std::sync::OnceLock::new();
+    static ICONS: std::sync::OnceLock<[rune::Pixels; 12]> = std::sync::OnceLock::new();
     let icons = ICONS.get_or_init(|| TILES.each_ref().map(paint));
     el().size(size, size)
         .shrink_by(0.)
