@@ -138,25 +138,39 @@ public final class UIPreferences {
     get { store.string(forKey: "dockIcon") }
     set { store.set(newValue, forKey: "dockIcon") }
   }
-  /// Settings › General › Bot Avatars: global default collection for unpinned agents ("pixel", "sculpted", "geometric", "aura").
+  /// Settings › General › Bot Avatars: global default mode for unpinned agents ("flat" or "skin").
+  public var defaultAvatarMode: String? {
+    get { store.string(forKey: "defaultAvatarMode") }
+    set { store.set(newValue, forKey: "defaultAvatarMode") }
+  }
+  /// Settings › General › Bot Avatars: optional default view ("2d" or "3d").
+  public var defaultAvatarView: String? {
+    get { store.string(forKey: "defaultAvatarView") }
+    set { store.set(newValue, forKey: "defaultAvatarView") }
+  }
+  /// Settings › General › Bot Avatars: optional default eye style ("classic", "capsule", "wide").
+  public var defaultAvatarEyeStyle: String? {
+    get { store.string(forKey: "defaultAvatarEyeStyle") }
+    set { store.set(newValue, forKey: "defaultAvatarEyeStyle") }
+  }
+  public var defaultAvatarKnockoutEyes: Bool? {
+    get {
+      guard let s = store.string(forKey: "defaultAvatarKnockoutEyes") else { return nil }
+      return s == "1" || s == "true"
+    }
+    set { store.set(newValue.map { $0 ? "1" : "0" }, forKey: "defaultAvatarKnockoutEyes") }
+  }
+  public var defaultAvatarCrest: Bool? {
+    get {
+      guard let s = store.string(forKey: "defaultAvatarCrest") else { return nil }
+      return s == "1" || s == "true"
+    }
+    set { store.set(newValue.map { $0 ? "1" : "0" }, forKey: "defaultAvatarCrest") }
+  }
+  /// Legacy collection key kept so older preference stores still decode; unused by the Boop engine.
   public var defaultAvatarCollection: String? {
     get { store.string(forKey: "defaultAvatarCollection") }
     set { store.set(newValue, forKey: "defaultAvatarCollection") }
-  }
-  /// Settings › General › Bot Avatars: optional default surface finish ("flat", "matte", "ceramic", "metallic", "glass", "blueprint").
-  public var defaultAvatarFinish: String? {
-    get { store.string(forKey: "defaultAvatarFinish") }
-    set { store.set(newValue, forKey: "defaultAvatarFinish") }
-  }
-  /// Settings › General › Bot Avatars: optional default surface texture ("none", "grain", "dither", "scanline", "brushed", "grid", "holo").
-  public var defaultAvatarTexture: String? {
-    get { store.string(forKey: "defaultAvatarTexture") }
-    set { store.set(newValue, forKey: "defaultAvatarTexture") }
-  }
-  /// Settings › General › Bot Avatars: optional default backdrop ("none", "squircle", "disc", "plinth").
-  public var defaultAvatarBackdrop: String? {
-    get { store.string(forKey: "defaultAvatarBackdrop") }
-    set { store.set(newValue, forKey: "defaultAvatarBackdrop") }
   }
   /// Whether this notice may be posted (Settings › Notifications).
   public func allows(_ n: Notice) -> Bool {

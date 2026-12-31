@@ -7,10 +7,10 @@ import CapcomdSettings
 
 @MainActor
 final class AvatarBuilderTests: XCTestCase {
-  func testCollectionSwitchingPreservesRememberedTraitsPerCollection() {
+  func testShapeLookAndFaceEditsPersist() {
     var saved: [ResolvedAvatar] = []
     var appliedDefault: ResolvedAvatar?
-    let initial = resolveAvatar(AvatarSpec(version: 2, collection: .pixel, seed: "studio-seed", role: .planner))
+    let initial = resolveAvatar(AvatarSpec(seed: "studio-seed", role: .planner))
     let builder = AvatarBuilderModel(
       profileKey: "user:planner",
       profileTitle: "Planner",
@@ -20,28 +20,20 @@ final class AvatarBuilderTests: XCTestCase {
       onApplyDefault: { appliedDefault = $0 }
     )
 
-    builder.setTrait(slot: "visor", id: "mono")
-    XCTAssertEqual(builder.resolved.traits["visor"], "mono")
-    XCTAssertTrue(builder.resolved.overrides.contains("visor"))
-
-    builder.selectCollection(.sculpted)
-    XCTAssertEqual(builder.resolved.collection, .sculpted)
-    XCTAssertEqual(builder.resolved.seed, "studio-seed")
-    builder.setFinish(.metallic)
-    XCTAssertEqual(builder.resolved.surface.finish, .metallic)
-
-    // Switch back to Pixel -> previously pinned visor returns
-    builder.selectCollection(.pixel)
-    XCTAssertEqual(builder.resolved.collection, .pixel)
-    XCTAssertEqual(builder.resolved.traits["visor"], "mono")
-
-    // Presets & Reset & Apply as Default
-    let preset = AvatarCatalogV2.standard.presets.first { $0.collection == .aura }!
-    builder.applyPreset(preset)
-    XCTAssertEqual(builder.resolved.collection, .aura)
+    builder.setShape(.heart)
+    XCTAssertEqual(builder.resolved.shape, .heart)
+    builder.setMode(.flat)
+    XCTAssertEqual(builder.resolved.mode, .flat)
+    builder.setColor("coral")
+    XCTAssertEqual(builder.resolved.color, "coral")
+    builder.setSkin(.adulariaMoon)
+    XCTAssertEqual(builder.resolved.mode, .skin)
+    XCTAssertEqual(builder.resolved.skin, .adulariaMoon)
+    builder.setEyeStyle(.capsule)
+    XCTAssertEqual(builder.resolved.eyeStyle, .capsule)
 
     builder.applyStyleAsDefault()
-    XCTAssertEqual(appliedDefault?.collection, .aura)
+    XCTAssertEqual(appliedDefault?.skin, .adulariaMoon)
     XCTAssertTrue(builder.appliedAsDefault)
 
     builder.resetToAuto()
@@ -59,33 +51,29 @@ final class AvatarBuilderTests: XCTestCase {
     let settings = SettingsModel(store: store, session: nil, host: .quiet)
     settings.desk = desk
 
-    // Default starts at pixel
-    XCTAssertEqual(settings.defaultAvatarCollection, .pixel)
+    XCTAssertEqual(settings.defaultAvatarMode, .skin)
     let key = try XCTUnwrap(store.team.roster.first?.members.first?.id)
     let initialAv = desk.profileAvatar(name: "planner", role: .plans, seed: "planner-seed", avatar: nil)
-    XCTAssertEqual(initialAv.collection, .pixel)
+    XCTAssertEqual(initialAv.mode, .skin)
 
-    // Switching global default in Settings updates unpinned profiles & bumps Desk revision
     let rev0 = desk.avatarStyleRevision
-    settings.defaultAvatarCollection = .aura
+    settings.defaultAvatarMode = .flat
     XCTAssertGreaterThan(desk.avatarStyleRevision, rev0)
     let unpinnedAfter = desk.profileAvatar(name: "planner", role: .plans, seed: "planner-seed", avatar: nil)
-    XCTAssertEqual(unpinnedAfter.collection, .aura)
+    XCTAssertEqual(unpinnedAfter.mode, .flat)
 
-    // A profile with a YAML pin keeps its own collection regardless of global default
-    let pinned = ProfileAvatar(version: 2, collection: "geometric", seed: "pinned-seed")
+    let pinned = ProfileAvatar(version: 2, seed: "pinned-seed", shape: "hexagon", mode: "skin", skin: "cobalt-glaze")
     let pinnedAv = desk.profileAvatar(name: "planner", role: .plans, seed: "pinned-seed", avatar: pinned)
-    XCTAssertEqual(pinnedAv.collection, .geometric)
+    XCTAssertEqual(pinnedAv.shape, .hexagon)
+    XCTAssertEqual(pinnedAv.skin, .cobaltGlaze)
 
-    // Opening the studio on a profile and changing collection persists identity.avatar via PUT
     await store.team.load(key)
     desk.openAvatarBuilder(profileKey: key)
     let studio = try XCTUnwrap(desk.avatarBuilder)
-    studio.selectCollection(.sculpted)
-    // Allow the async Task in setProfile to flush
+    studio.setShape(.cloud)
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertEqual(f.puts.last?.values.keys.contains("identity.avatar"), true)
-    XCTAssertEqual(store.team.rows[key]?.avatar?.collection, "sculpted")
+    XCTAssertEqual(store.team.rows[key]?.avatar?.shape, "cloud")
   }
 }
 #endif

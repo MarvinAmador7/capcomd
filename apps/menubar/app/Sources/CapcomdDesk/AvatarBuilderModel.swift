@@ -7,13 +7,13 @@ import CapcomdUI
 
 /// Studio inspector tabs for the Bot Avatar Builder.
 package enum AvatarBuilderTab: String, CaseIterable, Sendable, Identifiable {
-  case style, surface, traits
+  case shape, look, face
   package var id: String { rawValue }
   package var label: String {
     switch self {
-    case .style: "Style"
-    case .surface: "Surface"
-    case .traits: "Traits"
+    case .shape: "Shape"
+    case .look: "Look"
+    case .face: "Face"
     }
   }
 }
@@ -24,11 +24,9 @@ package final class AvatarBuilderModel {
   package let profileKey: String
   package let profileTitle: String
   package let role: BotRole
-  package var tab: AvatarBuilderTab = .style
+  package var tab: AvatarBuilderTab = .shape
   package private(set) var resolved: ResolvedAvatar
   package var seedInput: String
-  /// Remembered per-collection manual trait pins so switching collections and switching back never loses edits.
-  @ObservationIgnored private var remembered: [AvatarCollection: [String: String]] = [:]
   package private(set) var statusText: String = "Auto-saved"
   package private(set) var appliedAsDefault = false
   @ObservationIgnored private let onSave: (ResolvedAvatar) -> Void
@@ -44,126 +42,90 @@ package final class AvatarBuilderModel {
     self.seedInput = initial.seed
     self.onSave = onSave
     self.onApplyDefault = onApplyDefault
-    if !initial.overrides.isEmpty {
-      remembered[initial.collection] = Self.pinnedTraits(of: initial)
-    }
-  }
-
-  private static func pinnedTraits(of av: ResolvedAvatar) -> [String: String] {
-    var m: [String: String] = [:]
-    for k in av.overrides where k != "palette" {
-      if let v = av.traits[k] { m[k] = v }
-    }
-    return m
   }
 
   private func commit(_ next: ResolvedAvatar) {
     resolved = next
     seedInput = next.seed
-    remembered[next.collection] = Self.pinnedTraits(of: next)
     statusText = "Saved"
     appliedAsDefault = false
     onSave(next)
   }
 
-  package func selectCollection(_ col: AvatarCollection) {
-    guard col != resolved.collection else { return }
-    remembered[resolved.collection] = Self.pinnedTraits(of: resolved)
-    let next = switchCollection(resolved, to: col, rememberedTraits: remembered[col])
-    commit(next)
-  }
-
-  package func applyPreset(_ preset: AvatarPreset) {
-    remembered[resolved.collection] = Self.pinnedTraits(of: resolved)
-    let spec = AvatarSpec(
-      version: 2,
-      collection: preset.collection,
-      seed: resolved.seed,
-      role: role,
-      palette: preset.palette ?? (resolved.overrides.contains("palette") ? resolved.palette : nil),
-      surface: preset.surface,
-      traits: preset.traits
+  private func spec(from av: ResolvedAvatar) -> AvatarSpec {
+    AvatarSpec(
+      seed: av.seed, role: role, shape: av.shape, roundness: av.roundness, mode: av.mode,
+      color: av.color, skin: av.skin, view: av.view, eyeStyle: av.eyeStyle, eyeTint: av.eyeTint,
+      knockoutEyes: av.knockoutEyes, crest: av.crest, expression: av.expression
     )
-    commit(resolveAvatar(spec))
   }
 
-  package func setFinish(_ finish: SurfaceFinish) {
-    var next = resolved
-    next.surface.finish = finish
-    commit(next)
+  package func setShape(_ shape: AvatarShapeId) {
+    var s = spec(from: resolved); s.shape = shape
+    commit(resolveAvatar(s))
   }
 
-  package func setTexture(_ texture: SurfaceTexture) {
-    var next = resolved
-    next.surface.texture = texture
-    commit(next)
+  package func setRoundness(_ value: Int) {
+    var s = spec(from: resolved); s.roundness = value
+    commit(resolveAvatar(s))
   }
 
-  package func setTextureIntensity(_ intensity: TextureIntensity) {
-    var next = resolved
-    next.surface.textureIntensity = intensity
-    commit(next)
+  package func setMode(_ mode: AvatarMode) {
+    var s = spec(from: resolved); s.mode = mode
+    if mode == .flat { s.view = .twoD }
+    commit(resolveAvatar(s))
   }
 
-  package func setBackdrop(_ backdrop: BackdropStyle) {
-    var next = resolved
-    next.surface.backdrop = backdrop
-    commit(next)
+  package func setColor(_ color: String) {
+    var s = spec(from: resolved); s.color = color; s.mode = .flat
+    commit(resolveAvatar(s))
   }
 
-  package func setPalette(_ paletteId: String) {
-    commit(withAvatarTrait(resolved, slot: "palette", id: paletteId))
+  package func setSkin(_ skin: AvatarSkinId) {
+    var s = spec(from: resolved); s.skin = skin; s.mode = .skin
+    commit(resolveAvatar(s))
   }
 
-  package func setTrait(slot: String, id: String) {
-    commit(withAvatarTrait(resolved, slot: slot, id: id))
+  package func setView(_ view: AvatarView) {
+    var s = spec(from: resolved); s.view = view
+    commit(resolveAvatar(s))
+  }
+
+  package func setEyeStyle(_ style: AvatarEyeStyle) {
+    var s = spec(from: resolved); s.eyeStyle = style
+    commit(resolveAvatar(s))
+  }
+
+  package func setKnockoutEyes(_ on: Bool) {
+    var s = spec(from: resolved); s.knockoutEyes = on
+    commit(resolveAvatar(s))
+  }
+
+  package func setCrest(_ on: Bool) {
+    var s = spec(from: resolved); s.crest = on
+    commit(resolveAvatar(s))
+  }
+
+  package func setExpression(_ expression: ExpressionId) {
+    var s = spec(from: resolved); s.expression = expression
+    commit(resolveAvatar(s))
   }
 
   package func commitSeed(_ raw: String) {
     let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !clean.isEmpty, clean != resolved.seed else { return }
-    let pinned = Self.pinnedTraits(of: resolved)
-    let spec = AvatarSpec(
-      version: 2,
-      collection: resolved.collection,
-      seed: clean,
-      role: role,
-      palette: resolved.overrides.contains("palette") ? resolved.palette : nil,
-      surface: PartialAvatarSurface(
-        finish: resolved.surface.finish,
-        texture: resolved.surface.texture,
-        textureIntensity: resolved.surface.textureIntensity,
-        backdrop: resolved.surface.backdrop
-      ),
-      traits: pinned.isEmpty ? nil : pinned
-    )
-    commit(resolveAvatar(spec))
+    var s = spec(from: resolved); s.seed = clean
+    commit(resolveAvatar(s))
   }
 
   package func reroll() {
     let base = TeamKey.split(profileKey).name
     let token = String(UInt32.random(in: 1...UInt32.max), radix: 36)
-    let nextSeed = "\(base)-\(token)"
-    let spec = AvatarSpec(
-      version: 2,
-      collection: resolved.collection,
-      seed: nextSeed,
-      role: role,
-      surface: PartialAvatarSurface(
-        finish: resolved.surface.finish,
-        texture: resolved.surface.texture,
-        textureIntensity: resolved.surface.textureIntensity,
-        backdrop: resolved.surface.backdrop
-      )
-    )
-    remembered[resolved.collection] = nil
-    commit(resolveAvatar(spec))
+    commit(resolveAvatar(AvatarSpec(seed: "\(base)-\(token)", role: role)))
   }
 
   package func resetToAuto() {
-    remembered[resolved.collection] = nil
-    let spec = AvatarSpec(version: 2, collection: resolved.collection, seed: resolved.seed, role: role)
-    commit(resolveAvatar(spec))
+    commit(resolveAvatar(AvatarSpec(seed: resolved.seed, role: role)))
   }
 
   package func applyStyleAsDefault() {
@@ -172,10 +134,9 @@ package final class AvatarBuilderModel {
     statusText = "Default style updated"
   }
 
-  /// Preview of what this profile looks like under any of the 4 collections (for live collection switcher tiles).
-  package func collectionPreview(_ col: AvatarCollection) -> ResolvedAvatar {
-    if col == resolved.collection { return resolved }
-    return switchCollection(resolved, to: col, rememberedTraits: remembered[col])
+  package func shapePreview(_ shape: AvatarShapeId) -> ResolvedAvatar {
+    var s = spec(from: resolved); s.shape = shape
+    return resolveAvatar(s)
   }
 }
 #endif

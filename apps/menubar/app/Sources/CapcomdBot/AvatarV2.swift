@@ -1,546 +1,604 @@
 import Foundation
 
-// Avatar Engine v2 (format "avatar/2"): ported 1:1 from packages/bot-avatar/src/v2-*.ts.
-// Supports 4 collections (Pixel, Sculpted, Geometric, Aura), 6 surface finishes, 7 size-adaptive textures,
-// 4 backdrops, 10 curated palettes, curated presets, v1 compatibility, and dual-layer resolution.
+// Unified Boop-style Avatar Engine (format "avatar/2"), ported from packages/bot-avatar/src/boop-*.ts.
+// 16 cubic-Bezier silhouettes, 12 flat swatches, 45 skins, 3 eye styles, 2D/3D, crest pip, 36 expressions.
 
 public let avatarV2Format = "avatar/2"
-public let avatarCatalogV2Format = "avatar-catalog/2"
+public let avatarCatalogBoopFormat = "avatar-catalog-boop/2"
+public let avatarViewBox = 240.0
+public let avatarCenter = 120.0
+public let avatarBaseY = 126.0
+public let avatarDefaultRoundness = 52
+public let avatarMeniscusMinSize = 40.0
 
-public enum AvatarCollection: String, CaseIterable, Codable, Sendable, Hashable {
-  case pixel, sculpted, geometric, aura
-
+public enum AvatarShapeId: String, CaseIterable, Codable, Sendable, Hashable {
+  case squircle, hexagon, cloud, diamond, star, clover, heart, flower
+  case drop, bean, onigiri, house, burst, ghost, cat, visor
   public var label: String {
     switch self {
-    case .pixel: "Pixel"
-    case .sculpted: "Sculpted"
-    case .geometric: "Geometric"
-    case .aura: "Aura"
+    case .squircle: "Cushion"; case .hexagon: "Hex"; case .cloud: "Cloud"; case .diamond: "Tilt Box"
+    case .star: "Spark"; case .clover: "Clover"; case .heart: "Heart"; case .flower: "Bloom"
+    case .drop: "Drop"; case .bean: "Bean"; case .onigiri: "Onigiri"; case .house: "House"
+    case .burst: "Burst"; case .ghost: "Ghost"; case .cat: "Cat"; case .visor: "Bot Shell"
     }
   }
-
   public init(normalizing raw: String?) {
-    self = AvatarCollection(rawValue: (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .pixel
+    self = AvatarShapeId(rawValue: (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .squircle
   }
 }
 
-public enum SurfaceFinish: String, CaseIterable, Codable, Sendable, Hashable {
-  case flat, matte, ceramic, metallic, glass, blueprint
-
+public enum AvatarMode: String, CaseIterable, Codable, Sendable, Hashable {
+  case flat, skin
+  public var label: String { self == .flat ? "Flat" : "Skin" }
+}
+public enum AvatarView: String, CaseIterable, Codable, Sendable, Hashable {
+  case twoD = "2d", threeD = "3d"
+  public var label: String { self == .twoD ? "2D" : "3D" }
+}
+public enum AvatarEyeStyle: String, CaseIterable, Codable, Sendable, Hashable {
+  case classic, capsule, wide
+  public var label: String {
+    switch self { case .classic: "Classic"; case .capsule: "3/4 Capsule"; case .wide: "Wide" }
+  }
+}
+public enum AvatarSkinCategory: String, CaseIterable, Codable, Sendable, Hashable {
+  case mineral, glaze, glass, hardware, craft, organic
   public var label: String {
     switch self {
-    case .flat: "Flat"
-    case .matte: "Matte"
-    case .ceramic: "Ceramic"
-    case .metallic: "Metallic"
-    case .glass: "Glass"
-    case .blueprint: "Blueprint"
+    case .mineral: "Luminous Mineral"; case .glaze: "Glaze"; case .glass: "Glass & Jelly"
+    case .hardware: "Hardware"; case .craft: "Craft"; case .organic: "Organic"
     }
   }
-
-  public init?(normalizing raw: String?) {
-    guard let raw else { return nil }
-    self.init(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-  }
 }
-
-public enum SurfaceTexture: String, CaseIterable, Codable, Sendable, Hashable {
-  case none, grain, dither, scanline, brushed, grid, holo
-
+public enum FlatColorId: String, CaseIterable, Codable, Sendable, Hashable {
+  case white, caramel, coral, tangerine, amber, mint, teal, sky, violet, pink, slate, obsidian
   public var label: String {
     switch self {
-    case .none: "None"
-    case .grain: "Grain"
-    case .dither: "Dither"
-    case .scanline: "Scanline"
-    case .brushed: "Brushed"
-    case .grid: "Grid"
-    case .holo: "Holo"
+    case .white: "White"; case .caramel: "Caramel"; case .coral: "Coral"; case .tangerine: "Tangerine"
+    case .amber: "Amber"; case .mint: "Mint"; case .teal: "Teal"; case .sky: "Cobalt"
+    case .violet: "Violet"; case .pink: "Magenta"; case .slate: "Slate"; case .obsidian: "Obsidian"
     }
   }
-
-  public init?(normalizing raw: String?) {
-    guard let raw else { return nil }
-    self.init(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-  }
+}
+public enum AvatarSkinId: String, CaseIterable, Codable, Sendable, Hashable {
+  case adulariaMoon = "adularia-moon", blackLabradorite = "black-labradorite", fireOpal = "fire-opal"
+  case seaGlassJade = "sea-glass-jade", roseKunzite = "rose-kunzite", glacierFluorite = "glacier-fluorite"
+  case amethystPhantom = "amethyst-phantom", sunstoneAventurine = "sunstone-aventurine"
+  case smokyObsidian = "smoky-obsidian", borealisTourmaline = "borealis-tourmaline"
+  case obsidianGlaze = "obsidian-glaze", cobaltGlaze = "cobalt-glaze", amberGlaze = "amber-glaze"
+  case matchaGlaze = "matcha-glaze", crimsonGlaze = "crimson-glaze", pearlGlaze = "pearl-glaze"
+  case candySunset = "candy-sunset", prismSky = "prism-sky", frostedIce = "frosted-ice"
+  case liquidViolet = "liquid-violet", gummyLime = "gummy-lime", amberHoney = "amber-honey"
+  case mirrorChrome = "mirror-chrome", aurora
+  case crtGreen = "crt-green", emberTerminal = "ember-terminal", brushedTitanium = "brushed-titanium"
+  case anodizedCopper = "anodized-copper", carbonWeave = "carbon-weave", blueprintGrid = "blueprint-grid"
+  case goldBullion = "gold-bullion"
+  case denimStitch = "denim-stitch", corduroyRib = "corduroy-rib", warmOak = "warm-oak"
+  case starlightGlitter = "starlight-glitter", holoFoil = "holo-foil", matteClay = "matte-clay", terrazzo
+  case citrusSlice = "citrus-slice", kiwiPop = "kiwi-pop", watermelon, cozyCalico = "cozy-calico"
+  case midnightNebula = "midnight-nebula", sakuraBloom = "sakura-bloom", matchaLatte = "matcha-latte"
+}
+public enum ExpressionId: String, CaseIterable, Codable, Sendable, Hashable {
+  case idle, bored, observe, input, sleep, wake
+  case thinking, ponder
+  case waitingOrbit = "waiting-orbit", waitingWave = "waiting-wave", waitingBloom = "waiting-bloom", waitingPulse = "waiting-pulse"
+  case toolRun = "tool-run", approval, streaming, listening, speaking
+  case affirm, success, failure, refuse, inspect, wary, bow, shake
+  case love, surprise, angry, smug, wink, dizzy, bounce, puppy, sneeze, beat, celebrate
 }
 
-public enum TextureIntensity: String, CaseIterable, Codable, Sendable, Hashable {
-  case low, med, high
-
-  public var label: String {
-    switch self {
-    case .low: "Low"
-    case .med: "Med"
-    case .high: "High"
-    }
-  }
-
-  public init?(normalizing raw: String?) {
-    guard let raw else { return nil }
-    self.init(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-  }
-}
-
-public enum BackdropStyle: String, CaseIterable, Codable, Sendable, Hashable {
-  case none, squircle, disc, plinth
-
-  public var label: String {
-    switch self {
-    case .none: "None"
-    case .squircle: "Squircle"
-    case .disc: "Disc"
-    case .plinth: "Plinth"
-    }
-  }
-
-  public init?(normalizing raw: String?) {
-    guard let raw else { return nil }
-    self.init(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-  }
-}
-
-public struct AvatarSurface: Codable, Sendable, Hashable {
-  public var finish: SurfaceFinish
-  public var texture: SurfaceTexture
-  public var textureIntensity: TextureIntensity
-  public var backdrop: BackdropStyle
-
-  public init(finish: SurfaceFinish = .flat, texture: SurfaceTexture = .none,
-              textureIntensity: TextureIntensity = .med, backdrop: BackdropStyle = .none) {
-    self.finish = finish; self.texture = texture; self.textureIntensity = textureIntensity; self.backdrop = backdrop
-  }
-}
-
-public struct PartialAvatarSurface: Codable, Sendable, Hashable {
-  public var finish: SurfaceFinish?
-  public var texture: SurfaceTexture?
-  public var textureIntensity: TextureIntensity?
-  public var backdrop: BackdropStyle?
-
-  public init(finish: SurfaceFinish? = nil, texture: SurfaceTexture? = nil,
-              textureIntensity: TextureIntensity? = nil, backdrop: BackdropStyle? = nil) {
-    self.finish = finish; self.texture = texture; self.textureIntensity = textureIntensity; self.backdrop = backdrop
-  }
-
-  public var isEmpty: Bool { finish == nil && texture == nil && textureIntensity == nil && backdrop == nil }
-}
-
-/// Wire & profile-serializable avatar specification (`identity.avatar` in profile.yaml).
 public struct AvatarSpec: Codable, Sendable, Hashable {
+  public var format: String?
   public var version: Int?
-  public var collection: AvatarCollection?
   public var seed: String
   public var role: BotRole?
-  public var palette: String?
-  public var surface: PartialAvatarSurface?
-  public var traits: [String: String]?
+  public var shape: AvatarShapeId?
+  public var roundness: Int?
+  public var mode: AvatarMode?
+  public var color: String?
+  public var skin: AvatarSkinId?
+  public var view: AvatarView?
+  public var eyeStyle: AvatarEyeStyle?
+  public var eyeTint: String?
+  public var knockoutEyes: Bool?
+  public var crest: Bool?
+  public var expression: ExpressionId?
 
-  public init(version: Int? = 2, collection: AvatarCollection? = .pixel, seed: String, role: BotRole? = nil,
-              palette: String? = nil, surface: PartialAvatarSurface? = nil, traits: [String: String]? = nil) {
-    self.version = version; self.collection = collection; self.seed = seed; self.role = role
-    self.palette = palette; self.surface = surface; self.traits = traits
+  public init(format: String? = "avatar/2", version: Int? = 2, seed: String, role: BotRole? = nil,
+              shape: AvatarShapeId? = nil, roundness: Int? = nil, mode: AvatarMode? = nil, color: String? = nil,
+              skin: AvatarSkinId? = nil, view: AvatarView? = nil, eyeStyle: AvatarEyeStyle? = nil,
+              eyeTint: String? = nil, knockoutEyes: Bool? = nil, crest: Bool? = nil, expression: ExpressionId? = nil) {
+    self.format = format; self.version = version; self.seed = seed; self.role = role
+    self.shape = shape; self.roundness = roundness; self.mode = mode; self.color = color; self.skin = skin
+    self.view = view; self.eyeStyle = eyeStyle; self.eyeTint = eyeTint; self.knockoutEyes = knockoutEyes
+    self.crest = crest; self.expression = expression
   }
 
-  /// Whether this spec pins any v2 style choices beyond a plain v1 `{ seed }`.
   public var isV2Pin: Bool {
-    version == 2 || (collection != nil && collection != .pixel) || palette != nil
-      || (surface != nil && !(surface!.isEmpty)) || (traits != nil && !(traits!.isEmpty))
+    shape != nil || roundness != nil || mode != nil || color != nil || skin != nil || view != nil
+      || eyeStyle != nil || eyeTint != nil || knockoutEyes != nil || crest != nil || expression != nil
+      || (version ?? 1) >= 2
   }
 }
 
-/// Global user default style stored in Settings (`UIPreferences`) for unpinned agents/profiles.
 public struct DefaultAvatarStyle: Codable, Sendable, Hashable {
-  public var collection: AvatarCollection
-  public var surface: PartialAvatarSurface?
-
-  public init(collection: AvatarCollection = .pixel, surface: PartialAvatarSurface? = nil) {
-    self.collection = collection; self.surface = surface
+  public var mode: AvatarMode?
+  public var view: AvatarView?
+  public var eyeStyle: AvatarEyeStyle?
+  public var knockoutEyes: Bool?
+  public var crest: Bool?
+  public init(mode: AvatarMode? = nil, view: AvatarView? = nil, eyeStyle: AvatarEyeStyle? = nil,
+              knockoutEyes: Bool? = nil, crest: Bool? = nil) {
+    self.mode = mode; self.view = view; self.eyeStyle = eyeStyle
+    self.knockoutEyes = knockoutEyes; self.crest = crest
   }
 }
 
-/// Fully resolved, deterministic avatar ready for `avatarScene(_:size:)` and rendering.
 public struct ResolvedAvatar: Codable, Sendable, Hashable {
   public var format: String
-  public var collection: AvatarCollection
+  public var version: Int
   public var seed: String
   public var role: BotRole
   public var name: String
-  public var palette: String
-  public var surface: AvatarSurface
-  public var traits: [String: String]
+  public var shape: AvatarShapeId
+  public var roundness: Int
+  public var mode: AvatarMode
+  public var color: String
+  public var colorHex: String
+  public var skin: AvatarSkinId
+  public var view: AvatarView
+  public var eyeStyle: AvatarEyeStyle
+  public var eyeTint: String
+  public var resolvedEyeColor: String
+  public var knockoutEyes: Bool
+  public var crest: Bool
+  public var expression: ExpressionId
   public var overrides: [String]
+}
 
-  public init(collection: AvatarCollection, seed: String, role: BotRole, name: String, palette: String,
-              surface: AvatarSurface, traits: [String: String], overrides: [String] = []) {
-    self.format = avatarV2Format; self.collection = collection; self.seed = seed; self.role = role
-    self.name = name; self.palette = palette; self.surface = surface; self.traits = traits; self.overrides = overrides
+public struct AvatarTeamMember: Sendable, Hashable {
+  public var seed: String
+  public var role: String?
+  public var pinned: AvatarSpec?
+  public var avatar: AvatarSpec? {
+    get { pinned }
+    set { pinned = newValue }
+  }
+  public init(seed: String, role: String? = nil, avatar: AvatarSpec? = nil, pinned: AvatarSpec? = nil) {
+    self.seed = seed; self.role = role; self.pinned = pinned ?? avatar
   }
 }
 
-// MARK: - V2 Catalog
-
-public struct AvatarPaletteColors: Codable, Sendable, Hashable {
-  public var body0: String
-  public var body1: String
-  public var body2: String
-  public var accent0: String
-  public var accent1: String
-  public var accent2: String
-  public var trim0: String
-  public var trim1: String
-  public var deep: String
-  public var plateInk: String
-  public var visor: String
+public struct CapsuleBias: Codable, Sendable, Hashable { public var dx, dy, tilt: Double }
+public struct BoopShapeCatalogEntry: Codable, Sendable, Hashable {
+  public var id: AvatarShapeId
+  public var label: String
+  public var supportsRoundness: Bool?
+  public var defaultCrest: Bool
+  public var eyeY: Double
+  public var eyeScale: Double
+  public var capsuleBias: CapsuleBias
+  public var slabCount: Int
+  public var start: [Double]
+  public var segments: [BoopCubicSegment]
+  public var minX, maxX, minY, maxY, pipY: Double
+}
+public struct BoopCubicSegment: Codable, Sendable, Hashable {
+  public var cp1: [Double]
+  public var cp2: [Double]
+  public var to: [Double]
+}
+public struct FlatColorDef: Codable, Sendable, Hashable {
+  public var id: FlatColorId
+  public var label: String
+  public var hex: String
   public var eye: String
-  public var eyeGlint: String
-  public var blush: String
+  public var side: String
 }
-
-public struct AvatarPaletteEntry: Codable, Sendable, Hashable, Identifiable {
-  public var id: String
-  public var label: String
-  public var weight: Int?
-  public var roles: [String: Int]?
-  public var colors: AvatarPaletteColors
-
-  public func weight(for role: BotRole) -> Int { roles?[role.rawValue] ?? weight ?? 4 }
+public struct SkinCausticSpec: Codable, Sendable, Hashable {
+  public var color: String
+  public var addOp, screenOp, cx, cy, rx, ry: Double
 }
-
-public struct AvatarPartOption: Codable, Sendable, Hashable, Identifiable {
-  public var id: String
-  public var label: String
-  public var weight: Int?
-  public var roles: [String: Int]?
-
-  public func weight(for role: BotRole) -> Int { roles?[role.rawValue] ?? weight ?? 4 }
+public struct SkinFresnelSpec: Codable, Sendable, Hashable { public var color: String; public var op: Double }
+public struct SkinMeniscusSpec: Codable, Sendable, Hashable {
+  public var color: String
+  public var lightTopOp, darkTopOp: Double
 }
-
-public struct AvatarSlotDef: Codable, Sendable, Hashable, Identifiable {
-  public var id: String
-  public var label: String
-  public var parts: [AvatarPartOption]
+public struct SkinDef: Codable, Sendable, Hashable {
+  public var id: AvatarSkinId
+  public var name: String
+  public var category: AvatarSkinCategory
+  public var featured: Bool?
+  public var lightingModel: String?
+  public var baseGrad: [SkinGradStop]
+  public var darkBaseGrad: [SkinGradStop]?
+  public var gradDir: [Double]
+  public var sideColors: [String]
+  public var eyeColor: String
+  public var eyeGrad: [String]?
+  public var rimTop, rimBot: String
+  public var glossOpacity: Double
+  public var glowColor, bounceColor: String
+  public var haloColor: String?
+  public var haloLightOp, haloDarkOp: Double?
+  public var caustic: SkinCausticSpec?
+  public var fresnel: SkinFresnelSpec?
+  public var meniscus: SkinMeniscusSpec?
 }
-
-public struct AvatarCollectionMeta: Codable, Sendable, Hashable {
-  public var id: AvatarCollection
-  public var label: String
-  public var tagline: String
-  public var defaultSurface: AvatarSurface
-  public var slots: [AvatarSlotDef]
-}
-
-public struct AvatarPreset: Codable, Sendable, Hashable, Identifiable {
-  public var id: String
-  public var label: String
-  public var collection: AvatarCollection
-  public var palette: String?
-  public var surface: PartialAvatarSurface
-  public var traits: [String: String]?
-}
-
-public struct AvatarCatalogV2: Decodable, Sendable {
-  public var format: String
-  public var palettes: [AvatarPaletteEntry]
-  public var collections: [AvatarCollection: AvatarCollectionMeta]
-  public var presets: [AvatarPreset]
-
-  public static let standard: AvatarCatalogV2 = {
-    do { return try AvatarCatalogV2(json: Data(avatarCatalogV2JSON.utf8)) }
-    catch { fatalError("CapcomdBot: the embedded v2 catalog does not decode: \(error)") }
-  }()
-
-  public init(json: Data) throws {
-    self = try JSONDecoder().decode(AvatarCatalogV2.self, from: json)
-  }
-
-  enum CodingKeys: String, CodingKey { case format, palettes, collections, presets }
-
+public struct SkinGradStop: Codable, Sendable, Hashable {
+  public var offset: Double
+  public var color: String
   public init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    format = try c.decode(String.self, forKey: .format)
-    guard format == avatarCatalogV2Format else { throw BotError.badCatalog("format \(format)") }
-    palettes = try c.decode([AvatarPaletteEntry].self, forKey: .palettes)
-    let rawCols = try c.decode([String: AvatarCollectionMeta].self, forKey: .collections)
-    var cols: [AvatarCollection: AvatarCollectionMeta] = [:]
-    for col in AvatarCollection.allCases {
-      guard let meta = rawCols[col.rawValue] else { throw BotError.badCatalog("no collection \(col.rawValue)") }
-      cols[col] = meta
-    }
-    collections = cols
-    presets = try c.decode([AvatarPreset].self, forKey: .presets)
+    var c = try decoder.unkeyedContainer()
+    offset = try c.decode(Double.self)
+    color = try c.decode(String.self)
   }
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.unkeyedContainer()
+    try c.encode(offset); try c.encode(color)
+  }
+}
+public struct BoopCatalog: Codable, Sendable {
+  public var format: String
+  public var viewBox, center, baseY: Double
+  public var defaultRoundness: Int
+  public var shapes: [BoopShapeCatalogEntry]
+  public var flatColors: [FlatColorDef]
+  public var skins: [SkinDef]
+  public static let standard: BoopCatalog = {
+    do { return try JSONDecoder().decode(BoopCatalog.self, from: Data(avatarCatalogBoopJSON.utf8)) }
+    catch { fatalError("catalog-boop.json: \(error)") }
+  }()
+  public func shape(_ id: AvatarShapeId) -> BoopShapeCatalogEntry { shapes.first { $0.id == id } ?? shapes[0] }
+  public func flat(_ id: String) -> FlatColorDef? { flatColors.first { $0.id.rawValue == id } }
+  public func skin(_ id: AvatarSkinId) -> SkinDef { skins.first { $0.id == id } ?? skins[0] }
+}
 
-  public func meta(_ c: AvatarCollection) -> AvatarCollectionMeta { collections[c]! }
+public struct EyeBaseSpec: Sendable, Hashable {
+  public var lx, ly, rxPos, ryPos, rx, ry, rot: Double
+}
 
-  public func paletteColors(_ id: String) -> AvatarPaletteColors {
-    (palettes.first { $0.id == id } ?? palettes[0]).colors
+private let hexRE = try! NSRegularExpression(pattern: "^#[0-9A-Fa-f]{6}$")
+private func isHex(_ s: String) -> Bool { hexRE.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+
+public func normalizeRoundness(_ v: Int?) -> Int { max(0, min(100, v ?? avatarDefaultRoundness)) }
+public func normalizeExpression(_ raw: String?) -> ExpressionId {
+  let k = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  if k == "puppy-eyes" { return .puppy }
+  return ExpressionId(rawValue: k) ?? .idle
+}
+public func expressionForAgentState(_ state: String?) -> ExpressionId {
+  switch (state ?? "").lowercased() {
+  case "thinking", "planning": return .thinking
+  case "tool", "tool-run", "running": return .toolRun
+  case "approval", "waiting": return .approval
+  case "streaming", "writing": return .streaming
+  case "listening": return .listening
+  case "speaking": return .speaking
+  case "done", "success", "ok": return .success
+  case "error", "failure", "failed": return .failure
+  case "refused", "refuse": return .refuse
+  case "sleep", "idle-sleep": return .sleep
+  default: return .idle
+  }
+}
+public func moodToExpression(_ mood: BotMood?) -> ExpressionId {
+  switch mood {
+  case .happy: return .success
+  case .sleepy: return .sleep
+  case .oops: return .failure
+  case .love: return .love
+  case nil: return .idle
   }
 }
 
-// MARK: - Resolution & Operations
+private func pickWeighted<T: RawRepresentable>(_ seed: String, slot: String, items: [T], weight: (T) -> Int) -> T where T.RawValue == String {
+  var best = items[0]
+  var bestScore = -1.0
+  for id in items {
+    let w = weight(id)
+    if w <= 0 { continue }
+    let u = (Double(hkey(seed, "boop", slot, id.rawValue)) + 1.0) / 4_294_967_297.0
+    let score = pow(u, 1.0 / Double(w))
+    if score > bestScore { bestScore = score; best = id }
+  }
+  return best
+}
 
-public func normalizeSurface(_ collection: AvatarCollection, _ s: PartialAvatarSurface?, catalog: AvatarCatalogV2 = .standard) -> AvatarSurface {
-  let def = catalog.meta(collection).defaultSurface
-  return AvatarSurface(
-    finish: s?.finish ?? def.finish,
-    texture: s?.texture ?? def.texture,
-    textureIntensity: s?.textureIntensity ?? def.textureIntensity,
-    backdrop: s?.backdrop ?? def.backdrop
+private func shapeWeight(_ role: BotRole, _ shape: AvatarShapeId) -> Int {
+  switch role {
+  case .planner: return [.squircle, .cloud, .star, .clover, .flower, .visor].contains(shape) ? 7 : 3
+  case .lead: return [.hexagon, .squircle, .diamond, .house, .burst, .visor].contains(shape) ? 7 : 3
+  case .critic: return [.diamond, .hexagon, .visor, .onigiri, .cat, .ghost].contains(shape) ? 7 : 3
+  default: return 4
+  }
+}
+private func skinWeight(_ role: BotRole, _ skin: SkinDef) -> Int {
+  switch role {
+  case .planner: return skin.category == .mineral ? 7 : (skin.category == .glass || skin.category == .glaze ? 5 : 3)
+  case .lead: return (skin.category == .mineral || skin.category == .glaze) ? 6 : (skin.category == .hardware ? 5 : 3)
+  case .critic: return (skin.category == .hardware || skin.category == .mineral) ? 6 : 3
+  default: return skin.featured == true ? 5 : 4
+  }
+}
+private func flatColorWeight(_ id: FlatColorId) -> Int { (id == .white || id == .obsidian) ? 2 : 5 }
+
+private let legacyPaletteToColor: [String: FlatColorId] = [
+  "orange-purple": .tangerine, "orange": .tangerine, "amber": .amber, "gold": .amber,
+  "cobalt": .sky, "blue": .sky, "sky": .sky, "cyan": .teal, "teal": .teal, "mint": .mint,
+  "sage": .mint, "emerald": .mint, "coral": .coral, "crimson": .coral, "red": .coral,
+  "rose": .pink, "pink": .pink, "magenta": .pink, "violet": .violet, "purple": .violet,
+  "indigo": .violet, "slate": .slate, "obsidian": .obsidian, "caramel": .caramel, "warm": .caramel,
+  "pearl": .white, "white": .white,
+]
+private let legacyPaletteToSkin: [String: AvatarSkinId] = [
+  "orange-purple": .fireOpal, "amber": .amberGlaze, "cobalt": .cobaltGlaze, "sky": .glacierFluorite,
+  "teal": .borealisTourmaline, "mint": .seaGlassJade, "sage": .matchaGlaze, "coral": .fireOpal,
+  "crimson": .crimsonGlaze, "rose": .roseKunzite, "violet": .amethystPhantom, "slate": .smokyObsidian,
+  "obsidian": .blackLabradorite, "pearl": .adulariaMoon,
+]
+
+public func parseProfileAvatar(_ raw: [String: Any]?) -> AvatarSpec? {
+  guard let raw, let seed = raw["seed"] as? String, !seed.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+  var spec = AvatarSpec(seed: seed)
+  if let v = raw["version"] as? Int { spec.version = v }
+  if let s = raw["shape"] as? String, let id = AvatarShapeId(rawValue: s) { spec.shape = id }
+  if let r = raw["roundness"] as? Int { spec.roundness = r }
+  else if let r = raw["roundness"] as? Double { spec.roundness = Int(r) }
+  if let m = raw["mode"] as? String { spec.mode = AvatarMode(rawValue: m) }
+  if let c = raw["color"] as? String { spec.color = c }
+  if let s = raw["skin"] as? String { spec.skin = AvatarSkinId(rawValue: s) }
+  if let v = raw["view"] as? String { spec.view = AvatarView(rawValue: v) }
+  if let e = raw["eyeStyle"] as? String { spec.eyeStyle = AvatarEyeStyle(rawValue: e) }
+  if let t = raw["eyeTint"] as? String { spec.eyeTint = t }
+  if let k = raw["knockoutEyes"] as? Bool { spec.knockoutEyes = k }
+  if let c = raw["crest"] as? Bool { spec.crest = c }
+  if let e = raw["expression"] as? String { spec.expression = normalizeExpression(e) }
+  if spec.shape != nil || spec.roundness != nil || spec.mode != nil || spec.color != nil || spec.skin != nil
+      || spec.view != nil || spec.eyeStyle != nil || spec.eyeTint != nil || spec.knockoutEyes != nil
+      || spec.crest != nil || spec.expression != nil {
+    spec.format = "avatar/2"
+    spec.version = 2
+    return spec
+  }
+
+  let collection = (raw["collection"] as? String)?.lowercased()
+  let palette = (raw["palette"] as? String)?.lowercased()
+  let surface = raw["surface"] as? [String: Any]
+  let finish = (surface?["finish"] as? String)?.lowercased()
+  if collection != nil || palette != nil || surface != nil || raw["traits"] != nil {
+    if collection == "geometric" { spec.shape = .hexagon }
+    else if collection == "sculpted" { spec.shape = .squircle }
+    else if collection == "aura" { spec.shape = .cloud }
+    if finish == "flat" { spec.mode = .flat; spec.view = .twoD }
+    else if finish == "blueprint" { spec.mode = .skin; spec.skin = .blueprintGrid; spec.view = .threeD }
+    else if finish == "metallic" { spec.mode = .skin; spec.skin = .brushedTitanium; spec.view = .threeD }
+    else if finish == "glass" { spec.mode = .skin; spec.skin = palette.flatMap { legacyPaletteToSkin[$0] } ?? .adulariaMoon; spec.view = .threeD }
+    else if finish == "ceramic" { spec.mode = .skin; spec.skin = palette.flatMap { legacyPaletteToSkin[$0] } ?? .cobaltGlaze; spec.view = .threeD }
+    else if collection == "aura" { spec.mode = .skin; spec.skin = palette.flatMap { legacyPaletteToSkin[$0] } ?? .borealisTourmaline; spec.view = .threeD }
+    if let palette, let col = legacyPaletteToColor[palette] {
+      spec.color = col.rawValue
+      if spec.skin == nil { spec.skin = legacyPaletteToSkin[palette] }
+    }
+    spec.version = 2
+    return spec
+  }
+  spec.version = (raw["version"] as? Int) == 2 ? 2 : 1
+  return spec
+}
+
+public func resolveAvatar(_ spec: AvatarSpec, defaultStyle: DefaultAvatarStyle? = nil, catalog: BoopCatalog = .standard) -> ResolvedAvatar {
+  let seed = spec.seed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "capcomd-bot" : spec.seed
+  let role = spec.role ?? .other
+  var overrides: [String] = []
+
+  let shape: AvatarShapeId
+  if let pinned = spec.shape { shape = pinned; overrides.append("shape") }
+  else { shape = pickWeighted(seed, slot: "shape:\(role.rawValue)", items: AvatarShapeId.allCases) { shapeWeight(role, $0) } }
+
+  if spec.roundness != nil { overrides.append("roundness") }
+  let roundness = normalizeRoundness(spec.roundness)
+
+  let mode: AvatarMode
+  if let pinned = spec.mode { mode = pinned; overrides.append("mode") }
+  else { mode = defaultStyle?.mode ?? .skin }
+
+  let color: String
+  let colorHex: String
+  if let raw = spec.color, let flat = catalog.flat(raw) {
+    color = flat.id.rawValue; colorHex = flat.hex; overrides.append("color")
+  } else if let raw = spec.color, isHex(raw) {
+    color = raw.uppercased(); colorHex = raw.uppercased(); overrides.append("color")
+  } else {
+    let picked = pickWeighted(seed, slot: "color:\(role.rawValue)", items: FlatColorId.allCases, weight: flatColorWeight)
+    color = picked.rawValue
+    colorHex = catalog.flat(picked.rawValue)?.hex ?? "#E9993A"
+  }
+
+  let skin: AvatarSkinId
+  if let pinned = spec.skin { skin = pinned; overrides.append("skin") }
+  else {
+    skin = pickWeighted(seed, slot: "skin:\(role.rawValue)", items: AvatarSkinId.allCases) { id in
+      skinWeight(role, catalog.skin(id))
+    }
+  }
+
+  let view: AvatarView
+  if let pinned = spec.view { view = pinned; overrides.append("view") }
+  else { view = defaultStyle?.view ?? (mode == .flat ? .twoD : .threeD) }
+
+  let eyeStyle: AvatarEyeStyle
+  if let pinned = spec.eyeStyle { eyeStyle = pinned; overrides.append("eyeStyle") }
+  else if let d = defaultStyle?.eyeStyle { eyeStyle = d }
+  else if mode == .flat {
+    eyeStyle = pickWeighted(seed, slot: "eye:\(role.rawValue)", items: AvatarEyeStyle.allCases) { $0 == .capsule ? 6 : ($0 == .classic ? 4 : 2) }
+  } else {
+    eyeStyle = pickWeighted(seed, slot: "eye:\(role.rawValue)", items: AvatarEyeStyle.allCases) { $0 == .wide ? 2 : 5 }
+  }
+
+  if let t = spec.eyeTint, t != "auto" { overrides.append("eyeTint") }
+  let eyeTint = (spec.eyeTint?.isEmpty == false) ? spec.eyeTint! : "auto"
+  let skinDef = catalog.skin(skin)
+  let autoEye = mode == .flat ? (catalog.flat(color)?.eye ?? "#141418") : skinDef.eyeColor
+  let resolvedEyeColor = eyeTint == "auto" ? autoEye : eyeTint
+
+  if spec.knockoutEyes != nil { overrides.append("knockoutEyes") }
+  let knockoutEyes = spec.knockoutEyes ?? defaultStyle?.knockoutEyes ?? false
+
+  if spec.crest != nil { overrides.append("crest") }
+  let defaultCrest: Bool = {
+    if let c = defaultStyle?.crest { return c }
+    if role == .planner || role == .lead { return true }
+    if role == .critic { return false }
+    return catalog.shape(shape).defaultCrest
+  }()
+  let crest = spec.crest ?? defaultCrest
+
+  if spec.expression != nil { overrides.append("expression") }
+  let expression = spec.expression ?? .idle
+
+  return ResolvedAvatar(
+    format: avatarV2Format, version: 2, seed: seed, role: role, name: botName(seed: seed),
+    shape: shape, roundness: roundness, mode: mode, color: color, colorHex: colorHex, skin: skin,
+    view: view, eyeStyle: eyeStyle, eyeTint: eyeTint, resolvedEyeColor: resolvedEyeColor,
+    knockoutEyes: knockoutEyes, crest: crest, expression: expression, overrides: overrides
   )
 }
 
-private func pickPalette(seed: String, role: BotRole, collection: AvatarCollection, catalog: AvatarCatalogV2) -> String {
-  if collection == .pixel { return botTraits(seed: seed, role: role).palette }
-  let cands = catalog.palettes.filter { $0.weight(for: role) > 0 }
-  guard let idx = rendezvous(seed: seed, slot: "\(collection.rawValue):palette",
-                             candidates: cands.map { (id: $0.id, weight: $0.weight(for: role)) }) else {
-    return catalog.palettes[0].id
-  }
-  return cands[idx].id
+public func resolveAvatar(seed: String, role: String?, defaultStyle: DefaultAvatarStyle? = nil) -> ResolvedAvatar {
+  resolveAvatar(AvatarSpec(seed: seed, role: role.map { BotRole(normalizing: $0) }), defaultStyle: defaultStyle)
 }
 
-/// Resolve any `AvatarSpec` into a complete, deterministic `ResolvedAvatar` matching TS `resolveAvatar`.
-public func resolveAvatar(_ spec: AvatarSpec, catalog: AvatarCatalogV2 = .standard) -> ResolvedAvatar {
-  let collection = spec.collection ?? .pixel
-  let role = spec.role ?? .other
-  let name = botName(seed: spec.seed)
-  let surface = normalizeSurface(collection, spec.surface, catalog: catalog)
-  let validPalette = spec.palette.flatMap { id in catalog.palettes.contains { $0.id == id } ? id : nil }
-  let palette = validPalette ?? pickPalette(seed: spec.seed, role: role, collection: collection, catalog: catalog)
-  var overrides: [String] = []
-  if validPalette != nil { overrides.append("palette") }
-
-  if collection == .pixel {
-    var base = botTraits(seed: spec.seed, role: role)
-    if let validPalette, BotCatalog.standard.parts(.palette).contains(where: { $0.id == validPalette }) {
-      base = (try? withPart(base, slot: .palette, id: validPalette)) ?? base
-    }
-    if let req = spec.traits {
-      for slotDef in catalog.meta(.pixel).slots {
-        if let want = req[slotDef.id], slotDef.parts.contains(where: { $0.id == want }),
-           let botSlot = BotSlot(rawValue: slotDef.id) {
-          base = (try? withPart(base, slot: botSlot, id: want)) ?? base
-          overrides.append(slotDef.id)
-        }
-      }
-    }
-    var traits: [String: String] = [:]
-    for slotDef in catalog.meta(.pixel).slots {
-      if let botSlot = BotSlot(rawValue: slotDef.id) { traits[slotDef.id] = base[botSlot] }
-    }
-    return ResolvedAvatar(collection: collection, seed: spec.seed, role: role, name: name, palette: palette,
-                          surface: surface, traits: traits, overrides: overrides)
-  }
-
-  let colDef = catalog.meta(collection)
-  var traits: [String: String] = [:]
-  for slotDef in colDef.slots {
-    if let want = spec.traits?[slotDef.id], slotDef.parts.contains(where: { $0.id == want }) {
-      traits[slotDef.id] = want
-      overrides.append(slotDef.id)
-    } else {
-      let weighted = slotDef.parts.filter { $0.weight(for: role) > 0 }
-      let list = weighted.isEmpty ? slotDef.parts : weighted
-      let idx = rendezvous(seed: spec.seed, slot: "\(collection.rawValue):\(slotDef.id)",
-                           candidates: list.map { (id: $0.id, weight: max(1, $0.weight(for: role))) }) ?? 0
-      traits[slotDef.id] = list[idx].id
-    }
-  }
-  return ResolvedAvatar(collection: collection, seed: spec.seed, role: role, name: name, palette: palette,
-                        surface: surface, traits: traits, overrides: overrides)
+public func toProfileAvatarSpec(_ avatar: ResolvedAvatar) -> AvatarSpec {
+  AvatarSpec(
+    seed: avatar.seed, shape: avatar.shape,
+    roundness: (avatar.shape == .squircle || avatar.roundness != avatarDefaultRoundness) ? avatar.roundness : nil,
+    mode: avatar.mode,
+    color: avatar.mode == .flat ? avatar.color : nil,
+    skin: avatar.mode == .skin ? avatar.skin : nil,
+    view: avatar.view, eyeStyle: avatar.eyeStyle,
+    eyeTint: avatar.eyeTint == "auto" ? nil : avatar.eyeTint,
+    knockoutEyes: avatar.knockoutEyes ? true : nil,
+    crest: avatar.crest,
+    expression: avatar.expression == .idle ? nil : avatar.expression
+  )
 }
 
-/// Convenience: resolve a legacy seed + role under an optional global default style.
-public func resolveAvatar(seed: String, role: String?, defaultStyle: DefaultAvatarStyle? = nil,
-                          catalog: AvatarCatalogV2 = .standard) -> ResolvedAvatar {
-  resolveAvatar(AvatarSpec(
-    version: 2,
-    collection: defaultStyle?.collection ?? .pixel,
-    seed: seed,
-    role: BotRole(normalizing: role),
-    surface: defaultStyle?.surface
-  ), catalog: catalog)
+public func withAvatarTrait(_ avatar: ResolvedAvatar, key: String, value: String) -> ResolvedAvatar {
+  var spec = AvatarSpec(
+    seed: avatar.seed, role: avatar.role, shape: avatar.shape, roundness: avatar.roundness, mode: avatar.mode,
+    color: avatar.color, skin: avatar.skin, view: avatar.view, eyeStyle: avatar.eyeStyle, eyeTint: avatar.eyeTint,
+    knockoutEyes: avatar.knockoutEyes, crest: avatar.crest, expression: avatar.expression
+  )
+  switch key {
+  case "shape": spec.shape = AvatarShapeId(normalizing: value)
+  case "roundness": spec.roundness = Int(value)
+  case "mode": spec.mode = AvatarMode(rawValue: value)
+  case "color", "palette": spec.color = value; spec.mode = .flat
+  case "skin": spec.skin = AvatarSkinId(rawValue: value); spec.mode = .skin
+  case "view": spec.view = AvatarView(rawValue: value)
+  case "eyeStyle", "eyes": spec.eyeStyle = AvatarEyeStyle(rawValue: value)
+  case "eyeTint": spec.eyeTint = value
+  case "knockoutEyes": spec.knockoutEyes = (value == "true" || value == "1")
+  case "crest": spec.crest = (value == "true" || value == "1")
+  case "expression": spec.expression = normalizeExpression(value)
+  default: break
+  }
+  return resolveAvatar(spec)
 }
 
-/// Convert a pixel `ResolvedAvatar` back into v1 `BotTraits`.
-public func pixelTraitsOf(_ avatar: ResolvedAvatar) -> BotTraits {
-  let v1Pal = BotCatalog.standard.parts(.palette).contains(where: { $0.id == avatar.palette }) ? avatar.palette : "orange"
-  var t = botTraits(seed: avatar.seed, role: avatar.role)
-  t.palette = v1Pal
-  for slot in BotSlot.allCases where slot != .palette {
-    if let v = avatar.traits[slot.rawValue] { t[slot] = v }
-  }
-  return t
-}
-
-/// Swap a single trait slot or palette on a `ResolvedAvatar`.
-public func withAvatarTrait(_ avatar: ResolvedAvatar, slot: String, id: String,
-                            catalog: AvatarCatalogV2 = .standard) -> ResolvedAvatar {
-  var overrides = avatar.overrides
-  func addOverride(_ k: String) { if !overrides.contains(k) { overrides.append(k) } }
-
-  if slot == "palette" {
-    guard catalog.palettes.contains(where: { $0.id == id }) else { return avatar }
-    addOverride("palette")
-    var pinned: [String: String] = [:]
-    for k in overrides where k != "palette" { if let v = avatar.traits[k] { pinned[k] = v } }
-    return resolveAvatar(AvatarSpec(
-      version: 2, collection: avatar.collection, seed: avatar.seed, role: avatar.role,
-      palette: id,
-      surface: PartialAvatarSurface(finish: avatar.surface.finish, texture: avatar.surface.texture,
-                                    textureIntensity: avatar.surface.textureIntensity, backdrop: avatar.surface.backdrop),
-      traits: pinned.isEmpty ? nil : pinned
-    ), catalog: catalog)
-  }
-
-  let colDef = catalog.meta(avatar.collection)
-  guard let slotDef = colDef.slots.first(where: { $0.id == slot }),
-        slotDef.parts.contains(where: { $0.id == id }) else { return avatar }
-  addOverride(slot)
-
-  if avatar.collection == .pixel, let botSlot = BotSlot(rawValue: slot) {
-    let patched = (try? withPart(pixelTraitsOf(avatar), slot: botSlot, id: id)) ?? pixelTraitsOf(avatar)
-    var synced: [String: String] = [:]
-    for s in colDef.slots { if let bs = BotSlot(rawValue: s.id) { synced[s.id] = patched[bs] } }
-    var next = avatar
-    next.traits = synced
-    next.overrides = overrides
-    return next
-  }
-
+public func withAvatarOverrides(_ avatar: ResolvedAvatar, mood: BotMood? = nil, pose: String? = nil, accessory: String? = nil) -> ResolvedAvatar {
   var next = avatar
-  next.traits[slot] = id
-  next.overrides = overrides
+  if let mood { next.expression = moodToExpression(mood) }
+  else if pose == "cheer" || accessory == "party" { next.expression = .celebrate }
   return next
 }
 
-/// Switch collection while preserving seed, role, palette override, explicit surface choices, and remembered traits.
-public func switchCollection(_ avatar: ResolvedAvatar, to nextCollection: AvatarCollection,
-                             rememberedTraits: [String: String]? = nil,
-                             catalog: AvatarCatalogV2 = .standard) -> ResolvedAvatar {
-  if avatar.collection == nextCollection { return avatar }
-  let prevDef = catalog.meta(avatar.collection).defaultSurface
-  let nextSurf = avatar.surface == prevDef ? catalog.meta(nextCollection).defaultSurface : avatar.surface
-  return resolveAvatar(AvatarSpec(
-    version: 2,
-    collection: nextCollection,
-    seed: avatar.seed,
-    role: avatar.role,
-    palette: avatar.overrides.contains("palette") ? avatar.palette : nil,
-    surface: PartialAvatarSurface(finish: nextSurf.finish, texture: nextSurf.texture,
-                                  textureIntensity: nextSurf.textureIntensity, backdrop: nextSurf.backdrop),
-    traits: rememberedTraits
-  ), catalog: catalog)
-}
-
-/// Apply moment overrides (mood, pose, accessory) consistently across all 4 collections.
-public func withAvatarOverrides(_ avatar: ResolvedAvatar, mood: BotMood? = nil, pose: String? = nil,
-                                accessory: String? = nil, catalog: AvatarCatalogV2 = .standard) -> ResolvedAvatar {
-  if mood == nil && pose == nil && accessory == nil { return avatar }
-  if avatar.collection == .pixel {
-    guard let patched = try? withOverrides(pixelTraitsOf(avatar), mood: mood, pose: pose, accessory: accessory) else { return avatar }
-    var traits: [String: String] = [:]
-    for s in catalog.meta(.pixel).slots { if let bs = BotSlot(rawValue: s.id) { traits[s.id] = patched[bs] } }
-    var next = avatar; next.traits = traits; return next
-  }
-  var traits = avatar.traits
-  switch avatar.collection {
-  case .pixel: break
-  case .sculpted:
-    switch mood {
-    case .happy: traits["eyes"] = "happy-arcs"; traits["mouth"] = "grin"
-    case .sleepy: traits["eyes"] = "sleepy"; traits["mouth"] = "line"
-    case .oops: traits["eyes"] = "ring-optic"; traits["mouth"] = "minimal"
-    case .love: traits["eyes"] = "stars"; traits["mouth"] = "smile"
-    case nil: break
-    }
-    if let pose, catalog.meta(.sculpted).slots.first(where: { $0.id == "pose" })?.parts.contains(where: { $0.id == pose }) == true {
-      traits["pose"] = pose
-    }
-    if accessory == "party" && traits["topper"] != "crown" && traits["topper"] != "flag" {
-      traits["topper"] = "halo"
-    }
-  case .geometric:
-    switch mood {
-    case .happy, .love: traits["core"] = "prism"
-    case .sleepy: traits["core"] = "dot"
-    case .oops: traits["core"] = "crosshair"
-    case nil: break
-    }
-    if accessory == "party" { traits["orbit"] = "satellites" }
-  case .aura:
-    switch mood {
-    case .happy, .love: traits["core"] = "spark"
-    case .sleepy: traits["core"] = "pure"
-    case .oops: traits["core"] = "pulse-ring"
-    case nil: break
-    }
-    if accessory == "party" && traits["accent"] != "halo" && traits["accent"] != "beacon" {
-      traits["accent"] = "orbit-dot"
-    }
-  }
-  var next = avatar; next.traits = traits; return next
-}
-
-/// Whether two avatars read as distinct siblings at a glance.
 public func avatarDistinct(_ a: ResolvedAvatar, _ b: ResolvedAvatar) -> Bool {
-  if a.name == b.name { return false }
-  if a.collection != b.collection { return true }
-  let diffs = a.traits.keys.filter { a.traits[$0] != b.traits[$0] }.count
-  return a.palette != b.palette ? diffs >= 1 : diffs >= 3
+  if a.mode != b.mode { return true }
+  let same = a.mode == .flat ? a.color == b.color : a.skin == b.skin
+  if !same { return true }
+  return a.shape != b.shape
 }
 
-public struct AvatarTeamMember: Sendable {
-  public var seed: String
-  public var role: String?
-  public var avatar: AvatarSpec?
-  public init(seed: String, role: String? = nil, avatar: AvatarSpec? = nil) {
-    self.seed = seed; self.role = role; self.avatar = avatar
-  }
-}
-
-/// Resolve a team of agents in spawn order with dual-layer resolution:
-/// pinned v2 profile avatars are respected verbatim; unpinned agents use `defaultStyle` and stay pairwise distinct.
-public func avatarTeam(_ members: [AvatarTeamMember], defaultStyle: DefaultAvatarStyle? = nil,
-                       catalog: AvatarCatalogV2 = .standard) -> [ResolvedAvatar] {
-  let defCol = defaultStyle?.collection ?? .pixel
+public func avatarTeam(_ members: [AvatarTeamMember], defaultStyle: DefaultAvatarStyle? = nil) -> [ResolvedAvatar] {
   var out: [ResolvedAvatar] = []
   for m in members {
-    if let pinned = m.avatar, pinned.isV2Pin {
-      var spec = pinned
-      spec.role = BotRole(normalizing: m.role ?? pinned.role?.rawValue)
-      out.append(resolveAvatar(spec, catalog: catalog))
+    let role = BotRole(normalizing: m.role)
+    if var spec = m.pinned {
+      if spec.role == nil { spec.role = role }
+      out.append(resolveAvatar(spec, defaultStyle: defaultStyle))
       continue
     }
-    let seed = m.avatar?.seed ?? m.seed
-    let role = BotRole(normalizing: m.role)
-    var pick: ResolvedAvatar?
-    for k in 0..<botTeamTries where pick == nil {
-      var cand = resolveAvatar(AvatarSpec(
-        version: 2, collection: defCol, seed: k == 0 ? seed : "\(seed)#\(k)", role: role, surface: defaultStyle?.surface
-      ), catalog: catalog)
-      if out.allSatisfy({ avatarDistinct($0, cand) }) { cand.seed = seed; pick = cand }
+    var picked: ResolvedAvatar?
+    for t in 0..<32 {
+      let seed = t == 0 ? m.seed : "\(m.seed)#\(t)"
+      var cand = resolveAvatar(seed: seed, role: role.rawValue, defaultStyle: defaultStyle)
+      if out.allSatisfy({ avatarDistinct($0, cand) }) {
+        cand.seed = m.seed
+        cand.name = botName(seed: m.seed)
+        picked = cand
+        break
+      }
     }
-    out.append(pick ?? resolveAvatar(AvatarSpec(version: 2, collection: defCol, seed: seed, role: role, surface: defaultStyle?.surface), catalog: catalog))
+    out.append(picked ?? resolveAvatar(seed: m.seed, role: role.rawValue, defaultStyle: defaultStyle))
   }
   return out
 }
 
-/// Export a compact `AvatarSpec` suitable for storing in `profile.yaml` (`identity.avatar`).
-public func toProfileAvatarSpec(_ avatar: ResolvedAvatar) -> AvatarSpec {
-  var pinned: [String: String] = [:]
-  for k in avatar.overrides where k != "palette" {
-    if let v = avatar.traits[k] { pinned[k] = v }
+public func resolveTeamAvatars(_ members: [AvatarTeamMember], defaultStyle: DefaultAvatarStyle? = nil) -> [ResolvedAvatar] {
+  avatarTeam(members, defaultStyle: defaultStyle)
+}
+
+public func getEyeBaseSpec(_ eyeStyle: AvatarEyeStyle, shape: BoopShapeCatalogEntry) -> EyeBaseSpec {
+  let s = shape.eyeScale == 0 ? 1 : shape.eyeScale
+  let baseY = avatarBaseY + shape.eyeY
+  if eyeStyle == .capsule {
+    let bias = shape.capsuleBias
+    let rx = 9.4 * s, ry = 27.0 * s, sep = 42 * s
+    let axis = -31.0 * Double.pi / 180
+    let cx = avatarCenter + bias.dx
+    let cy = baseY + bias.dy
+    return EyeBaseSpec(
+      lx: cx - cos(axis) * (sep / 2), ly: cy - sin(axis) * (sep / 2),
+      rxPos: cx + cos(axis) * (sep / 2), ryPos: cy + sin(axis) * (sep / 2),
+      rx: rx, ry: ry, rot: bias.tilt
+    )
   }
-  return AvatarSpec(
-    version: 2,
-    collection: avatar.collection,
-    seed: avatar.seed,
-    role: nil,
-    palette: avatar.overrides.contains("palette") ? avatar.palette : nil,
-    surface: PartialAvatarSurface(finish: avatar.surface.finish, texture: avatar.surface.texture,
-                                  textureIntensity: avatar.surface.textureIntensity, backdrop: avatar.surface.backdrop),
-    traits: pinned.isEmpty ? nil : pinned
-  )
+  if eyeStyle == .wide {
+    let sep = 62 * s
+    return EyeBaseSpec(lx: avatarCenter - sep / 2, ly: baseY, rxPos: avatarCenter + sep / 2, ryPos: baseY, rx: 20.5 * s, ry: 28 * s, rot: 0)
+  }
+  let sep = 54 * s
+  return EyeBaseSpec(lx: avatarCenter - sep / 2, ly: baseY, rxPos: avatarCenter + sep / 2, ryPos: baseY, rx: 18.5 * s, ry: 22.5 * s, rot: 0)
+}
+
+public func squirclePoints(roundness: Int) -> [(Double, Double)] {
+  let t = Double(normalizeRoundness(roundness)) / 100
+  let exp = 2.0 + pow(1 - t, 1.35) * 4.4
+  let width = 178.0, height = 162.0, dy = 2.0
+  let rx = width / 2
+  let ry = (height + (width - height) * pow(t, 1.35)) / 2
+  return (0..<64).map { i in
+    let a = -Double.pi / 2 + (Double(i) * 2 * Double.pi) / 64
+    let ca = cos(a), sa = sin(a)
+    let x = avatarCenter + (ca < 0 ? -1.0 : 1.0) * pow(abs(ca), 2 / exp) * rx
+    let y = avatarBaseY + dy + (sa < 0 ? -1.0 : 1.0) * pow(abs(sa), 2 / exp) * ry
+    return (x, y)
+  }
+}
+
+public func smoothCubicSegments(_ pts: [(Double, Double)], tension: Double = 1.0 / 6.0) -> (start: (Double, Double), segments: [BoopCubicSegment]) {
+  let n = pts.count
+  guard n >= 3 else { return ((0, 0), []) }
+  var segs: [BoopCubicSegment] = []
+  for i in 0..<n {
+    let p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n]
+    segs.append(BoopCubicSegment(
+      cp1: [p1.0 + (p2.0 - p0.0) * tension, p1.1 + (p2.1 - p0.1) * tension],
+      cp2: [p2.0 - (p3.0 - p1.0) * tension, p2.1 - (p3.1 - p1.1) * tension],
+      to: [p2.0, p2.1]
+    ))
+  }
+  return (pts[0], segs)
 }

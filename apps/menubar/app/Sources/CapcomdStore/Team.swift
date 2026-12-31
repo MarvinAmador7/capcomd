@@ -50,18 +50,42 @@ public struct ProfileAvatarSurface: Codable, Sendable, Hashable {
 }
 
 /// Wire avatar/2 specification carried by `ProfileRow.avatar`, `Agent.avatar`, and `agent.spawned.avatar`.
+/// Boop fields (`shape`, `skin`, …) are canonical; `collection`/`palette`/`surface`/`traits` remain for legacy pins.
 public struct ProfileAvatar: Codable, Sendable, Hashable {
   public var version: Int?
   public var seed: String
+  public var shape: String?
+  public var roundness: Int?
+  public var mode: String?
+  public var color: String?
+  public var skin: String?
+  public var view: String?
+  public var eyeStyle: String?
+  public var eyeTint: String?
+  public var knockoutEyes: Bool?
+  public var crest: Bool?
+  public var expression: String?
   public var collection: String?
   public var palette: String?
   public var surface: ProfileAvatarSurface?
   public var traits: [String: String]?
 
-  public init(version: Int? = 2, seed: String, collection: String? = nil, palette: String? = nil,
+  public init(version: Int? = 2, seed: String, shape: String? = nil, roundness: Int? = nil, mode: String? = nil,
+              color: String? = nil, skin: String? = nil, view: String? = nil, eyeStyle: String? = nil,
+              eyeTint: String? = nil, knockoutEyes: Bool? = nil, crest: Bool? = nil, expression: String? = nil,
+              collection: String? = nil, palette: String? = nil,
               surface: ProfileAvatarSurface? = nil, traits: [String: String]? = nil) {
-    self.version = version; self.seed = seed; self.collection = collection; self.palette = palette
-    self.surface = surface; self.traits = traits
+    self.version = version; self.seed = seed
+    self.shape = shape; self.roundness = roundness; self.mode = mode; self.color = color; self.skin = skin
+    self.view = view; self.eyeStyle = eyeStyle; self.eyeTint = eyeTint; self.knockoutEyes = knockoutEyes
+    self.crest = crest; self.expression = expression
+    self.collection = collection; self.palette = palette; self.surface = surface; self.traits = traits
+  }
+
+  public var isV2Pin: Bool {
+    shape != nil || roundness != nil || mode != nil || color != nil || skin != nil || view != nil
+      || eyeStyle != nil || eyeTint != nil || knockoutEyes != nil || crest != nil || expression != nil
+      || collection != nil || palette != nil || surface != nil || traits != nil
   }
 
   public init?(_ j: JSONValue?) {
@@ -77,8 +101,11 @@ public struct ProfileAvatar: Codable, Sendable, Hashable {
       for (k, v) in to { if let s = v.string { m[k] = s } }
       if !m.isEmpty { tr = m }
     }
-    self.init(version: o["version"]?.int, seed: seed, collection: o["collection"]?.string,
-              palette: o["palette"]?.string, surface: surf, traits: tr)
+    self.init(version: o["version"]?.int, seed: seed, shape: o["shape"]?.string, roundness: o["roundness"]?.int,
+              mode: o["mode"]?.string, color: o["color"]?.string, skin: o["skin"]?.string, view: o["view"]?.string,
+              eyeStyle: o["eyeStyle"]?.string, eyeTint: o["eyeTint"]?.string, knockoutEyes: o["knockoutEyes"]?.bool,
+              crest: o["crest"]?.bool, expression: o["expression"]?.string,
+              collection: o["collection"]?.string, palette: o["palette"]?.string, surface: surf, traits: tr)
   }
 
   public static func decode(jsonString: String) -> ProfileAvatar? {

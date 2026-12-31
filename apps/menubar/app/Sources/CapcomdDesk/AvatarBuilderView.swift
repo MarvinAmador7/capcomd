@@ -6,8 +6,7 @@ import CapcomdStore
 import CapcomdUI
 
 /// Native macOS Bot Avatar Builder studio: live 144 pt tilt stage, 14/24/64 pt scale check,
-/// 4 live-seeded collections (Pixel, Sculpted, Geometric, Aura), curated presets, surface finishes,
-/// size-adaptive textures, backdrops, 10 palettes, dynamic trait slots, and dual-layer default action.
+/// 16 silhouettes, 12 flat swatches, 45 skins, 3 eye styles, 2D/3D, crest pip, and expressions.
 package struct AvatarBuilderView: View {
   @Bindable package var builder: AvatarBuilderModel
   package let onClose: () -> Void
@@ -40,15 +39,13 @@ package struct AvatarBuilderView: View {
     .accessibilityIdentifier("avatar-builder-studio")
   }
 
-  // MARK: - Header
-
   private var header: some View {
     HStack(spacing: 10) {
       VStack(alignment: .leading, spacing: 2) {
         Text(verbatim: "Avatar Studio · \(builder.profileTitle)")
           .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(Theme.Affect.t1)
-        Text(verbatim: "\(builder.resolved.name) · \(builder.resolved.collection.label) · \(builder.resolved.surface.finish.label)")
+        Text(verbatim: "\(builder.resolved.name) · \(builder.resolved.shape.label) · \(builder.resolved.mode.label)")
           .font(.system(size: 11.5))
           .foregroundStyle(Theme.Affect.t3)
       }
@@ -67,19 +64,15 @@ package struct AvatarBuilderView: View {
     .padding(.vertical, 11)
   }
 
-  // MARK: - Left Stage (Hero Preview + HUD Scale Check + Seed)
-
   private var stageColumn: some View {
     let t = Theme.Desk.Team.self
-    let pal = AvatarCatalogV2.standard.paletteColors(builder.resolved.palette)
     return VStack(spacing: 14) {
-      // Hero 144 pt interactive preview card with subtle radial glow & pointer tilt
       ZStack {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
           .fill(t.surface)
           .overlay(
             RadialGradient(
-              colors: [hexColor(pal.eye).opacity(0.20), hexColor(pal.body1).opacity(0.08), .clear],
+              colors: [hexColor(builder.resolved.colorHex).opacity(0.20), hexColor(builder.resolved.resolvedEyeColor).opacity(0.08), .clear],
               center: .center, startRadius: 10, endRadius: 95
             )
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -105,7 +98,6 @@ package struct AvatarBuilderView: View {
       }
       .accessibilityIdentifier("avatar-builder-preview")
 
-      // Real-world HUD legibility strip: 14 pt (tree/mentions), 24 pt (header), 64 pt (team profile)
       VStack(spacing: 6) {
         Text(verbatim: "APP SIZES")
           .font(.system(size: 10, weight: .semibold))
@@ -122,7 +114,6 @@ package struct AvatarBuilderView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(t.line, lineWidth: 0.5))
       }
 
-      // Seed field + Reroll button
       VStack(alignment: .leading, spacing: 6) {
         Text(verbatim: "SEED")
           .font(.system(size: 10, weight: .semibold))
@@ -169,15 +160,13 @@ package struct AvatarBuilderView: View {
     }
   }
 
-  // MARK: - Right Inspector
-
   private var inspectorColumn: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         switch builder.tab {
-        case .style: styleInspector
-        case .surface: surfaceInspector
-        case .traits: traitsInspector
+        case .shape: shapeInspector
+        case .look: lookInspector
+        case .face: faceInspector
         }
       }
       .padding(16)
@@ -185,31 +174,24 @@ package struct AvatarBuilderView: View {
     .scrollIndicators(.automatic)
   }
 
-  private var styleInspector: some View {
+  private var shapeInspector: some View {
     let t = Theme.Desk.Team.self
-    let cat = AvatarCatalogV2.standard
     return VStack(alignment: .leading, spacing: 18) {
-      sectionHeader("COLLECTIONS", subtitle: "Same identity seed, 4 distinct art styles")
-      LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-        ForEach(AvatarCollection.allCases, id: \.self) { col in
-          let meta = cat.meta(col)
-          let selected = builder.resolved.collection == col
-          Button { builder.selectCollection(col) } label: {
-            HStack(spacing: 10) {
-              BotAvatar(avatar: builder.collectionPreview(col), size: .full, cell: 44.0 / 32.0)
-                .frame(width: 44, height: 44)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: meta.label)
-                  .font(.system(size: 12.5, weight: .semibold))
-                  .foregroundStyle(Theme.Affect.t1)
-                Text(verbatim: meta.tagline)
-                  .font(.system(size: 10.5))
-                  .foregroundStyle(Theme.Affect.t3)
-                  .lineLimit(2)
-              }
-              Spacer(minLength: 0)
+      sectionHeader("SILHOUETTES", subtitle: "Sixteen cubic-Bezier bodies")
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
+        ForEach(AvatarShapeId.allCases, id: \.self) { shape in
+          let selected = builder.resolved.shape == shape
+          Button { builder.setShape(shape) } label: {
+            VStack(spacing: 4) {
+              BotAvatar(avatar: builder.shapePreview(shape), size: .full, cell: 36.0 / 32.0)
+                .frame(width: 36, height: 36)
+              Text(verbatim: shape.label)
+                .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                .foregroundStyle(Theme.Affect.t1)
+                .lineLimit(1)
             }
-            .padding(9)
+            .padding(6)
+            .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(selected ? t.seg : t.surface))
             .overlay(
               RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -217,146 +199,55 @@ package struct AvatarBuilderView: View {
             )
           }
           .buttonStyle(PressableStyle())
-          .accessibilityIdentifier("avatar-collection-\(col.rawValue)")
-          .accessibilityLabel(meta.label)
+          .accessibilityIdentifier("avatar-shape-\(shape.rawValue)")
+          .accessibilityLabel(shape.label)
         }
       }
-
-      sectionHeader("CURATED PRESETS", subtitle: "One-click studio finishes across collections")
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 8)], spacing: 8) {
-        ForEach(cat.presets) { preset in
-          Button { builder.applyPreset(preset) } label: {
-            HStack(spacing: 6) {
-              Text(verbatim: preset.label)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Theme.Affect.t1)
-                .lineLimit(1)
-              Spacer(minLength: 0)
-              Text(verbatim: preset.collection.label)
-                .font(.system(size: 9.5))
-                .foregroundStyle(Theme.Affect.t3)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(t.surface))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(t.line, lineWidth: 0.5))
-          }
-          .buttonStyle(PressableStyle())
-          .accessibilityIdentifier("avatar-preset-\(preset.id)")
-        }
+      if builder.resolved.shape == .squircle {
+        sectionHeader("ROUNDNESS", subtitle: "Cushion corners, 0–100")
+        Slider(value: Binding(
+          get: { Double(builder.resolved.roundness) },
+          set: { builder.setRoundness(Int($0.rounded())) }
+        ), in: 0...100, step: 1)
+        .accessibilityIdentifier("avatar-roundness")
       }
     }
   }
 
-  private var surfaceInspector: some View {
-    let t = Theme.Desk.Team.self
-    let cat = AvatarCatalogV2.standard
-    return VStack(alignment: .leading, spacing: 16) {
-      // Finishes
-      VStack(alignment: .leading, spacing: 8) {
-        sectionHeader("SURFACE FINISH", subtitle: nil)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], spacing: 6) {
-          ForEach(SurfaceFinish.allCases, id: \.self) { fin in
-            let on = builder.resolved.surface.finish == fin
-            chipButton(title: fin.label, selected: on, id: "avatar-finish-\(fin.rawValue)") {
-              builder.setFinish(fin)
-            }
+  private var lookInspector: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      sectionHeader("MODE", subtitle: nil)
+      HStack(spacing: 6) {
+        ForEach(AvatarMode.allCases, id: \.self) { mode in
+          chipButton(title: mode.label, selected: builder.resolved.mode == mode, id: "avatar-mode-\(mode.rawValue)") {
+            builder.setMode(mode)
           }
         }
       }
-
-      // Textures + Intensity
-      VStack(alignment: .leading, spacing: 8) {
-        HStack {
-          sectionHeader("TEXTURE", subtitle: nil)
-          Spacer()
-          if builder.resolved.surface.texture != .none {
-            Picker("", selection: Binding(
-              get: { builder.resolved.surface.textureIntensity },
-              set: { builder.setTextureIntensity($0) }
-            )) {
-              ForEach(TextureIntensity.allCases, id: \.self) { i in Text(verbatim: i.label).tag(i) }
-            }
-            .labelsHidden().pickerStyle(.segmented).frame(width: 132)
-          }
-        }
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 6)], spacing: 6) {
-          ForEach(SurfaceTexture.allCases, id: \.self) { tex in
-            let on = builder.resolved.surface.texture == tex
-            chipButton(title: tex.label, selected: on, id: "avatar-texture-\(tex.rawValue)") {
-              builder.setTexture(tex)
-            }
+      sectionHeader("VIEW", subtitle: nil)
+      HStack(spacing: 6) {
+        ForEach(AvatarView.allCases, id: \.self) { view in
+          chipButton(title: view.label, selected: builder.resolved.view == view, id: "avatar-view-\(view.rawValue)") {
+            builder.setView(view)
           }
         }
       }
-
-      // Backdrops
-      VStack(alignment: .leading, spacing: 8) {
-        sectionHeader("BACKDROP", subtitle: nil)
-        HStack(spacing: 6) {
-          ForEach(BackdropStyle.allCases, id: \.self) { bg in
-            let on = builder.resolved.surface.backdrop == bg
-            chipButton(title: bg.label, selected: on, id: "avatar-backdrop-\(bg.rawValue)") {
-              builder.setBackdrop(bg)
+      if builder.resolved.mode == .flat {
+        sectionHeader("FLAT COLOR", subtitle: nil)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 6)], spacing: 6) {
+          ForEach(BoopCatalog.standard.flatColors, id: \.id) { col in
+            chipButton(title: col.label, selected: builder.resolved.color == col.id.rawValue, id: "avatar-color-\(col.id.rawValue)") {
+              builder.setColor(col.id.rawValue)
             }
           }
         }
-      }
-
-      // 10 High-Contrast Palettes
-      VStack(alignment: .leading, spacing: 8) {
-        sectionHeader("PALETTE", subtitle: nil)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], spacing: 6) {
-          ForEach(cat.palettes) { pal in
-            let on = builder.resolved.palette == pal.id
-            Button { builder.setPalette(pal.id) } label: {
-              HStack(spacing: 6) {
-                HStack(spacing: 2) {
-                  Circle().fill(hexColor(pal.colors.body1)).frame(width: 9, height: 9)
-                  Circle().fill(hexColor(pal.colors.accent0)).frame(width: 9, height: 9)
-                  Circle().fill(hexColor(pal.colors.eye)).frame(width: 9, height: 9)
-                }
-                Text(verbatim: pal.label)
-                  .font(.system(size: 11, weight: on ? .semibold : .regular))
-                  .foregroundStyle(Theme.Affect.t1)
-                  .lineLimit(1)
-                Spacer(minLength: 0)
-              }
-              .padding(.horizontal, 8)
-              .padding(.vertical, 6)
-              .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? t.seg : t.surface))
-              .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(on ? Color.accentColor : t.line, lineWidth: on ? 1.2 : 0.5))
-            }
-            .buttonStyle(PressableStyle())
-            .accessibilityIdentifier("avatar-palette-\(pal.id)")
-          }
-        }
-      }
-    }
-  }
-
-  private var traitsInspector: some View {
-    let meta = AvatarCatalogV2.standard.meta(builder.resolved.collection)
-    return VStack(alignment: .leading, spacing: 14) {
-      sectionHeader("\(meta.label.uppercased()) TRAITS", subtitle: "Fine-tune individual features for this collection")
-      ForEach(meta.slots) { slot in
-        let current = builder.resolved.traits[slot.id] ?? ""
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text(verbatim: slot.label)
-              .font(.system(size: 11.5, weight: .semibold))
-              .foregroundStyle(Theme.Affect.t2)
-            Spacer()
-            if builder.resolved.overrides.contains(slot.id) {
-              Text(verbatim: "Pinned")
-                .font(.system(size: 10))
-                .foregroundStyle(Color.accentColor)
-            }
-          }
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 5)], spacing: 5) {
-            ForEach(slot.parts) { part in
-              chipButton(title: part.label, selected: current == part.id, id: "avatar-trait-\(slot.id)-\(part.id)") {
-                builder.setTrait(slot: slot.id, id: part.id)
+      } else {
+        ForEach(AvatarSkinCategory.allCases, id: \.self) { cat in
+          sectionHeader(cat.label.uppercased(), subtitle: nil)
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], spacing: 6) {
+            ForEach(BoopCatalog.standard.skins.filter { $0.category == cat }, id: \.id) { skin in
+              chipButton(title: skin.name, selected: builder.resolved.skin == skin.id, id: "avatar-skin-\(skin.id.rawValue)") {
+                builder.setSkin(skin.id)
               }
             }
           }
@@ -365,7 +256,34 @@ package struct AvatarBuilderView: View {
     }
   }
 
-  // MARK: - Footer
+  private var faceInspector: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      sectionHeader("EYES", subtitle: nil)
+      HStack(spacing: 6) {
+        ForEach(AvatarEyeStyle.allCases, id: \.self) { style in
+          chipButton(title: style.label, selected: builder.resolved.eyeStyle == style, id: "avatar-eyes-\(style.rawValue)") {
+            builder.setEyeStyle(style)
+          }
+        }
+      }
+      HStack(spacing: 6) {
+        chipButton(title: "Knockout", selected: builder.resolved.knockoutEyes, id: "avatar-knockout") {
+          builder.setKnockoutEyes(!builder.resolved.knockoutEyes)
+        }
+        chipButton(title: "Crest", selected: builder.resolved.crest, id: "avatar-crest") {
+          builder.setCrest(!builder.resolved.crest)
+        }
+      }
+      sectionHeader("EXPRESSION", subtitle: nil)
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 6)], spacing: 6) {
+        ForEach(ExpressionId.allCases, id: \.self) { expr in
+          chipButton(title: expr.rawValue, selected: builder.resolved.expression == expr, id: "avatar-expression-\(expr.rawValue)") {
+            builder.setExpression(expr)
+          }
+        }
+      }
+    }
+  }
 
   private var footer: some View {
     HStack(spacing: 10) {
@@ -400,8 +318,6 @@ package struct AvatarBuilderView: View {
     .padding(.horizontal, 16)
     .padding(.vertical, 10)
   }
-
-  // MARK: - Helpers
 
   private func sectionHeader(_ title: String, subtitle: String?) -> some View {
     VStack(alignment: .leading, spacing: 2) {

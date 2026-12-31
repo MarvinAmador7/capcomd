@@ -33,24 +33,17 @@ struct GeneralPage: View {
       }
 
       SGroup("Bot Avatars", id: "general.avatars") {
-        AvatarCollectionPicker()
-        SRow("Default finish") {
-          Picker("Default finish", selection: $model.defaultAvatarFinish) {
-            ForEach(SurfaceFinish.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
+        AvatarModePicker()
+        SRow("Default view") {
+          Picker("Default view", selection: $model.defaultAvatarView) {
+            ForEach(AvatarView.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
           }
           .labelsHidden().pickerStyle(.menu).fixedSize()
         }
         SSep()
-        SRow("Default texture") {
-          Picker("Default texture", selection: $model.defaultAvatarTexture) {
-            ForEach(SurfaceTexture.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
-          }
-          .labelsHidden().pickerStyle(.menu).fixedSize()
-        }
-        SSep()
-        SRow("Default backdrop") {
-          Picker("Default backdrop", selection: $model.defaultAvatarBackdrop) {
-            ForEach(BackdropStyle.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
+        SRow("Default eyes") {
+          Picker("Default eyes", selection: $model.defaultAvatarEyeStyle) {
+            ForEach(AvatarEyeStyle.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
           }
           .labelsHidden().pickerStyle(.menu).fixedSize()
         }
@@ -213,20 +206,20 @@ struct IconTile<Art: View>: View {
   }
 }
 
-/// Settings › General › Bot Avatars: 4 live-rendered collection tiles (Pixel, Sculpted, Geometric, Aura).
-struct AvatarCollectionPicker: View {
+/// Settings › General › Bot Avatars: live-rendered Flat / Skin tiles.
+struct AvatarModePicker: View {
   @Environment(SettingsModel.self) private var model
   var body: some View {
     HStack(alignment: .top, spacing: 10) {
-      ForEach(AvatarCollection.allCases, id: \.self) { col in
-        let sample = resolveAvatar(AvatarSpec(version: 2, collection: col, seed: "capcomd-lead", role: .planner))
-        IconTile(title: col.label, on: model.defaultAvatarCollection == col, group: "Bot avatar style") {
+      ForEach(AvatarMode.allCases, id: \.self) { mode in
+        let sample = resolveAvatar(AvatarSpec(seed: "capcomd-lead", role: .planner, mode: mode))
+        IconTile(title: mode.label, on: model.defaultAvatarMode == mode, group: "Bot avatar style") {
           BotAvatar(avatar: sample, size: .full, cell: 42.0 / 32.0)
             .frame(width: 42, height: 42)
         } pick: {
-          model.defaultAvatarCollection = col
+          model.defaultAvatarMode = mode
         }
-        .accessibilityIdentifier("settings-avatar-collection-\(col.rawValue)")
+        .accessibilityIdentifier("settings-avatar-mode-\(mode.rawValue)")
       }
     }
     .padding(.top, 10).padding(.horizontal, 12).padding(.bottom, 12)

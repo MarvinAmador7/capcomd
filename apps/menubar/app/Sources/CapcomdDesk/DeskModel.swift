@@ -477,7 +477,7 @@ package final class DeskModel {
     guard let run = store.runs[runId] else { return [:] }
     let def = AvatarBridge.defaultStyle(from: store.prefs)
     let list = run.agents.values.sorted { ($0.spawnedAtMs, $0.id) < ($1.spawnedAtMs, $1.id) }
-    let defSig = "\(def.collection.rawValue):\(def.surface?.finish?.rawValue ?? ""):\(def.surface?.texture?.rawValue ?? ""):\(def.surface?.backdrop?.rawValue ?? "")"
+    let defSig = "\(def.mode?.rawValue ?? ""):\(def.view?.rawValue ?? ""):\(def.eyeStyle?.rawValue ?? ""):\(def.crest.map(String.init) ?? "")"
     let sig = defSig + "|" + list.map { "\($0.id):\($0.kind.rawValue):\($0.avatarSeed ?? ""):\($0.avatar?.encodeJSON() ?? "")" }.joined(separator: ",")
     if let t = avatarTeams[runId], t.sig == sig { return t.avatars }
     let members = list.map { a in

@@ -501,7 +501,7 @@ extension DeskModel {
   package func openProposalAvatarBuilder(_ card: ProposalCardModel) {
     let approvalId = card.approvalId
     let initial = proposalAvatar(card)
-    let botRole = BotRole(rawValue: card.proposal.role.botRole) ?? .implementer
+    let botRole = BotRole(rawValue: card.proposal.role.botRole) ?? .worker
     avatarBuilder = AvatarBuilderModel(
       profileKey: TeamKey.draft(approvalId),
       profileTitle: card.draft.name,

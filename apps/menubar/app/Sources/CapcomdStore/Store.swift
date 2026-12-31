@@ -722,6 +722,8 @@ public final class CapcomdStore {
         old.createdAtMs = epochMs(iso: a.createdAt) ?? old.createdAtMs
         old.read(result: a.result)
         if let t = a.title { old.title = UntrustedText(t); old.titleSource = a.titleSource }
+        old.avatarSeed = a.avatarSeed ?? old.avatarSeed
+        old.avatar = a.avatar ?? old.avatar
         old.continuedAtMs = epochMs(iso: a.continued?.at) ?? old.continuedAtMs
         old.asked = AskedQuestion(a.asked)
         runs[a.runId]?.agents[a.id] = old
@@ -734,6 +736,8 @@ public final class CapcomdStore {
         ag.provider = Provider(wire: a.provider); ag.model = a.model
         ag.activityAtMs = epochMs(iso: a.activity?.at); ag.read(result: a.result)
         ag.title = a.title.map(UntrustedText.init); ag.titleSource = a.titleSource
+        ag.avatarSeed = a.avatarSeed
+        ag.avatar = a.avatar
         ag.continuedAtMs = epochMs(iso: a.continued?.at)
         ag.asked = AskedQuestion(a.asked)
         runs[a.runId]?.agents[a.id] = ag

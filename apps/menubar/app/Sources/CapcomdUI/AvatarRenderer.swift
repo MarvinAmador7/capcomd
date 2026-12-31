@@ -9,60 +9,94 @@ import CapcomdStore
 package enum AvatarBridge {
   /// Reads the user's global default avatar style from `UIPreferences` (Settings › General › Bot Avatars).
   package static func defaultStyle(from prefs: UIPreferences) -> DefaultAvatarStyle {
-    let col = AvatarCollection(normalizing: prefs.defaultAvatarCollection)
-    let surf = PartialAvatarSurface(
-      finish: SurfaceFinish(normalizing: prefs.defaultAvatarFinish),
-      texture: SurfaceTexture(normalizing: prefs.defaultAvatarTexture),
-      textureIntensity: nil,
-      backdrop: BackdropStyle(normalizing: prefs.defaultAvatarBackdrop)
+    DefaultAvatarStyle(
+      mode: prefs.defaultAvatarMode.flatMap { AvatarMode(rawValue: $0) },
+      view: prefs.defaultAvatarView.flatMap { AvatarView(rawValue: $0) },
+      eyeStyle: prefs.defaultAvatarEyeStyle.flatMap { AvatarEyeStyle(rawValue: $0) },
+      knockoutEyes: prefs.defaultAvatarKnockoutEyes,
+      crest: prefs.defaultAvatarCrest
     )
-    return DefaultAvatarStyle(collection: col, surface: surf.isEmpty ? nil : surf)
   }
 
   /// Converts wire `ProfileAvatar` (CapcomdStore) into engine `AvatarSpec` (CapcomdBot).
-  package static func spec(from wire: ProfileAvatar?, role: String? = nil) -> AvatarSpec? {
+  package static func spec(from wire: ProfileAvatar?, fallbackSeed: String? = nil, role: String? = nil) -> AvatarSpec? {
+    _ = fallbackSeed
+    return specBody(from: wire, role: role)
+  }
+
+  private static func specBody(from wire: ProfileAvatar?, role: String? = nil) -> AvatarSpec? {
     guard let wire else { return nil }
-    let surf = wire.surface.map {
-      PartialAvatarSurface(
-        finish: SurfaceFinish(normalizing: $0.finish),
-        texture: SurfaceTexture(normalizing: $0.texture),
-        textureIntensity: TextureIntensity(normalizing: $0.textureIntensity),
-        backdrop: BackdropStyle(normalizing: $0.backdrop)
-      )
+    var raw: [String: Any] = ["seed": wire.seed]
+    if let v = wire.version { raw["version"] = v }
+    if let s = wire.shape { raw["shape"] = s }
+    if let r = wire.roundness { raw["roundness"] = r }
+    if let m = wire.mode { raw["mode"] = m }
+    if let c = wire.color { raw["color"] = c }
+    if let s = wire.skin { raw["skin"] = s }
+    if let v = wire.view { raw["view"] = v }
+    if let e = wire.eyeStyle { raw["eyeStyle"] = e }
+    if let t = wire.eyeTint { raw["eyeTint"] = t }
+    if let k = wire.knockoutEyes { raw["knockoutEyes"] = k }
+    if let c = wire.crest { raw["crest"] = c }
+    if let e = wire.expression { raw["expression"] = e }
+    if let c = wire.collection { raw["collection"] = c }
+    if let p = wire.palette { raw["palette"] = p }
+    if let s = wire.surface {
+      var so: [String: Any] = [:]
+      if let f = s.finish { so["finish"] = f }
+      if let t = s.texture { so["texture"] = t }
+      raw["surface"] = so
     }
-    return AvatarSpec(
-      version: wire.version ?? 2,
-      collection: wire.collection.map { AvatarCollection(normalizing: $0) } ?? .pixel,
-      seed: wire.seed,
-      role: role.map { BotRole(normalizing: $0) },
-      palette: wire.palette,
-      surface: surf?.isEmpty == true ? nil : surf,
-      traits: wire.traits
+    if let t = wire.traits { raw["traits"] = t }
+    guard var spec = parseProfileAvatar(raw) else { return nil }
+    spec.role = role.map { BotRole(normalizing: $0) }
+    return spec
+  }
+
+  /// Converts a resolved Boop avatar into wire `ProfileAvatar` for PUT `identity.avatar`.
+  package static func profileAvatar(from avatar: ResolvedAvatar) -> ProfileAvatar {
+    let spec = toProfileAvatarSpec(avatar)
+    return ProfileAvatar(
+      version: 2, seed: spec.seed, shape: spec.shape?.rawValue, roundness: spec.roundness,
+      mode: spec.mode?.rawValue, color: spec.color, skin: spec.skin?.rawValue, view: spec.view?.rawValue,
+      eyeStyle: spec.eyeStyle?.rawValue, eyeTint: spec.eyeTint, knockoutEyes: spec.knockoutEyes,
+      crest: spec.crest, expression: spec.expression?.rawValue
     )
   }
 
-  /// Converts engine `AvatarSpec` (CapcomdBot) into wire `ProfileAvatar` (CapcomdStore) for PUT `identity.avatar`.
   package static func wire(from spec: AvatarSpec) -> ProfileAvatar {
-    let surf = spec.surface.flatMap { s -> ProfileAvatarSurface? in
-      guard !s.isEmpty else { return nil }
-      return ProfileAvatarSurface(finish: s.finish?.rawValue, texture: s.texture?.rawValue,
-                                  textureIntensity: s.textureIntensity?.rawValue, backdrop: s.backdrop?.rawValue)
-    }
-    return ProfileAvatar(version: spec.version ?? 2, seed: spec.seed, collection: spec.collection?.rawValue,
-                         palette: spec.palette, surface: surf, traits: spec.traits)
+    ProfileAvatar(
+      version: spec.version ?? 2, seed: spec.seed, shape: spec.shape?.rawValue, roundness: spec.roundness,
+      mode: spec.mode?.rawValue, color: spec.color, skin: spec.skin?.rawValue, view: spec.view?.rawValue,
+      eyeStyle: spec.eyeStyle?.rawValue, eyeTint: spec.eyeTint, knockoutEyes: spec.knockoutEyes,
+      crest: spec.crest, expression: spec.expression?.rawValue,
+      collection: nil, palette: nil, surface: nil, traits: nil
+    )
   }
 
   /// Resolves a profile's avatar with dual-layer priority:
-  /// 1. Explicit v2 profile pin (`wire.isV2Pin`)
-  /// 2. User's global default style (from `prefs`) with the profile's seed (or fallback seed)
-  /// 3. Default Pixel collection
+  /// 1. Explicit Boop / legacy v2 profile pin
+  /// 2. User's global default style with the profile's seed
+  package static func resolve(seed fallbackSeed: String, role: String?, profileAvatar wire: ProfileAvatar?,
+                              defaultStyle: DefaultAvatarStyle) -> ResolvedAvatar {
+    if let spec = specBody(from: wire, role: role), spec.isV2Pin {
+      return resolveAvatar(spec, defaultStyle: defaultStyle)
+    }
+    let effectiveSeed = wire?.seed ?? fallbackSeed
+    return resolveAvatar(seed: effectiveSeed, role: role, defaultStyle: defaultStyle)
+  }
+
   package static func resolveProfile(seed fallbackSeed: String, role: String?, avatarSeed: String?, wire: ProfileAvatar?,
                                      prefs: UIPreferences) -> ResolvedAvatar {
-    if let spec = spec(from: wire, role: role), spec.isV2Pin {
-      return resolveAvatar(spec)
-    }
-    let effectiveSeed = wire?.seed ?? avatarSeed ?? fallbackSeed
-    return resolveAvatar(seed: effectiveSeed, role: role, defaultStyle: defaultStyle(from: prefs))
+    resolve(seed: wire?.seed ?? avatarSeed ?? fallbackSeed, role: role, profileAvatar: wire, defaultStyle: defaultStyle(from: prefs))
+  }
+
+  package static func applyDefaultStyle(_ avatar: ResolvedAvatar, to prefs: UIPreferences) {
+    prefs.defaultAvatarMode = avatar.mode.rawValue
+    prefs.defaultAvatarView = avatar.view.rawValue
+    prefs.defaultAvatarEyeStyle = avatar.eyeStyle.rawValue
+    prefs.defaultAvatarKnockoutEyes = avatar.knockoutEyes
+    prefs.defaultAvatarCrest = avatar.crest
   }
 }
 
@@ -85,49 +119,18 @@ package enum AvatarRenderer {
     ctx.translateBy(x: 0, y: CGFloat(pxH))
     ctx.scaleBy(x: CGFloat(pxW) / CGFloat(scene.viewBox), y: -CGFloat(pxH) / CGFloat(scene.viewBox))
 
-    // 1. Backdrop shapes
     for shape in scene.backdropShapes { drawShape(shape, in: ctx, bodyClip: nil, viewBox: scene.viewBox) }
-
-    // 2. Pixel grid (for Pixel collection)
-    if let grid = scene.pixelGrid {
-      drawPixelGrid(grid, in: ctx)
-    }
-
-    // 3. Body & feature shapes (clipped to bodyClip when shape.clipToBody is true)
     for shape in scene.shapes {
       drawShape(shape, in: ctx, bodyClip: shape.clipToBody ? scene.bodyClip : nil, viewBox: scene.viewBox)
     }
-
-    // 4. Finish overlays (ceramic highlights, metallic glint, glass fresnel, blueprint crosshairs & rim)
     for shape in scene.finishShapes {
       drawShape(shape, in: ctx, bodyClip: shape.clipToBody ? scene.bodyClip : nil, viewBox: scene.viewBox)
     }
-
-    // 5. Procedural size-adaptive texture pass
-    drawTexture(scene.texturePass, clip: scene.bodyClip, viewBox: scene.viewBox, in: ctx)
 
     guard let cg = ctx.makeImage() else { return nil }
     let img = NSImage(size: NSSize(width: points, height: points))
     img.addRepresentation(NSBitmapImageRep(cgImage: cg))
     return img
-  }
-
-  private static func drawPixelGrid(_ grid: BotGrid, in ctx: CGContext) {
-    ctx.saveGState()
-    ctx.setShouldAntialias(false)
-    let rgba = grid.rgba()
-    let w = grid.w, h = grid.h
-    for y in 0..<h {
-      for x in 0..<w {
-        let i = (y * w + x) * 4
-        let a = rgba[i + 3]
-        if a == 0 { continue }
-        ctx.setFillColor(red: CGFloat(rgba[i]) / 255, green: CGFloat(rgba[i + 1]) / 255,
-                         blue: CGFloat(rgba[i + 2]) / 255, alpha: CGFloat(a) / 255)
-        ctx.fill(CGRect(x: x, y: y, width: 1, height: 1))
-      }
-    }
-    ctx.restoreGState()
   }
 
   private static func applyClip(_ clip: AvatarClipShape, in ctx: CGContext) {
@@ -144,6 +147,8 @@ package enum AvatarRenderer {
         for pt in pts.dropFirst() { p.addLine(to: CGPoint(x: pt.x, y: pt.y)) }
         p.closeSubpath()
       }
+    case let .path(ops):
+      p.addPath(buildPath(.path(ops)))
     }
     ctx.addPath(p)
     ctx.clip()
@@ -152,6 +157,15 @@ package enum AvatarRenderer {
   private static func drawShape(_ shape: AvatarShape, in ctx: CGContext, bodyClip: AvatarClipShape?, viewBox: Double) {
     ctx.saveGState()
     if let bodyClip { applyClip(bodyClip, in: ctx) }
+    if shape.rotateDeg != 0 {
+      ctx.translateBy(x: CGFloat(shape.rotateCX), y: CGFloat(shape.rotateCY))
+      ctx.rotate(by: CGFloat(shape.rotateDeg * .pi / 180))
+      ctx.translateBy(x: CGFloat(-shape.rotateCX), y: CGFloat(-shape.rotateCY))
+    }
+    if shape.tx != 0 || shape.ty != 0 || shape.sx != 1 || shape.sy != 1 {
+      ctx.translateBy(x: CGFloat(shape.tx), y: CGFloat(shape.ty))
+      ctx.scaleBy(x: CGFloat(shape.sx), y: CGFloat(shape.sy))
+    }
     if shape.opacity < 1 { ctx.setAlpha(CGFloat(shape.opacity)) }
 
     if case let .text(x, y, text, size, color, bold) = shape.kind {
@@ -264,86 +278,6 @@ package enum AvatarRenderer {
     ctx.restoreGState()
   }
 
-  private static func drawTexture(_ pass: AvatarTexturePass, clip: AvatarClipShape?, viewBox: Double, in ctx: CGContext) {
-    guard pass.texture != .none else { return }
-    let alphaBase: CGFloat = switch pass.intensity { case .low: 0.09; case .med: 0.17; case .high: 0.27 }
-    let alpha = alphaBase * CGFloat(pass.lodScale)
-    guard alpha > 0.01 else { return }
-
-    ctx.saveGState()
-    if let clip { applyClip(clip, in: ctx) }
-    let s = viewBox / 100.0
-
-    switch pass.texture {
-    case .none: break
-    case .grain:
-      let count = max(12, Int((64.0 * pass.lodScale).rounded()))
-      let dots = textureDots(seedHash: pass.seedHash, count: count)
-      for (i, d) in dots.enumerated() {
-        let isLight = (i & 1) == 0
-        ctx.setFillColor(cgColor(hex: isLight ? "#FFFFFF" : "#000000", alpha: alpha))
-        let r = CGFloat(d.r * s)
-        ctx.fillEllipse(in: CGRect(x: CGFloat(d.x * s) - r, y: CGFloat(d.y * s) - r, width: r * 2, height: r * 2))
-      }
-    case .dither:
-      let step = max(2.2, 5.2 / max(0.35, pass.lodScale))
-      let cell = CGFloat(step * 0.42 * s)
-      ctx.setFillColor(cgColor(hex: "#000000", alpha: alpha * 0.85))
-      var y = 0.0, row = 0
-      while y < 100 {
-        var x = (row & 1) == 0 ? 0.0 : step / 2
-        while x < 100 {
-          ctx.fill(CGRect(x: CGFloat(x * s), y: CGFloat(y * s), width: cell, height: cell))
-          x += step
-        }
-        y += step; row += 1
-      }
-    case .scanline:
-      let step = max(2.8, 5.5 / max(0.35, pass.lodScale))
-      ctx.setFillColor(cgColor(hex: "#000000", alpha: alpha * 0.9))
-      var y = 0.0
-      while y < 100 {
-        ctx.fill(CGRect(x: 0, y: CGFloat(y * s), width: CGFloat(viewBox), height: CGFloat(1.3 * s)))
-        y += step
-      }
-    case .brushed:
-      let step = max(2.4, 4.2 / max(0.35, pass.lodScale))
-      var y = 2.0, i = 0
-      while y < 98 {
-        ctx.setStrokeColor(cgColor(hex: (i & 1) == 0 ? "#FFFFFF" : "#000000", alpha: alpha * 0.72))
-        ctx.setLineWidth(CGFloat(0.7 * s))
-        ctx.move(to: CGPoint(x: 0, y: CGFloat(y * s)))
-        ctx.addLine(to: CGPoint(x: CGFloat(viewBox), y: CGFloat(y * s)))
-        ctx.strokePath()
-        y += step; i += 1
-      }
-    case .grid:
-      let step = max(8.0, 12.0 / max(0.5, pass.lodScale))
-      ctx.setStrokeColor(cgColor(hex: pass.tint, alpha: alpha * 0.9))
-      ctx.setLineWidth(CGFloat(0.65 * s))
-      var v = step
-      while v < 100 {
-        ctx.move(to: CGPoint(x: CGFloat(v * s), y: 0))
-        ctx.addLine(to: CGPoint(x: CGFloat(v * s), y: CGFloat(viewBox)))
-        ctx.move(to: CGPoint(x: 0, y: CGFloat(v * s)))
-        ctx.addLine(to: CGPoint(x: CGFloat(viewBox), y: CGFloat(v * s)))
-        v += step
-      }
-      ctx.strokePath()
-    case .holo:
-      let stops: [AvatarGradientStop] = [
-        .init(0, "#38BDF8", Double(alpha * 1.4)),
-        .init(0.35, "#E879F9", Double(alpha * 1.4)),
-        .init(0.7, "#FDE047", Double(alpha * 1.2)),
-        .init(1, "#34D399", Double(alpha * 1.4)),
-      ]
-      if let grad = makeGradient(stops) {
-        ctx.drawLinearGradient(grad, start: .zero, end: CGPoint(x: CGFloat(viewBox), y: CGFloat(viewBox)), options: [])
-      }
-    }
-    ctx.restoreGState()
-  }
-
   private static func makeGradient(_ stops: [AvatarGradientStop]) -> CGGradient? {
     let cs = CGColorSpaceCreateDeviceRGB()
     let colors = stops.map { cgColor(hex: $0.color, alpha: CGFloat($0.opacity)) } as CFArray
@@ -352,6 +286,10 @@ package enum AvatarRenderer {
   }
 
   private static func cgColor(hex: String, alpha: CGFloat) -> CGColor {
+    if hex.hasPrefix("rgb") {
+      let paint = parsePaint(hex)
+      return cgColor(hex: paint.hex, alpha: alpha * CGFloat(paint.opacity))
+    }
     let clean = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
     var v: UInt64 = 0
     Scanner(string: clean).scanHexInt64(&v)
