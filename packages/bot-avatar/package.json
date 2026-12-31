@@ -3,8 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Deterministic pixel bot avatars for capcomd agents: seed + role + size to a crisp SVG, from a modular parts catalog. Pure functions, no dependencies.",
+  "description": "Unified Boop-style avatar engine for capcomd agents: 16 cubic-Bezier silhouettes, 12 flat swatches, 45 pure-SVG tactile & luminous mineral skins, 3 eye styles, 2D/3D render modes, and 36 canonical expressions. Pure TypeScript, zero dependencies.",
   "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./catalog": "./fixtures/catalog-boop.json",
+    "./fixtures/catalog-boop.json": "./fixtures/catalog-boop.json",
+    "./fixtures/golden/avatars-boop.json": "./fixtures/golden/avatars-boop.json"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",

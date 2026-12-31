@@ -21,7 +21,7 @@ beforeAll(async () => {
   mkdirSync(join(w.dir, "profiles", "scout"), { recursive: true });
   writeFileSync(join(w.dir, "profiles", "scout", "profile.yaml"), "schema: capcomd.profile/v2\nname: scout\nidentity: { avatar: { seed: scout-face } }\nharness: { provider: claude, auth: subscription }\nlimits: { maxTurns: 10 }\n");
   mkdirSync(join(w.dir, "profiles", "prism"), { recursive: true });
-  writeFileSync(join(w.dir, "profiles", "prism", "profile.yaml"), "schema: capcomd.profile/v2\nname: prism\nidentity:\n  avatar:\n    version: 2\n    seed: prism-face\n    collection: sculpted\n    palette: cobalt\n    surface:\n      finish: ceramic\n      texture: grain\n      textureIntensity: med\n      backdrop: squircle\nharness: { provider: claude, auth: subscription }\nlimits: { maxTurns: 10 }\n");
+  writeFileSync(join(w.dir, "profiles", "prism", "profile.yaml"), "schema: capcomd.profile/v2\nname: prism\nidentity:\n  avatar:\n    version: 2\n    seed: prism-face\n    shape: squircle\n    roundness: 58\n    mode: skin\n    skin: adularia-moon\n    view: 3d\n    eyeStyle: capsule\n    crest: true\nharness: { provider: claude, auth: subscription }\nlimits: { maxTurns: 10 }\n");
 }, 120_000);
 afterAll(async () => { await w?.stop(); });
 
@@ -59,26 +59,34 @@ test("a profile's work across runs, newest first, with outcomes from state and r
   // One face per profile: agent.spawned and Agent carry the seed & avatar/2 spec; a profile without one carries null.
   const spawned = new Map((await trajectory(w, runA)).filter((e) => e.type === "AGENT_SPAWNED").map((e) => [e.agentId, e.data]));
   expect(spawned.get(a1).avatarSeed).toBe("scout-face");
-  expect(spawned.get(a1).avatar).toEqual({ version: 1, seed: "scout-face", collection: "pixel" });
+  expect(spawned.get(a1).avatar).toEqual({ version: 1, seed: "scout-face" });
   const spawnedB = new Map((await trajectory(w, runB)).filter((e) => e.type === "AGENT_SPAWNED").map((e) => [e.agentId, e.data]));
   expect(spawnedB.get(b2).avatar).toEqual({
     version: 2,
     seed: "prism-face",
-    collection: "sculpted",
-    palette: "cobalt",
-    surface: { finish: "ceramic", texture: "grain", textureIntensity: "med", backdrop: "squircle" },
+    shape: "squircle",
+    roundness: 58,
+    mode: "skin",
+    skin: "adularia-moon",
+    view: "3d",
+    eyeStyle: "capsule",
+    crest: true,
   });
   for (const d of [...spawned.values(), ...spawnedB.values()]) expect(strictEventData("agent.spawned", d)).toEqual({ ok: true });
   const listed = (await get(`/v1/runs/${runB}/agents`)).body as any[];
   for (const a of listed) expect(Agent.safeParse(a).success).toBe(true);
   expect(listed.find((a) => a.id === b1).avatarSeed).toBe("scout-face");
-  expect(listed.find((a) => a.id === b1).avatar).toEqual({ version: 1, seed: "scout-face", collection: "pixel" });
+  expect(listed.find((a) => a.id === b1).avatar).toEqual({ version: 1, seed: "scout-face" });
   expect(listed.find((a) => a.id === b2).avatar).toEqual({
     version: 2,
     seed: "prism-face",
-    collection: "sculpted",
-    palette: "cobalt",
-    surface: { finish: "ceramic", texture: "grain", textureIntensity: "med", backdrop: "squircle" },
+    shape: "squircle",
+    roundness: 58,
+    mode: "skin",
+    skin: "adularia-moon",
+    view: "3d",
+    eyeStyle: "capsule",
+    crest: true,
   });
   expect(listed.find((a) => a.id === other).avatarSeed).toBeNull();
   expect(listed.find((a) => a.id === other).avatar).toBeNull();

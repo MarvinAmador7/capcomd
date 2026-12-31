@@ -27,6 +27,24 @@ export const profilesCaps = (s: ProfilesScene) => s.caps;
 const PROJECTS = [{ name: "capcomd", path: "/Users/dev/capcomd", default: true }, { name: "capcomd-site", path: "/Users/dev/capcomd-site", default: false }];
 const err = (status: number, code: string, message: string, extra: object = {}) => Response.json({ code, message, ...extra }, { status });
 
+function mockAvatar(name: string) {
+  const seed = `${name}-seed`;
+  switch (name) {
+    case "security-critic":
+      return { version: 2, seed, shape: "hexagon", mode: "skin", skin: "black-labradorite", view: "3d", eyeStyle: "capsule", crest: false };
+    case "atlas":
+      return { version: 2, seed, shape: "squircle", roundness: 52, mode: "skin", skin: "adularia-moon", view: "3d", eyeStyle: "classic", crest: true };
+    case "signal":
+      return { version: 2, seed, shape: "cloud", mode: "skin", skin: "borealis-tourmaline", view: "3d", eyeStyle: "classic", crest: true };
+    case "forge":
+      return { version: 2, seed, shape: "visor", mode: "skin", skin: "crt-green", view: "3d", eyeStyle: "wide", crest: false };
+    case "warden":
+      return { version: 2, seed, shape: "diamond", mode: "skin", skin: "fire-opal", view: "3d", eyeStyle: "capsule", crest: false };
+    default:
+      return { version: 2, seed, shape: "squircle", roundness: 52, mode: "flat", color: "amber", view: "2d", eyeStyle: "capsule", crest: false };
+  }
+}
+
 type Row = Record<string, any>;
 function row(s: ProfilesScene, name: string, source: string, o: Partial<{ title: string; tags: string[]; model: string | null; effort: string | null; mode: string;
   lead: string | null; fit: string; skills: string[]; version: number; extends: string; repo: string; provider: string }> = {}): Row {
@@ -38,7 +56,7 @@ function row(s: ProfilesScene, name: string, source: string, o: Partial<{ title:
     provider: o.provider ?? "claude", auth: "subscription", model: o.model === undefined ? "claude-opus-5-5" : o.model, effort: o.effort === undefined ? "high" : o.effort,
     toolMode: o.mode ?? "execute", canSpawn: !!o.lead || o.mode === "orchestrate", canLead: o.lead ?? null, does: fit, ready: true, readiness: "ready", applied,
     title: o.title ?? null, fit, cost: "high", canReport: true, skills: (o.skills ?? []).map((n) => ({ name: n, source, hash: `sha256:${n}`, trusted: true, changed: false })),
-    untrustedSkills: [], untrustedPersona: null, untrustedSandbox: [], ...(s.avatars ? { avatarSeed: `${name}-seed`, avatar: { version: 2, seed: `${name}-seed`, collection: name === "security-critic" ? "geometric" : name === "atlas" ? "sculpted" : name === "signal" ? "aura" : "pixel" } } : {}),
+    untrustedSkills: [], untrustedPersona: null, untrustedSandbox: [], ...(s.avatars ? { avatarSeed: `${name}-seed`, avatar: mockAvatar(name) } : {}),
   };
 }
 
@@ -135,7 +153,7 @@ export async function profilesRoute(url: URL, s: ProfilesScene, req: Request): P
     const changes: any[] = [];
     for (const [id, v] of Object.entries<any>(body.values ?? {})) {
       const f = d.fields.find((x) => x.id === id);
-      if (id === "identity.avatar.seed") { changes.push({ path: id, from: d.profile.avatarSeed ?? null, to: v }); d.profile = { ...d.profile, avatarSeed: v, avatar: v ? { version: 1, seed: v, collection: "pixel" } : null }; continue; }
+      if (id === "identity.avatar.seed") { changes.push({ path: id, from: d.profile.avatarSeed ?? null, to: v }); d.profile = { ...d.profile, avatarSeed: v, avatar: v ? { version: 1, seed: v } : null }; continue; }
       if (id === "identity.avatar") {
         const parsed = v === null ? null : JSON.parse(v);
         changes.push({ path: id, from: d.profile.avatar ? JSON.stringify(d.profile.avatar) : null, to: v });

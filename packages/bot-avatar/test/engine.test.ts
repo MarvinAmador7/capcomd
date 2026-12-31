@@ -112,9 +112,10 @@ describe("composition", () => {
 });
 
 describe("svg", () => {
-	test("valid, self-contained, crisp, labelled, and nothing but paths", () => {
+	test("gridSvg is valid, self-contained, crisp, labelled, and nothing but paths; botSvg renders unified Boop SVG", () => {
 		for (const s of seeds(60)) for (const z of SIZES) {
-			const svg = botSvg({ seed: s, role: "worker", size: z, scale: 2 });
+			const t = botTraits(s, "worker");
+			const svg = gridSvg(botGrid(t, z), { scale: 2, label: `${t.name}, ${t.role}` });
 			expect(svg.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 `)).toBe(true);
 			expect(svg).toContain(`shape-rendering="crispEdges"`);
 			expect(svg).toMatch(/role="img" aria-label="[A-Z][a-z]+, worker"/);
@@ -123,6 +124,11 @@ describe("svg", () => {
 			expect(inner.replace(/<path fill="#[0-9A-F]{6}"( fill-opacity="[\d.]+")? d="[Mm0-9 hvz-]+"\/>/g, "")).toBe("");
 			const f = CATALOG.frames[z];
 			expect(svg).toContain(`width="${f.w * 2}" height="${f.h * 2}"`);
+
+			const boop = botSvg({ seed: s, role: "worker", size: z, scale: 2 });
+			expect(boop.startsWith(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"`)).toBe(true);
+			expect(boop).toMatch(/role="img" aria-label="[A-Z][a-z]+, worker"/);
+			expect(boop).not.toMatch(/<script|javascript:|on\w+=|<image|<foreignObject|feGaussianBlur/i);
 		}
 	});
 
@@ -143,12 +149,12 @@ describe("svg", () => {
 		}
 	});
 
-	test("decorative avatars are hidden from assistive tech; labels are escaped; scale must be a whole number", () => {
+	test("decorative avatars are hidden from assistive tech; labels are escaped; scale must be positive", () => {
 		const d = botSvg({ seed: "a", size: "xs", decorative: true });
 		expect(d).toContain(`aria-hidden="true"`);
 		expect(d).not.toContain("role=");
 		expect(botSvg({ seed: "a", size: "xs", label: `Bo"<lt>` })).toContain(`aria-label="Bo&quot;&lt;lt&gt;"`);
-		expect(() => botSvg({ seed: "a", size: "xs", scale: 1.5 })).toThrow();
+		expect(() => gridSvg(botGrid(botTraits("a", "worker"), "xs"), { scale: 1.5, label: "x" })).toThrow();
 		expect(() => botSvg({ seed: "a", size: "xs", scale: 0 })).toThrow();
 	});
 

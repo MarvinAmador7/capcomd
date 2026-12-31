@@ -97,7 +97,24 @@ const seedOf = (v: unknown) => (v && typeof v === "object" && typeof (v as { see
 const isV2Avatar = (v: unknown): boolean => {
 	if (!v || typeof v !== "object" || Array.isArray(v)) return false;
 	const o = v as Record<string, unknown>;
-	return o.version === 2 || o.collection !== undefined || o.palette !== undefined || o.surface !== undefined || o.traits !== undefined;
+	return (
+		o.version === 2 ||
+		o.shape !== undefined ||
+		o.roundness !== undefined ||
+		o.mode !== undefined ||
+		o.color !== undefined ||
+		o.skin !== undefined ||
+		o.view !== undefined ||
+		o.eyeStyle !== undefined ||
+		o.eyeTint !== undefined ||
+		o.knockoutEyes !== undefined ||
+		o.crest !== undefined ||
+		o.expression !== undefined ||
+		o.collection !== undefined ||
+		o.palette !== undefined ||
+		o.surface !== undefined ||
+		o.traits !== undefined
+	);
 };
 const asRow = (c: ProfileChange): ProfileChange => {
 	if (c.path !== "identity.avatar") return c;

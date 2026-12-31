@@ -62,7 +62,7 @@ const AVATAR_SPEC_FIELD: ProfileFieldSpec = {
   id: AVATAR_SPEC,
   type: "text",
   label: "Avatar",
-  help: "JSON-encoded avatar/2 specification (seed, collection, palette, surface, traits); null removes it",
+  help: "JSON-encoded avatar/2 Boop specification (seed, shape, roundness, mode, color, skin, view, eyeStyle, eyeTint, knockoutEyes, crest, expression); null removes it",
   unset: "Each agent's own",
   untrusted: true,
 };

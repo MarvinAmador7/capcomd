@@ -1,15 +1,17 @@
-// Capability profiles.avatar.v2: full avatar/2 specs in profile manifests, PUT /v1/profiles/{name} (`identity.avatar`),
-// profile proposals, Agent / agent.spawned contract schemas, and parity with packages/bot-avatar constants.
+// Capability profiles.avatar.v2: unified Boop avatar/2 specs in profile manifests, PUT /v1/profiles/{name} (`identity.avatar`),
+// profile proposals, Agent / agent.spawned contract schemas, backward-compatible legacy migration, and lockstep parity with packages/bot-avatar.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-	AVATAR_BACKDROPS,
-	AVATAR_COLLECTIONS,
-	AVATAR_FINISHES,
-	AVATAR_INTENSITIES,
-	AVATAR_TEXTURES,
+	AVATAR_EXPRESSIONS,
+	AVATAR_EYE_STYLES,
+	AVATAR_FLAT_COLORS,
+	AVATAR_MODES,
+	AVATAR_SHAPES,
+	AVATAR_SKINS,
+	AVATAR_VIEWS,
 	checkAvatarBlock,
 	normalizeProfileAvatar,
 	parseProposal,
@@ -24,15 +26,19 @@ import { harnessApp } from "../../src/api/server";
 import { harnessState } from "../../src/api/state";
 import { memorySource } from "../../src/api/source";
 import {
-	BACKDROPS,
-	COLLECTIONS,
-	SURFACE_FINISHES,
-	SURFACE_TEXTURES,
-	TEXTURE_INTENSITIES,
+	AVATAR_EXPRESSIONS as PKG_EXPRESSIONS,
+	AVATAR_EYE_STYLES as PKG_EYE_STYLES,
+	AVATAR_FLAT_COLORS as PKG_FLAT_COLORS,
+	AVATAR_MODES as PKG_MODES,
+	AVATAR_SHAPES as PKG_SHAPES,
+	AVATAR_SKINS as PKG_SKINS,
+	AVATAR_VIEWS as PKG_VIEWS,
 } from "../../packages/bot-avatar/src";
 
 const dirs: string[] = [];
-afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });
+afterEach(() => {
+	while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
 
 function world(files: Record<string, string>) {
 	const root = mkdtempSync(join(tmpdir(), "capcomd-avatar-v2-"));
@@ -71,13 +77,16 @@ function world(files: Record<string, string>) {
 	};
 }
 
-describe("avatar/2 contract and catalog parity", () => {
-	test("src/profiles/avatar constants stay in lockstep with packages/bot-avatar CATALOG_V2", () => {
-		expect([...AVATAR_COLLECTIONS]).toEqual([...COLLECTIONS]);
-		expect([...AVATAR_FINISHES]).toEqual([...SURFACE_FINISHES]);
-		expect([...AVATAR_TEXTURES]).toEqual([...SURFACE_TEXTURES]);
-		expect([...AVATAR_INTENSITIES]).toEqual([...TEXTURE_INTENSITIES]);
-		expect([...AVATAR_BACKDROPS]).toEqual([...BACKDROPS]);
+describe("avatar/2 Boop contract and catalog parity", () => {
+	test("src/profiles/avatar constants stay in lockstep with packages/bot-avatar", () => {
+		expect([...AVATAR_SHAPES]).toEqual([...PKG_SHAPES]);
+		expect([...AVATAR_MODES]).toEqual([...PKG_MODES]);
+		expect([...AVATAR_VIEWS]).toEqual([...PKG_VIEWS]);
+		expect([...AVATAR_EYE_STYLES]).toEqual([...PKG_EYE_STYLES]);
+		expect([...AVATAR_FLAT_COLORS]).toEqual([...PKG_FLAT_COLORS]);
+		expect([...AVATAR_SKINS]).toEqual([...PKG_SKINS]);
+		expect([...AVATAR_EXPRESSIONS]).toEqual([...PKG_EXPRESSIONS]);
+		expect(AVATAR_SKINS.length).toBe(45);
 	});
 
 	test("capability profiles.avatar.v2 and wire schemas expose avatar", () => {
@@ -86,35 +95,68 @@ describe("avatar/2 contract and catalog parity", () => {
 		expect(LegacyEventData["agent.spawned"].shape).toHaveProperty("avatar");
 	});
 
-	test("checkAvatarBlock validates v1 and v2 blocks and rejects malformed values", () => {
+	test("checkAvatarBlock & normalizeProfileAvatar validate Boop specs, v1 { seed }, and migrate legacy v2 manifests", () => {
 		expect(checkAvatarBlock({ seed: "alpha" })).toBeNull();
 		expect(checkAvatarBlock({
 			version: 2,
 			seed: "alpha",
-			collection: "sculpted",
-			palette: "sage",
-			surface: { finish: "ceramic", texture: "grain", textureIntensity: "med", backdrop: "squircle" },
-			traits: { shell: "orb", eyes: "visor" },
+			shape: "squircle",
+			roundness: 58,
+			mode: "skin",
+			skin: "adularia-moon",
+			view: "3d",
+			eyeStyle: "capsule",
+			eyeTint: "auto",
+			knockoutEyes: false,
+			crest: true,
+			expression: "thinking",
 		})).toBeNull();
+		expect(checkAvatarBlock({ seed: "hex-bot", mode: "flat", color: "#2b9348", view: "2d" })).toBeNull();
+
+		// Rejects malformed values
 		expect(checkAvatarBlock({ seed: "" })).toContain("seed");
-		expect(checkAvatarBlock({ seed: "a", collection: "watercolor" })).toContain("collection");
-		expect(checkAvatarBlock({ seed: "a", surface: { finish: "neon" } })).toContain("finish");
-		expect(checkAvatarBlock({ seed: "a", surface: { texture: "marble" } })).toContain("texture");
-		expect(checkAvatarBlock({ seed: "a", traits: { "bad key": "x" } })).toContain("invalid slot");
+		expect(checkAvatarBlock({ seed: "a", shape: "octagon" })).toContain("shape");
+		expect(checkAvatarBlock({ seed: "a", roundness: 120 })).toContain("roundness");
+		expect(checkAvatarBlock({ seed: "a", skin: "unobtanium" })).toContain("skin");
+		expect(checkAvatarBlock({ seed: "a", color: "not-a-color" })).toContain("color");
+		expect(checkAvatarBlock({ seed: "a", eyeTint: "red" })).toContain("eyeTint");
+		expect(checkAvatarBlock({ seed: "a", expression: "flying" })).toContain("expression");
 		expect(checkAvatarBlock({ seed: "a", unknownKey: 1 })).toContain("unknown key");
 
-		expect(normalizeProfileAvatar({ seed: "alpha" })).toEqual({ version: 1, seed: "alpha", collection: "pixel" });
-		expect(normalizeProfileAvatar({ seed: "alpha", collection: "aura", surface: { finish: "glass" } })).toEqual({
+		// Normalization
+		expect(normalizeProfileAvatar({ seed: "alpha" })).toEqual({ version: 1, seed: "alpha" });
+		expect(normalizeProfileAvatar({ seed: "alpha", mode: "flat", color: "#2b9348", expression: "puppy-eyes" })).toEqual({
 			version: 2,
 			seed: "alpha",
-			collection: "aura",
-			surface: { finish: "glass" },
+			mode: "flat",
+			color: "#2B9348",
+			expression: "puppy",
+		});
+
+		// Graceful backward-compatible migration of legacy v2 blocks
+		expect(
+			normalizeProfileAvatar({
+				version: 2,
+				seed: "legacy-lead",
+				collection: "sculpted",
+				palette: "cobalt",
+				surface: { finish: "ceramic", texture: "grain", textureIntensity: "med", backdrop: "squircle" },
+				traits: { shell: "orb" },
+			}),
+		).toEqual({
+			version: 2,
+			seed: "legacy-lead",
+			shape: "squircle",
+			mode: "skin",
+			skin: "cobalt-glaze",
+			view: "3d",
+			color: "sky",
 		});
 	});
 });
 
 describe("profiles.avatar.v2 persistence & API", () => {
-	test("GET/PUT /v1/profiles/{name} reads and writes v2 identity.avatar, preserves YAML comments, does not inherit, and resolves on spawn", async () => {
+	test("GET/PUT /v1/profiles/{name} reads and writes v2 Boop identity.avatar, preserves YAML comments, does not inherit, and resolves on spawn", async () => {
 		const w = world({
 			"P/lead.yaml": [
 				"# Lead profile comment",
@@ -124,15 +166,13 @@ describe("profiles.avatar.v2 persistence & API", () => {
 				"  avatar:",
 				"    version: 2",
 				"    seed: captain",
-				"    collection: sculpted",
-				"    palette: cobalt",
-				"    surface:",
-				"      finish: ceramic",
-				"      texture: grain",
-				"      textureIntensity: low",
-				"      backdrop: squircle",
-				"    traits:",
-				"      shell: orb",
+				"    shape: squircle",
+				"    roundness: 58",
+				"    mode: skin",
+				"    skin: adularia-moon",
+				"    view: 3d",
+				"    eyeStyle: capsule",
+				"    crest: true",
 				"harness: { provider: claude, auth: subscription }",
 				"",
 			].join("\n"),
@@ -147,10 +187,13 @@ describe("profiles.avatar.v2 persistence & API", () => {
 		expect(leadRow.avatar).toEqual({
 			version: 2,
 			seed: "captain",
-			collection: "sculpted",
-			palette: "cobalt",
-			surface: { finish: "ceramic", texture: "grain", textureIntensity: "low", backdrop: "squircle" },
-			traits: { shell: "orb" },
+			shape: "squircle",
+			roundness: 58,
+			mode: "skin",
+			skin: "adularia-moon",
+			view: "3d",
+			eyeStyle: "capsule",
+			crest: true,
 		});
 		// Not inherited through extends
 		expect(helperRow.avatarSeed).toBeNull();
@@ -159,7 +202,7 @@ describe("profiles.avatar.v2 persistence & API", () => {
 		// resolveAgent carries both avatarSeed and avatar
 		const resolvedLead = resolveAgent("lead", w.env);
 		expect(resolvedLead.avatarSeed).toBe("captain");
-		expect(resolvedLead.avatar?.collection).toBe("sculpted");
+		expect(resolvedLead.avatar?.skin).toBe("adularia-moon");
 		expect(resolveAgent("helper", w.env).avatar).toBeUndefined();
 
 		// PUT identity.avatar writes structured YAML and keeps comments
@@ -167,10 +210,13 @@ describe("profiles.avatar.v2 persistence & API", () => {
 		const v2Spec = {
 			version: 2,
 			seed: "prism-helper",
-			collection: "geometric",
-			palette: "violet",
-			surface: { finish: "metallic", texture: "brushed", textureIntensity: "med", backdrop: "disc" },
-			traits: { frame: "hex", emblem: "spark" },
+			shape: "hexagon",
+			mode: "skin",
+			skin: "black-labradorite",
+			view: "3d",
+			eyeStyle: "capsule",
+			knockoutEyes: false,
+			crest: true,
 		};
 		const put = await w.req("PUT", `/v1/profiles/helper${w.q}`, {
 			values: { "identity.avatar": JSON.stringify(v2Spec) },
@@ -183,12 +229,12 @@ describe("profiles.avatar.v2 persistence & API", () => {
 		expect(w.state.daemonEvents()[0]!.text).toBe("Profile helper changed: identity.avatar changed.");
 		const yamlAfter = w.read("P/helper.yaml");
 		expect(yamlAfter).toContain("# Helper profile comment");
-		expect(yamlAfter).toContain("collection: geometric");
-		expect(yamlAfter).toContain("finish: metallic");
+		expect(yamlAfter).toContain("shape: hexagon");
+		expect(yamlAfter).toContain("skin: black-labradorite");
 
-		// Invalid JSON or invalid collection returns 422 on field identity.avatar
+		// Invalid skin returns 422 on field identity.avatar
 		const bad = await w.req("PUT", `/v1/profiles/helper${w.q}`, {
-			values: { "identity.avatar": JSON.stringify({ seed: "x", collection: "invalid-style" }) },
+			values: { "identity.avatar": JSON.stringify({ seed: "x", skin: "invalid-skin" }) },
 			rev: put.body.rev,
 		});
 		expect(bad.status).toBe(422);
@@ -205,8 +251,17 @@ describe("profiles.avatar.v2 persistence & API", () => {
 		expect(w.read("P/helper.yaml")).not.toContain("avatar:");
 	});
 
-	test("profile proposals accept identity.avatar JSON and materialize it in proposalEdit", () => {
-		const spec = { version: 2, seed: "aura-scout", collection: "aura", palette: "mint", surface: { finish: "glass", texture: "holo" } };
+	test("profile proposals accept unified Boop identity.avatar JSON and materialize it in proposalEdit", () => {
+		const spec = {
+			version: 2,
+			seed: "mineral-scout",
+			shape: "cloud",
+			mode: "skin",
+			skin: "borealis-tourmaline",
+			view: "3d",
+			eyeStyle: "classic",
+			crest: true,
+		};
 		const parsed = parseProposal({
 			name: "scout",
 			extends: "worker",

@@ -316,71 +316,156 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "seed": {
           "type": "string"
         },
-        "collection": {
+        "shape": {
           "type": "string",
           "enum": [
-            "pixel",
-            "sculpted",
-            "geometric",
-            "aura"
+            "squircle",
+            "hexagon",
+            "cloud",
+            "diamond",
+            "star",
+            "clover",
+            "heart",
+            "flower",
+            "drop",
+            "bean",
+            "onigiri",
+            "house",
+            "burst",
+            "ghost",
+            "cat",
+            "visor"
           ]
         },
-        "palette": {
+        "roundness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "flat",
+            "skin"
+          ]
+        },
+        "color": {
           "type": "string"
         },
-        "surface": {
-          "type": "object",
-          "properties": {
-            "finish": {
-              "type": "string",
-              "enum": [
-                "flat",
-                "matte",
-                "ceramic",
-                "metallic",
-                "glass",
-                "blueprint"
-              ]
-            },
-            "texture": {
-              "type": "string",
-              "enum": [
-                "none",
-                "grain",
-                "dither",
-                "scanline",
-                "brushed",
-                "grid",
-                "holo"
-              ]
-            },
-            "textureIntensity": {
-              "type": "string",
-              "enum": [
-                "low",
-                "med",
-                "high"
-              ]
-            },
-            "backdrop": {
-              "type": "string",
-              "enum": [
-                "none",
-                "squircle",
-                "disc",
-                "plinth"
-              ]
-            }
-          }
+        "skin": {
+          "type": "string",
+          "enum": [
+            "adularia-moon",
+            "black-labradorite",
+            "fire-opal",
+            "sea-glass-jade",
+            "rose-kunzite",
+            "glacier-fluorite",
+            "amethyst-phantom",
+            "sunstone-aventurine",
+            "smoky-obsidian",
+            "borealis-tourmaline",
+            "obsidian-glaze",
+            "cobalt-glaze",
+            "amber-glaze",
+            "matcha-glaze",
+            "crimson-glaze",
+            "pearl-glaze",
+            "candy-sunset",
+            "prism-sky",
+            "frosted-ice",
+            "liquid-violet",
+            "gummy-lime",
+            "amber-honey",
+            "mirror-chrome",
+            "aurora",
+            "crt-green",
+            "ember-terminal",
+            "brushed-titanium",
+            "anodized-copper",
+            "carbon-weave",
+            "blueprint-grid",
+            "gold-bullion",
+            "denim-stitch",
+            "corduroy-rib",
+            "warm-oak",
+            "starlight-glitter",
+            "holo-foil",
+            "matte-clay",
+            "terrazzo",
+            "citrus-slice",
+            "kiwi-pop",
+            "watermelon",
+            "cozy-calico",
+            "midnight-nebula",
+            "sakura-bloom",
+            "matcha-latte"
+          ]
         },
-        "traits": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
-          },
-          "additionalProperties": {
-            "type": "string"
-          }
+        "view": {
+          "type": "string",
+          "enum": [
+            "2d",
+            "3d"
+          ]
+        },
+        "eyeStyle": {
+          "type": "string",
+          "enum": [
+            "classic",
+            "capsule",
+            "wide"
+          ]
+        },
+        "eyeTint": {
+          "type": "string"
+        },
+        "knockoutEyes": {
+          "type": "boolean"
+        },
+        "crest": {
+          "type": "boolean"
+        },
+        "expression": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "bored",
+            "observe",
+            "input",
+            "sleep",
+            "wake",
+            "thinking",
+            "ponder",
+            "waiting-orbit",
+            "waiting-wave",
+            "waiting-bloom",
+            "waiting-pulse",
+            "tool-run",
+            "approval",
+            "streaming",
+            "listening",
+            "speaking",
+            "affirm",
+            "success",
+            "failure",
+            "refuse",
+            "inspect",
+            "wary",
+            "bow",
+            "shake",
+            "love",
+            "surprise",
+            "angry",
+            "smug",
+            "wink",
+            "dizzy",
+            "bounce",
+            "puppy",
+            "sneeze",
+            "beat",
+            "celebrate"
+          ]
         }
       },
       "required": [
@@ -3597,7 +3682,7 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
                   ]
                 },
                 "avatar": {
-                  "description": "Capability profiles.avatar.v2. Its full avatar/2 specification (`identity.avatar`: seed, collection, palette, surface, traits). Set it with PUT /v1/profiles/{name} (field identity.avatar as JSON; null removes it). Not inherited. null when unset; absent from older daemons",
+                  "description": "Capability profiles.avatar.v2. Its full avatar/2 Boop specification (`identity.avatar`: seed, shape, roundness, mode, color, skin, view, eyeStyle, eyeTint, knockoutEyes, crest, expression). Set it with PUT /v1/profiles/{name} (field identity.avatar as JSON; null removes it). Not inherited. null when unset; absent from older daemons",
                   "type": [
                     "object",
                     "null"
@@ -3611,71 +3696,156 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
                     "seed": {
                       "type": "string"
                     },
-                    "collection": {
+                    "shape": {
                       "type": "string",
                       "enum": [
-                        "pixel",
-                        "sculpted",
-                        "geometric",
-                        "aura"
+                        "squircle",
+                        "hexagon",
+                        "cloud",
+                        "diamond",
+                        "star",
+                        "clover",
+                        "heart",
+                        "flower",
+                        "drop",
+                        "bean",
+                        "onigiri",
+                        "house",
+                        "burst",
+                        "ghost",
+                        "cat",
+                        "visor"
                       ]
                     },
-                    "palette": {
+                    "roundness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "flat",
+                        "skin"
+                      ]
+                    },
+                    "color": {
                       "type": "string"
                     },
-                    "surface": {
-                      "type": "object",
-                      "properties": {
-                        "finish": {
-                          "type": "string",
-                          "enum": [
-                            "flat",
-                            "matte",
-                            "ceramic",
-                            "metallic",
-                            "glass",
-                            "blueprint"
-                          ]
-                        },
-                        "texture": {
-                          "type": "string",
-                          "enum": [
-                            "none",
-                            "grain",
-                            "dither",
-                            "scanline",
-                            "brushed",
-                            "grid",
-                            "holo"
-                          ]
-                        },
-                        "textureIntensity": {
-                          "type": "string",
-                          "enum": [
-                            "low",
-                            "med",
-                            "high"
-                          ]
-                        },
-                        "backdrop": {
-                          "type": "string",
-                          "enum": [
-                            "none",
-                            "squircle",
-                            "disc",
-                            "plinth"
-                          ]
-                        }
-                      }
+                    "skin": {
+                      "type": "string",
+                      "enum": [
+                        "adularia-moon",
+                        "black-labradorite",
+                        "fire-opal",
+                        "sea-glass-jade",
+                        "rose-kunzite",
+                        "glacier-fluorite",
+                        "amethyst-phantom",
+                        "sunstone-aventurine",
+                        "smoky-obsidian",
+                        "borealis-tourmaline",
+                        "obsidian-glaze",
+                        "cobalt-glaze",
+                        "amber-glaze",
+                        "matcha-glaze",
+                        "crimson-glaze",
+                        "pearl-glaze",
+                        "candy-sunset",
+                        "prism-sky",
+                        "frosted-ice",
+                        "liquid-violet",
+                        "gummy-lime",
+                        "amber-honey",
+                        "mirror-chrome",
+                        "aurora",
+                        "crt-green",
+                        "ember-terminal",
+                        "brushed-titanium",
+                        "anodized-copper",
+                        "carbon-weave",
+                        "blueprint-grid",
+                        "gold-bullion",
+                        "denim-stitch",
+                        "corduroy-rib",
+                        "warm-oak",
+                        "starlight-glitter",
+                        "holo-foil",
+                        "matte-clay",
+                        "terrazzo",
+                        "citrus-slice",
+                        "kiwi-pop",
+                        "watermelon",
+                        "cozy-calico",
+                        "midnight-nebula",
+                        "sakura-bloom",
+                        "matcha-latte"
+                      ]
                     },
-                    "traits": {
-                      "type": "object",
-                      "propertyNames": {
-                        "type": "string"
-                      },
-                      "additionalProperties": {
-                        "type": "string"
-                      }
+                    "view": {
+                      "type": "string",
+                      "enum": [
+                        "2d",
+                        "3d"
+                      ]
+                    },
+                    "eyeStyle": {
+                      "type": "string",
+                      "enum": [
+                        "classic",
+                        "capsule",
+                        "wide"
+                      ]
+                    },
+                    "eyeTint": {
+                      "type": "string"
+                    },
+                    "knockoutEyes": {
+                      "type": "boolean"
+                    },
+                    "crest": {
+                      "type": "boolean"
+                    },
+                    "expression": {
+                      "type": "string",
+                      "enum": [
+                        "idle",
+                        "bored",
+                        "observe",
+                        "input",
+                        "sleep",
+                        "wake",
+                        "thinking",
+                        "ponder",
+                        "waiting-orbit",
+                        "waiting-wave",
+                        "waiting-bloom",
+                        "waiting-pulse",
+                        "tool-run",
+                        "approval",
+                        "streaming",
+                        "listening",
+                        "speaking",
+                        "affirm",
+                        "success",
+                        "failure",
+                        "refuse",
+                        "inspect",
+                        "wary",
+                        "bow",
+                        "shake",
+                        "love",
+                        "surprise",
+                        "angry",
+                        "smug",
+                        "wink",
+                        "dizzy",
+                        "bounce",
+                        "puppy",
+                        "sneeze",
+                        "beat",
+                        "celebrate"
+                      ]
                     }
                   },
                   "required": [
@@ -6212,7 +6382,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
             ]
           },
           "avatar": {
-            "description": "Capability profiles.avatar.v2. Its profile's full avatar/2 specification (`identity.avatar`: seed, collection, palette, surface, traits) as it was when it was spawned. null when its profile sets none or before capcomd recorded it; absent from older daemons",
+            "description": "Capability profiles.avatar.v2. Its profile's full avatar/2 Boop specification (`identity.avatar`: seed, shape, roundness, mode, color, skin, view, eyeStyle, eyeTint, knockoutEyes, crest, expression) as it was when it was spawned. null when its profile sets none or before capcomd recorded it; absent from older daemons",
             "type": [
               "object",
               "null"
@@ -6226,71 +6396,156 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               "seed": {
                 "type": "string"
               },
-              "collection": {
+              "shape": {
                 "type": "string",
                 "enum": [
-                  "pixel",
-                  "sculpted",
-                  "geometric",
-                  "aura"
+                  "squircle",
+                  "hexagon",
+                  "cloud",
+                  "diamond",
+                  "star",
+                  "clover",
+                  "heart",
+                  "flower",
+                  "drop",
+                  "bean",
+                  "onigiri",
+                  "house",
+                  "burst",
+                  "ghost",
+                  "cat",
+                  "visor"
                 ]
               },
-              "palette": {
+              "roundness": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "flat",
+                  "skin"
+                ]
+              },
+              "color": {
                 "type": "string"
               },
-              "surface": {
-                "type": "object",
-                "properties": {
-                  "finish": {
-                    "type": "string",
-                    "enum": [
-                      "flat",
-                      "matte",
-                      "ceramic",
-                      "metallic",
-                      "glass",
-                      "blueprint"
-                    ]
-                  },
-                  "texture": {
-                    "type": "string",
-                    "enum": [
-                      "none",
-                      "grain",
-                      "dither",
-                      "scanline",
-                      "brushed",
-                      "grid",
-                      "holo"
-                    ]
-                  },
-                  "textureIntensity": {
-                    "type": "string",
-                    "enum": [
-                      "low",
-                      "med",
-                      "high"
-                    ]
-                  },
-                  "backdrop": {
-                    "type": "string",
-                    "enum": [
-                      "none",
-                      "squircle",
-                      "disc",
-                      "plinth"
-                    ]
-                  }
-                }
+              "skin": {
+                "type": "string",
+                "enum": [
+                  "adularia-moon",
+                  "black-labradorite",
+                  "fire-opal",
+                  "sea-glass-jade",
+                  "rose-kunzite",
+                  "glacier-fluorite",
+                  "amethyst-phantom",
+                  "sunstone-aventurine",
+                  "smoky-obsidian",
+                  "borealis-tourmaline",
+                  "obsidian-glaze",
+                  "cobalt-glaze",
+                  "amber-glaze",
+                  "matcha-glaze",
+                  "crimson-glaze",
+                  "pearl-glaze",
+                  "candy-sunset",
+                  "prism-sky",
+                  "frosted-ice",
+                  "liquid-violet",
+                  "gummy-lime",
+                  "amber-honey",
+                  "mirror-chrome",
+                  "aurora",
+                  "crt-green",
+                  "ember-terminal",
+                  "brushed-titanium",
+                  "anodized-copper",
+                  "carbon-weave",
+                  "blueprint-grid",
+                  "gold-bullion",
+                  "denim-stitch",
+                  "corduroy-rib",
+                  "warm-oak",
+                  "starlight-glitter",
+                  "holo-foil",
+                  "matte-clay",
+                  "terrazzo",
+                  "citrus-slice",
+                  "kiwi-pop",
+                  "watermelon",
+                  "cozy-calico",
+                  "midnight-nebula",
+                  "sakura-bloom",
+                  "matcha-latte"
+                ]
               },
-              "traits": {
-                "type": "object",
-                "propertyNames": {
-                  "type": "string"
-                },
-                "additionalProperties": {
-                  "type": "string"
-                }
+              "view": {
+                "type": "string",
+                "enum": [
+                  "2d",
+                  "3d"
+                ]
+              },
+              "eyeStyle": {
+                "type": "string",
+                "enum": [
+                  "classic",
+                  "capsule",
+                  "wide"
+                ]
+              },
+              "eyeTint": {
+                "type": "string"
+              },
+              "knockoutEyes": {
+                "type": "boolean"
+              },
+              "crest": {
+                "type": "boolean"
+              },
+              "expression": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "bored",
+                  "observe",
+                  "input",
+                  "sleep",
+                  "wake",
+                  "thinking",
+                  "ponder",
+                  "waiting-orbit",
+                  "waiting-wave",
+                  "waiting-bloom",
+                  "waiting-pulse",
+                  "tool-run",
+                  "approval",
+                  "streaming",
+                  "listening",
+                  "speaking",
+                  "affirm",
+                  "success",
+                  "failure",
+                  "refuse",
+                  "inspect",
+                  "wary",
+                  "bow",
+                  "shake",
+                  "love",
+                  "surprise",
+                  "angry",
+                  "smug",
+                  "wink",
+                  "dizzy",
+                  "bounce",
+                  "puppy",
+                  "sneeze",
+                  "beat",
+                  "celebrate"
+                ]
               }
             },
             "required": [
@@ -7454,7 +7709,7 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                         ]
                       },
                       "avatar": {
-                        "description": "Capability profiles.avatar.v2. Its full avatar/2 specification (`identity.avatar`: seed, collection, palette, surface, traits). Set it with PUT /v1/profiles/{name} (field identity.avatar as JSON; null removes it). Not inherited. null when unset; absent from older daemons",
+                        "description": "Capability profiles.avatar.v2. Its full avatar/2 Boop specification (`identity.avatar`: seed, shape, roundness, mode, color, skin, view, eyeStyle, eyeTint, knockoutEyes, crest, expression). Set it with PUT /v1/profiles/{name} (field identity.avatar as JSON; null removes it). Not inherited. null when unset; absent from older daemons",
                         "type": [
                           "object",
                           "null"
@@ -7468,71 +7723,156 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                           "seed": {
                             "type": "string"
                           },
-                          "collection": {
+                          "shape": {
                             "type": "string",
                             "enum": [
-                              "pixel",
-                              "sculpted",
-                              "geometric",
-                              "aura"
+                              "squircle",
+                              "hexagon",
+                              "cloud",
+                              "diamond",
+                              "star",
+                              "clover",
+                              "heart",
+                              "flower",
+                              "drop",
+                              "bean",
+                              "onigiri",
+                              "house",
+                              "burst",
+                              "ghost",
+                              "cat",
+                              "visor"
                             ]
                           },
-                          "palette": {
+                          "roundness": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "flat",
+                              "skin"
+                            ]
+                          },
+                          "color": {
                             "type": "string"
                           },
-                          "surface": {
-                            "type": "object",
-                            "properties": {
-                              "finish": {
-                                "type": "string",
-                                "enum": [
-                                  "flat",
-                                  "matte",
-                                  "ceramic",
-                                  "metallic",
-                                  "glass",
-                                  "blueprint"
-                                ]
-                              },
-                              "texture": {
-                                "type": "string",
-                                "enum": [
-                                  "none",
-                                  "grain",
-                                  "dither",
-                                  "scanline",
-                                  "brushed",
-                                  "grid",
-                                  "holo"
-                                ]
-                              },
-                              "textureIntensity": {
-                                "type": "string",
-                                "enum": [
-                                  "low",
-                                  "med",
-                                  "high"
-                                ]
-                              },
-                              "backdrop": {
-                                "type": "string",
-                                "enum": [
-                                  "none",
-                                  "squircle",
-                                  "disc",
-                                  "plinth"
-                                ]
-                              }
-                            }
+                          "skin": {
+                            "type": "string",
+                            "enum": [
+                              "adularia-moon",
+                              "black-labradorite",
+                              "fire-opal",
+                              "sea-glass-jade",
+                              "rose-kunzite",
+                              "glacier-fluorite",
+                              "amethyst-phantom",
+                              "sunstone-aventurine",
+                              "smoky-obsidian",
+                              "borealis-tourmaline",
+                              "obsidian-glaze",
+                              "cobalt-glaze",
+                              "amber-glaze",
+                              "matcha-glaze",
+                              "crimson-glaze",
+                              "pearl-glaze",
+                              "candy-sunset",
+                              "prism-sky",
+                              "frosted-ice",
+                              "liquid-violet",
+                              "gummy-lime",
+                              "amber-honey",
+                              "mirror-chrome",
+                              "aurora",
+                              "crt-green",
+                              "ember-terminal",
+                              "brushed-titanium",
+                              "anodized-copper",
+                              "carbon-weave",
+                              "blueprint-grid",
+                              "gold-bullion",
+                              "denim-stitch",
+                              "corduroy-rib",
+                              "warm-oak",
+                              "starlight-glitter",
+                              "holo-foil",
+                              "matte-clay",
+                              "terrazzo",
+                              "citrus-slice",
+                              "kiwi-pop",
+                              "watermelon",
+                              "cozy-calico",
+                              "midnight-nebula",
+                              "sakura-bloom",
+                              "matcha-latte"
+                            ]
                           },
-                          "traits": {
-                            "type": "object",
-                            "propertyNames": {
-                              "type": "string"
-                            },
-                            "additionalProperties": {
-                              "type": "string"
-                            }
+                          "view": {
+                            "type": "string",
+                            "enum": [
+                              "2d",
+                              "3d"
+                            ]
+                          },
+                          "eyeStyle": {
+                            "type": "string",
+                            "enum": [
+                              "classic",
+                              "capsule",
+                              "wide"
+                            ]
+                          },
+                          "eyeTint": {
+                            "type": "string"
+                          },
+                          "knockoutEyes": {
+                            "type": "boolean"
+                          },
+                          "crest": {
+                            "type": "boolean"
+                          },
+                          "expression": {
+                            "type": "string",
+                            "enum": [
+                              "idle",
+                              "bored",
+                              "observe",
+                              "input",
+                              "sleep",
+                              "wake",
+                              "thinking",
+                              "ponder",
+                              "waiting-orbit",
+                              "waiting-wave",
+                              "waiting-bloom",
+                              "waiting-pulse",
+                              "tool-run",
+                              "approval",
+                              "streaming",
+                              "listening",
+                              "speaking",
+                              "affirm",
+                              "success",
+                              "failure",
+                              "refuse",
+                              "inspect",
+                              "wary",
+                              "bow",
+                              "shake",
+                              "love",
+                              "surprise",
+                              "angry",
+                              "smug",
+                              "wink",
+                              "dizzy",
+                              "bounce",
+                              "puppy",
+                              "sneeze",
+                              "beat",
+                              "celebrate"
+                            ]
                           }
                         },
                         "required": [
