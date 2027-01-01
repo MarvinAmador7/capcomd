@@ -2339,6 +2339,555 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "shares": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "artifactId": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "description": "The link; null until it is up",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "state": {
+                            "enum": [
+                              "starting",
+                              "on",
+                              "stopping",
+                              "failed"
+                            ],
+                            "type": "string"
+                          },
+                          "problem": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "code": {
+                                "enum": [
+                                  "key",
+                                  "signin",
+                                  "away",
+                                  "limit",
+                                  "failed"
+                                ],
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "code",
+                              "message"
+                            ]
+                          },
+                          "access": {
+                            "enum": [
+                              "people",
+                              "anyone"
+                            ],
+                            "type": "string",
+                            "description": "people: those named, by a code sent to their email; anyone: whoever has the link, only to look"
+                          },
+                          "people": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "email": {
+                                  "type": "string"
+                                },
+                                "openedAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                                  "format": "date-time",
+                                  "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                                },
+                                "here": {
+                                  "type": "boolean",
+                                  "description": "Has it open now"
+                                }
+                              },
+                              "required": [
+                                "email",
+                                "openedAt",
+                                "here"
+                              ]
+                            }
+                          },
+                          "opens": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "fresh": {
+                            "enum": [
+                              "awake",
+                              "always"
+                            ],
+                            "type": "string"
+                          },
+                          "updates": {
+                            "enum": [
+                              "now",
+                              "ask"
+                            ],
+                            "type": "string",
+                            "description": "now: a change goes out once it is made; ask: when the person says so"
+                          },
+                          "version": {
+                            "description": "The version people see",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "behind": {
+                            "type": "boolean",
+                            "description": "A newer version waits for the person"
+                          },
+                          "held": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name"
+                              ]
+                            },
+                            "description": "Services the newer version reads that these people haven't been shown: it waits until the person says yes"
+                          },
+                          "sentAt": {
+                            "description": "When fresh values last reached it",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "artifactId",
+                          "url",
+                          "state",
+                          "problem",
+                          "access",
+                          "people",
+                          "opens",
+                          "fresh",
+                          "updates",
+                          "version",
+                          "behind",
+                          "held",
+                          "sentAt"
+                        ]
+                      }
+                    },
+                    "shareAsks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "artifactId": {
+                            "type": "string"
+                          },
+                          "runId": {
+                            "type": "string"
+                          },
+                          "agentId": {
+                            "type": "string"
+                          },
+                          "project": {
+                            "type": "string"
+                          },
+                          "access": {
+                            "enum": [
+                              "people",
+                              "anyone"
+                            ],
+                            "type": "string"
+                          },
+                          "people": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "why": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "state": {
+                            "enum": [
+                              "asked",
+                              "allowed",
+                              "declined"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "artifactId",
+                          "runId",
+                          "agentId",
+                          "project",
+                          "access",
+                          "people",
+                          "why",
+                          "at",
+                          "state"
+                        ],
+                        "description": "An agent asks to share a page: only a person can"
+                      }
+                    },
+                    "talks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "artifactId": {
+                            "type": "string"
+                          },
+                          "part": {
+                            "description": "The part it is about; null: the whole page",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "where": {
+                                "type": "string"
+                              },
+                              "words": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "where",
+                              "words"
+                            ]
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "description": "When it last moved",
+                            "format": "date-time"
+                          },
+                          "state": {
+                            "enum": [
+                              "new",
+                              "waiting",
+                              "working",
+                              "asking",
+                              "done",
+                              "failed",
+                              "closed"
+                            ],
+                            "type": "string",
+                            "description": "new: a visitor wrote last; waiting: the person did; working: an agent is on it; asking: it wants an answer to the last thing it said; done: its change is in the page; failed: it couldn't; closed: somebody pressed Done, and it can be opened again"
+                          },
+                          "messages": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "enum": [
+                                    "visitor",
+                                    "owner",
+                                    "agent"
+                                  ],
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "email": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "description": "x-untrusted"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                                  "format": "date-time",
+                                  "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "name",
+                                "text",
+                                "at"
+                              ]
+                            }
+                          },
+                          "changeId": {
+                            "description": "The change an agent is making for it",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "ask": {
+                            "description": "With `asking`: the answers the agent offers",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "answers": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "to": {
+                                "description": "The visitor the person lets answer; null: it waits for the person",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "email": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "email",
+                                  "name"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "answers",
+                              "to"
+                            ]
+                          },
+                          "closedBy": {
+                            "description": "Who pressed Done",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "more": {
+                            "type": "boolean",
+                            "description": "A visitor wrote while an agent was on it, and the person hasn't answered that"
+                          },
+                          "changes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "version": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "was": {
+                                  "description": "The version before it",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                                  "format": "date-time",
+                                  "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                                }
+                              },
+                              "required": [
+                                "version",
+                                "was",
+                                "at"
+                              ]
+                            },
+                            "description": "What came of it: the versions its changes are in"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "artifactId",
+                          "part",
+                          "at",
+                          "state",
+                          "messages",
+                          "changeId",
+                          "ask",
+                          "closedBy",
+                          "more",
+                          "changes"
+                        ],
+                        "description": "A conversation about a part of a shared page. Everybody the page is shared with sees it, without addresses. No agent sees it until the person asks one"
+                      },
+                      "description": "Open ones, and the last few hundred that are closed"
+                    },
+                    "hosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "const": "cloudflare"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "enum": [
+                              "off",
+                              "needs-signin",
+                              "on"
+                            ],
+                            "type": "string",
+                            "description": "needs-signin: connected, but its sign-in for visitors is off"
+                          },
+                          "account": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "keyUrl": {
+                            "type": "string",
+                            "description": "Where a person makes the key, filled in"
+                          },
+                          "signinUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "problem": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "state",
+                          "account",
+                          "keyUrl",
+                          "signinUrl",
+                          "problem"
+                        ]
+                      }
+                    },
+                    "keyAsks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "key": {
+                            "type": "string",
+                            "description": "The key's id"
+                          },
+                          "keyName": {
+                            "type": "string"
+                          },
+                          "page": {
+                            "type": "string",
+                            "description": "The page's name"
+                          },
+                          "artifactId": {
+                            "description": "null: it isn't made yet",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "runId": {
+                            "type": "string"
+                          },
+                          "agentId": {
+                            "type": "string"
+                          },
+                          "project": {
+                            "type": "string"
+                          },
+                          "why": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "state": {
+                            "enum": [
+                              "asked",
+                              "allowed",
+                              "declined"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "key",
+                          "keyName",
+                          "page",
+                          "artifactId",
+                          "runId",
+                          "agentId",
+                          "project",
+                          "why",
+                          "at",
+                          "state"
+                        ],
+                        "description": "An agent asks that a page may read a service with a key the person saved"
+                      }
+                    },
                     "changes": {
                       "type": "array",
                       "items": {
@@ -2975,6 +3524,11 @@
                     }
                   },
                   "required": [
+                    "shares",
+                    "shareAsks",
+                    "talks",
+                    "hosts",
+                    "keyAsks",
                     "changes",
                     "artifacts",
                     "deleted",
@@ -3983,7 +4537,7 @@
     "/v1/artifacts/{artifactId}/changes/{changeId}": {
       "post": {
         "operationId": "artifacts.answer",
-        "description": "Answer what a change asked. Needs the configure scope.",
+        "description": "Answer what a change asked, or try one that failed again. Needs the configure scope.",
         "parameters": [
           {
             "name": "artifactId",
@@ -4007,16 +4561,32 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "answer": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 4000
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "answer": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000
+                      }
+                    },
+                    "required": [
+                      "answer"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "again": {
+                        "const": true,
+                        "description": "Try one that failed again, as it was asked"
+                      }
+                    },
+                    "required": [
+                      "again"
+                    ]
                   }
-                },
-                "required": [
-                  "answer"
                 ]
               }
             }
@@ -4211,6 +4781,1526 @@
                   },
                   "required": [
                     "stopped"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{artifactId}/share": {
+      "put": {
+        "operationId": "artifacts.share",
+        "description": "Share an artifact, or change who may open it: it goes up in the person's own Cloudflare and `shares` in GET /v1/artifacts follows it. What is left out stays as it was; at first: people, awake, now. 409 `host_needed`: Cloudflare isn't connected, or its sign-in is off. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "enum": [
+                      "people",
+                      "anyone"
+                    ],
+                    "type": "string"
+                  },
+                  "people": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": "string",
+                      "format": "email"
+                    }
+                  },
+                  "fresh": {
+                    "enum": [
+                      "awake",
+                      "always"
+                    ],
+                    "type": "string"
+                  },
+                  "updates": {
+                    "enum": [
+                      "now",
+                      "ask"
+                    ],
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "The link; null until it is up",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "starting",
+                        "on",
+                        "stopping",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "problem": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "key",
+                            "signin",
+                            "away",
+                            "limit",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "access": {
+                      "enum": [
+                        "people",
+                        "anyone"
+                      ],
+                      "type": "string",
+                      "description": "people: those named, by a code sent to their email; anyone: whoever has the link, only to look"
+                    },
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "email": {
+                            "type": "string"
+                          },
+                          "openedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "here": {
+                            "type": "boolean",
+                            "description": "Has it open now"
+                          }
+                        },
+                        "required": [
+                          "email",
+                          "openedAt",
+                          "here"
+                        ]
+                      }
+                    },
+                    "opens": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "fresh": {
+                      "enum": [
+                        "awake",
+                        "always"
+                      ],
+                      "type": "string"
+                    },
+                    "updates": {
+                      "enum": [
+                        "now",
+                        "ask"
+                      ],
+                      "type": "string",
+                      "description": "now: a change goes out once it is made; ask: when the person says so"
+                    },
+                    "version": {
+                      "description": "The version people see",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "behind": {
+                      "type": "boolean",
+                      "description": "A newer version waits for the person"
+                    },
+                    "held": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      "description": "Services the newer version reads that these people haven't been shown: it waits until the person says yes"
+                    },
+                    "sentAt": {
+                      "description": "When fresh values last reached it",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "artifactId",
+                    "url",
+                    "state",
+                    "problem",
+                    "access",
+                    "people",
+                    "opens",
+                    "fresh",
+                    "updates",
+                    "version",
+                    "behind",
+                    "held",
+                    "sentAt"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "artifacts.unshare",
+        "description": "Stop sharing: nobody can open it any more, and what was made in Cloudflare is taken away. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stopped": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "stopped"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{artifactId}/share/update": {
+      "post": {
+        "operationId": "artifacts.sendShare",
+        "description": "Send the newest version to the people it is shared with, or say whether they may see the service it now reads. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "show": {
+                    "type": "boolean",
+                    "description": "For a newer version that reads a new service: true shows it, false keeps the older one"
+                  },
+                  "held": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "With `show`: the ids of the services (`held`) the person read about. One that came since keeps waiting"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "The link; null until it is up",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "starting",
+                        "on",
+                        "stopping",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "problem": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "key",
+                            "signin",
+                            "away",
+                            "limit",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "access": {
+                      "enum": [
+                        "people",
+                        "anyone"
+                      ],
+                      "type": "string",
+                      "description": "people: those named, by a code sent to their email; anyone: whoever has the link, only to look"
+                    },
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "email": {
+                            "type": "string"
+                          },
+                          "openedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "here": {
+                            "type": "boolean",
+                            "description": "Has it open now"
+                          }
+                        },
+                        "required": [
+                          "email",
+                          "openedAt",
+                          "here"
+                        ]
+                      }
+                    },
+                    "opens": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "fresh": {
+                      "enum": [
+                        "awake",
+                        "always"
+                      ],
+                      "type": "string"
+                    },
+                    "updates": {
+                      "enum": [
+                        "now",
+                        "ask"
+                      ],
+                      "type": "string",
+                      "description": "now: a change goes out once it is made; ask: when the person says so"
+                    },
+                    "version": {
+                      "description": "The version people see",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "behind": {
+                      "type": "boolean",
+                      "description": "A newer version waits for the person"
+                    },
+                    "held": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      "description": "Services the newer version reads that these people haven't been shown: it waits until the person says yes"
+                    },
+                    "sentAt": {
+                      "description": "When fresh values last reached it",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "artifactId",
+                    "url",
+                    "state",
+                    "problem",
+                    "access",
+                    "people",
+                    "opens",
+                    "fresh",
+                    "updates",
+                    "version",
+                    "behind",
+                    "held",
+                    "sentAt"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{artifactId}/talks/{talkId}": {
+      "post": {
+        "operationId": "artifacts.talk",
+        "description": "Answer what somebody wrote on a shared page, hand it to the agent that made the page, or close it. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "talkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "reply": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "seen": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "How many of its messages the person has read; 409 when there are more"
+                      }
+                    },
+                    "required": [
+                      "reply",
+                      "seen"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ask": {
+                        "const": true
+                      },
+                      "seen": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "How many of its messages the person has read; 409 when there are more"
+                      }
+                    },
+                    "required": [
+                      "ask",
+                      "seen"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "answer": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "seen": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "How many of its messages the person has read; 409 when there are more"
+                      }
+                    },
+                    "required": [
+                      "answer",
+                      "seen"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "pass": {
+                        "const": true
+                      },
+                      "seen": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "How many of its messages the person has read; 409 when there are more"
+                      }
+                    },
+                    "required": [
+                      "pass",
+                      "seen"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "close": {
+                        "const": true
+                      },
+                      "seen": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "How many of its messages the person has read; 409 when there are more"
+                      }
+                    },
+                    "required": [
+                      "close",
+                      "seen"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "open": {
+                        "const": true
+                      },
+                      "seen": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991,
+                        "description": "How many of its messages the person has read; 409 when there are more"
+                      }
+                    },
+                    "required": [
+                      "open",
+                      "seen"
+                    ]
+                  }
+                ],
+                "description": "reply: write in it; ask: hand it to the agent that made the page; answer: what the agent asked; pass: let the visitor pick one of its answers; close: done with it; open: open it again"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "part": {
+                      "description": "The part it is about; null: the whole page",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "where": {
+                          "type": "string"
+                        },
+                        "words": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "where",
+                        "words"
+                      ]
+                    },
+                    "at": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                      "description": "When it last moved",
+                      "format": "date-time"
+                    },
+                    "state": {
+                      "enum": [
+                        "new",
+                        "waiting",
+                        "working",
+                        "asking",
+                        "done",
+                        "failed",
+                        "closed"
+                      ],
+                      "type": "string",
+                      "description": "new: a visitor wrote last; waiting: the person did; working: an agent is on it; asking: it wants an answer to the last thing it said; done: its change is in the page; failed: it couldn't; closed: somebody pressed Done, and it can be opened again"
+                    },
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "enum": [
+                              "visitor",
+                              "owner",
+                              "agent"
+                            ],
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string",
+                            "description": "x-untrusted"
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "name",
+                          "text",
+                          "at"
+                        ]
+                      }
+                    },
+                    "changeId": {
+                      "description": "The change an agent is making for it",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "ask": {
+                      "description": "With `asking`: the answers the agent offers",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "answers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "to": {
+                          "description": "The visitor the person lets answer; null: it waits for the person",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "email": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "email",
+                            "name"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "answers",
+                        "to"
+                      ]
+                    },
+                    "closedBy": {
+                      "description": "Who pressed Done",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "A visitor wrote while an agent was on it, and the person hasn't answered that"
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "version": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "was": {
+                            "description": "The version before it",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          }
+                        },
+                        "required": [
+                          "version",
+                          "was",
+                          "at"
+                        ]
+                      },
+                      "description": "What came of it: the versions its changes are in"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "artifactId",
+                    "part",
+                    "at",
+                    "state",
+                    "messages",
+                    "changeId",
+                    "ask",
+                    "closedBy",
+                    "more",
+                    "changes"
+                  ],
+                  "description": "A conversation about a part of a shared page. Everybody the page is shared with sees it, without addresses. No agent sees it until the person asks one"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/share-asks/{askId}": {
+      "post": {
+        "operationId": "artifacts.answerShare",
+        "description": "An agent's request to share a page: share it, or not. The agent goes on once it is answered. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "askId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allow": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "allow"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "runId": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string"
+                    },
+                    "project": {
+                      "type": "string"
+                    },
+                    "access": {
+                      "enum": [
+                        "people",
+                        "anyone"
+                      ],
+                      "type": "string"
+                    },
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "why": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                      "format": "date-time",
+                      "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                    },
+                    "state": {
+                      "enum": [
+                        "asked",
+                        "allowed",
+                        "declined"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "artifactId",
+                    "runId",
+                    "agentId",
+                    "project",
+                    "access",
+                    "people",
+                    "why",
+                    "at",
+                    "state"
+                  ],
+                  "description": "An agent asks to share a page: only a person can"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifact-key-asks/{askId}": {
+      "post": {
+        "operationId": "artifacts.answerKey",
+        "description": "An agent's request that a page may read a service with a saved key: allow it or not. The page can only read. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "askId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allow": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "allow"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "The key's id"
+                    },
+                    "keyName": {
+                      "type": "string"
+                    },
+                    "page": {
+                      "type": "string",
+                      "description": "The page's name"
+                    },
+                    "artifactId": {
+                      "description": "null: it isn't made yet",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "runId": {
+                      "type": "string"
+                    },
+                    "agentId": {
+                      "type": "string"
+                    },
+                    "project": {
+                      "type": "string"
+                    },
+                    "why": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                      "format": "date-time",
+                      "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                    },
+                    "state": {
+                      "enum": [
+                        "asked",
+                        "allowed",
+                        "declined"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "key",
+                    "keyName",
+                    "page",
+                    "artifactId",
+                    "runId",
+                    "agentId",
+                    "project",
+                    "why",
+                    "at",
+                    "state"
+                  ],
+                  "description": "An agent asks that a page may read a service with a key the person saved"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/share-hosts/cloudflare": {
+      "post": {
+        "operationId": "artifacts.connectHost",
+        "description": "Connect the person's Cloudflare with the key they made there (kept sealed on this machine), or check again whether its sign-in is on. Needs the configure scope.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 400
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "check": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "check"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "const": "cloudflare"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "off",
+                        "needs-signin",
+                        "on"
+                      ],
+                      "type": "string",
+                      "description": "needs-signin: connected, but its sign-in for visitors is off"
+                    },
+                    "account": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "keyUrl": {
+                      "type": "string",
+                      "description": "Where a person makes the key, filled in"
+                    },
+                    "signinUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "problem": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "state",
+                    "account",
+                    "keyUrl",
+                    "signinUrl",
+                    "problem"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "artifacts.disconnectHost",
+        "description": "Forget the Cloudflare key. 409 `conflict` while a page is still shared. Needs the configure scope.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "const": "cloudflare"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": [
+                        "off",
+                        "needs-signin",
+                        "on"
+                      ],
+                      "type": "string",
+                      "description": "needs-signin: connected, but its sign-in for visitors is off"
+                    },
+                    "account": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "keyUrl": {
+                      "type": "string",
+                      "description": "Where a person makes the key, filled in"
+                    },
+                    "signinUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "problem": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "state",
+                    "account",
+                    "keyUrl",
+                    "signinUrl",
+                    "problem"
                   ]
                 }
               }
@@ -26457,6 +28547,7 @@
               "already_decided",
               "idempotency_conflict",
               "conflict",
+              "host_needed",
               "stopped",
               "archived",
               "invalid",

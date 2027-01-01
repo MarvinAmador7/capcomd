@@ -1,6 +1,6 @@
 // Artifacts end to end on this machine: a person connects a service, an agent makes a live page from it, and it is opened,
 // changed and kept, against a stand-in for Zoho.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,6 +10,9 @@ import * as S from "../../src/artifacts/store";
 import * as C from "../../src/connections/client";
 import { address, change, KINDS, read } from "../../src/connections/store";
 import { DEALS, fakeZoho } from "./fake-zoho";
+
+// The first page here installs what pages are built with.
+setDefaultTimeout(120_000);
 
 // Under the person's own folder, where capcomd's home is: what a page may read there is the point.
 mkdirSync(join(homedir(), ".cache"), { recursive: true });

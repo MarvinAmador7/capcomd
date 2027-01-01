@@ -7,12 +7,18 @@ import * as C from "../connections/client";
 import { change, KINDS, read, type Ask } from "../connections/store";
 import { build } from "./base";
 import * as H from "./host";
+import * as P from "./keys";
 import * as S from "./store";
+import { find } from "../vault/keys";
+import { VaultError } from "../vault/store";
 
 type Env = Record<string, string | undefined>;
 export interface Maker { runId: string; agentId: string; agent: string; project: string; epoch?: number }
 /** A quick change was made from a version that isn't the newest any more, or was stopped. */
 export class Moved extends Error {}
+/** Told when one got a version, was put on another, deleted, or a small change of it moved on: what is shared follows it (src/share). */
+export const watching = new Set<(id: string, env: Env) => void>();
+export const told = (id: string, env: Env) => { for (const w of watching) w(id, env); };
 export class ArtifactError extends Error { constructor(message: string, readonly hint: string) { super(message); } }
 
 const short = (v: unknown) => { const t = JSON.stringify(v ?? null); return t.length > 3000 ? `${t.slice(0, 3000)}… (${t.length} characters)` : v; };
@@ -35,6 +41,7 @@ export async function make(m: Maker, o: { files: unknown; name?: string; id?: st
 		try { j = JSON.parse(manifest); } catch (e) { throw new ArtifactError(`artifact.json isn't JSON: ${(e as Error).message}`, how); }
 		name ??= typeof j.name === "string" ? j.name : undefined;
 		if (j.needs !== undefined && (typeof j.needs !== "object" || j.needs === null || Array.isArray(j.needs))) throw new ArtifactError("needs is an object: {\"zoho\": true, \"data\": true}", how);
+		for (const [k, v] of Object.entries(j.needs ?? {})) if (v && ((v === "key") === P.taken(k) || k === "caller")) throw new ArtifactError(v === "key" ? `"${k}" can't be the name of a key here` : `capcomd has no connection "${k}"`, v === "key" ? `Write "${k}": true, or have the key saved under another name.` : `It has: ${Object.keys(KINDS).join(", ")}. For a key the person saved, write "${k}": "key".`);
 		needs = Object.entries(j.needs ?? {}).filter(([, v]) => v).map(([k]) => k);
 		for (const f of ["actions.ts", "page.tsx"]) if (text(f) === null) throw new ArtifactError(`${f} is missing`, how);
 	} else {
@@ -44,8 +51,7 @@ export async function make(m: Maker, o: { files: unknown; name?: string; id?: st
 	name = name?.replace(/\s+/g, " ").trim();
 	if (!name || name.length > 60) throw new ArtifactError("it needs a name of at most 60 characters", "Two or three plain words a person will look for: \"Open deals\".");
 	for (const n of needs) {
-		if (n === "data") continue;
-		if (!Object.hasOwn(KINDS, n)) throw new ArtifactError(`capcomd has no connection "${n}"`, `It has: ${Object.keys(KINDS).join(", ")}.`);
+		if (n === "data" || !Object.hasOwn(KINDS, n)) continue; // a key is checked below, against the page it is for
 		// A quick change can't ask for more than the page already has, and a new look doesn't wait for a sign-in.
 		if (!o.quick && !allowed(n, m.project, env)) throw new ArtifactError(`this project can't read ${KINDS[n]!.name} yet`, `Ask first: capcomd artifact connect ${n} --why "…", then end your turn.`);
 	}
@@ -59,6 +65,13 @@ export async function make(m: Maker, o: { files: unknown; name?: string; id?: st
 			if (since.length) throw new ArtifactError(`the person changed it since you last had it: ${since.map((v) => v.note).join(" · ")}`, `Read it again (capcomd artifact get ${old.id}) and make your change on those files, so theirs stay.`);
 		}
 		if (o.id && !old) throw new ArtifactError(`this project has no artifact ${o.id}`, "capcomd artifact list shows them.");
+		const mark = { id: old?.id ?? null, made: !!old, project: m.project, name: old?.name ?? name!, runId: m.runId, agentId: m.agentId }, had = o.quick ? old!.versions.find((v) => v.n === o.quick!.base)!.needs : [];
+		for (const k of needs) {
+			if (o.quick && !had.includes(k)) throw new ArtifactError(`a small change can't make it read ${P.nameOf(k, env)}`, "Whoever made it asks for that.");
+			if (o.quick || P.taken(k) || P.allowed(mark, k, env)) continue;
+			try { if (find(k, m.project, env).id !== k) throw new ArtifactError(`this project has no key "${k}"`, "capcomd vault list shows their names: write one of those."); } catch (e) { throw e instanceof VaultError ? new ArtifactError(e.message, e.hint) : e; }
+			throw new ArtifactError(`nobody let ${mark.name} read with the ${P.nameOf(k, env)} key yet`, `Ask first: capcomd artifact connect ${k} --page ${old ? old.id : JSON.stringify(name)} --why "…", then end your turn.`);
+		}
 		const id = old?.id ?? S.newId(), n = Math.max(0, ...(old?.versions.map((v) => v.n) ?? [])) + 1, dir = S.versionDir(id, n, env), now = new Date().toISOString();
 		const before = old ? S.drawn(id, env) : null;
 		const undo = async () => { await H.close(id, n); if (old) { rmSync(dir, { recursive: true, force: true }); S.setDrawn(id, before!, env); } else S.remove(id, env); };
@@ -88,8 +101,10 @@ export async function make(m: Maker, o: { files: unknown; name?: string; id?: st
 			const a = S.get(id, env)!;
 			a.versions.push({ n, at: now, kind: app ? "app" : "page", needs, runId: m.runId, agentId: m.agentId, note: o.note?.slice(0, 200) ?? null, ...(m.epoch === undefined ? {} : { epoch: m.epoch }), ...(o.quick ? { quick: true as const } : {}) });
 			a.current = n; a.name = name!; a.runId = m.runId; a.agentId = m.agentId;
+			if (!old) P.bind({ ...mark, id }, env);
 			S.save(a, env);
 			if (!app) S.setDrawn(id, { at: now, fresh: null, problem: null }, env);
+			told(id, env);
 			// The version before stays up until nobody has it open (host.ts): a page still showing it can go on.
 			return { id, name: a.name, version: n, ...(app ? { shows, actions } : {}), hint: "It's in the thread as a card and in the project's sidebar. Check what it shows against what was asked, then tell the person in a sentence what they'll see. Don't give an address." };
 		} catch (e) { await undo(); throw e; }
@@ -146,7 +161,7 @@ export function shown(a: S.Artifact, env: Env = process.env): ArtifactView {
 	return {
 		id: a.id, name: a.name, project: a.project, runId: a.runId, agentId: a.agentId, createdAt: a.createdAt, changedAt: v.at, version: a.current, kind: v.kind,
 		versions: a.versions.map(({ n, at, note, runId }) => ({ n, at, note, runId })).reverse(),
-		uses: v.needs.filter((n) => n !== "data").map((n) => ({ id: n, name: KINDS[n]?.name ?? n, on: !a.off.includes(n) })), keeps: v.needs.includes("data") ? S.keptCount(a.id, env) : 0,
+		uses: v.needs.filter((n) => n !== "data").map((n) => ({ id: n, name: KINDS[n]?.name ?? P.nameOf(n, env), on: !a.off.includes(n) })), keeps: v.needs.includes("data") ? S.keptCount(a.id, env) : 0,
 		fresh: d.fresh, problem: d.problem, seen: a.seen ?? null, deletedAt: a.deletedAt ?? null,
 	};
 }
@@ -162,9 +177,10 @@ export function update(id: string, o: { version?: number; off?: string[]; clear?
 	const a = S.get(id, env);
 	if (!a?.current || a.deletedAt) return null;
 	if (o.version !== undefined) { if (!a.versions.some((v) => v.n === o.version)) return `it has no version ${o.version}`; a.current = o.version; }
-	if (o.off) a.off = o.off.filter((x) => Object.hasOwn(KINDS, x));
+	if (o.off) a.off = o.off.filter((x) => Object.hasOwn(KINDS, x) || (x !== "data" && a.versions.some((v) => v.needs.includes(x))));
 	if (o.clear) S.unkeep(id, "data", null, env);
 	S.save(a, env);
+	told(id, env);
 	return shown(a, env);
 }
 /** Delete it: nobody can open it, and it can be put back for 30 days. */
@@ -175,6 +191,7 @@ export async function drop(id: string, env: Env = process.env): Promise<boolean>
 		await H.close(id);
 		// Read after the close: one more look at it may have been written meanwhile.
 		S.save({ ...S.get(id, env)!, deletedAt: new Date().toISOString() }, env);
+		told(id, env);
 		return true;
 	});
 }

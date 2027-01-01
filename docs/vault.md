@@ -27,11 +27,22 @@ into one of those, since the agent chose its sites. A run nobody is watching doe
 capcomd restarts meanwhile. An agent that runs the command again sends it again: for payments and the like it should add
 the service's own `Idempotency-Key`.
 
+**Pages.** A page an agent made (an artifact) can read with a key too: `"needs": {"stripe": "key"}` gives its views
+`stripe.get(url)`. A person allows each page for each key, on top of the project having it. The page's process asks the
+daemon, which adds the key and sends the request with the checks above, GET and HEAD only; the key never reaches the page. What
+was allowed is tied to the project, that saved key and that page. Before the page exists it waits for the agent that asked,
+in its thread, under that name; the first page made so takes it, and it stays with that page when it is renamed. It is read
+again for every request, so turning the key off for the page, removing the key or taking the project off it counts at once,
+and a key saved again under the same name has to be allowed again. An agent of the same project can change what an allowed
+page shows, as it can use the key itself. Uses by an open page are written down together, at most once a minute. Code:
+`src/artifacts/keys.ts`.
+
 ## Where it is
 
 In the state directory (`~/.capcomd`): `vault.json` (names, sites and projects are plain; each key is sealed with AES-256-GCM
 together with where it may go, so editing the file can't widen it), `vault.key` (what opens them, `0600`) and
-`vault-log.jsonl` (each use: who, when, which site; never a key). The daemon and each run's process write there one at a
+`vault-log.jsonl` (each use: who, when, which site; never a key). `artifact-keys.json` (`0600`) says which pages may read with which key;
+it isn't sealed, and it holds no key. The daemon and each run's process write there one at a
 time (`vault.lock`).
 
 ## What it protects from, and what not

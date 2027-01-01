@@ -53,7 +53,7 @@ export function read(env: Env = process.env): File {
 	if (f.format !== FORMAT) throw new VaultError("the vault was written by a newer capcomd", "Update capcomd.");
 	return f;
 }
-function write(p: string, text: string | Buffer) {
+export function write(p: string, text: string | Buffer) {
 	mkdirSync(dirname(p), { recursive: true });
 	const tmp = `${p}.${process.pid}.tmp`, fd = openSync(tmp, "w", 0o600);
 	try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }

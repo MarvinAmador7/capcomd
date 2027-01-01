@@ -1,0 +1,244 @@
+// What a shared page does for whoever has it open: fresh values and new versions come in by themselves, and a part of
+// it can be pressed to write about. Drawn in a closed shadow over the page, as the app does (apps/menubar/rune/web/src/work.js):
+// parts are found and named the same way, so both sides see a talk in the same place.
+(() => {
+  'use strict'
+  /* talks.js.txt */
+  const about = __ABOUT__
+  const doc = document, root0 = doc.documentElement, ask = window.fetch.bind(window)
+  doc.currentScript?.remove()
+  if (window.top !== window) return
+  const listen = (t, n, f, c) => t.addEventListener(n, f, c), make = (tag) => doc.createElement(tag)
+  const STALE = 3 * 60_000, KEPT = 'capcomd'
+  const owner = about.owner
+
+  // ---- A new version takes the place of this one, where they were in it.
+  const textOf = (el) => (el.innerText || el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300)
+  const partOf = (el) => {
+    while (el && el !== doc.body && (!textOf(el) || getComputedStyle(el).display === 'inline')) el = el.parentElement
+    return el && el !== root0 && el !== doc.body && el !== host ? el : null
+  }
+  const whereOf = (el) => {
+    const path = []
+    for (; el && el !== root0; el = el.parentElement) {
+      const same = el.parentElement ? [...el.parentElement.children].filter((x) => x.tagName === el.tagName) : []
+      if (el.id && doc.querySelectorAll('#' + CSS.escape(el.id)).length === 1) { path.unshift('#' + CSS.escape(el.id)); break }
+      path.unshift(el.localName + (same.length > 1 ? `:nth-of-type(${same.indexOf(el) + 1})` : ''))
+    }
+    return path.join(' > ')
+  }
+  const find = (part) => { try { return part && doc.querySelector(part.where) } catch { return null } }
+  let before = null
+  try { before = JSON.parse(sessionStorage.getItem(KEPT)); sessionStorage.removeItem(KEPT) } catch { /* it starts at the top */ }
+  if (before && Date.now() - before.t < 15_000) {
+    let moved = false
+    for (const n of ['wheel', 'touchstart', 'keydown', 'pointerdown']) listen(window, n, () => { moved = true }, { capture: true, passive: true, once: true })
+    const back = () => {
+      if (moved) return
+      window.scrollTo({ left: before.x, top: before.y, behavior: 'instant' })
+      for (const [where, x, y] of before.inner) { const el = find({ where }); if (el) { el.scrollLeft = x; el.scrollTop = y } }
+    }
+    listen(doc, 'DOMContentLoaded', back)
+    listen(window, 'load', () => { back(); setTimeout(back, 250) })
+  } else before = null
+  let swapping = 0, typedAt = 0, down = false
+  const inTheMiddle = () => {
+    const el = doc.activeElement, picked = String(getSelection() ?? '')
+    return talking.busy || down || picked || (el && el !== host && el.matches('input, textarea, select, [contenteditable]') && Date.now() - typedAt < 20_000)
+  }
+  const swap = (to) => {
+    clearTimeout(swapping)
+    if (before?.to === to) return // it was just loaded for this and is no newer
+    if (inTheMiddle()) { swapping = setTimeout(swap, 1000, to); return }
+    const inner = [...doc.querySelectorAll('body *')].filter((el) => el.scrollTop || el.scrollLeft).slice(0, 20).map((el) => [whereOf(el), el.scrollLeft, el.scrollTop])
+    try { sessionStorage.setItem(KEPT, JSON.stringify({ t: Date.now(), to, x: scrollX, y: scrollY, inner, talk: talking.at })) } catch { return }
+    doc.cookie = 'capcomd_again=1; max-age=15; path=/; samesite=strict'
+    location.reload()
+  }
+
+  // ---- What is drawn over the page
+  const host = make('div')
+  host.setAttribute('data-capcomd', '')
+  const OVER = ['all:initial', 'display:block', 'position:fixed', 'inset:0', 'width:100%', 'height:100%', 'overflow:visible', 'z-index:2147483647', 'pointer-events:none'].map((s) => s + ' !important').join(';')
+  host.style.cssText = OVER
+  if ('popover' in host) host.popover = 'manual'
+  const root = host.attachShadow({ mode: 'closed' }), css = make('style'), EASE = 'cubic-bezier(.2,.8,.2,1)'
+  css.textContent = `
+    :host { --ink: #14213d; --sub: #5d6880; --ring: rgba(20,33,61,.32); --faint: rgba(20,33,61,.13) }
+    * { box-sizing: border-box }
+    button { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent }
+    button:focus-visible { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #4a74e0 }
+    .ring { position: fixed; border-radius: 14px; box-shadow: 0 0 0 2px var(--ring); pointer-events: none }
+    .ring.rest { box-shadow: 0 0 0 1.5px var(--faint); opacity: 0; transition: opacity .18s }
+    .ring.rest.on { opacity: 1 }
+    .stale { position: fixed; left: 0; right: 0; bottom: 0; height: 36px; padding: 0 20px; display: flex; align-items: center; gap: 12px; pointer-events: auto; font: 450 13px/18px Inter, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; background: var(--page); color: var(--quiet); border-top: 1px solid var(--faint) }
+    .stale button { color: inherit; text-decoration: underline; text-underline-offset: 2px }
+    .skip { position: fixed; left: 12px; bottom: 12px; height: 38px; padding: 0 14px; border-radius: 14px; pointer-events: auto; font: 450 14px/38px Inter, -apple-system, system-ui, sans-serif; color: var(--ink); background: #fff; box-shadow: 0 0 0 1px rgba(20,33,61,.1), 0 12px 32px rgba(20,28,50,.18) }
+    .skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); pointer-events: none; box-shadow: none }
+    .heard { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
+    @media print { * { display: none !important } }`
+  root.append(css)
+  const put = (tag, cls, into, text) => { const e = make(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; into?.append(e); return e }
+  const press = (into, cls, text, f) => { const b = put('button', cls, into, text); b.type = 'button'; listen(b, 'click', (e) => { if (e.isTrusted) f(b) }); return b }
+
+  const mark = make('div'), rest = make('div'), heard = make('div'), foot = make('div')
+  mark.className = 'ring'; rest.className = 'ring rest'; heard.className = 'heard'; heard.setAttribute('role', 'status'); foot.className = 'stale'
+  root.append(rest, heard)
+  let over = null, quiet = true
+  /** The page's own colours, for what must sit on it: it may be dark. */
+  const look = () => {
+    const seen = (el) => { const m = el && /rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?\)/.exec(getComputedStyle(el).backgroundColor); return m && m[4] !== '0' ? m.slice(1, 4).map(Number) : null }
+    let el = doc.elementFromPoint(innerWidth / 2, innerHeight - 40)
+    while (el && !seen(el)) el = el.parentElement
+    const c = seen(el) ?? seen(doc.body) ?? seen(root0) ?? (getComputedStyle(root0).colorScheme.includes('dark') && matchMedia('(prefers-color-scheme: dark)').matches ? [18, 18, 18] : [255, 255, 255])
+    const dark = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 < 128, s = host.style, set = (k, v) => s.setProperty(k, v)
+    set('--page', `rgb(${c})`); set('--veil', `rgba(${c},.3)`); set('--quiet', dark ? '#a9adb8' : '#5d646d')
+    set('--ring', dark ? 'rgba(255,255,255,.45)' : 'rgba(20,33,61,.32)'); set('--faint', dark ? 'rgba(255,255,255,.18)' : 'rgba(20,33,61,.13)')
+  }
+  const mount = () => {
+    if (!host.isConnected) root0.append(host)
+    if (host.popover && !host.matches(':popover-open')) host.showPopover()
+  }
+
+  const lay = (e, r) => { const s = e.style; s.left = r.left - 6 + 'px'; s.top = r.top - 6 + 'px'; s.width = r.width + 12 + 'px'; s.height = r.height + 12 + 'px' }
+  const place = () => {
+    const r = talking.lay(innerHeight - (foot.isConnected ? 36 : 0))
+    if (r) { lay(mark, r); if (!mark.isConnected) root.insertBefore(mark, heard) } else mark.remove()
+    const o = over?.isConnected && !talking.at ? over.getBoundingClientRect() : null
+    rest.classList.toggle('on', !!o)
+    if (o) lay(rest, o)
+  }
+  // It follows the page while something moves, and looks now and then when nothing seems to.
+  let until = 0, running = false
+  const step = () => { if (!host.isConnected) { running = false; return } mount(); place(); if (performance.now() < until) requestAnimationFrame(step); else running = false }
+  const follow = (ms = 400) => { until = Math.max(until, performance.now() + ms); if (!running) { running = true; step() } }
+  listen(window, 'scroll', () => { if (talking.any) follow(150); hush() }, { capture: true, passive: true })
+  listen(window, 'resize', () => follow())
+  setInterval(() => { if (doc.visibilityState === 'visible' && talking.any) follow(1) }, 500)
+
+  // ---- Talking about a part
+  const SEEN = 'capcomd-seen', CALLS = { ask: null, pass: null, pick: 'pick', close: 'close', open: 'open' }
+  const taken = (all) => { tag = ''; talking.set(all.map(shown)) }
+  /** As the drawing takes them: who is who to whoever reads here. */
+  const shown = (t) => ({
+    id: t.id, part: t.part, state: t.state, closedBy: t.closedBy, agent: t.agent?.name ?? null, face: t.agent?.face ?? null, ask: t.ask,
+    messages: t.messages.map((m) => ({ from: m.from, name: m.mine ? about.me : m.name, me: !!m.mine, text: m.text, at: m.at })),
+  })
+  const tell = async (path, body) => {
+    let r
+    try { r = await ask(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(15_000) }) } catch { throw new Error('It didn’t go through. Try again.') }
+    if (r.type === 'opaqueredirect' || r.status === 401) { signedOut(); throw new Error('Sign in again to send it.') }
+    const j = await r.json().catch(() => null)
+    if (!r.ok || !j) throw new Error(r.status < 500 && j?.error ? j.error : 'It didn’t go through. Try again.')
+    return j
+  }
+  const talking = conversations({
+    root, find, mount: () => { look(); mount() }, follow: (ms) => follow(ms), owner, first: `Write to ${owner} about this`, bubble: true,
+    seen: () => { try { return JSON.parse(localStorage.getItem(SEEN)) ?? {} } catch { return {} } },
+    read: (all) => { try { localStorage.setItem(SEEN, JSON.stringify(all)) } catch { /* it asks again next time */ } },
+    opened: () => hush(),
+    say: async (t, part, text) => taken((await tell('/_capcomd/say', t ? { talk: t.id, text } : { part, text })).talks),
+    move: async (how, t, a) => { if (CALLS[how]) taken((await tell(`/_capcomd/${CALLS[how]}`, { talk: t.id, ...(a ? { answer: a } : {}) })).talks) },
+  })
+
+  // ---- Pressing a part. What the page does with a press comes first.
+  const ITS = 'a[href], area, button, input, select, textarea, option, label, summary, video, audio, iframe, embed, object, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="slider"], [role="option"], [role="combobox"], [role="textbox"], [role^="menuitem"], [tabindex]:not([tabindex^="-"]), [onclick], [draggable="true"], dialog, [popover]'
+  const pages = (el) => {
+    if (el.closest(ITS) || getComputedStyle(el).cursor === 'pointer') return true
+    // React keeps what is listened for on the element, not in the document.
+    for (let e = el; e && e !== root0; e = e.parentElement) if (e.onclick || e[Object.keys(e).find((k) => k.startsWith('__reactProps$'))]?.onClick) return true
+    return false
+  }
+  const ours = (e) => e.target === host, canWrite = !!about.me
+  let start = null, resting
+  const hush = () => { clearTimeout(resting); if (over) { over = null; rest.classList.remove('on') } }
+  if (canWrite) {
+    let begun = false
+    listen(window, 'pointerdown', (e) => { down = true; start = { x: e.clientX, y: e.clientY, picked: !!String(getSelection() ?? '') }; if (!ours(e)) { begun = !!talking.at; talking.hide(); talking.shut() } }, true)
+    for (const n of ['pointerup', 'pointercancel']) listen(window, n, () => { down = false }, true)
+    listen(window, 'click', (e) => {
+      if (ours(e) || !e.isTrusted || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !(e.target instanceof Element) || !e.target.isConnected) return
+      // Twice: they are picking a word.
+      if (e.detail > 1) { if (!talking.busy) talking.shut(); return }
+      if (start?.picked || String(getSelection() ?? '') || (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) || pages(e.target)) return
+      // The press that puts one away only does that. What was being written is there when it is opened again.
+      if (begun) { begun = false; return }
+      const el = partOf(e.target)
+      if (el) talking.write({ where: whereOf(el), words: textOf(el) })
+    })
+    listen(window, 'pointermove', (e) => {
+      if (e.pointerType !== 'mouse' || ours(e) || e.buttons) { hush(); return }
+      if (over?.contains(e.target) && partOf(e.target) === over) return
+      hush()
+      const el = e.target
+      resting = setTimeout(() => { if (talking.at || !el.isConnected || pages(el)) return; over = partOf(el); if (over) { look(); mount(); follow(1) } }, 320)
+    }, { capture: true, passive: true })
+    const skip = press(null, 'skip', `Write to ${owner} about this page`, () => talking.write(null))
+    root.append(skip)
+  }
+  // What is typed here is not for the page: this hears it first, and ends it.
+  for (const n of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend', 'paste', 'copy', 'cut']) listen(window, n, (e) => {
+    if (!ours(e)) { if (n === 'input') typedAt = Date.now(); if (n === 'keydown' && e.key === 'Escape' && !talking.busy) talking.shut(); return }
+    e.stopImmediatePropagation()
+    if (n === 'input') talking.typed()
+    if (n === 'keydown' && e.isTrusted && !e.isComposing && e.keyCode !== 229) talking.keyed(e)
+  }, true)
+
+  // ---- Fresh values
+  let { seq, version, at } = about, skew = Date.parse(about.now) - Date.now(), tag = '', timer = 0, busy = false, fails = 0, active = Date.now(), out = false
+  let was = ''
+  const agoOf = () => Date.now() + skew - Date.parse(at)
+  const signedOut = () => { out = true; clearTimeout(timer); stale() }
+  const stale = () => {
+    const old = agoOf() > STALE
+    if (!old && !out) { if (foot.isConnected) { foot.remove(); root0.style.paddingBottom = '' } return }
+    const d = new Date(at), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000)
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), day = days <= 0 ? 'today' : days === 1 ? 'yesterday' : `on ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+    const text = `From ${time} ${day}`
+    if (foot.dataset.is !== text + out) {
+      foot.dataset.is = text + out; foot.replaceChildren(); put('span', '', foot, text)
+      if (out) press(foot, '', 'Sign in again', () => location.reload())
+    }
+    if (!foot.isConnected) { look(); mount(); root.insertBefore(foot, heard); root0.style.paddingBottom = '36px'; follow() }
+  }
+  const take = (now) => {
+    skew = Date.parse(now.now) - Date.now(); at = now.at
+    if (JSON.stringify(now.talks) !== was) { was = JSON.stringify(now.talks); talking.set(now.talks.map(shown)) }
+    // Loaded again for a new version: the conversation that was open still is.
+    if (quiet && before?.talk) { const { id, part, text } = before.talk; if (id) talking.open(id, text, !!text); else if (part && text) talking.write(part, text) }
+    quiet = false
+    if (now.version !== version) { swap(`v${now.version}`); return }
+    if (now.seq === seq || !now.views) return
+    active = Date.now()
+    // The page takes them (sdk-ui); one that can't is loaded again.
+    if (window.dispatchEvent(new CustomEvent('capcomd:views', { detail: now.views, cancelable: true }))) { swap(`s${now.seq}`); return }
+    seq = now.seq; follow()
+  }
+  const next = () => {
+    clearTimeout(timer)
+    if (out || doc.visibilityState !== 'visible') return
+    const idle = Date.now() - active, ms = fails ? Math.min(60_000, 3000 * 2 ** fails) : idle < 60_000 ? 3000 : idle < 600_000 ? 10_000 : 25_000
+    timer = setTimeout(tick, ms * (0.95 + Math.random() * 0.1))
+  }
+  const tick = async () => {
+    if (busy || out || doc.visibilityState !== 'visible') return
+    busy = true; clearTimeout(timer)
+    const asked = tag
+    try {
+      const r = await ask(`/_capcomd/live?seq=${seq}`, { headers: tag ? { 'if-none-match': tag } : {}, cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+      if (r.type === 'opaqueredirect' || r.status === 401) signedOut()
+      else if (r.status === 403) { location.reload(); return }
+      else if (r.status === 200) { const now = await r.json(); if (tag === asked) { tag = r.headers.get('etag') ?? ''; take(now) } fails = 0 }
+      else if (r.status === 304) fails = 0
+      else fails++
+    } catch { fails++ } finally { busy = false }
+    stale(); next()
+  }
+  const awake = () => { const was = Date.now() - active > 60_000; active = Date.now(); if (was) tick() }
+  for (const n of ['pointermove', 'pointerdown', 'keydown', 'scroll']) listen(window, n, awake, { capture: true, passive: true })
+  listen(doc, 'visibilitychange', () => { if (doc.visibilityState === 'visible') { active = Date.now(); fails = 0; tick() } else { clearTimeout(timer); hush() } })
+  // After the page has taken hold of its document: nothing is added to it before.
+  const begin = () => setTimeout(() => { if (canWrite) mount(); stale(); tick() }, 400)
+  if (doc.readyState === 'complete') begin(); else listen(window, 'load', begin)
+})()

@@ -10,6 +10,7 @@ import { call, ConnectionError } from "../connections/client";
 import { KINDS, read } from "../connections/store";
 import { artifactsDir, bun, runnerOf } from "./base";
 import { fence } from "./fence";
+import { KeyError, through } from "./keys";
 import * as S from "./store";
 
 type Env = Record<string, string | undefined>;
@@ -47,7 +48,9 @@ async function throughDoor(r: Request, env: Env): Promise<Response> {
 				const first = bad.find((b) => b.code === "signin") ?? bad.find((b) => b.code === "away") ?? bad.find((b) => b.missing) ?? bad[0];
 				// Failing, it is as old as the oldest thing it still shows.
 				const old = Object.keys((args[0] ?? {}) as object).flatMap((k) => (S.kept(o.id, `last:${o.n}`, k, env) as { at?: string } | null)?.at ?? []).sort()[0] ?? null;
-				S.setDrawn(o.id, { at: now, fresh: first ? old : now, problem: first ? { code: first.code === "signin" || first.code === "away" ? first.code : "broken", message: String(first.error).slice(0, 400), missing: bad.some((b) => b.missing) } : null }, env);
+				S.keep(o.id, `last:${o.n}`, "@drawn", { bad: !!first }, env);
+				// One drawn for the people it is shared with, older or built again, says nothing of the one opened here.
+				if (o.n >= a.current && o.n < 1_000_000) S.setDrawn(o.id, { at: now, fresh: first ? old : now, problem: first ? { code: first.code === "signin" || first.code === "away" ? first.code : "broken", message: String(first.error).slice(0, 400), missing: bad.some((b) => b.missing) } : null }, env);
 				return Response.json({ value: true });
 			}
 			return no("no such thing", "refused", 404);
@@ -59,11 +62,11 @@ async function throughDoor(r: Request, env: Env): Promise<Response> {
 			if (method === "delete") { S.unkeep(o.id, "data", String(args[0]), env); return Response.json({ value: true }); }
 			return no("data has get, put and delete", "refused");
 		}
-		if (!Object.hasOwn(KINDS, what)) return no(`capcomd has no connection "${what}"`, "refused");
+		if (!Object.hasOwn(KINDS, what)) return Response.json({ value: await through(o.id, what, method, args, env) });
 		if (a.off.includes(what)) return no(`${KINDS[what]!.name} is turned off for ${a.name}`, "refused");
 		if (!read(env).connections[what]?.projects.includes(a.project)) return no(`nobody let this project read ${KINDS[what]!.name}`, "signin");
 		return Response.json({ value: await call(what, method, (args[0] ?? {}) as Record<string, unknown>, env) });
-	} catch (e) { return no(String((e as Error).message), e instanceof ConnectionError ? e.code : "failed", 400); }
+	} catch (e) { return no(String((e as Error).message), e instanceof ConnectionError || e instanceof KeyError ? e.code : "failed", 400); }
 }
 
 async function start(id: string, n: number, env: Env): Promise<Open> {

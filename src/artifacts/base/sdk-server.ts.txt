@@ -12,7 +12,10 @@ async function door(what: string, method: string, args: unknown[]) {
 const uses = (caller: Caller) => ({
   caller,
   data: { get: (k: string) => door('data', 'get', [k]), put: (k: string, v: unknown) => door('data', 'put', [k, v]), delete: (k: string) => door('data', 'delete', [k]) },
-  ...Object.fromEntries(Object.keys((manifest as any).needs ?? {}).filter((n) => n !== 'data').map((n) => [n, { call: (tool: string, args: unknown = {}) => door(n, tool, [args]) }])),
+  ...Object.fromEntries(Object.entries((manifest as any).needs ?? {}).filter(([n]) => n !== 'data').map(([n, how]) => [n, how === 'key'
+    // The door only lets get and head through, and says so about the others.
+    ? Object.fromEntries(['get', 'head', 'post', 'put', 'patch', 'delete'].map((m) => [m, (url: string, o: unknown = {}) => door(n, m, [url, o])]))
+    : { call: (tool: string, args: unknown = {}) => door(n, tool, [args]) }])),
 })
 const all = () => Object.entries(actions as Record<string, any>).filter(([, a]) => a?.kind)
 export async function run(name: string, input: unknown, caller: Caller) {

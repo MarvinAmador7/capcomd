@@ -15,6 +15,8 @@ type Env = Record<string, string | undefined>;
 export interface Part { where: string; words: string }
 export interface Change {
 	id: string; part: Part | null; want: string; at: string;
+	/** What its agent is told in place of `want`, when they aren't the person's own words. */
+	brief?: string;
 	/** waiting: for another change of the same part. handed: whoever made it has it, in its thread. */
 	state: "waiting" | "working" | "asking" | "handed" | "done" | "failed";
 	/** What is being done, then what was, in a few words. */
@@ -57,6 +59,7 @@ function save(id: string, all: Kept[], env: Env) {
 	const p = file(id, env), t = `${p}.${process.pid}.tmp`;
 	if (!existsSync(S.homeOf(id, env))) return;
 	writeFileSync(t, JSON.stringify(all), { mode: 0o600 }); renameSync(t, p);
+	A.told(id, env);
 }
 const get = (id: string, cid: string, env: Env) => load(id, env).find((c) => c.id === cid);
 function set(id: string, cid: string, patch: Partial<Kept>, env: Env): Kept | undefined {
@@ -66,14 +69,14 @@ function set(id: string, cid: string, patch: Partial<Kept>, env: Env): Kept | un
 	save(id, all, env);
 	return c;
 }
-/** What a person should still see: under way, asking, failed, or in for less than ten minutes. */
-export function changes(id: string, env: Env = process.env): Change[] {
+/** What a person should still see: under way, asking, failed, or in for less than ten minutes. `all`: done longer ago too. */
+export function changes(id: string, env: Env = process.env, all = false): Change[] {
 	const a = S.get(id, env);
 	if (!a) return [];
 	return load(id, env).map((c) => {
 		const made = c.state === "handed" ? a.versions.find((v) => v.n > (c.version ?? 0) && !v.quick) : undefined;
 		return made ? { ...c, state: "done" as const, says: made.note ?? "It's in", version: made.n, endedAt: made.at } : c;
-	}).filter((c) => c.state !== "done" || Date.now() - Date.parse(c.endedAt!) < TOLD_MS).map(({ before: _, ...c }) => c);
+	}).filter((c) => all || c.state !== "done" || Date.now() - Date.parse(c.endedAt!) < TOLD_MS).map(({ before: _, brief: _b, ...c }) => c);
 }
 
 const TEXT = /\.(html?|css|tsx?|jsx?|json|svg|md|txt)$/i;
@@ -173,8 +176,8 @@ function prompt(a: S.Artifact, c: Kept, why: string | null, env: Env): string | 
 	const files = sourceOf(a.id, a.current, env).filter((f) => f.text !== undefined && TEXT.test(f.path));
 	const text = files.map((f) => `=== ${f.path}\n${f.text}`).join("\n\n");
 	if (text.length > MOST_TEXT) return null;
-	const about = c.part ? `The part they pressed: “${c.part.words}” (in the page as drawn: ${c.part.where})` : "It is about the whole page.";
-	return [`The page is called “${a.name}”. Its files:`, text, about, ...c.before, `What they want: ${c.want}`, ...(why ? [`Your last answer didn't work: ${why.slice(0, 2500)}`] : [])].join("\n\n");
+	const about = c.brief ? "" : c.part ? `The part they pressed: “${c.part.words}” (in the page as drawn: ${c.part.where})` : "It is about the whole page.";
+	return [`The page is called “${a.name}”. Its files:`, text, ...(about ? [about] : []), ...c.before, `What they want: ${c.brief ?? c.want}`, ...(why ? [`Your last answer didn't work: ${why.slice(0, 2500)}`] : [])].join("\n\n");
 }
 async function work(id: string, cid: string, hand: Hand, env: Env) {
 	let halt = () => {};
@@ -213,22 +216,33 @@ function next(id: string, hand: Hand, env: Env) {
 	for (const c of all) if (c.state === "waiting" && !all.some((x) => x !== c && x.state === "working" && same(x, c))) { c.state = "working"; void work(id, c.id, hand, env); }
 }
 const same = (a: Change, b: Change) => (a.part?.where ?? "") === (b.part?.where ?? "");
-const tell = ({ before: _, ...c }: Kept): Change => c;
+const tell = ({ before: _, brief: _b, ...c }: Kept): Change => c;
 
-export function start(id: string, o: { part?: Part | null; want: string; after?: string }, hand: Hand, env: Env = process.env): Change | null {
+export function start(id: string, o: { part?: Part | null; want: string; brief?: string; after?: string }, hand: Hand, env: Env = process.env): Change | null {
 	const a = S.get(id, env);
 	if (!a?.current || a.deletedAt) return null;
 	const all = load(id, env), old = o.after ? all.find((c) => c.id === o.after) : undefined;
 	const c: Kept = {
-		id: `chg-${randomBytes(6).toString("hex")}`, part: o.part ?? old?.part ?? null, want: o.want.trim(), at: new Date().toISOString(), state: "waiting", says: null, ask: null, version: null, endedAt: null,
-		before: old ? [...old.before, `Before, they asked: “${old.want}”, and it was done (${old.says}). It wasn't quite what they meant.`] : [],
+		id: `chg-${randomBytes(6).toString("hex")}`, part: o.part ?? old?.part ?? null, want: o.want.trim(), ...(o.brief ? { brief: o.brief } : {}), at: new Date().toISOString(), state: "waiting", says: null, ask: null, version: null, endedAt: null,
+		before: old ? [...old.before, `Before, they asked: “${old.brief ?? old.want}”, and it was done (${old.says}). It wasn't quite what they meant.`] : [],
 	};
 	const waits = all.some((x) => busy(x) && same(x, c));
 	// Entered as live first, or reading it back would take it for one nobody is on.
 	live.set(c.id, () => { live.delete(c.id); });
-	save(id, [...all.filter((x) => x !== old && (x.state !== "done" || Date.now() - Date.parse(x.endedAt!) < TOLD_MS) && (x.state !== "handed" || Date.now() - Date.parse(x.at) < DAY_MS)), c], env);
+	save(id, [...all.filter((x) => x !== old && (x.state !== "done" || Date.now() - Date.parse(x.endedAt!) < 7 * DAY_MS) && (x.state !== "handed" || Date.now() - Date.parse(x.at) < DAY_MS)), c], env);
 	if (!waits) void work(id, c.id, hand, env);
 	return tell(get(id, c.id, env)!);
+}
+/** Try one that failed again, as it was asked. */
+export function again(id: string, cid: string, hand: Hand, env: Env = process.env): Change | null {
+	const old = get(id, cid, env), a = S.get(id, env);
+	if (!old || !a?.current || a.deletedAt) return null;
+	if (old.state !== "failed") return tell(old);
+	live.set(cid, () => { live.delete(cid); });
+	const waits = load(id, env).some((x) => x.id !== cid && busy(x) && same(x, old));
+	set(id, cid, { state: "waiting", says: null, ask: null, version: null, endedAt: null }, env);
+	if (!waits) void work(id, cid, hand, env);
+	return tell(get(id, cid, env)!);
 }
 export function answer(id: string, cid: string, words: string, hand: Hand, env: Env = process.env): Change | null {
 	const c = get(id, cid, env);

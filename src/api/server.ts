@@ -3,11 +3,14 @@
 // run controls, messages) are native Hono routes because they need SSE framing, Last-Event-ID and Idempotency-Key.
 // Every non-2xx body is ApiError {code, message}.
 import { list as listArtifacts } from "../artifacts/store";
-import { answer as answerChange, changes as changesOf, start as startChange, stop as stopChange, stopAll as stopChanges } from "../artifacts/quick";
+import { decideKey, keyAsks } from "../artifacts/keys";
+import * as Share from "../share/service";
+import { HostError } from "../share/types";
+import { again as againChange, answer as answerChange, changes as changesOf, start as startChange, stop as stopChange, stopAll as stopChanges } from "../artifacts/quick";
 import { address as artifactAddress, all as allArtifacts, decide as decideAsk, deleted as deletedArtifacts, drop as dropArtifact, restore as restoreArtifact, update as updateArtifact } from "../artifacts/service";
 import { begin as beginSignIn, cancel as stopSigningIn, forget as forgetConnection, view as connectionView } from "../connections/client";
 import { KINDS, read as readConnections } from "../connections/store";
-import { ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactPatch, ConnectionAskBody, ConnectionBody, VaultAskBody, VaultKeyBody, VaultKeyPatch } from "./contract";
+import { ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactShareBody, ArtifactShareUpdateBody, ArtifactTalkBody, ShareAskBody, ShareHostBody, ArtifactPatch, ConnectionAskBody, ConnectionBody, VaultAskBody, VaultKeyBody, VaultKeyPatch } from "./contract";
 import * as K from "../vault/keys";
 import { read as readVault, VaultError } from "../vault/store";
 import { type SentFile, FILE_ID, FILE_MAX_BYTES, FileRefused, filePath, putFile, putPath, resolveFiles } from "../files/store";
@@ -63,7 +66,7 @@ const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized
 /** POST routes that need the configure scope (projects.setup, projects.git). */
 const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish", "/v1/projects/folder", "/v1/files/local"]);
 /** POST …/brain-proposals/send (capability context.brain_proposals): the configure scope too (drafts in the caller's name). */
-const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?)?|connections\/[^/]+|connection-asks\/[^/]+|vault\/(keys(\/[^/]+)?|asks\/[^/]+))$/;
+const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?|\/share(\/update)?|\/talks\/[^/]+)?|share-asks\/[^/]+|artifact-key-asks\/[^/]+|share-hosts\/[^/]+|connections\/[^/]+|connection-asks\/[^/]+|vault\/(keys(\/[^/]+)?|asks\/[^/]+))$/;
 const BRAIN_SEND = /^\/v1\/runs\/[^/]+\/brain-proposals\/send$/;
 /** Connect boxd (capability sandboxes.connect): every route, GET too, needs the configure scope. */
 const BOXD_CONNECT = /^\/v1\/sandboxes\/boxd\/(connect(\/cancel)?|key)$/;
@@ -325,7 +328,7 @@ export function harnessApp(o: ServerOptions) {
 			publish: os.projects.publish.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			branches: os.projects.branches.handler(({ input }) => src.projectBranches(input)),
 		},
-		artifacts: {list: os.artifacts.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), open: os.artifacts.open.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.artifacts.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), restore: os.artifacts.restore.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), change: os.artifacts.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.artifacts.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), stop: os.artifacts.stop.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.artifacts.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
+		artifacts: {list: os.artifacts.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), open: os.artifacts.open.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.artifacts.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), restore: os.artifacts.restore.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), change: os.artifacts.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.artifacts.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), stop: os.artifacts.stop.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), share: os.artifacts.share.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), sendShare: os.artifacts.sendShare.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), unshare: os.artifacts.unshare.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), talk: os.artifacts.talk.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answerShare: os.artifacts.answerShare.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answerKey: os.artifacts.answerKey.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), connectHost: os.artifacts.connectHost.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), disconnectHost: os.artifacts.disconnectHost.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.artifacts.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
 		connections: { change: os.connections.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.connections.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.connections.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
 		vault: { list: os.vault.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), add: os.vault.add.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.vault.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.vault.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.vault.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }) },
 		feed: os.feed.handler(async () => src.feed()),
@@ -1273,9 +1276,12 @@ export function harnessApp(o: ServerOptions) {
 	app.get("/v1/artifacts", async (c) => {
 		const repo = c.req.query("repo"), runId = c.req.query("runId");
 		const list = listArtifacts(), artifacts = allArtifacts(process.env, list).filter((a) => !repo || a.project === repo);
+		const here = new Set(artifacts.map((a) => a.id)), mine = (a: { project: string; runId: string }) => (!repo || a.project === repo) && (!runId || a.runId === runId);
 		return c.json({
 			artifacts, changes: artifacts.flatMap((a) => changesOf(a.id).map((x) => ({ artifactId: a.id, ...x }))), deleted: deletedArtifacts(process.env, list).filter((a) => !repo || a.project === repo),
 			asks: readConnections().asks.filter((a) => (!repo || a.project === repo) && (!runId || a.runId === runId)), connections: connections(),
+			shares: Share.shares().filter((s) => here.has((s as { artifactId: string }).artifactId)), talks: Share.talks().filter((s) => here.has((s as { artifactId: string }).artifactId)), hosts: await Share.hosts(),
+			shareAsks: Share.asks().filter(mine), keyAsks: keyAsks().filter(mine),
 		});
 	});
 	app.post("/v1/artifacts/:id/open", async (c) => {
@@ -1300,13 +1306,30 @@ export function harnessApp(o: ServerOptions) {
 		return r ? c.json({ artifactId: id, ...r }) : err(c, 404, "not_found", "no such artifact");
 	});
 	app.post("/v1/artifacts/:id/changes/:change", async (c) => {
-		const id = c.req.param("id"), p = await bodyOf(c, ArtifactAnswerBody, "{answer}");
+		const id = c.req.param("id"), p = await bodyOf(c, ArtifactAnswerBody, "{answer} or {again: true}");
 		if (!p.body) return p.refused!;
-		const { hand } = await import("../artifacts/op"), r = answerChange(id, c.req.param("change"), p.body.answer, hand);
+		const { hand } = await import("../artifacts/op"), r = "again" in p.body ? againChange(id, c.req.param("change"), hand) : answerChange(id, c.req.param("change"), p.body.answer, hand);
 		return r ? c.json({ artifactId: id, ...r }) : err(c, 404, "not_found", "no such change");
 	});
 	app.delete("/v1/artifacts/:id/changes/:change", async (c) => c.json({ stopped: stopChange(c.req.param("id"), c.req.param("change")) }));
 	app.delete("/v1/artifacts/:id", async (c) => (stopChanges(c.req.param("id")), c.json({ deleted: await dropArtifact(c.req.param("id")) })));
+	// Sharing one (src/share).
+	const sharing = async (c: Context, fn: () => unknown) => {
+		try { const r = await fn(); return r === null ? err(c, 404, "not_found", "no such thing") : c.json(r as object); } catch (e) {
+			if (e instanceof Share.ShareError) return err(c, e.code === "not_found" ? 404 : e.code === "invalid" ? 422 : 409, e.code, e.message);
+			if (e instanceof HostError) return err(c, e.code === "key" ? 422 : 503, e.code === "key" ? "invalid" : "unavailable", e.message, e.code === "key" ? { field: "key" } : {});
+			throw e;
+		}
+	};
+	const telling_ = async () => (await import("../artifacts/op")).tell;
+	app.put("/v1/artifacts/:id/share", async (c) => { const p = await bodyOf(c, ArtifactShareBody, "{access, people, fresh, updates}"); return p.body ? sharing(c, () => Share.share(c.req.param("id"), p.body)) : p.refused!; });
+	app.post("/v1/artifacts/:id/share/update", async (c) => { const p = await bodyOf(c, ArtifactShareUpdateBody, "{show, held}"); return p.body ? sharing(c, () => Share.send(c.req.param("id"), p.body)) : p.refused!; });
+	app.delete("/v1/artifacts/:id/share", (c) => sharing(c, async () => ({ stopped: await Share.stop(c.req.param("id")) })));
+	app.post("/v1/artifacts/:id/talks/:talk", async (c) => { const p = await bodyOf(c, ArtifactTalkBody, "{reply}, {ask: true} or {close: true}, each with seen"); return p.body ? sharing(c, () => Share.talk(c.req.param("id"), c.req.param("talk"), p.body)) : p.refused!; });
+	app.post("/v1/share-asks/:id", async (c) => { const p = await bodyOf(c, ShareAskBody, "{allow}"); return p.body ? sharing(c, async () => Share.decide(c.req.param("id"), p.body.allow, await telling_())) : p.refused!; });
+	app.post("/v1/artifact-key-asks/:id", async (c) => { const p = await bodyOf(c, ShareAskBody, "{allow}"); return p.body ? sharing(c, async () => decideKey(c.req.param("id"), p.body.allow, await telling_())) : p.refused!; });
+	app.post("/v1/share-hosts/cloudflare", async (c) => { const p = await bodyOf(c, ShareHostBody, "{key} or {check: true}"); return p.body ? sharing(c, () => Share.host(p.body)) : p.refused!; });
+	app.delete("/v1/share-hosts/cloudflare", (c) => sharing(c, () => Share.unhost()));
 	app.post("/v1/connections/:id", async (c) => {
 		const id = c.req.param("id");
 		if (!Object.hasOwn(KINDS, id)) return err(c, 404, "not_found", `no connection "${id}"`);

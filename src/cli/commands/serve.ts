@@ -518,6 +518,8 @@ export async function serve(opts: { port: number; harnessSocket?: string }) {
     if (e instanceof HarnessSocketInUseError) { console.error(`${serveTag()} ${e.message}`); process.exit(1); }
     console.error(`${serveTag()} harness API failed to start: ${(e as Error).message}`);
   }
+  // Pages shared before stay as they are here (src/share).
+  try { (await import("../../share/service")).begin(); } catch (e) { console.error(`${serveTag()} shared pages: ${(e as Error).message}`); }
   // §5.5 start step 5: the daemon is up, with its final plugin list.
   if (H.hooks.listening("daemon.started")) {
     const { CAPABILITY_NAMES } = await import("../../api/contract");

@@ -1,11 +1,14 @@
 // Small changes asked for on the page: several at once, put together, with a stand-in for the person's Claude Code.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as Q from "../../src/artifacts/quick";
 import * as A from "../../src/artifacts/service";
 import * as S from "../../src/artifacts/store";
+
+// The first page here installs what pages are built with.
+setDefaultTimeout(120_000);
 
 mkdirSync(join(homedir(), ".cache"), { recursive: true });
 const root = mkdtempSync(join(homedir(), ".cache/capcomd-quick-")), home = join(root, ".capcomd"), bin = join(root, "bin");

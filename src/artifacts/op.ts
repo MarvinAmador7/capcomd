@@ -1,13 +1,18 @@
 // `capcomd artifact` as an agent calls it (src/subagents/rpc.ts): its answers and refusals, in its own words.
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import type { Answer } from "../vault/call";
 import { RelayError } from "../core/errors";
 import { client } from "../core/relay";
 import { ConnectionError } from "../connections/client";
 import { KINDS } from "../connections/store";
 import guide from "./guide.md.txt" with { type: "text" };
 import * as H from "./host";
+import * as P from "./keys";
 import * as A from "./service";
 import * as S from "./store";
+import { ask as askShare, ShareError } from "../share/service";
+import { VaultError } from "../vault/store";
 
 /** Where a run's artifacts belong: its project's folder. */
 export async function projectOf(runId: string): Promise<string | null> {
@@ -38,10 +43,17 @@ export async function artifactOp(runId: string, agentId: string, args: Record<st
 	try {
 		if (action === "list") return { artifacts: A.all().filter((a) => a.project === project).map(({ id, name, version, kind, changedAt, uses, problem }) => ({ id, name, version, kind, changedAt, uses: uses.map((u) => u.id), problem })), connections: Object.keys(KINDS).map((id) => ({ id, name: KINDS[id]!.name, allowed: A.allowed(id, project) })) };
 		if (action === "get") { const a = mine(args.id); has.set(`${agentId} ${a.id}`, a.current); return { id: a.id, name: a.name, version: a.current, files: filesOf(a.id, a.current) }; }
+		const key = !Object.hasOwn(KINDS, String(args.service ?? "")); // the name of a key the person saved
+		if (action === "connect" && key) {
+			const r = P.ask({ runId, agentId, project }, { key: String(args.service ?? ""), page: args.page, why: args.why });
+			return "allowed" in r ? { ...r, hint: `Go on: "needs": {"${r.key}": "key"} in artifact.json.` } : { ...r, hint: "The person sees it in the chat with a button. Say in one sentence what the page will show with it, then end your turn: their answer starts your next one. Use that name for the page." };
+		}
+		if (action === "read" && key) return { value: fit(await tried({ runId, agentId, project }, String(args.service ?? ""), args.tool, args.input)) };
 		if (action === "connect") {
 			const r = A.ask({ runId, agentId, agent: agentId, project }, String(args.service ?? ""), String(args.why ?? ""));
 			return "allowed" in r ? { allowed: true, hint: `Go on: capcomd artifact read ${args.service}` } : { ...r, hint: "The person sees it in the chat with a button. Say in one sentence what you'll make once it's connected, then end your turn: their answer starts your next one." };
 		}
+		if (action === "share") return { ...askShare({ runId, agentId, project }, mine(args.id).id, { people: [args.with ?? []].flat().map(String), anyone: args.anyone === true, why: args.why }), hint: "The person sees it in the chat with a button: only they can share it. Say in one sentence that it's ready to share, then end your turn: their answer starts your next one." };
 		if (action === "read") { const r = await A.readFrom(project, String(args.service ?? ""), args.tool ? String(args.tool) : undefined, args.input); return "tools" in r ? r : { value: fit(r.value) }; }
 		const { name: who, epoch } = await whoIs(runId, agentId);
 		if (action === "use") { const a = mine(args.id), r = await H.use(a.id, a.current, String(args.name ?? ""), args.input, { kind: "agent", name: who }); if ("error" in r) throw new RelayError("usage", r.error, "capcomd artifact get shows what it has."); return { value: fit(r.value) }; }
@@ -49,18 +61,28 @@ export async function artifactOp(runId: string, agentId: string, args: Record<st
 		if (action === "make") return await A.make({ runId, agentId, agent: who, project, epoch }, { files: args.files, ...(args.name ? { name: String(args.name) } : {}), ...(args.id ? { id: String(args.id) } : {}), ...(args.note ? { note: String(args.note) } : {}), had: (id) => has.get(`${agentId} ${id}`) ?? 0 });
 	} catch (e) {
 		if (e instanceof A.ArtifactError) throw new RelayError("usage", e.message, e.hint);
+		if (e instanceof VaultError) throw new RelayError("usage", e.message, e.hint || "capcomd artifact guide says how a page reads with a key.");
+		if (e instanceof ShareError) throw new RelayError("usage", e.message, "capcomd artifact share <id> --with ana@example.com --why \"…\"");
 		if (e instanceof ConnectionError) throw new RelayError("usage", e.message, e.code === "signin" ? `Ask the person to sign in again: capcomd artifact connect ${args.service ?? "zoho"} --why "…", then end your turn.` : "Check the tool's input with capcomd artifact read.");
 		throw e;
 	}
-	throw new RelayError("usage", `artifact ${action}?`, "guide | make | get | list | connect | read | use");
+	throw new RelayError("usage", `artifact ${action}?`, "guide | make | get | list | share | connect | read | use");
+}
+
+/** An agent tries a request as a page would make it. The vault already lets this project use the key. */
+async function tried(me: { runId: string; agentId: string; project: string }, name: string, url: unknown, input: unknown): Promise<unknown> {
+	if (!url) throw new VaultError("which address?", `capcomd artifact read ${name} https://…`);
+	const [{ vaultFor }, { find }] = await Promise.all([import("../vault/op"), import("../vault/keys")]), request = P.wanted("get", url, input), k = find(name, me.project);
+	const a = (await vaultFor({ ...me, who: () => whoIs(me.runId, me.agentId) }, { action: "call", name: k.id, request }, `artifact-read ${randomUUID()}`)) as Answer;
+	return P.got(a, k.name, new URL(request.url).hostname, request.method);
 }
 
 /** A person's answer to a connection reaches the agent that asked, and starts its next turn. */
 export const tell = async (runId: string, agentId: string, body: string, key: string) => { await client().scope.getOrCreate([runId]).sendMessage({ to: agentId, from: "operator", body, key, internal: true }); };
 
 /** A change too big for a quick one goes to whoever made it, as the person's own message in its thread. */
-export const hand = async (a: S.Artifact, c: { id: string; part: { where: string; words: string } | null; want: string }) => {
+export const hand = async (a: S.Artifact, c: { id: string; part: { where: string; words: string } | null; want: string; brief?: string }) => {
 	const v = a.versions.find((x) => x.n === a.current)!, words = (c.part?.words ?? "").replace(/[“”]/g, "'").slice(0, 80) || a.name;
 	const on = `on “${words}” in the artifact “${a.name}” (${a.id}${c.part ? `, ${c.part.where}` : ""}): `;
-	await client().scope.getOrCreate([v.runId]).sendMessage({ to: v.agentId, from: "operator", body: on + c.want, key: `artifact-change:${c.id}` });
+	await client().scope.getOrCreate([v.runId]).sendMessage({ to: v.agentId, from: "operator", body: c.brief ? `About the artifact “${a.name}” (${a.id}): ${c.brief}` : on + c.want, key: `artifact-change:${c.id}` });
 };

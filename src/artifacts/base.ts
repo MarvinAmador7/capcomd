@@ -79,7 +79,7 @@ export function build(source: string, out: string, env: Env = process.env): Prom
 		rmSync(tmp, { recursive: true, force: true });
 		rmSync(join(out, ".vite"), { recursive: true, force: true });
 		// What runs it goes with it: a newer capcomd still opens it.
-		if (r.code === 0) runnerOf(out);
+		if (r.code === 0) { runnerOf(out); writeFileSync(join(out, ".base"), HASH); }
 		return r.code === 0 && existsSync(join(out, "server/server.js")) ? { ok: true as const } : { ok: false as const, error: r.out.replaceAll(source, "").replaceAll(dir, "").slice(-3000) };
 	};
 	const mine = last.then(go, go);

@@ -10,6 +10,15 @@ You write a few files, capcomd does the rest. Never mention files, servers, buil
 **artifact.json** what it is called and what it needs:
     { "name": "Open deals", "needs": { "zoho": true, "data": true } }
 `zoho`: Zoho CRM, read only. `data`: it remembers things. Leave out what it doesn't use.
+`"stripe": "key"`: it reads a service with a key the person saved (`capcomd vault list` has the names). A view then does
+    run: async (_, { stripe }) => {
+      const { data: charges } = await stripe.get('https://api.stripe.com/v1/charges?limit=20')
+      return { total: charges.reduce((n, c) => n + c.amount, 0) / 100 }
+    }
+`get(url, { headers, auth })` gives the JSON back, already read, or the text; `head` gives { status, headers }. A failed one
+throws: the page keeps its last values and says why. capcomd adds the key: `auth` is where it goes, bearer unless you say
+basic, basic:<user>, header:<Name> or query:<name>. Only GET and HEAD, only to the key's own sites, up to 150,000 characters
+an answer. A service whose reads need POST (GraphQL, most searches) isn't supported: say so, don't work around it.
 
 **actions.ts** what it shows and does. Runs apart from the page; the only place that reaches anything:
     import { action, view, z } from 'capcomd/artifact'
@@ -51,7 +60,12 @@ nothing to show.
 ## The steps
 1. If it needs a connection: `capcomd artifact connect zoho --why "Reads your deals to add them up"`. When it answers
    `asked`, say in one sentence what you'll show once it's connected, and end your turn. You go on when they answer.
-2. `capcomd artifact read zoho` lists what can be read. Try a tool before you build on it, and look at its real fields:
+   For a key: `capcomd artifact connect stripe --page "Open deals" --why "Adds up this week's charges"`, the same way. The
+   person allows that page, so make it under that name (for one that exists, --page is its id). No such key yet: ask for it
+   first with `capcomd vault ask` (`capcomd vault guide`).
+2. For a key, try the request: `capcomd artifact read stripe 'https://api.stripe.com/v1/charges?limit=2'` (--args
+   '{"auth": "basic"}' for another way to send the key). `capcomd artifact read zoho` lists what can be read there.
+   Try each before you build on it, and look at its real fields:
    `capcomd artifact read zoho <tool> --args '{"module":"Deals"}'`. Only reading is possible: never promise to change it.
 3. `capcomd artifact make <folder>` (keep the folder outside the project), or the tool with `files: [{path, text}]`. It is
    built and tried: the answer says what went wrong, or what each view returned. Compare that with what they asked for.
@@ -59,3 +73,6 @@ nothing to show.
 To change one: `capcomd artifact get <id> <folder>` gives its files; make it again with `--id <id> --note "<what changed>"`.
 What it remembers stays. `capcomd artifact list` shows the project's; `capcomd artifact use <id> <name> --args '{…}'` runs one
 of its views or actions as you.
+When they want somebody else to have it: `capcomd artifact share <id> --with ana@example.com --why "Ana asked for the deals"`
+(`--anyone`: whoever has the link). Only the person can share it: say in one sentence that it's ready, and end your turn. You
+go on when they answer. People see the page as it is and can't use its actions.

@@ -75,6 +75,7 @@ export async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<RpcRe
     if (req.op === "vault" && req.args?.action === "save") args.value = req.args.value;
     // A request that would go out changed is not sent: what was taken out may be what the service needs.
     if (req.op === "vault" && req.args?.action === "call" && JSON.stringify(args.request) !== JSON.stringify(req.args.request)) throw new RelayError("usage", "that request has a key or token written in it", "Leave it out: --auth puts the key in. For one a service gave you, keep it with capcomd vault save and use it by name.");
+    if (req.op === "artifact" && req.args?.action === "read" && JSON.stringify(args) !== JSON.stringify(req.args)) throw new RelayError("usage", "that request has a key or token written in it", "Leave it out: capcomd puts the key in.");
     let result = await dispatch(claims, req.op as Op, args, id, { ...ctx, holdMs });
     const js = JSON.stringify(result ?? null);
     const bytes = Buffer.byteLength(js);

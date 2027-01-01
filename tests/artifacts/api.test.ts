@@ -1,5 +1,5 @@
 // The app's side of artifacts: listing, opening, changing and connecting over the daemon's API.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,9 @@ import { addClient, loadClients } from "../../src/api/clients";
 import { harnessApp } from "../../src/api/server";
 import { memorySource } from "../../src/api/source";
 import { harnessState } from "../../src/api/state";
+
+// The first page here installs what pages are built with.
+setDefaultTimeout(120_000);
 
 const home = mkdtempSync(join(tmpdir(), "capcomd-artifacts-api-")), before = { h: process.env.CAPCOMD_HOME, l: process.env.CAPCOMD_CONNECTION_LOCAL }, zoho = fakeZoho();
 const clients = join(home, "clients.json"), full = addClient("app", ["read", "steer", "approve", "configure"], clients).token, some = addClient("other", ["read", "steer"], clients).token;

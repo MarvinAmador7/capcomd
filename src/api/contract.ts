@@ -35,7 +35,7 @@ export const Scope = z.string().regex(/^(daemon|prj-[A-Za-z0-9_-]+|run-[A-Za-z0-
 
 /** Every non-2xx response. Switch on `code`. */
 export const ApiError = z.looseObject({
-	code: z.enum(["unauthorized", "forbidden", "not_found", "already_decided", "idempotency_conflict", "conflict", "stopped", "archived", "invalid", "internal", "unavailable", "timeout"])
+	code: z.enum(["unauthorized", "forbidden", "not_found", "already_decided", "idempotency_conflict", "conflict", "host_needed", "stopped", "archived", "invalid", "internal", "unavailable", "timeout"])
 		.describe("archived (409, capability runs.archive): a message to an agent of an archived run; the message says so (\"… is archived · restore to continue\"): offer Restore (POST /v1/runs/{runId}/restore). stopped (409, capability runs.goal_branch): POST /v1/runs/{runId}/pull-request on a run whose planner stopped before it finished; the message is the question to ask the person, and the body `{\"stopped\": true}` opens it once they agree. conflict (409): the run or agent is in a state the action can't apply to (nothing to pause, resume or cancel; a run to archive whose agents still work), or a machine changed since it was read, or a folder's origin changed since it was inspected (POST /v1/projects), or a folder is already a git checkout or already has an origin (capability projects.git), or a repository name is taken on GitHub (POST /v1/projects/publish, `field` name), or a profile changed since it was read (PUT /v1/profiles/{name}, capability profiles.edit: `rev` is its current one). unavailable (503, capability sandboxes.actions): a provider didn't answer during an action; (capability projects.git) the GitHub CLI couldn't publish. timeout (504, capability plugins.routes): a plugin's route under /v1/x/ didn't answer within its deadline (30 s); invalid is also 413 there, a body over 1 MiB. Treat a code you don't know as a generic error"),
 	message: z.string(),
 	decision: z.lazy(() => Decision).optional().describe("409 already_decided: the existing decision"),
@@ -962,12 +962,44 @@ export const ArtifactChange = z.object({
 	says: z.string().nullable().describe("What is being done, then what was, in a few words"),
 	ask: z.object({ question: z.string(), answers: z.array(z.string()) }).nullable(), version: z.number().int().nullable().describe("The version it is in"), endedAt: z.string().nullable(),
 }).describe("A small change asked for on the page itself: several run at once, each lands when it is ready. A done one is listed for ten minutes");
-export const Artifacts = z.object({ changes: z.array(ArtifactChange), artifacts: z.array(Artifact), deleted: z.array(Artifact).describe("Deleted in the last 30 days, the last one first"), asks: z.array(ConnectionAsk), connections: z.array(Connection) });
+// Sharing one (src/share).
+const TalkPart = z.object({ where: z.string(), words: z.string() }).nullable().describe("The part it is about; null: the whole page");
+export const ArtifactShare = z.object({
+	artifactId: z.string(), url: z.string().nullable().describe("The link; null until it is up"),
+	state: z.enum(["starting", "on", "stopping", "failed"]), problem: z.object({ code: z.enum(["key", "signin", "away", "limit", "failed"]), message: z.string() }).nullable(),
+	access: z.enum(["people", "anyone"]).describe("people: those named, by a code sent to their email; anyone: whoever has the link, only to look"),
+	people: z.array(z.object({ email: z.string(), openedAt: Timestamp.nullable(), here: z.boolean().describe("Has it open now") })),
+	opens: z.number().int(), fresh: z.enum(["awake", "always"]), updates: z.enum(["now", "ask"]).describe("now: a change goes out once it is made; ask: when the person says so"),
+	version: z.number().int().nullable().describe("The version people see"), behind: z.boolean().describe("A newer version waits for the person"),
+	held: z.array(z.object({ id: z.string(), name: z.string() })).describe("Services the newer version reads that these people haven't been shown: it waits until the person says yes"),
+	sentAt: Timestamp.nullable().describe("When fresh values last reached it"),
+});
+export const ArtifactShareAsk = z.object({ id: z.string(), artifactId: z.string(), runId: z.string(), agentId: z.string(), project: z.string(), access: z.enum(["people", "anyone"]), people: z.array(z.string()), why: z.string(), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]) }).describe("An agent asks to share a page: only a person can");
+export const ArtifactTalk = z.object({
+	id: z.string(), artifactId: z.string(), part: TalkPart, at: Timestamp.describe("When it last moved"),
+	state: z.enum(["new", "waiting", "working", "asking", "done", "failed", "closed"]).describe("new: a visitor wrote last; waiting: the person did; working: an agent is on it; asking: it wants an answer to the last thing it said; done: its change is in the page; failed: it couldn't; closed: somebody pressed Done, and it can be opened again"),
+	messages: z.array(z.object({ from: z.enum(["visitor", "owner", "agent"]), name: z.string(), email: z.string().optional(), text: z.string().describe("x-untrusted"), at: Timestamp })),
+	changeId: z.string().nullable().describe("The change an agent is making for it"),
+	ask: z.object({ answers: z.array(z.string()), to: z.object({ email: z.string(), name: z.string() }).nullable().describe("The visitor the person lets answer; null: it waits for the person") }).nullable().describe("With `asking`: the answers the agent offers"),
+	closedBy: z.string().nullable().describe("Who pressed Done"), more: z.boolean().describe("A visitor wrote while an agent was on it, and the person hasn't answered that"),
+	changes: z.array(z.object({ version: z.number().int(), was: z.number().int().nullable().describe("The version before it"), at: Timestamp })).describe("What came of it: the versions its changes are in"),
+}).describe("A conversation about a part of a shared page. Everybody the page is shared with sees it, without addresses. No agent sees it until the person asks one");
+export const ShareHost = z.object({ id: z.literal("cloudflare"), name: z.string(), state: z.enum(["off", "needs-signin", "on"]).describe("needs-signin: connected, but its sign-in for visitors is off"), account: z.string().nullable(), keyUrl: z.string().describe("Where a person makes the key, filled in"), signinUrl: z.string().nullable(), problem: z.string().nullable() });
+export const ArtifactKeyAsk = z.object({ id: z.string(), key: z.string().describe("The key's id"), keyName: z.string(), page: z.string().describe("The page's name"), artifactId: z.string().nullable().describe("null: it isn't made yet"), runId: z.string(), agentId: z.string(), project: z.string(), why: z.string(), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]) }).describe("An agent asks that a page may read a service with a key the person saved");
+export const ArtifactShareBody = z.object({ access: z.enum(["people", "anyone"]).optional(), people: z.array(z.string().trim().toLowerCase().email()).max(50).optional(), fresh: z.enum(["awake", "always"]).optional(), updates: z.enum(["now", "ask"]).optional() }).strict();
+export const ArtifactShareUpdateBody = z.object({ show: z.boolean().optional().describe("For a newer version that reads a new service: true shows it, false keeps the older one"), held: z.array(z.string()).optional().describe("With `show`: the ids of the services (`held`) the person read about. One that came since keeps waiting") }).strict().refine((b) => b.show === undefined || !!b.held, "show needs held");
+export const ShareAskBody = z.object({ allow: z.boolean() }).strict();
+const Seen = z.number().int().nonnegative().describe("How many of its messages the person has read; 409 when there are more");
+export const ArtifactTalkBody = z.union([z.object({ reply: z.string().trim().min(1).max(2000), seen: Seen }).strict(), z.object({ ask: z.literal(true), seen: Seen }).strict(), z.object({ answer: z.string().trim().min(1).max(2000), seen: Seen }).strict(), z.object({ pass: z.literal(true), seen: Seen }).strict(), z.object({ close: z.literal(true), seen: Seen }).strict(), z.object({ open: z.literal(true), seen: Seen }).strict()]).describe("reply: write in it; ask: hand it to the agent that made the page; answer: what the agent asked; pass: let the visitor pick one of its answers; close: done with it; open: open it again");
+export const ShareHostBody = z.union([z.object({ key: z.string().trim().min(10).max(400) }).strict(), z.object({ check: z.literal(true) }).strict()]);
+export const Artifacts = z.object({
+	shares: z.array(ArtifactShare), shareAsks: z.array(ArtifactShareAsk), talks: z.array(ArtifactTalk).describe("Open ones, and the last few hundred that are closed"), hosts: z.array(ShareHost), keyAsks: z.array(ArtifactKeyAsk),
+	changes: z.array(ArtifactChange), artifacts: z.array(Artifact), deleted: z.array(Artifact).describe("Deleted in the last 30 days, the last one first"), asks: z.array(ConnectionAsk), connections: z.array(Connection) });
 export const ArtifactsQuery = z.object({ repo: z.string().optional().describe("Only this project's"), runId: z.string().optional().describe("Only this thread's requests") });
 export const ArtifactPatch = z.object({ version: z.number().int().positive().optional().describe("Make this version the one people open"), off: z.array(z.string()).optional().describe("The services it may not read"), clear: z.literal(true).optional().describe("Forget what it remembers") }).strict();
 export const ArtifactOpenBody = z.object({ version: z.number().int().positive().optional(), seen: z.literal(true).optional().describe("A person has it in front of them: `seen` says so from now on"), brief: z.literal(true).optional().describe("Only for a look, such as a picture: it closes soon after") }).strict();
 export const ArtifactChangeBody = z.object({ part: z.object({ where: z.string().min(1).max(1000), words: z.string().max(400) }).optional().describe("The part pressed: a CSS selector in the page, and its words"), want: z.string().trim().min(1).max(4000), after: z.string().optional().describe("The change this one corrects: \"not quite\"") }).strict();
-export const ArtifactAnswerBody = z.object({ answer: z.string().trim().min(1).max(4000) }).strict();
+export const ArtifactAnswerBody = z.union([z.object({ answer: z.string().trim().min(1).max(4000) }).strict(), z.object({ again: z.literal(true).describe("Try one that failed again, as it was asked") }).strict()]);
 export const ConnectionAskBody = z.object({ allow: z.boolean(), url: z.string().max(4000).optional().describe("The service's link, when it isn't known") }).strict();
 export const ConnectionBody = z.object({ action: z.enum(["connect", "cancel"]), url: z.string().max(4000).optional() }).strict();
 const ARTIFACTS_DOC = "Capability artifacts. What agents made to be opened and used (a page, a dashboard, a small tool), oldest first, the services they read and the agents' requests to read one. An artifact belongs to a project, not to its repository.";
@@ -2047,12 +2079,27 @@ export const contract = {
 			.input(z.object({ artifactId: z.string() })).output(Artifact),
 		change: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/changes", inputStructure: "detailed", description: "Ask for a small change of a part of an artifact. It gets a helper of its own (the person's Claude Code or Codex on this machine) and lands as a new version, usually in seconds; ask for others meanwhile. GET /v1/artifacts `changes` follows them. Needs the configure scope." })
 			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactChangeBody })).output(ArtifactChange),
-		answer: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/changes/{changeId}", inputStructure: "detailed", description: "Answer what a change asked. Needs the configure scope." })
+		answer: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/changes/{changeId}", inputStructure: "detailed", description: "Answer what a change asked, or try one that failed again. Needs the configure scope." })
 			.input(z.object({ params: z.object({ artifactId: z.string(), changeId: z.string() }), body: ArtifactAnswerBody })).output(ArtifactChange),
 		stop: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}/changes/{changeId}", description: "Stop one change, or put away one that is over. The others go on. Needs the configure scope." })
 			.input(z.object({ artifactId: z.string(), changeId: z.string() })).output(z.object({ stopped: z.boolean() })),
 		remove: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}", description: "Delete an artifact. It can be put back for 30 days (GET /v1/artifacts `deleted`, POST …/restore); then every version and what it remembers is gone. Needs the configure scope." })
 			.input(z.object({ artifactId: z.string() })).output(z.object({ deleted: z.boolean() })),
+		share: oc.route({ method: "PUT", path: "/v1/artifacts/{artifactId}/share", inputStructure: "detailed", description: "Share an artifact, or change who may open it: it goes up in the person's own Cloudflare and `shares` in GET /v1/artifacts follows it. What is left out stays as it was; at first: people, awake, now. 409 `host_needed`: Cloudflare isn't connected, or its sign-in is off. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactShareBody })).output(ArtifactShare),
+		sendShare: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/share/update", inputStructure: "detailed", description: "Send the newest version to the people it is shared with, or say whether they may see the service it now reads. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactShareUpdateBody })).output(ArtifactShare),
+		unshare: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}/share", description: "Stop sharing: nobody can open it any more, and what was made in Cloudflare is taken away. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string() })).output(z.object({ stopped: z.boolean() })),
+		talk: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/talks/{talkId}", inputStructure: "detailed", description: "Answer what somebody wrote on a shared page, hand it to the agent that made the page, or close it. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string(), talkId: z.string() }), body: ArtifactTalkBody })).output(ArtifactTalk),
+		answerShare: oc.route({ method: "POST", path: "/v1/share-asks/{askId}", inputStructure: "detailed", description: "An agent's request to share a page: share it, or not. The agent goes on once it is answered. Needs the configure scope." })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: ShareAskBody })).output(ArtifactShareAsk),
+		answerKey: oc.route({ method: "POST", path: "/v1/artifact-key-asks/{askId}", inputStructure: "detailed", description: "An agent's request that a page may read a service with a saved key: allow it or not. The page can only read. Needs the configure scope." })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: ShareAskBody })).output(ArtifactKeyAsk),
+		connectHost: oc.route({ method: "POST", path: "/v1/share-hosts/cloudflare", inputStructure: "detailed", description: "Connect the person's Cloudflare with the key they made there (kept sealed on this machine), or check again whether its sign-in is on. Needs the configure scope." })
+			.input(z.object({ body: ShareHostBody })).output(ShareHost),
+		disconnectHost: oc.route({ method: "DELETE", path: "/v1/share-hosts/cloudflare", description: "Forget the Cloudflare key. 409 `conflict` while a page is still shared. Needs the configure scope." }).output(ShareHost),
 	},
 	connections: {
 		change: oc.route({ method: "POST", path: "/v1/connections/{connection}", inputStructure: "detailed", description: `${CONNECTION_DOC} Needs the configure scope.` })
