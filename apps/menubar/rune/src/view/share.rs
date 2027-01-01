@@ -1473,14 +1473,17 @@ pub(super) fn cards(
     let shares = (s.sharing.asks.iter().filter(mine)).map(|a| (place(a), share_ask(s, a)));
     let keys = (s.sharing.key_asks.iter().filter(mine)).map(|a| (place(a), key_ask(s, a)));
     let mut out: Vec<_> = shares.chain(keys).collect();
-    // What was changed on a page for somebody, where it happened in the thread of whoever made the page.
+    // What an agent did on a page for somebody, where it happened in the thread of whoever made the page.
     let mut lines: Vec<(usize, &str, Vec<&Value>)> = vec![];
     let mut came: Vec<_> = (s.sharing.talks.iter())
         .filter_map(|t| {
             let a = s.artifact(field(t, "artifactId"));
-            let at = rows(&t["changes"])
-                .iter()
-                .filter_map(|c| steps::millis(field(c, "at")))
+            // From when its agent was first on it, where its last change or word is.
+            let said = rows(&t["messages"]);
+            let spoke = said.iter().rfind(|m| field(m, "from") == "agent");
+            let busy = said.last().filter(|_| field(t, "state") == "working");
+            let at = (rows(&t["changes"]).iter().chain(spoke).chain(busy))
+                .filter_map(|v| steps::millis(field(v, "at")))
                 .max()?;
             (mine(&a) && !a.is_null()).then_some((at, t))
         })
@@ -1540,7 +1543,7 @@ fn came_line(key: String, face: El, title: String, about: String) -> El {
     .continuous_corners()
     .fill(veil(0.05))
 }
-/// What somebody asked for on a page, and that it is in it.
+/// What somebody asked for on a page, and how it stands.
 fn changed_line(s: &State, t: &Value) -> El {
     let id = field(t, "id").to_owned();
     let all = rows(&t["messages"]);
@@ -1549,15 +1552,27 @@ fn changed_line(s: &State, t: &Value) -> El {
         .find(|m| field(m, "from") == "visitor")
         .or(all.first());
     let (email, words) = asked.map_or_else(Default::default, |m| (by(m), plain(field(m, "text"))));
-    let agent = all
-        .iter()
-        .rfind(|m| field(m, "from") == "agent")
-        .map_or("Somebody", |m| field(m, "name"));
+    let last = all.iter().rfind(|m| field(m, "from") == "agent");
+    let maker = s.agent_of(field(t, "artifactId"));
+    let agent = match (last, who(&maker)) {
+        (Some(m), _) => plain(field(m, "name")),
+        (None, "") => "Somebody".into(),
+        (None, n) => n.to_owned(),
+    };
+    let came = match field(t, "state") {
+        "working" => format!("{agent} is on it"),
+        "asking" => format!("{agent} has a question"),
+        "failed" => format!("{agent} couldn’t do it"),
+        _ if !rows(&t["changes"]).is_empty() => format!("{agent} changed it"),
+        _ => format!(
+            "{agent}: {}",
+            last.map_or(String::new(), |m| plain(field(m, "text")))
+        ),
+    };
     let about = format!(
-        "{}, on {} · {} changed it",
+        "{}, on {} · {came}",
         first(&email),
-        name(s.artifact(field(t, "artifactId"))),
-        plain(agent)
+        name(s.artifact(field(t, "artifactId")))
     );
     came_line(format!("talk-came-{id}"), person(&email, 26.), words, about)
         .on_press(move |s: &mut State| s.open_talk(&id))
@@ -1580,7 +1595,7 @@ fn more_changes(s: &State, of: &str, talks: &[&Value]) -> El {
     came_line(
         format!("talk-more-{}", field(talks[0], "id")),
         heap(&who[..who.len().min(2)], 24., 0x2b2b2d),
-        format!("{n} more changes asked on {}", name(s.artifact(of))),
+        format!("{n} more asked on {}", name(s.artifact(of))),
         names(&who),
     )
     .on_press(move |s: &mut State| {

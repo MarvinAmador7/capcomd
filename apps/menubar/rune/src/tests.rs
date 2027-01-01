@@ -6619,6 +6619,33 @@ fn what_was_changed_for_somebody_is_in_the_thread() {
     let (mut rt, _rx) = staged("talk-lines");
     assert!(shows(&rt, "Can we make them green?"));
     assert!(shows(&rt, "Ana, on Open deals · Selene changed it"));
+    for (state, words) in [
+        ("working", "Ana, on Open deals · Selene is on it"),
+        ("asking", "Ana, on Open deals · Selene has a question"),
+        ("failed", "Ana, on Open deals · Selene couldn’t do it"),
+    ] {
+        rt.update(|s, _| s.sharing.talks[0]["state"] = json!(state));
+        settle(&mut rt);
+        assert!(shows(&rt, words), "{words}")
+    }
+    // One from before its changes were kept says what was answered; one no agent was asked about isn't here.
+    rt.update(|s, _| {
+        s.sharing.talks[0]["state"] = json!("closed");
+        s.sharing.talks[0]["changes"] = json!(null)
+    });
+    settle(&mut rt);
+    assert!(shows(
+        &rt,
+        "Ana, on Open deals · Selene: All three are green now."
+    ));
+    let mut words = rt.state.sharing.talks[0].clone();
+    rt.update(|s, _| {
+        s.sharing.talks[0]["messages"].as_array_mut().unwrap().pop();
+    });
+    settle(&mut rt);
+    assert!(!shows(&rt, "Can we make them green?"));
+    words["state"] = json!("done");
+    rt.update(|s, _| s.sharing.talks[0] = words);
     rt.update(|s, _| {
         let t = s.sharing.talks[0].clone();
         for i in 2..6 {
@@ -6628,7 +6655,7 @@ fn what_was_changed_for_somebody_is_in_the_thread() {
         }
     });
     settle(&mut rt);
-    assert!(shows(&rt, "4 more changes asked on Open deals"));
+    assert!(shows(&rt, "4 more asked on Open deals"));
     press(&mut rt, "talk-came-tlk-5");
     let d = rt.state.artifacts.desk.as_ref().unwrap();
     assert_eq!(d.talk.as_deref(), Some("tlk-5"));
