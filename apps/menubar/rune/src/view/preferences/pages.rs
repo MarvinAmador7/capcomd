@@ -652,7 +652,7 @@ fn keys(s: &State) -> Vec<Group> {
     let mut out = vec![Group::new("Keys", all).note(
         "Agents use these by name and don’t see them. Other programs on this Mac could still read them, so save limited keys that are easy to replace.",
     )];
-    let on: Vec<Row> = (s.artifacts.connections.iter())
+    let mut on: Vec<Row> = (s.artifacts.connections.iter())
         .filter(|c| c["known"] == true)
         .map(|c| {
             let id = field(c, "id").to_owned();
@@ -674,6 +674,46 @@ fn keys(s: &State) -> Vec<Group> {
                 )
         })
         .collect();
+    if let Some(h) = share::host_now(s) {
+        let (tone, state) = match h.state {
+            "on" => (Tone::Good, "Connected"),
+            "needs-signin" => (Tone::Look, "Sign-in is off"),
+            _ => (Tone::Look, "Not connected"),
+        };
+        let open = share::host_open(s);
+        let help = match (h.problem, h.account) {
+            (p, _) if !p.is_empty() && !open => p.to_owned(),
+            (_, "") => "Where shared pages live".into(),
+            (_, a) => format!("{a}, where shared pages live"),
+        };
+        let mut row = Row::new("service-cloudflare", "Cloudflare")
+            .help(help)
+            .words("share sharing pages account")
+            .status(tone, state)
+            .locked(!s.online);
+        if h.state != "on" && !open {
+            let does = if h.state == "off" {
+                "Connect…"
+            } else {
+                "Fix…"
+            };
+            row = row.press(Press::new("service-on-cloudflare", does, |s| s.mend_host()).main(true))
+        }
+        on.push(
+            row.press(
+                Press::new("service-off-cloudflare", "Disconnect…", |s| {
+                    s.disconnect_host()
+                })
+                .sure("Forget the Cloudflare key? Sharing a page asks for one again."),
+            ),
+        );
+        if open && s.settings_query.text.trim().is_empty() {
+            on.push(Row {
+                kind: Kind::Cloudflare,
+                ..Row::new("service-cloudflare-more", "Cloudflare")
+            })
+        }
+    }
     if !on.is_empty() {
         out.push(Group::new("Connections", on))
     }

@@ -11,7 +11,7 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSDate, NSDateFormatter, NSDateFormatterStyle, NSDictionary, NSError, NSObject,
+    NSDate, NSDateFormatter, NSDateFormatterStyle, NSDictionary, NSError, NSFullUserName, NSObject,
     NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 use objc2_web_kit::{
@@ -63,6 +63,21 @@ pub enum Did {
     Answer(String, String),
     Stop(String),
     Again(String),
+    /// An answer to what somebody wrote on a shared page, and one not sent yet.
+    Reply(String, String),
+    Replying(String, String),
+    /// Hand what was said to the agent, stop it, be done with it, or take it up again.
+    Hand(String),
+    Halt(String),
+    Close(String),
+    Reopen(String),
+    /// Answer what the agent asks, or let the visitor answer it.
+    Pick(String, String),
+    Pass(String),
+    /// See the page as it was before a conversation changed it, or as it is now.
+    Was(String),
+    /// The conversation that is open on the page now.
+    Talk(Option<String>),
     /// Escape while pointing.
     Left,
 }
@@ -85,7 +100,11 @@ fn origin(url: &str) -> &str {
 }
 
 const FILE: &str = include_str!("file.js");
-const WORK: &str = include_str!("work.js");
+/// The conversations on a page are drawn by the same script here and for the people it is shared with.
+const WORK: &str = concat!(
+    include_str!("../../../../../src/share/worker/talks.js.txt"),
+    include_str!("work.js")
+);
 const REST: &str = include_str!("rest.js");
 
 /// Our scripts run in a world of their own: the page has none of their values, can't change what they use, and has no
@@ -375,6 +394,10 @@ pub fn load(path: &std::path::Path) -> Option<Raster> {
     let file = NSString::from_str(path.to_str()?);
     raster(&*NSImage::initWithContentsOfFile(NSImage::alloc(), &file)?)
 }
+/// What the person calls themselves on this Mac.
+pub fn me() -> String {
+    NSFullUserName().to_string()
+}
 /// The year it is on the person's Mac.
 pub fn year(ms: i64) -> String {
     let form = NSDateFormatter::new();
@@ -465,6 +488,16 @@ fn did(rest: &str) -> Option<Did> {
         "answer" => Did::Answer(after?, want),
         "stop" => Did::Stop(after?),
         "again" => Did::Again(after?),
+        "reply" if !want.trim().is_empty() => Did::Reply(after?, want),
+        "replying" => Did::Replying(after?, want),
+        "hand" => Did::Hand(after?),
+        "halt" => Did::Halt(after?),
+        "close" => Did::Close(after?),
+        "reopen" => Did::Reopen(after?),
+        "pick" if !want.trim().is_empty() => Did::Pick(after?, want),
+        "pass" => Did::Pass(after?),
+        "was" => Did::Was(after?),
+        "talk" => Did::Talk(after),
         "left" => Did::Left,
         _ => return None,
     })
@@ -502,6 +535,26 @@ mod tests {
             }))
         );
         assert_eq!(did("ask\u{1f}\u{1f} \u{1f}\u{1f}"), None);
+        assert_eq!(
+            did("reply\u{1f}tlk-1\u{1f}This year?\u{1f}\u{1f}"),
+            Some(Said::Did(Did::Reply("tlk-1".into(), "This year?".into())))
+        );
+        assert_eq!(
+            did("hand\u{1f}tlk-1\u{1f}\u{1f}\u{1f}"),
+            Some(Said::Did(Did::Hand("tlk-1".into())))
+        );
+        assert_eq!(did("hand\u{1f}\u{1f}\u{1f}\u{1f}"), None);
+        assert_eq!(
+            did("pick\u{1f}tlk-1\u{1f}A softer green\u{1f}\u{1f}"),
+            Some(Said::Did(Did::Pick(
+                "tlk-1".into(),
+                "A softer green".into()
+            )))
+        );
+        assert_eq!(
+            did("talk\u{1f}\u{1f}\u{1f}\u{1f}"),
+            Some(Said::Did(Did::Talk(None)))
+        );
         let far = "div > ".repeat(200);
         assert_eq!(
             did(&format!("ask\u{1f}\u{1f}Red\u{1f}{far}p\u{1f}Hi")),

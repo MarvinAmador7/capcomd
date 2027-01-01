@@ -125,6 +125,21 @@ pub const ALL: &[Scene] = &[
         s.vault.keys.clear();
         s.artifacts.connections.clear()
     }),
+    ("cloudflare-on", |s| cloudflare_settings(s, "on")),
+    ("cloudflare-shared", |s| {
+        cloudflare_settings(s, "on");
+        s.sharing.all = vec![shared(&[("ana@atlas.co", Some(70), false)])];
+        s.sharing.wrong.insert(
+            "unhost".into(),
+            "A page is still shared there. Stop sharing it first.".into(),
+        );
+    }),
+    ("cloudflare-out", |s| cloudflare_settings(s, "off")),
+    ("cloudflare-again", |s| {
+        cloudflare_settings(s, "off");
+        s.sharing.want = Some(crate::view::share::Want::Settings);
+        s.sharing.pasting = true
+    }),
     ("vault-keys-add", |s| {
         vault_settings(s);
         s.vault.adding = Some(Default::default())
@@ -150,6 +165,113 @@ pub const ALL: &[Scene] = &[
     ("artifact-broken", |s| {
         artifact_open(s);
         artifact_problem(s, "broken", "Zoho renamed a field it reads.", true)
+    }),
+    ("share-new", |s| share_panel(s, Value::Null)),
+    ("share-typed", |s| {
+        share_panel(s, Value::Null);
+        typed(s, "ana@atlas.co")
+    }),
+    ("share-connect", |s| share_step(s, "off")),
+    ("share-key", |s| {
+        share_step(s, "off");
+        s.sharing.pasting = true
+    }),
+    ("share-key-wrong", |s| {
+        share_step(s, "off");
+        s.sharing.pasting = true;
+        s.sharing.wrong.insert(
+            "host".into(),
+            "Cloudflare didn’t take that key. Copy it again.".into(),
+        );
+    }),
+    ("share-signin", |s| share_step(s, "needs-signin")),
+    ("share-going", |s| {
+        share_panel(s, shared(&[("ana@atlas.co", None, false)]));
+        s.sharing.all[0]["state"] = json!("starting")
+    }),
+    ("share-on", |s| {
+        share_panel(s, shared(&[("ana@atlas.co", Some(1), true)]))
+    }),
+    ("share-many", |s| {
+        share_panel(
+            s,
+            shared(&[
+                ("ana@atlas.co", Some(70), false),
+                ("leo@atlas.co", None, false),
+            ]),
+        );
+        s.sharing.all[0]["updates"] = json!("ask");
+        s.sharing.all[0]["behind"] = json!(true)
+    }),
+    ("share-crowd", |s| {
+        let all: Vec<String> = (0..14).map(|n| format!("person{n}@atlas.co")).collect();
+        let all: Vec<_> = all.iter().map(|e| (e.as_str(), Some(500), false)).collect();
+        share_panel(s, shared(&all))
+    }),
+    ("share-anyone", |s| {
+        share_panel(s, shared(&[]));
+        s.sharing.all[0]["access"] = json!("anyone")
+    }),
+    ("share-opened", |s| {
+        share_panel(s, shared(&[]));
+        s.sharing.all[0]["access"] = json!("anyone");
+        s.sharing.all[0]["opens"] = json!(214)
+    }),
+    ("share-held", |s| {
+        share_held(s);
+        share_sheet(s)
+    }),
+    ("share-band", share_held),
+    ("share-stop", |s| {
+        share_panel(
+            s,
+            shared(&[("ana@atlas.co", None, false), ("leo@atlas.co", None, false)]),
+        );
+        s.sure = Some("share-stop".into())
+    }),
+    ("share-failed", |s| {
+        share_panel(s, shared(&[("ana@atlas.co", Some(70), false)]));
+        s.sharing.all[0]["problem"] = json!({"code":"key","message":""})
+    }),
+    ("share-ask", |s| share_ask(s, "people")),
+    ("share-ask-link", |s| share_ask(s, "anyone")),
+    ("share-ask-connect", |s| {
+        share_ask(s, "people");
+        s.sharing.hosts = vec![host("off")];
+        s.sharing.want = Some(crate::view::share::Want::Ask("sha-1".into()))
+    }),
+    ("share-ask-done", |s| {
+        share_ask(s, "people");
+        s.sharing.asks[0]["state"] = json!("allowed")
+    }),
+    ("page-key-ask", page_key_ask),
+    ("page-key-out", |s| {
+        page_key_ask(s);
+        s.sharing.key_asks.clear();
+        s.open_artifact("art-1");
+        s.artifacts.all[1]["uses"] = json!([{"id":"zoho","name":"Zoho CRM","on":true},{"id":"stripe","name":"Stripe","on":true}]);
+        s.artifacts.all[1]["problem"] = json!({"code":"signin","message":"Stripe refused the key. Replace it in Settings, Keys.","missing":false})
+    }),
+    ("share-stuck", |s| {
+        share_panel(s, shared(&[("ana@atlas.co", Some(70), false)]));
+        s.sharing.all[0]["state"] = json!("stopping");
+        s.sharing.all[0]["problem"] = json!({"code":"away","message":"It couldn’t be taken away yet, so people may still open it. capcomd keeps trying. Cloudflare didn't answer."})
+    }),
+    ("library-talks", library_talks),
+    ("talk-lines", talk_lines),
+    ("library-asks", |s| {
+        library_talks(s);
+        let t = &mut s.sharing.talks[0];
+        t["state"] = json!("asking");
+        t["ask"] = json!({"answers":["The green of won deals","A softer green"],"to":null});
+        t["messages"].as_array_mut().unwrap().push(json!({"from":"agent","name":"Selene","text":"Which green should I use?","at":iso(steps_now())}));
+    }),
+    ("library-reply", |s| {
+        library_talks(s);
+        s.sharing.replies.insert(
+            "tlk-1".into(),
+            rune::TextEdit::new("This year, or all of them?"),
+        );
     }),
     ("library", library),
     ("library-many", |s| library_many(s, 212)),
@@ -2265,6 +2387,21 @@ fn vault_settings(s: &mut State) {
     s.page = crate::Page::Settings;
     s.section = section::KEYS
 }
+fn cloudflare_settings(s: &mut State, state: &str) {
+    vault_settings(s);
+    artifact_card(s);
+    s.page = crate::Page::Settings;
+    s.section = section::KEYS;
+    s.vault.keys.truncate(1);
+    s.artifacts.connections[0]["known"] = json!(true);
+    s.sharing.hosts = vec![host(state)];
+    if state == "off" {
+        s.sharing.hosts[0]["account"] = json!("Atlas");
+        s.sharing.hosts[0]["problem"] = json!(
+            "Cloudflare doesn't accept the key for this any more. Make a new key and connect Cloudflare again."
+        )
+    }
+}
 fn artifact_card(s: &mut State) {
     artifact_ask(s, "on", "allowed");
     let day = |t: &str| format!("2026-12-28T{t}:00.000Z");
@@ -2301,6 +2438,123 @@ fn artifact_card(s: &mut State) {
         "artifact/art-1/2".into(),
         crate::view::viewer::Picture::Ready(pixels),
     );
+}
+fn host(state: &str) -> Value {
+    json!({"id":"cloudflare","name":"Cloudflare","state":state,"account":(state != "off").then_some("Atlas"),
+        "keyUrl":"https://dash.cloudflare.com/profile/api-tokens","signinUrl":(state == "needs-signin").then_some("https://one.dash.cloudflare.com/"),"problem":null})
+}
+/// Open deals as those people have it, each with how many minutes ago they opened it and whether they look at it.
+fn shared(people: &[(&str, Option<i64>, bool)]) -> Value {
+    let people: Vec<Value> = (people.iter())
+        .map(|(e, ago, here)| {
+            json!({"email":e,"openedAt":ago.map(|m| iso(steps_now() - m * 60_000)),"here":here})
+        })
+        .collect();
+    json!({"artifactId":"art-1","url":"https://open-deals.atlas-co.workers.dev","state":"on","problem":null,"access":"people",
+        "people":people,"opens":0,"fresh":"awake","updates":"now","version":2,"behind":false,"held":[],"sentAt":null})
+}
+fn share_sheet(s: &mut State) {
+    s.artifacts.desk.as_mut().unwrap().sheet = crate::view::artifact::Sheet::Share
+}
+fn share_panel(s: &mut State, share: Value) {
+    artifact_open(s);
+    s.artifacts.desk.as_mut().unwrap().full = true;
+    s.sharing.hosts = vec![host("on")];
+    s.sharing.all = Some(share).filter(|v| !v.is_null()).into_iter().collect();
+    share_sheet(s)
+}
+fn typed(s: &mut State, words: &str) {
+    let form = s.sharing.forms.entry("art-1".into()).or_default();
+    form.email = rune::TextEdit::new(words)
+}
+fn share_step(s: &mut State, state: &str) {
+    share_panel(s, Value::Null);
+    typed(s, "ana@atlas.co");
+    s.sharing.hosts = vec![host(state)];
+    s.sharing.want = Some(crate::view::share::Want::Page("art-1".into()))
+}
+fn share_held(s: &mut State) {
+    share_panel(s, shared(&[("ana@atlas.co", Some(70), false)]));
+    s.sharing.all[0]["held"] = json!([{"id":"stripe","name":"Stripe"}]);
+    s.sharing.all[0]["behind"] = json!(true);
+    s.artifacts.desk.as_mut().unwrap().sheet = Default::default()
+}
+fn asking(s: &mut State, said: &str) {
+    artifact_card(s);
+    let day = |t: &str| format!("2026-12-28T{t}:00.000Z");
+    let mut all = s.items["a1"].clone();
+    all.push(say(7, &day("09:11"), said));
+    s.items.insert("a1".into(), all);
+    s.sharing.hosts = vec![host("on")]
+}
+fn share_ask(s: &mut State, access: &str) {
+    asking(s, "The deals page is ready for Ana.");
+    let people = if access == "people" {
+        vec!["ana@atlas.co"]
+    } else {
+        vec![]
+    };
+    s.sharing.asks = vec![
+        json!({"id":"sha-1","artifactId":"art-1","runId":"r1","agentId":"a1","project":"","access":access,"people":people,
+            "why":"","at":"2026-12-28T09:10:00.000Z","state":"asked"}),
+    ]
+}
+fn page_key_ask(s: &mut State) {
+    asking(s, "To add what each customer paid, the page needs Stripe.");
+    s.sharing.key_asks = vec![
+        json!({"id":"pka-1","key":"stripe","keyName":"Stripe","page":"Open deals","artifactId":"art-1","runId":"r1","agentId":"a1",
+            "project":"","why":"","at":"2026-12-28T09:10:00.000Z","state":"asked"}),
+    ]
+}
+pub(crate) fn wrote(id: &str, email: &str, state: &str, words: &str) -> Value {
+    json!({"id":id,"artifactId":"art-1","part":{"where":"table","words":"Orbit rollout"},"at":iso(steps_now()),"state":state,"changeId":null,
+        "messages":[{"from":"visitor","name":"ana","email":email,"text":words,"at":iso(steps_now())}]})
+}
+/// The thread of whoever made a page, with what somebody asked for on it.
+fn talk_lines(s: &mut State) {
+    artifact_card(s);
+    s.sharing.hosts = vec![host("on")];
+    s.sharing.all = vec![shared(&[("ana@atlas.co", Some(1), true)])];
+    let mut t = wrote("tlk-1", "ana@atlas.co", "done", "Can we make them green?");
+    t["artifactId"] = s.artifacts.all.last().unwrap()["id"].clone();
+    t["changes"] = json!([{"version":2,"was":1,"at":iso(steps_now())}]);
+    t["messages"].as_array_mut().unwrap().push(
+        json!({"from":"agent","name":"Selene","text":"All three are green now.","at":iso(steps_now())}),
+    );
+    s.sharing.talks = vec![t]
+}
+fn library_talks(s: &mut State) {
+    library(s);
+    s.apply(crate::Event::Data(
+        crate::Query::Agents("r1".into()),
+        Ok(json!([{"id":"a1","title":"deals for Ana","status":"done","profile":"selene","who":"Selene"}])),
+    ));
+    s.sharing.hosts = vec![host("on")];
+    let mut second = shared(&[]);
+    second["artifactId"] = json!("art-2");
+    second["access"] = json!("anyone");
+    s.sharing.all = vec![
+        shared(&[
+            ("ana@atlas.co", Some(1), true),
+            ("leo@atlas.co", None, false),
+        ]),
+        second,
+    ];
+    s.sharing.talks = vec![
+        wrote(
+            "tlk-1",
+            "ana@atlas.co",
+            "new",
+            "Can it show the ones we lost?",
+        ),
+        wrote(
+            "tlk-2",
+            "leo@atlas.co",
+            "new",
+            "Kite support closed on Friday, so it should not be here any more. Could you also put the renewals first?",
+        ),
+        wrote("tlk-3", "ana@atlas.co", "waiting", "Thanks"),
+    ]
 }
 /// Six artifacts of three projects: a question, a change, a note that wasn't sent, and trouble.
 fn library(s: &mut State) {
@@ -2372,6 +2626,7 @@ fn library_many(s: &mut State, n: usize) {
             part: None,
             want: "Put the oldest at the top".into(),
             after: None,
+            talk: None,
         },
     );
     s.page = crate::Page::Artifacts

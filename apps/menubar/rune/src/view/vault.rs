@@ -336,7 +336,7 @@ impl State {
 }
 
 /// The little square with a service's letter.
-fn tile(name: &str, size: f32) -> El {
+pub(super) fn tile(name: &str, size: f32) -> El {
     let tone = match name.split(' ').next().unwrap_or("").to_lowercase().as_str() {
         "resend" => 0x0c0c0e,
         "cloudflare" => 0xc65a11,
@@ -393,7 +393,7 @@ fn field_for(s: &State, id: &str, hint: &str, go: fn(&mut State, &str)) -> El {
             .on_submit(move |s: &mut State, _| go(s, &sent)),
         )
 }
-fn quiet(glyph: &'static Icon, words: &str, tone: u32) -> El {
+pub(super) fn quiet(glyph: &'static Icon, words: &str, tone: u32) -> El {
     line()
         .gap(7.)
         .child(icon(glyph, 14.).color(ink(tone)))
@@ -962,6 +962,7 @@ pub(super) fn adding(s: &State) -> El {
 }
 /// Leaving the page forgets what was pasted and not saved.
 pub fn leave(s: &mut State) {
+    share::close_host(s);
     s.vault.open = None;
     if let Some(mut a) = s.vault.adding.take() {
         wipe(&mut a.key)

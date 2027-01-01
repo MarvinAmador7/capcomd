@@ -756,6 +756,7 @@ pub(super) fn feed(s: &State, a: &Value, items: &[Value], before: Option<u64>) -
     };
     let mut made = super::artifact::cards(s, s.run_of(id), id, root, &all);
     made.extend(super::vault::cards(s, s.run_of(id), id, root, &all));
+    made.extend(super::share::cards(s, s.run_of(id), id, root, &all));
     let copied = |key: &str| s.copied.as_ref().is_some_and(|c| c.0 == key);
     let mut speaking = false;
     let mut said_last = "";

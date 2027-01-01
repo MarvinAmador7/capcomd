@@ -93,6 +93,8 @@ pub enum Kind {
     /// A saved key, by its id.
     Held(String),
     AddKey,
+    /// What connecting Cloudflare again needs, or why it can't go.
+    Cloudflare,
 }
 pub struct Row {
     pub id: String,
@@ -327,6 +329,7 @@ fn show(s: &State, r: &Row, accent: Color) -> El {
         Kind::Key => return key_field(s),
         Kind::Held(id) => return vault::setting(s, id),
         Kind::AddKey => return vault::adding(s),
+        Kind::Cloudflare => return share::host_more(s),
         _ => (),
     }
     out = out.child(words);
@@ -573,7 +576,11 @@ pub(super) fn show_setting(s: &mut State, section: usize, id: &str) {
 }
 /// Escape closes what is open in the window before the window. Whether it did.
 pub fn settings_escape(s: &mut State) -> bool {
-    if s.setting_menu.take().is_some() || s.sure.take().is_some() || s.cloud_key.take().is_some() {
+    if s.setting_menu.take().is_some()
+        || s.sure.take().is_some()
+        || s.cloud_key.take().is_some()
+        || share::close_host(s)
+    {
         return true;
     }
     let typed = !s.settings_query.text.is_empty();

@@ -62,6 +62,7 @@ mod profile;
 mod reader;
 pub(crate) mod result;
 pub(crate) mod search;
+pub(crate) mod share;
 pub(crate) mod skills;
 pub(crate) mod soul;
 mod tag_menu;

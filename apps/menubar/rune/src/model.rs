@@ -721,6 +721,7 @@ pub struct State {
     pub patches: HashMap<Query, Value>,
     pub artifacts: crate::view::artifact::Artifacts,
     pub vault: crate::view::vault::Vault,
+    pub sharing: crate::view::share::Sharing,
     /// The daemon has one: an older one doesn't.
     pub vault_known: bool,
     /// The changes open beside a thread.

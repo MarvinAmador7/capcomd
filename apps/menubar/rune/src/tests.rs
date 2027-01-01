@@ -6327,3 +6327,390 @@ fn a_deleted_artifact_can_be_put_back_from_its_thread_and_the_library() {
     press(&mut rt, "artifact-restore-art-1");
     assert_eq!(calls(&mut rx)[0].2, "artifacts/art-1/restore");
 }
+
+fn answer(rt: &mut Runtime<State>, call: view::artifact::Call, v: Result<Value, String>) {
+    rt.update(move |s, _| s.apply(Event::Called(call, v)));
+    settle(rt)
+}
+fn cloudflare(state: &str) -> Value {
+    json!({"id":"cloudflare","name":"Cloudflare","state":state,"account":null,"keyUrl":"https://dash.cloudflare.com/make","signinUrl":"https://one.dash.cloudflare.com/","problem":null})
+}
+#[test]
+fn a_page_is_shared_once_cloudflare_is_connected_and_what_was_typed_survives() {
+    let (mut rt, mut rx) = staged("share-new");
+    calls(&mut rx);
+    rt.update(|s, _| s.sharing.hosts = vec![cloudflare("off")]);
+    press(&mut rt, "share-go");
+    assert!(calls(&mut rx).is_empty(), "nobody to share it with");
+    rt.update(|s, _| {
+        s.sharing.forms.entry("art-1".into()).or_default().email =
+            rune::TextEdit::new("Ana@Atlas.co, leo@atlas.co")
+    });
+    settle(&mut rt);
+    press(&mut rt, "share-go");
+    assert!(calls(&mut rx).is_empty() && shows(&rt, "Connect your Cloudflare"));
+    press(&mut rt, "share-cloudflare");
+    assert_eq!(rt.state.artifacts.out, ["https://dash.cloudflare.com/make"]);
+    rt.update(|s, _| s.sharing.key = rune::TextEdit::new("cfat_0123456789abcdef"));
+    settle(&mut rt);
+    press(&mut rt, "share-connect");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].1, sent[0].2.as_str()),
+        ("POST", "share-hosts/cloudflare")
+    );
+    assert_eq!(sent[0].3, json!({"key":"cfat_0123456789abcdef"}));
+    assert!(rt.state.sharing.key.text.is_empty(), "forgotten once sent");
+    // Its sign-in is off: one more thing, looked at again when the person says so.
+    answer(&mut rt, sent[0].0.clone(), Ok(cloudflare("needs-signin")));
+    assert!(shows(&rt, "Turn on sign-in at Cloudflare"));
+    press(&mut rt, "share-check");
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].3, json!({"check":true}));
+    answer(&mut rt, sent[0].0.clone(), Ok(cloudflare("on")));
+    let sent = calls(&mut rx);
+    let put = sent.iter().find(|c| c.1 == "PUT").unwrap();
+    assert_eq!(put.2, "artifacts/art-1/share");
+    assert_eq!(
+        put.3,
+        json!({"access":"people","people":["ana@atlas.co","leo@atlas.co"]})
+    );
+    assert!(shows(&rt, "Sharing with Ana and Leo"));
+    // Its link is copied once it is up.
+    let share = |state: &str, url: Value| json!({"artifactId":"art-1","url":url,"state":state,"problem":null,"access":"people","people":[{"email":"ana@atlas.co","openedAt":null,"here":false}],"updates":"now","held":[],"behind":false,"version":2});
+    answer(&mut rt, put.0.clone(), Ok(share("starting", Value::Null)));
+    assert!(shows(&rt, "Sharing with Ana"));
+    rt.update(move |s, tx| {
+        s.sharing.all = vec![share("on", json!("https://open-deals.workers.dev"))];
+        crate::pace::tick(s, 0., tx);
+    });
+    rt.frame(1. / 60.);
+    assert!(shows(&rt, "Link copied") && shows(&rt, "Not opened yet"));
+}
+#[test]
+fn a_shared_page_is_opened_to_anyone_only_by_pressing_share() {
+    let (mut rt, mut rx) = staged("share-on");
+    calls(&mut rx);
+    press(&mut rt, "share-access");
+    assert!(shows(&rt, "Everyone who has it can see this page"));
+    assert!(calls(&mut rx).is_empty(), "nothing yet");
+    press(&mut rt, "share-go");
+    assert_eq!(calls(&mut rx)[0].3, json!({"access":"anyone"}));
+    // The last one to be removed ends it, and that is asked first.
+    let (mut rt, mut rx) = staged("share-many");
+    calls(&mut rx);
+    press(&mut rt, "share-update");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].2.as_str(), &sent[0].3),
+        ("artifacts/art-1/share/update", &json!({}))
+    );
+    let share = rt.state.sharing.all[0].clone();
+    answer(&mut rt, sent[0].0.clone(), Ok(share));
+    press(&mut rt, "share-remove-leo@atlas.co");
+    let sent = calls(&mut rx);
+    let put = sent.iter().find(|c| c.1 == "PUT").unwrap();
+    assert_eq!(put.3, json!({"people":["ana@atlas.co"]}));
+    let mut share = rt.state.sharing.all[0].clone();
+    share["people"].as_array_mut().unwrap().pop();
+    answer(&mut rt, put.0.clone(), Ok(share));
+    calls(&mut rx);
+    press(&mut rt, "share-remove-ana@atlas.co");
+    assert!(calls(&mut rx).is_empty() && shows(&rt, "Stop sharing Open deals?"));
+    press(&mut rt, "share-stop-yes");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].1, sent[0].2.as_str()),
+        ("DELETE", "artifacts/art-1/share")
+    );
+    // It couldn’t: it says why, and is still shared.
+    answer(&mut rt, sent[0].0.clone(), Err("No answer".into()));
+    assert!(shows(&rt, "No answer") && rt.find("share-stop-yes").is_some());
+}
+#[test]
+fn what_is_new_waits_for_a_yes_and_an_older_daemon_has_no_sharing() {
+    let (mut rt, mut rx) = staged("share-band");
+    calls(&mut rx);
+    assert!(shows(
+        &rt,
+        "Ana can’t see payments yet. Open deals now reads Stripe too."
+    ));
+    press(&mut rt, "share-keep-art-1");
+    assert_eq!(calls(&mut rx)[0].3, json!({"show":false,"held":["stripe"]}));
+    let (mut rt, mut rx) = staged("share-held");
+    calls(&mut rx);
+    press(&mut rt, "share-show-art-1");
+    assert_eq!(calls(&mut rx)[0].3, json!({"show":true,"held":["stripe"]}));
+    // One that can't be taken away says so, and is never put up again by trying again.
+    let (mut rt, mut rx) = staged("share-stuck");
+    calls(&mut rx);
+    press(&mut rt, "share-mend");
+    assert_eq!(calls(&mut rx)[0].1, "DELETE");
+    let (rt, _) = staged("artifact-open");
+    assert!(rt.find("artifact-share").is_none());
+}
+#[test]
+fn an_agent_only_asks_to_share_and_to_read_with_a_key() {
+    let (mut rt, mut rx) = staged("share-ask");
+    calls(&mut rx);
+    assert!(shows(&rt, "Share Open deals") && shows(&rt, "With ana@atlas.co"));
+    press(&mut rt, "share-yes-sha-1");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].2.as_str(), &sent[0].3),
+        ("share-asks/sha-1", &json!({"allow":true}))
+    );
+    let (mut rt, mut rx) = staged("share-ask");
+    calls(&mut rx);
+    rt.update(|s, _| s.sharing.hosts = vec![cloudflare("off")]);
+    settle(&mut rt);
+    press(&mut rt, "share-yes-sha-1");
+    assert!(calls(&mut rx).is_empty() && shows(&rt, "Connect your Cloudflare"));
+    let (rt, _) = staged("share-ask-link");
+    assert!(shows(&rt, "Everyone who has it can see this page"));
+    let (mut rt, mut rx) = staged("page-key-ask");
+    calls(&mut rx);
+    assert!(shows(&rt, "Let Open deals read Stripe"));
+    press(&mut rt, "page-key-yes-pka-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].2, "artifact-key-asks/pka-1");
+    // The key changed meanwhile: it says it isn't allowed.
+    let mut a = rt.state.sharing.key_asks[0].clone();
+    a["state"] = json!("declined");
+    answer(&mut rt, sent[0].0.clone(), Ok(a));
+    assert!(shows(&rt, "Open deals can’t read Stripe"));
+    let (mut rt, _rx) = staged("page-key-out");
+    assert!(rt.find("artifact-signin").is_none());
+    press(&mut rt, "artifact-keys");
+    assert!(rt.state.section == section::KEYS && rt.state.page == Page::Settings);
+}
+#[test]
+fn what_people_wrote_is_answered_in_the_library_and_on_the_page() {
+    use view::artifact::Did;
+    let (mut rt, mut rx) = staged("library-talks");
+    calls(&mut rx);
+    assert_eq!(view::share::waits(&rt.state).len(), 2);
+    press(&mut rt, "talk-reply-tlk-1");
+    rt.update(|s, _| {
+        s.sharing.replies.get_mut("tlk-1").unwrap().text = "This year, or all of them?".into()
+    });
+    settle(&mut rt);
+    press(&mut rt, "talk-send-tlk-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].2, "artifacts/art-1/talks/tlk-1");
+    assert_eq!(
+        sent[0].3,
+        json!({"reply":"This year, or all of them?","seen":1})
+    );
+    assert_eq!(view::share::waits(&rt.state).len(), 1);
+    // It didn't go: her words and the answer are both still there.
+    answer(&mut rt, sent[0].0.clone(), Err("No answer".into()));
+    rt.update(|s, _| s.sharing.talks[0]["state"] = json!("new"));
+    settle(&mut rt);
+    assert!(shows(&rt, "No answer"));
+    assert_eq!(
+        rt.state.sharing.replies["tlk-1"].text,
+        "This year, or all of them?"
+    );
+    press(&mut rt, "talk-ask-tlk-2");
+    let sent = calls(&mut rx);
+    assert_eq!(sent.last().unwrap().3, json!({"ask":true,"seen":1}));
+    // On the page: each conversation as it stands, and no agent before the person says so.
+    rt.update(|s, _| {
+        s.sharing.talks[1]["state"] = json!("new");
+        s.show_artifact("art-1")
+    });
+    let talks = |rt: &Runtime<State>| rt.state.talks_on(rt.state.artifacts.desk.as_ref().unwrap());
+    let all = talks(&rt);
+    assert_eq!((all.len(), field(&all[0], "agent")), (3, "Selene"));
+    // Nobody's address is given to the page.
+    assert!(!json!(all).to_string().contains('@'));
+    settle(&mut rt);
+    assert!(rt.find("artifact-talks").is_some());
+    calls(&mut rx);
+    rt.update(|s, _| {
+        s.sharing.talks.truncate(1);
+        s.did("art-1", Did::Talk(Some("tlk-1".into())));
+        s.did("art-1", Did::Replying("tlk-1".into(), "This".into()));
+        assert_eq!(s.artifacts.drafts["art-1"].talk.as_deref(), Some("tlk-1"));
+        s.sharing.wrong.clear();
+        s.did("art-1", Did::Reply("tlk-1".into(), "This year?".into()));
+        assert!(!s.artifacts.drafts.contains_key("art-1"))
+    });
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].3, json!({"reply":"This year?","seen":1}));
+    // It is there at once, and what was read before it doesn't take it away.
+    let all = talks(&rt);
+    assert_eq!(all[0]["messages"][1]["text"], "This year?");
+    assert_eq!(
+        (field(&all[0], "state"), &all[0]["unread"]),
+        ("waiting", &json!(false))
+    );
+    answer(&mut rt, sent[0].0.clone(), Err("No answer".into()));
+    assert_eq!(rt.state.artifacts.drafts["art-1"].want, "This year?");
+    // The agent asks: with the page closed it waits in the library, with the same answers.
+    rt.update(|s, _| {
+        s.artifacts.drafts.clear();
+        s.sharing.wrong.clear();
+        s.close_artifact();
+        let t = &mut s.sharing.talks[0];
+        t["messages"] = json!([{"from":"visitor","name":"ana","email":"ana@atlas.co","text":"Make them green","at":""},
+            {"from":"agent","name":"Selene","text":"Which green?","at":""}]);
+        t["state"] = json!("asking");
+        t["ask"] = json!({"answers":["The green of won deals","A softer green"],"to":null})
+    });
+    settle(&mut rt);
+    calls(&mut rx);
+    assert!(shows(&rt, "Which green?") && shows(&rt, "Let Ana answer"));
+    press(&mut rt, "talk-pass-tlk-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].3, json!({"pass":true,"seen":2}));
+    let t = rt.state.sharing.talks[0].clone();
+    answer(&mut rt, sent[0].0.clone(), Ok(t));
+    calls(&mut rx);
+    press(&mut rt, "talk-pick-tlk-1-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].3, json!({"answer":"A softer green","seen":2}));
+    assert!(view::share::waits(&rt.state).is_empty());
+    answer(&mut rt, sent[0].0.clone(), Ok(json!({})));
+    // Passed to her, it waits for her and not for the person, unless she writes something else.
+    rt.update(|s, _| {
+        let t = &mut s.sharing.talks[0];
+        t["state"] = json!("asking");
+        t["ask"]["to"] = json!({"email":"ana@atlas.co","name":"ana"});
+        assert!(view::share::waits(s).is_empty());
+        s.sharing.talks[0]["more"] = json!(true);
+        assert_eq!(view::share::waits(s).len(), 1);
+        // Its change is told in the conversation, not on a label of its own.
+        s.sharing.talks[0]["changeId"] = json!("chg-1");
+        s.artifacts.changes = vec![json!({"artifactId":"art-1","id":"chg-1","part":null,"want":"","state":"working","says":"On it","version":null})];
+        s.open_talk("tlk-1")
+    });
+    let d = rt.state.artifacts.desk.as_ref().unwrap();
+    assert_eq!((d.talk.as_deref(), d.called), (Some("tlk-1"), 1));
+    assert!(rt.state.labels(d).0.is_empty());
+    assert_eq!(talks(&rt)[0]["ask"]["who"], "Ana");
+    calls(&mut rx);
+    rt.update(|s, _| s.did("art-1", Did::Halt("tlk-1".into())));
+    assert_eq!(calls(&mut rx)[0].1, "DELETE");
+    // Done, it can be seen as it was and as it is now, and taken up again.
+    rt.update(|s, _| {
+        let t = &mut s.sharing.talks[0];
+        t["state"] = json!("closed");
+        t["changes"] = json!([{"version":2,"was":1,"at":""}]);
+        s.did("art-1", Did::Was("tlk-1".into()))
+    });
+    let d = rt.state.artifacts.desk.as_ref().unwrap();
+    assert_eq!((d.version, d.earlier, talks(&rt).len()), (1, true, 1));
+    rt.update(|s, _| s.did("art-1", Did::Was("tlk-1".into())));
+    assert!(!rt.state.artifacts.desk.as_ref().unwrap().earlier);
+    calls(&mut rx);
+    rt.update(|s, _| s.did("art-1", Did::Reopen("tlk-1".into())));
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].3, json!({"open":true,"seen":3}));
+    // Asked of Selene by name, it is Selene who has it: one face here and on Ana’s side.
+    let helper = rt
+        .state
+        .helper(&json!({"artifactId":"art-1","id":"chg-1","state":"working"}));
+    assert_ne!(field(&helper, "id"), "chg-1");
+}
+#[test]
+fn what_was_changed_for_somebody_is_in_the_thread() {
+    let (mut rt, _rx) = staged("talk-lines");
+    assert!(shows(&rt, "Can we make them green?"));
+    assert!(shows(&rt, "Ana, on Open deals · Selene changed it"));
+    rt.update(|s, _| {
+        let t = s.sharing.talks[0].clone();
+        for i in 2..6 {
+            let mut t = t.clone();
+            t["id"] = json!(format!("tlk-{i}"));
+            s.sharing.talks.push(t)
+        }
+    });
+    settle(&mut rt);
+    assert!(shows(&rt, "4 more changes asked on Open deals"));
+    press(&mut rt, "talk-came-tlk-5");
+    let d = rt.state.artifacts.desk.as_ref().unwrap();
+    assert_eq!(d.talk.as_deref(), Some("tlk-5"));
+}
+#[test]
+fn addresses_are_taken_apart_and_words_stay_plain() {
+    use view::share::{addresses, first};
+    assert_eq!(
+        addresses(" Ana@Atlas.co; leo@atlas.co ana@atlas.co").unwrap(),
+        ["ana@atlas.co", "leo@atlas.co"]
+    );
+    for no in [
+        "",
+        "ana",
+        "ana@atlas",
+        "@atlas.co",
+        "ana@atlas.co, leo",
+        "a@b@c.co",
+        "<b>@x.co",
+    ] {
+        assert!(addresses(no).is_none(), "{no}");
+    }
+    assert_eq!(first("ana.maria@atlas.co"), "Ana");
+}
+
+#[test]
+fn cloudflare_is_disconnected_in_settings_once_nothing_is_shared_there() {
+    let (mut rt, mut rx) = staged("cloudflare-on");
+    calls(&mut rx);
+    assert!(shows(&rt, "Atlas, where shared pages live"));
+    rt.update(|s, _| s.sharing.all = vec![json!({"artifactId":"art-1","state":"on"})]);
+    settle(&mut rt);
+    press(&mut rt, "service-off-cloudflare");
+    assert!(calls(&mut rx).is_empty(), "asked first");
+    press(&mut rt, "service-off-cloudflare-yes");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].1, sent[0].2.as_str()),
+        ("DELETE", "share-hosts/cloudflare")
+    );
+    let no = "A page is still shared there. Stop sharing it first.";
+    answer(&mut rt, sent[0].0.clone(), Err(no.into()));
+    assert!(shows(&rt, "Stop sharing Open deals first"));
+    rt.update(|s, _| {
+        s.sharing
+            .all
+            .push(json!({"artifactId":"art-0","state":"on"}))
+    });
+    settle(&mut rt);
+    assert!(shows(&rt, "Stop sharing 2 pages first"));
+    press(&mut rt, "share-pages");
+    assert!(rt.state.page == Page::Artifacts);
+    // With nothing there it goes, and its row with it.
+    let (mut rt, mut rx) = staged("cloudflare-on");
+    calls(&mut rx);
+    press(&mut rt, "service-off-cloudflare");
+    press(&mut rt, "service-off-cloudflare-yes");
+    let call = calls(&mut rx)[0].0.clone();
+    answer(&mut rt, call, Ok(cloudflare("off")));
+    assert!(rt.find("service-off-cloudflare").is_none());
+    // A key that stopped working: why, and the same steps as when sharing.
+    let (mut rt, mut rx) = staged("cloudflare-out");
+    calls(&mut rx);
+    assert!(shows(
+        &rt,
+        "Cloudflare doesn't accept the key for this any more. Make a new key and connect Cloudflare again."
+    ));
+    press(&mut rt, "service-on-cloudflare");
+    press(&mut rt, "share-cloudflare");
+    rt.update(|s, _| s.sharing.key = rune::TextEdit::new("cfat_0123456789abcdef"));
+    settle(&mut rt);
+    press(&mut rt, "share-connect");
+    let sent = calls(&mut rx);
+    assert_eq!(sent[0].3, json!({"key":"cfat_0123456789abcdef"}));
+    answer(&mut rt, sent[0].0.clone(), Ok(cloudflare("on")));
+    assert!(rt.find("share-connect").is_none() && rt.state.sharing.want.is_none());
+    assert!(calls(&mut rx).iter().all(|c| c.1 != "PUT"));
+    // Leaving forgets a key that wasn't sent.
+    let (mut rt, _rx) = staged("cloudflare-again");
+    rt.update(|s, _| {
+        s.sharing.key = rune::TextEdit::new("cfat_0123456789abcdef");
+        s.section(section::CLOUD);
+        assert!(s.sharing.key.text.is_empty() && s.sharing.want.is_none())
+    });
+}

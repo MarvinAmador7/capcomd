@@ -309,7 +309,7 @@ pub(super) fn rail(s: &State, full: bool) -> El {
                 "Artifacts",
                 &library::SHELVES,
                 s.page == Page::Artifacts,
-                Some(library::waits(s).len())
+                Some(library::waits(s).len() + share::waits(s).len())
                     .filter(|n| *n > 0)
                     .map(|n| label(n.to_string(), 12., 600., AMBER)),
                 |s| s.go(Page::Artifacts),

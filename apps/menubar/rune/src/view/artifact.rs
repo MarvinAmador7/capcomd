@@ -55,6 +55,8 @@ pub enum Call {
     Connect(String),
     /// Something about a key (vault.rs), by the request or key it is for.
     Vault(String),
+    /// Something about sharing (share.rs), by what it is and whose.
+    Share(String),
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Why {
@@ -71,14 +73,17 @@ pub enum Sheet {
     Menu,
     Versions,
     Uses,
+    Share,
 }
 
-/// What should change, half written: about which part, and which change it corrects.
+/// What should change, half written: about which part, and which change it corrects; or an answer to what somebody
+/// wrote there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
     pub part: Option<Part>,
     pub want: String,
     pub after: Option<String>,
+    pub talk: Option<String>,
 }
 /// How many of the versions listed get a picture.
 const LISTS: usize = 12;
@@ -122,6 +127,10 @@ pub struct Desk {
     pub done: bool,
     /// Which opening this is: what an earlier one says late is not about it.
     turn: u64,
+    /// The conversation open on it; how often one was opened from outside the page; how often their list was asked for.
+    pub talk: Option<String>,
+    pub called: u64,
+    pub lists: u64,
 }
 #[derive(Default)]
 pub struct Artifacts {
@@ -185,7 +194,7 @@ pub(super) fn broken(a: &Value) -> bool {
     field(&a["problem"], "code") != "signin" && a["problem"]["missing"] == true
 }
 
-fn part_of(c: &Value) -> Option<Part> {
+pub(super) fn part_of(c: &Value) -> Option<Part> {
     let p = &c["part"];
     (!p.is_null()).then(|| Part {
         at: field(p, "where").into(),
@@ -196,8 +205,8 @@ pub(super) fn under_way(c: &Value) -> bool {
     matches!(field(c, "state"), "working" | "waiting" | "handed")
 }
 impl Artifacts {
-    fn take_changes(&mut self, read: &[Value]) {
-        let has = |id: &str| read.iter().any(|c| field(c, "id") == id);
+    fn take_changes(&mut self, read: &[Value], talks: &[Value]) {
+        let has = |id: &str| read.iter().chain(talks).any(|c| field(c, "id") == id);
         // One that was just sent may not be in what was read before it.
         self.sent.retain(|(c, at)| {
             let id = field(c, "id");
@@ -208,7 +217,8 @@ impl Artifacts {
         let sent = &self.sent;
         self.awaited
             .retain(|id| has(id) || sent.iter().any(|(c, _)| field(c, "id") == id));
-        let open = read.iter().filter(|c| field(c, "state") != "done");
+        let open =
+            (read.iter().chain(talks)).filter(|c| !matches!(field(c, "state"), "done" | "closed"));
         self.awaited.extend(open.map(|c| field(c, "id").to_owned()));
         self.changes = read.to_vec()
     }
@@ -232,10 +242,14 @@ impl State {
             .runs
             .iter()
             .any(|r| r["archived"] != true && self.working(field(r, "id")));
-        let waiting = (self.artifacts.connections.iter()).any(|c| field(c, "state") == "waiting");
+        let waiting = (self.artifacts.connections.iter()).any(|c| field(c, "state") == "waiting")
+            || self.sharing_moves();
         let settled = std::mem::replace(&mut self.artifacts.was_busy, busy) && !busy;
         // Nobody is at work: only another window could have changed something.
-        let idle = if self.artifacts.desk.is_some() {
+        let idle = if self.sharing_shows() {
+            // Whoever it is shared with looks at it, and writes.
+            3
+        } else if self.artifacts.desk.is_some() {
             15
         } else {
             60
@@ -257,7 +271,9 @@ impl State {
         artifacts
             .links
             .retain(|id, _| field(find(asks, id), "state") == "asked");
-        self.artifacts.take_changes(rows(&v["changes"]));
+        self.take_sharing(&v);
+        self.artifacts
+            .take_changes(rows(&v["changes"]), &self.sharing.talks);
         if let Some(d) = &self.artifacts.desk {
             let a = self.artifact(&d.id);
             if a.is_null() {
@@ -343,7 +359,10 @@ impl State {
                 // One change that lands doesn't end the pointing for the next.
                 d.pointing &= !earlier;
                 d.saving = false;
-                d.sheet = Sheet::None;
+                // Whom to share it with goes on being written.
+                if d.sheet != Sheet::Share {
+                    d.sheet = Sheet::None
+                }
                 d.turn = turn;
                 d.news = news.or(d.news.take());
             }
@@ -369,6 +388,9 @@ impl State {
                     news,
                     done: false,
                     turn,
+                    talk: None,
+                    called: 0,
+                    lists: 0,
                 })
             }
         }
@@ -424,6 +446,7 @@ impl State {
     pub fn called(&mut self, call: Call, result: Result<Value, String>) {
         match call {
             Call::Vault(key) => self.vault_called(key, result),
+            Call::Share(key) => self.share_called(key, result),
             Call::Open(id, n, Why::Picture) => match result {
                 Ok(v) => self.shoot(&picture(&id, n), field(&v, "url")),
                 Err(_) => self.no_shot(&picture(&id, n)),
@@ -507,6 +530,7 @@ impl State {
                             part: part_of(&c),
                             want: field(&c, "want").into(),
                             after: None,
+                            talk: None,
                         };
                         let of = field(&c, "artifactId").to_owned();
                         self.artifacts.drafts.entry(of).or_insert(draft);
@@ -668,6 +692,10 @@ impl State {
         let mut told = vec![];
         for c in self.changes_of(&d.id).iter().filter(|_| !d.earlier) {
             let id = field(c, "id");
+            // One asked for in a conversation is told there.
+            if self.asked_in_talk(id) {
+                continue;
+            }
             let mut state = field(c, "state");
             let n = number(&c["version"]);
             // Old news, or not in the version that was brought back.
@@ -685,19 +713,20 @@ impl State {
                     continue;
                 }
             }
-            labels.push(json!({
+            let l = json!({
                 "id": id,
                 "state": state,
                 "part": c["part"],
                 "says": self.change_says(c, state),
                 "answers": c["ask"]["answers"],
                 "face": crate::avatar::dots(&self.helper(c)),
-            }))
+            });
+            labels.push(l)
         }
         (labels, told)
     }
     /// Tell the open page who is at work on what.
-    fn show_work(&mut self) {
+    pub(super) fn show_work(&mut self) {
         let Some(d) = &self.artifacts.desk else {
             return;
         };
@@ -709,10 +738,11 @@ impl State {
                     .part
                     .as_ref()
                     .map(|p| json!({"where": p.at, "words": p.words}));
-                json!({"part": part, "after": w.after, "text": w.want})
+                json!({"part": part, "after": w.after, "text": w.want, "talk": w.talk})
             });
-        let work = json!({"labels": labels, "pointing": d.pointing && !d.earlier, "draft": draft})
-            .to_string();
+        let work = json!({"labels": labels, "pointing": d.pointing && !d.earlier, "draft": draft,
+            "talks": self.talks_on(d), "call": {"n": d.called, "id": d.talk}, "list": d.lists})
+        .to_string();
         for id in told {
             self.artifacts.told.entry(id).or_insert_with(Instant::now);
         }
@@ -724,11 +754,13 @@ impl State {
             d.work = work
         }
     }
-    /// Who has it: a helper of its own, or whoever made the artifact.
+    /// Who has it: a helper of its own, or whoever made the artifact. What a visitor asked for is the maker's to them and
+    /// to the person, who pressed their name.
     pub(crate) fn helper(&self, c: &Value) -> Value {
         let a = self.artifact(field(c, "artifactId"));
         let maker = find(self.crew(field(a, "runId")), field(a, "agentId"));
-        if field(c, "state") == "handed" && !maker.is_null() {
+        let asked = self.asked_in_talk(field(c, "id"));
+        if (asked || field(c, "state") == "handed") && !maker.is_null() {
             maker.clone()
         } else {
             json!({"id": field(c, "id")})
@@ -776,15 +808,68 @@ impl State {
                         self.get(Query::Artifacts)
                     }
                 } else {
-                    let draft = Draft { part, want, after };
+                    let draft = Draft {
+                        part,
+                        want,
+                        after,
+                        talk: None,
+                    };
                     self.artifacts.drafts.insert(id.into(), draft);
                 }
                 return;
             }
+            Did::Replying(talk, want) => {
+                self.keep_reply(id, talk, want);
+                return;
+            }
+            Did::Reply(talk, want) => {
+                if !self.reply(&talk, &want, true) {
+                    // Kept as it was being written.
+                    self.keep_reply(id, talk, want);
+                    return;
+                }
+                self.artifacts.drafts.remove(id);
+            }
+            Did::Hand(talk) => self.hand_talk(&talk),
+            Did::Close(talk) => self.close_talk(&talk),
+            Did::Reopen(talk) => self.reopen_talk(&talk),
+            Did::Pass(talk) => self.pass_talk(&talk),
+            Did::Halt(talk) => {
+                let change = field(find(&self.sharing.talks, &talk), "changeId").to_owned();
+                if !change.is_empty() {
+                    self.stop_change(id, &change)
+                }
+            }
+            Did::Pick(talk, words) => {
+                if !self.answer_talk(&talk, &words, true) {
+                    self.keep_reply(id, talk, words);
+                    return self.show_work();
+                }
+                self.artifacts.drafts.remove(id);
+            }
+            Did::Was(talk) => return self.see_was(id, &talk),
+            Did::Talk(talk) => {
+                let old = self
+                    .artifacts
+                    .desk
+                    .as_mut()
+                    .map(|d| (d.talk.clone(), &mut d.talk));
+                if let Some((was, now)) = old {
+                    now.clone_from(&talk);
+                    for t in was.iter().chain(&talk) {
+                        self.read_talk(t)
+                    }
+                }
+            }
             Did::Ask { part, want, after } => {
                 if self.has_key(&want) {
                     // Kept as it was being written.
-                    let draft = Draft { part, want, after };
+                    let draft = Draft {
+                        part,
+                        want,
+                        after,
+                        talk: None,
+                    };
                     self.artifacts.drafts.insert(id.into(), draft);
                     return;
                 }
@@ -835,6 +920,21 @@ impl State {
                 else {
                     return;
                 };
+                if !change.starts_with("new-") {
+                    if let Some(c) =
+                        (self.artifacts.changes.iter_mut()).find(|c| field(c, "id") == change)
+                    {
+                        c["state"] = json!("working");
+                        c["says"] = Value::Null;
+                    }
+                    self.call(
+                        Call::Changing,
+                        "POST",
+                        format!("artifacts/{}/changes/{}", seg(id), seg(&change)),
+                        json!({"again":true}),
+                    );
+                    return self.show_work();
+                }
                 self.stop_change(id, &change);
                 return self.did(
                     id,
@@ -847,6 +947,31 @@ impl State {
             }
         }
         self.show_work()
+    }
+    fn keep_reply(&mut self, id: &str, talk: String, want: String) {
+        if want.trim().is_empty() {
+            self.artifacts.drafts.remove(id);
+            return;
+        }
+        let part = part_of(find(&self.sharing.talks, &talk));
+        let draft = Draft {
+            part,
+            want,
+            after: None,
+            talk: Some(talk),
+        };
+        self.artifacts.drafts.insert(id.into(), draft);
+    }
+    /// The page before a conversation changed it, and back.
+    fn see_was(&mut self, id: &str, talk: &str) {
+        let earlier = self.artifacts.desk.as_ref().is_some_and(|d| d.earlier);
+        let was = number(&find(&self.sharing.talks, talk)["changes"][0]["was"]);
+        let now = number(&self.artifact(id)["version"]);
+        if earlier {
+            self.show_version(id, now, false)
+        } else if was > 0 {
+            self.show_version(id, was, true)
+        }
     }
     /// What the open page says.
     fn heard(&mut self, turn: u64, said: Said, tx: &mut Tx) {
@@ -1082,11 +1207,16 @@ pub fn tick(s: &mut State, tx: &mut Tx) -> bool {
             s.error = "Couldn’t open your browser.".into()
         }
     }
+    super::share::tick(s, tx);
     let Some(app) = s.app.clone() else {
         return false;
     };
     if let Some(d) = &s.artifacts.desk {
-        let mine = s.changes_of(&d.id);
+        let mut mine = s.changes_of(&d.id);
+        let talks = s.sharing.talks.iter();
+        mine.extend(
+            talks.filter(|t| field(t, "artifactId") == d.id && field(t, "state") == "done"),
+        );
         let live = (mine.iter()).any(|c| matches!(field(c, "state"), "working" | "waiting"));
         // One that is in still has to stop saying so.
         let leaving = mine.iter().any(|c| {
@@ -1649,6 +1779,12 @@ pub(super) fn pane(s: &State, width: f32) -> Option<El> {
             .on_press(move |s: &mut State| s.attend(&run, &agent)),
         )
     }
+    let talks = super::share::talk_button(s, d);
+    let mut sharing = super::share::heads(s, d, width);
+    // Whoever looks at it, before what can be done with it.
+    if sharing.len() > 1 {
+        head = head.child(sharing.remove(0))
+    }
     if !dead && !d.earlier {
         let on = d.pointing;
         head = head.child(
@@ -1674,6 +1810,7 @@ pub(super) fn pane(s: &State, width: f32) -> Option<El> {
             .on_press(move |s: &mut State| s.point(!on)),
         );
     }
+    head = head.children(talks).children(sharing);
     if !d.earlier {
         head = head.child(
             tool("artifact-refresh", "Refresh", &AGAIN, false, |s| {
@@ -1766,6 +1903,9 @@ pub(super) fn pane(s: &State, width: f32) -> Option<El> {
         let (why, next) = trouble(s, a);
         out = out.child(band(&why, next))
     }
+    if let Some((words, acts)) = super::share::band(s, d) {
+        out = out.child(band(&words, acts))
+    }
     if let Some(ask) = d.leaving.as_deref().and_then(whither) {
         let answer = |go: bool| {
             move |s: &mut State| {
@@ -1825,7 +1965,27 @@ fn find_version(a: &Value, n: u64) -> &Value {
         .find(|v| number(&v["n"]) == n)
         .unwrap_or(&NONE)
 }
+/// A saved key it reads with that doesn't work or isn't allowed any more: there is nothing to sign in to.
+pub(super) fn key_out<'a>(s: &State, a: &'a Value) -> Option<&'a Value> {
+    let used = || rows(&a["uses"]).iter().filter(|u| u["on"] == true);
+    let service = |u: &&Value| !s.connection(field(u, "id")).is_null();
+    if !signed_out(a)
+        || used().any(|u| service(&u) && field(s.connection(field(u, "id")), "state") != "on")
+    {
+        return None;
+    }
+    used().find(|u| !service(u))
+}
 fn sign_in(s: &State, a: &Value) -> El {
+    if key_out(s, a).is_some() {
+        return band(
+            field(&a["problem"], "message"),
+            act("artifact-keys".into(), "Open Keys", true).on_press(|s: &mut State| {
+                s.section(section::KEYS);
+                s.go(Page::Settings)
+            }),
+        );
+    }
     let used = rows(&a["uses"])
         .iter()
         .find(|u| u["on"] == true && field(s.connection(field(u, "id")), "state") != "on");
@@ -1996,6 +2156,9 @@ pub(super) fn menu(s: &State, cx: &Cx<State>) -> Option<El> {
         .desk
         .as_ref()
         .filter(|d| d.sheet != Sheet::None)?;
+    if d.sheet == Sheet::Share {
+        return Some(super::share::panel(s, cx, d));
+    }
     let a = s.artifact(&d.id);
     let id = d.id.clone();
     let wide = if d.sheet == Sheet::Menu { 250. } else { 330. };
@@ -2103,6 +2266,8 @@ pub(super) fn menu(s: &State, cx: &Cx<State>) -> Option<El> {
         Sheet::Uses => {
             for u in rows(&a["uses"]) {
                 let on = u["on"] == true;
+                // One that is no connection is a key the person saved.
+                let key = s.connection(field(u, "id")).is_null();
                 let to = id.clone();
                 // Every service that is off once this one is switched.
                 let off: Vec<String> = rows(&a["uses"])
@@ -2115,7 +2280,11 @@ pub(super) fn menu(s: &State, cx: &Cx<State>) -> Option<El> {
                         .w_full()
                         .padding(8.)
                         .gap(11.)
-                        .child(service(field(u, "id"), 28.))
+                        .child(if key {
+                            vault::tile(field(u, "name"), 28.)
+                        } else {
+                            service(field(u, "id"), 28.)
+                        })
                         .child(
                             col()
                                 .grow(1.)
@@ -2123,7 +2292,9 @@ pub(super) fn menu(s: &State, cx: &Cx<State>) -> Option<El> {
                                 .min_w(0.)
                                 .child(label(field(u, "name"), 12.5, 540., WHITE))
                                 .child(label(
-                                    if on {
+                                    if on && key {
+                                        "Reads it, with your key"
+                                    } else if on {
                                         "Reads it, as you"
                                     } else {
                                         "Can’t read it"

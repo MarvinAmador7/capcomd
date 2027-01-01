@@ -374,8 +374,10 @@ fn dot(tone: u32) -> El {
     el().size(7., 7.).radius(3.5).fill(ink(tone))
 }
 /// Its state at the end of its name: what is wrong, or when it changed.
-fn standing(a: &Value) -> El {
-    let (words, tone) = if signed_out(a) {
+fn standing(s: &State, a: &Value) -> El {
+    let (words, tone) = if artifact::key_out(s, a).is_some() {
+        ("Check its key", AMBER)
+    } else if signed_out(a) {
         ("Sign in", AMBER)
     } else if broken(a) {
         ("Needs a fix", tasks::RED)
@@ -437,12 +439,13 @@ fn card(s: &State, a: &Value, wait: Option<&Wait>, w: f32) -> El {
                 .shrink()
                 .min_w(0.),
         );
+    foot = foot.children(share::has(s, id));
     foot = foot.child(match (wait, &busy) {
         (Some(Wait::Asked { .. } | Wait::Question(_)), _) => dot(AMBER),
         (_, Some(_)) => steps::ring(13., MUTED),
         (Some(Wait::Changed(_)), _) => dot(BLUE),
         (Some(Wait::Unsent(_)), _) => icon(&PEN, 13.).color(ink(MUTED)),
-        (None, None) => standing(a),
+        (None, None) => standing(s, a),
     });
     let from = called(s, a);
     let said = match (wait, &busy) {
@@ -516,10 +519,15 @@ fn small(s: &State, all: &[&Value], w: f32) -> El {
             .gap(7.)
             .child(folders::badge(folder(a), 15.))
             .child(label(title, 13., 500., WHITE).grow(1.).shrink().min_w(0.))
+            .children(if many {
+                None
+            } else {
+                share::has(s, field(a, "id"))
+            })
             .child(if many {
                 label(format!("{} pages", all.len()), 12., 440., DIM)
             } else {
-                standing(a)
+                standing(s, a)
             }),
     );
     if !many {
@@ -548,9 +556,10 @@ fn old(s: &State, a: &Value, w: f32) -> El {
         .gap(11.)
         .child(tile(s, a, 50., 34., 6.))
         .child(label(name(a), 13., 470., WHITE).grow(1.).shrink().min_w(0.))
+        .children(share::has(s, field(a, "id")))
         .child(folders::badge(folder(a), 15.))
         .child(if signed_out(a) || broken(a) {
-            standing(a)
+            standing(s, a)
         } else {
             label(day.trim_start_matches('0'), 12., 440., DIM)
         });
@@ -892,34 +901,53 @@ pub(super) fn page(s: &State, cx: &Cx<State>) -> El {
     {
         return out.child(nothing(s)).children(bin(s));
     }
-    let waiting = !l.waits.is_empty();
+    // What people wrote on shared pages comes before everything: somebody waits.
+    let mut said: Vec<_> = share::waits(s)
+        .into_iter()
+        .filter(|(a, _)| in_view(s, a))
+        .collect();
+    let all_said = said.len();
+    if !s.artifacts.library.more {
+        said.truncate(FIRST)
+    }
+    let folded = l.folded + all_said - said.len();
+    let waiting = !l.waits.is_empty() || !said.is_empty();
     if waiting {
-        let more = match (l.folded, s.artifacts.library.more && l.waits.len() > first) {
+        let many = l.waits.len() > first || all_said > FIRST;
+        let more = match (folded, s.artifacts.library.more && many) {
             (0, false) => None,
             (0, true) => Some("Show less".to_owned()),
             (n, _) => Some(format!("{n} more")),
         };
-        out = out
-            .child(head(
-                "Waiting on you",
-                more.map(|w| {
-                    link("library-waiting".into(), &w, |s| {
-                        s.artifacts.library.more = !s.artifacts.library.more
-                    })
-                }),
-            ))
-            .child(
-                grid(
-                    l.waits
-                        .iter()
-                        .map(|(a, w)| card(s, a, Some(w), big_w))
-                        .collect(),
-                    big,
-                    20.,
-                    26.,
-                )
-                .pb(30.),
+        out = out.child(head(
+            "Waiting on you",
+            more.map(|w| {
+                link("library-waiting".into(), &w, |s| {
+                    s.artifacts.library.more = !s.artifacts.library.more
+                })
+            }),
+        ));
+        if !said.is_empty() {
+            let (across, wide) = fit(430., 14., 2);
+            let across = across.min(said.len());
+            let wide = if across == 1 { room.min(760.) } else { wide };
+            let rows = said.into_iter().map(|(a, v)| share::waiting(s, a, v, wide));
+            out = out.child(grid(rows.collect(), across, 14., 12.).pb(26.))
+        }
+    }
+    if !l.waits.is_empty() {
+        out = out.child(
+            grid(
+                l.waits
+                    .iter()
+                    .map(|(a, w)| card(s, a, Some(w), big_w))
+                    .collect(),
+                big,
+                20.,
+                26.,
             )
+            .pb(30.),
+        )
     }
     if !l.few.is_empty() {
         if waiting {

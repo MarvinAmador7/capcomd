@@ -1,7 +1,8 @@
 // What a person does to a page, on the page: press a part, say what should change, and see who is on it. Drawn in a closed
 // shadow over the page. It runs in a world of its own (lib.rs): the page's scripts share the document with it but none
 // of its values or functions, and have no way to send what it sends. What they can still do is press, type and
-// cover things: so only a person's presses count, and Send only where it can be seen.
+// cover things: so only a person's presses count, and Send only where it can be seen. What somebody wrote on a shared page is
+// drawn here too, as text: the page can't read it, and it goes to an agent only by a press that could be seen.
 (() => {
   'use strict'
   if (window.top !== window) return
@@ -40,7 +41,7 @@
     .ring.said { box-shadow: 0 0 0 2px rgba(80,124,255,0) }
     .ring i { position: absolute; top: 0; bottom: 0; width: 38%; left: -40%; background: linear-gradient(90deg, transparent, rgba(96,140,255,.17), transparent); animation: sweep 2.1s ease-in-out infinite }
     .tag, .say { position: fixed; pointer-events: auto; font: 500 13px/18px -apple-system, system-ui, sans-serif; color: #f2f2f5; background: #2b2b2d; box-shadow: 0 0 0 .5px rgba(255,255,255,.2), 0 8px 22px rgba(20,28,50,.24); -webkit-user-select: none; cursor: default }
-    .tag { height: 38px; border-radius: 13px; padding: 0 7px 0 8px; display: flex; align-items: center; gap: 8px; white-space: nowrap; max-width: calc(100vw - 16px); animation: tag .24s ${EASE} }
+    .tag { z-index: 1; height: 38px; border-radius: 13px; padding: 0 7px 0 8px; display: flex; align-items: center; gap: 8px; white-space: nowrap; max-width: calc(100vw - 16px); animation: tag .24s ${EASE} }
     .tag.bye { opacity: 0; transform: translateY(-4px); transition: opacity .35s, transform .35s }
     .tag canvas { width: 21px; height: 21px; image-rendering: pixelated; flex: none }
     .tag.live canvas { animation: bob 1.5s ease-in-out infinite }
@@ -69,7 +70,7 @@
   const box = put('input', '', form, 'What should change'), go = put('button', '', form, 'Send')
   go.textContent = '↑'
   const mark = make('div'); mark.className = 'ring over'
-  let pointing = false, about = null, after = '', all = [], shown = new Map(), running = false, over = null, cursor = '', quiet = 0
+  let pointing = false, about = null, after = '', shown = new Map(), running = false, over = null, cursor = '', quiet = 0
 
   const textOf = (el) => (el.innerText || el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300)
   // The smallest part with something to call it by, not the letter under the pointer nor the whole page.
@@ -94,7 +95,7 @@
     const taken = []
     let loose = 0
     for (const { c, tag, ring } of shown.values()) {
-      const el = find(c.part), r = el && el.getBoundingClientRect(), w = tag.offsetWidth
+      const el = find(c.part), r = el && el.getBoundingClientRect(), w = tag.offsetWidth, h = tag.offsetHeight
       ring.style.display = r && r.width ? '' : 'none'
       let x, y
       if (r && r.width) {
@@ -102,11 +103,11 @@
         // At the end of a wide part; from the start of one narrower than what is said.
         x = Math.min(Math.max(8, r.width > w ? r.right + 2 - w : r.left - 8), innerWidth - w - 8); y = r.top - 32
         // The part is out of sight: so is what is said about it, except a question.
-        if (c.state === 'asking') y = Math.min(Math.max(8, y), innerHeight - 46)
+        if (c.state === 'asking') y = Math.min(Math.max(8, y), innerHeight - h - 8)
         else if (y < 8 && r.bottom > 60) y = 8
       } else { x = innerWidth - w - 12; y = 12 + 44 * loose++ }
-      while (taken.some((t) => x < t.x + t.w + 6 && t.x < x + w + 6 && Math.abs(t.y - y) < 42)) y += 42
-      taken.push({ x, y, w })
+      for (let t; (t = taken.find((t) => x < t.x + t.w + 6 && t.x < x + w + 6 && y < t.y + t.h + 4 && t.y < y + h + 4));) y = t.y + t.h + 4
+      taken.push({ x, y, w, h })
       tag.style.left = x + 'px'; tag.style.top = y + 'px'
     }
     if (form.parentNode) {
@@ -118,12 +119,14 @@
       else if (over && over.isConnected) lay(mark, over.getBoundingClientRect(), 6)
       mark.style.opacity = r || over ? 1 : 0
     }
+    const r = talking.lay()
+    if (r) { lay(held, r, 6); if (!held.isConnected) root.insertBefore(held, css.nextSibling) } else held.remove()
   }
   const run = () => {
     if (running) return
     running = true
     const step = () => {
-      if (!shown.size && !form.parentNode) { running = false; host.remove(); return }
+      if (!shown.size && !form.parentNode && !talking.any) { running = false; host.remove(); return }
       if (!host.isConnected) doc.documentElement.appendChild(host)
       if (host.style.cssText !== ASIS) host.style.cssText = OVER
       if (host.popover && !host.matches(':popover-open')) host.showPopover()
@@ -133,6 +136,7 @@
     step()
   }
   const open = (part, of, text) => {
+    talking.shut()
     about = part; after = of || ''
     if (!form.parentNode) { root.appendChild(mark); root.appendChild(form) }
     if (text !== undefined) box.value = text
@@ -144,10 +148,10 @@
   const close = () => { form.remove(); mark.remove(); about = null; after = ''; box.value = ''; over = null }
   const draft = () => { clearTimeout(quiet); say('draft', after, typed(), about && about.where, about && about.words) }
   // Send is as it was drawn, with nothing of the page's over it: the person pressed Send, and saw what it sends.
+  const bare = () => host.style.cssText === ASIS && ![...doc.querySelectorAll(':popover-open, :modal')].some((x) => x !== host)
   const plain = () => {
     const r = go.getBoundingClientRect(), a = form.getBoundingClientRect()
-    return host.style.cssText === ASIS && Math.abs(r.width - 32) < 1 && Math.abs(r.height - 32) < 1 && Math.abs(a.width - form.offsetWidth) < 1 &&
-      ![...doc.querySelectorAll(':popover-open, :modal')].some((x) => x !== host)
+    return bare() && Math.abs(r.width - 32) < 1 && Math.abs(r.height - 32) < 1 && Math.abs(a.width - form.offsetWidth) < 1
   }
   const ask = (e) => {
     const want = typed().trim()
@@ -183,10 +187,11 @@
   for (const n of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'submit']) listen(window, n, (e) => { if (pointing && !ours(e)) stop(e) }, true)
   // What is typed here is not for the page: this hears it before anything of the page's does, and ends it.
   for (const n of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'compositionstart', 'compositionupdate', 'compositionend', 'paste', 'copy', 'cut']) listen(window, n, (e) => {
-    if (!ours(e) || !form.parentNode) return
+    if (!ours(e) || !(form.parentNode || talking.any)) return
     e.stopImmediatePropagation()
-    if (n === 'keydown' && e.isTrusted) keyed(e)
-    if (n === 'input') changed()
+    const here = form.parentNode && root.activeElement && form.contains(root.activeElement)
+    if (n === 'keydown' && e.isTrusted && !e.isComposing && e.keyCode !== 229) { if (here || !talking.keyed(e)) { if (form.parentNode) keyed(e) } }
+    if (n === 'input') { if (here) changed(); else talking.typed() }
   }, true)
   listen(window, 'keydown', (e) => { if (pointing && !ours(e) && e.key === 'Escape') { stop(e); say('left') } }, true)
 
@@ -196,6 +201,20 @@
     for (let i = 0; i < 196; i++) { const c = face.substr(i * 8, 8); if (c.substr(6) !== '00') { g.fillStyle = '#' + c; g.fillRect(i % 14, (i / 14) | 0, 1, 1) } }
   }
   const press = (into, name, cls, text, f) => { const b = put('button', cls, into, name); b.textContent = text; listen(b, 'click', (e) => { if (e.isTrusted) f() }); return b }
+  // ---- What people wrote on the page, and what came of it: drawn as they see it (talks.js.txt).
+  const held = make('div'); held.className = 'ring'; held.style.boxShadow = '0 0 0 2px rgba(138,91,181,.75)'
+  let told = null, calls = null, lists = null, later = 0
+  const KINDS = { ask: 'hand', stop: 'halt', pick: 'pick', pass: 'pass', close: 'close', open: 'reopen' }
+  const talking = conversations({
+    root, find, dark: true, ask: true, sure: bare, mount: run, follow: () => run(),
+    bot: (dots) => { const c = make('canvas'); draw(c, dots); return c },
+    opened: (id) => { if (id && !pointing) close(); say('talk', id) },
+    typed: (t, part, text) => { clearTimeout(later); if (t) later = setTimeout(() => { told = t.id + S + text; say('replying', t.id, text) }, 200) },
+    say: (t, part, text) => { clearTimeout(later); told = null; say('reply', t.id, text) },
+    move: (how, t, a) => { clearTimeout(later); told = null; say(KINDS[how], t.id, a) },
+    was: (t) => say('was', t.id),
+  })
+  listen(window, 'pointerdown', (e) => { if (!ours(e)) { talking.hide(); talking.shut() } }, true)
   const label = (c, was) => {
     if (was) { was.tag.remove(); was.ring.remove() }
     const live = c.state === 'working' || c.state === 'waiting' || c.state === 'handed'
@@ -226,7 +245,15 @@
       if (pointing) { cursor = doc.documentElement.style.cursor; doc.documentElement.style.cursor = 'crosshair' } else { doc.documentElement.style.cursor = cursor; if (!o.draft) close() }
       if (pointing && !o.draft && !form.parentNode) open(null, '', '')
     }
-    if (o.draft && !form.parentNode) open(o.draft.part, o.draft.after, o.draft.text)
+    if (o.draft && !o.draft.talk && !form.parentNode) open(o.draft.part, o.draft.after, o.draft.text)
+    talking.set(o.talks || [])
+    // One is opened from elsewhere in the app, and stays open when a new version takes the page's place.
+    if (o.call && o.call.n !== calls) { calls = o.call.n; if (o.call.id) talking.open(o.call.id, undefined, false) }
+    if (lists !== null && o.list !== lists) talking.toggle()
+    lists = o.list
+    // What was being written, or didn't go.
+    const d = o.draft
+    if (d && d.talk && told !== d.talk + S + d.text && !talking.busy) { told = d.talk + S + d.text; talking.open(d.talk, d.text, true) }
     if (shown.size) run()
   }
   globalThis.capcomd = set
