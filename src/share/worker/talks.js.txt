@@ -58,9 +58,9 @@ const conversations = (o) => {
     .cv-slot .all { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px }
     .cv .b { min-height: 28px; border-radius: 9px; padding: 4px 12px; font-size: 13px; font-weight: 550; background: var(--soft); transition: background .15s, transform .12s }
     .cv .pick { min-height: 34px; border-radius: 10px; padding: 7px 12px; font-size: 13.5px; font-weight: 500; background: var(--soft); overflow-wrap: anywhere; transition: background .15s, transform .12s }
-    .cv .pass { align-self: flex-start; height: 26px; border-radius: 8px; padding: 0 8px; margin-left: -8px; display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--sub) }
+    .cv .pick.use { display: flex; align-items: center; gap: 8px; background: var(--main); color: var(--on) }
     .cv .b:active, .cv .pick:active, .cv .go:active, .cv .done:active { transform: scale(.97) }
-    @media (hover: hover) { .cv .b:hover, .cv .pick:hover, .cv .done:hover, .cv .x:hover, .cv .row:hover { background: var(--hover) } .cv .b.main:hover, .cv .done.main:hover { background: var(--main); opacity: .88 } .cv .pass:hover, .cv .more:hover { color: var(--ink) } }
+    @media (hover: hover) { .cv .b:hover, .cv .pick:hover, .cv .done:hover, .cv .x:hover, .cv .row:hover { background: var(--hover) } .cv .b.main:hover, .cv .done.main:hover { background: var(--main); opacity: .88 } .cv .pick.use:hover { background: var(--main); opacity: .88 } .cv .more:hover { color: var(--ink) } }
     .cv-field { flex: none; margin: 12px 10px 10px; height: 38px; border-radius: 12px; background: var(--soft); display: flex; align-items: center; gap: 8px; padding: 0 5px 0 12px }
     .cv-field input { flex: 1; min-width: 0; height: 30px; font-size: 14px; line-height: 20px; cursor: text; -webkit-user-select: text; user-select: text }
     .cv-field input::placeholder { color: var(--sub); opacity: 1 }
@@ -164,10 +164,12 @@ const conversations = (o) => {
     if (t.state === 'working') { slot.append(face(bot(t), t, ' bob')); put('span', 'shim', slot, `${agent} is on it`); if (o.ask) { put('span', 'gap', slot); press(slot, 'b', 'Stop', () => act('stop', t)) } return slot }
     if (t.state === 'asking') {
       put('span', 'room', slot)
-      if (!t.ask?.answers.length || t.ask.who) { if (!t.ask?.who) return null; put('span', 'quiet', slot, `Waiting for ${t.ask.who}`); return slot }
+      if (t.ask?.who || (!t.ask?.answers.length && !t.ask?.use)) { if (!t.ask?.who) return null; put('span', 'quiet', slot, `Waiting for ${t.ask.who}`); return slot }
       const all = put('div', 'all', slot)
+      // What they wrote instead goes to the agent when the person says so.
+      if (t.ask.use) { const b = press(all, 'pick use', undefined, () => act('use', t)); b.append(face({ from: 'visitor', ...t.ask.use }, t, ' small')); put('span', '', b, `Use ${t.ask.use.name}’s answer`) }
       for (const a of t.ask.answers) press(all, 'pick', a, () => act('pick', t, a))
-      if (t.ask.pass) { const b = press(all, 'pass', undefined, () => act('pass', t)); b.append(face({ from: 'visitor', ...t.ask.pass }, t, ' small')); put('span', '', b, `Let ${t.ask.pass.name} answer`) }
+      if (t.ask.also && !t.ask.use) put('span', 'quiet', all, `${t.ask.also} can answer too`)
       return slot
     }
     if (!isOpen(t)) {
@@ -200,7 +202,7 @@ const conversations = (o) => {
       r.append(face(m, t)); const d = put('div', '', r), h = put('div', 'h', d)
       put('b', '', h, m.me ? 'You' : m.name); put('span', '', h, when(m.at)); put('p', '', d, m.text)
     })
-    if (t) { const s = actions(t); if (s) { if (card.state !== undefined && card.state !== t.state) s.classList.add('in'); card.el.insertBefore(s, card.oops); card.slot = s } }
+    if (t) { const s = actions(t); if (s) { if (card.state !== undefined && card.state !== t.state) s.classList.add('in'); card.body.append(s); card.slot = s } }
     const closed = !!t && !isOpen(t)
     card.field.style.display = closed ? 'none' : ''; card.end.style.display = closed ? '' : 'none'
     card.box.placeholder = place(t); card.box.setAttribute('aria-label', place(t))
@@ -315,12 +317,17 @@ const conversations = (o) => {
     if (chat) chat.style.bottom = innerHeight - end + 16 + 'px'
     const sheet = innerWidth <= 520
     if (card) {
-      const { el } = card, r = rectOf(card.part)
+      const { el } = card, r = rectOf(card.part), top = card.body.scrollTop, low = card.body.scrollHeight - top - card.body.clientHeight < 30
       el.style.maxHeight = sheet ? '75vh' : ''
       const below = r ? end - r.bottom - 26 : 0, above = r ? r.top - 26 : 0, most = Math.min(520, end - 24)
-      const need = Math.min(el.scrollHeight, most), up = !!r && below < Math.min(need, 240) && above > below
+      const need = Math.min(el.offsetHeight + card.body.scrollHeight - card.body.clientHeight, most)
+      // It keeps the side it opened on, while there is room for it there.
+      if (card.up === undefined || (card.up ? above : below) < 200) card.up = !!r && below < need && above > below
+      const up = card.up
       if (!sheet) el.style.maxHeight = Math.max(200, Math.min(most, r ? Math.max(up ? above : below, 200) : most)) + 'px'
       const w = el.offsetWidth, h = el.offsetHeight
+      // Measured at its full height, it forgot how far it was scrolled. The newest stays in sight when there is less room.
+      card.body.scrollTop = low ? card.body.scrollHeight : top
       const x = r ? Math.min(Math.max(12, r.width > w ? r.right + 6 - w : r.left - 6), innerWidth - w - 12) : innerWidth - w - 16
       const y = r ? (up ? Math.max(12, r.top - 14 - h) : Math.min(Math.max(12, r.bottom + 14), Math.max(12, end - h - 12))) : o.bubble ? end - h - 66 : 12
       el.classList.toggle('up', up)

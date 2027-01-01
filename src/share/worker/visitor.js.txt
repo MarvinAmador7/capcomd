@@ -118,7 +118,7 @@
   setInterval(() => { if (doc.visibilityState === 'visible' && talking.any) follow(1) }, 500)
 
   // ---- Talking about a part
-  const SEEN = 'capcomd-seen', CALLS = { ask: null, pass: null, pick: 'pick', close: 'close', open: 'open' }
+  const SEEN = 'capcomd-seen', CALLS = { ask: null, pick: 'pick', close: 'close', open: 'open' }
   const taken = (all) => { tag = ''; talking.set(all.map(shown)) }
   /** As the drawing takes them: who is who to whoever reads here. */
   const shown = (t) => ({

@@ -318,7 +318,6 @@ export class Page {
       if (r.kind === 'said') {
         if (!t) talks.set(r.talk, (t = { id: r.talk, part: r.part ? JSON.parse(r.part) : null, messages: [], agent: null, ask: null, closedBy: null }))
         t.messages.push(says)
-        if (t.state === 'asking' && t.ask) t.ask = { ...t.ask, to: null }
         if (t.state !== 'working' && t.state !== 'asking') { t.state = 'new'; t.closedBy = null }
       } else if (!t) continue
       else if (r.kind === 'closed') { if (t.state !== 'working' && t.state !== 'asking') { t.state = 'closed'; t.closedBy = nameOf(r.email) } }

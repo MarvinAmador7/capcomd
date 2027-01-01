@@ -833,7 +833,7 @@ impl State {
             Did::Hand(talk) => self.hand_talk(&talk),
             Did::Close(talk) => self.close_talk(&talk),
             Did::Reopen(talk) => self.reopen_talk(&talk),
-            Did::Pass(talk) => self.pass_talk(&talk),
+            Did::Use(talk) => self.use_words(&talk),
             Did::Halt(talk) => {
                 let change = field(find(&self.sharing.talks, &talk), "changeId").to_owned();
                 if !change.is_empty() {

@@ -305,7 +305,7 @@ async function fetchNews(l: Loop) {
 			}
 			if ("opens" in s) { if (t?.state === "closed") { t.state = restOf(t.messages); t.closedBy = null; moved(t, x); } continue; }
 			if ("picks" in s) {
-				// Only what the agent offered, and only from whom the person let answer: anything else is theirs to read first.
+				// Only what the agent offered, and only from whom it was asked: anything else is theirs to read first.
 				const email = text(s.email, 200).toLowerCase();
 				if (t?.state === "asking" && t.ask?.to?.email === email && t.ask.answers.includes(s.text)) picked.push({ id, text: s.text, said: { from: "visitor", name: text(s.name, 80) || email, email, text: s.text, at: Number.isNaN(Date.parse(s.at)) ? new Date().toISOString() : s.at } });
 				else x.talked++;
@@ -315,7 +315,6 @@ async function fetchNews(l: Loop) {
 			if (!t) x.talks.push((t = { id, part: partOf(s.part), state: "new", messages: [], at, changeId: null, agent: null }));
 			t.messages.push({ from: "visitor", name: text(s.name, 80) || text(s.email, 200), email: text(s.email, 200).toLowerCase(), text: text(s.text, 4000), at });
 			// Their own words are the person's to read first, also in place of an answer.
-			if (t.state === "asking" && t.ask) t.ask.to = null;
 			if (t.state === "working" || t.state === "asking") t.more = true; else { t.state = "new"; t.closedBy = null; }
 			moved(t, x);
 		}
@@ -327,12 +326,14 @@ async function fetchNews(l: Loop) {
 	});
 	for (const p of picked) answered(l.id, p.id, p.said, l.env);
 }
+/** Who can press one of the agent's answers, beside the person: whoever of the visitors wrote last, and is still let in. */
+const asker = (t: St.Talk, k: St.Kept) => { const m = t.messages.findLast((m) => m.from === "visitor" && m.email && k.people.includes(m.email)); return m ? { email: m.email!, name: m.name } : null; };
 /** The agent's question is answered: it goes on. False when it isn't asking any more. */
-export function answered(id: string, talkId: string, said: St.Said, env: Env): boolean {
+export function answered(id: string, talkId: string, said: St.Said | null, env: Env, words = said?.text ?? ""): boolean {
 	const t = St.get(id, env)?.talks.find((x) => x.id === talkId);
 	if (t?.state !== "asking" || !t.changeId) return false;
-	St.change(id, (x) => { const y = x.talks.find((z) => z.id === talkId)!; y.messages.push(said); y.state = "working"; y.ask = null; delete y.more; moved(y, x); }, env);
-	Q.answer(id, t.changeId, said.text, with_.hand, env);
+	St.change(id, (x) => { const y = x.talks.find((z) => z.id === talkId)!; if (said) y.messages.push(said); y.state = "working"; y.ask = null; delete y.more; moved(y, x); }, env);
+	Q.answer(id, t.changeId, words, with_.hand, env);
 	return true;
 }
 /** Where each change that was asked for has got to. */
@@ -348,7 +349,7 @@ function follow(l: Loop) {
 			if (t.state === "working") {
 				const c = all.find((y) => y.id === t.changeId);
 				if (!t.made && c?.state === "done") t.made = { says: c.says ?? "It’s in", version: c.version ?? x.want };
-				if (!t.made && c?.state === "asking" && c.ask) { says(c.ask.question); t.state = "asking"; t.ask = { answers: c.ask.answers, to: null }; moved(t, x); continue; }
+				if (!t.made && c?.state === "asking" && c.ask) { says(c.ask.question); t.state = "asking"; t.ask = { answers: c.ask.answers, to: c.ask.answers.length ? asker(t, x) : null }; moved(t, x); continue; }
 				if (!t.made && !c) { t.state = restOf(t.messages); delete t.more; moved(t, x); continue; }
 				if (!t.made && c?.state === "failed") { says(c.says ? `${c.says}.` : "I couldn’t do it."); t.state = "failed"; delete t.more; moved(t, x); continue; }
 				if (!t.made) continue;

@@ -565,9 +565,9 @@ impl State {
         self.talk_send(id, "working", Some(words), json!({"answer":words}));
         true
     }
-    /// Let whoever wrote last answer it instead.
-    pub(crate) fn pass_talk(&mut self, id: &str) {
-        self.talk_send(id, "", None, json!({"pass":true}))
+    /// Answer it with what the visitor wrote.
+    pub(crate) fn use_words(&mut self, id: &str) {
+        self.talk_send(id, "working", None, json!({"use":true}))
     }
     pub(crate) fn hand_talk(&mut self, id: &str) {
         self.talk_send(id, "working", None, json!({"ask":true}))
@@ -652,12 +652,10 @@ impl State {
                     None => on_you(t),
                 };
                 let ask = t["ask"].as_object().map(|a| {
-                    let other = all.iter().rfind(|m| field(m, "from") == "visitor").map(by);
-                    let to = &a["to"];
-                    json!({"answers": a["answers"],
-                        "who": if to.is_null() { Value::Null } else { json!(first(field(to, "email"))) },
-                        "pass": other.filter(|_| to.is_null() && !rows(&a["answers"]).is_empty())
-                            .map(|e| json!({"name":first(&e),"tone":format!("#{:06x}", tone(&e))}))})
+                    let to = field(&a["to"], "email");
+                    json!({"answers": a["answers"], "who": null,
+                        "also": (!to.is_empty()).then(|| first(to)),
+                        "use": theirs_since(t).map(|e| json!({"name":first(&e),"tone":format!("#{:06x}", tone(&e))}))})
                 });
                 json!({"id":t["id"],"part":t["part"],"state":state,"at":t["at"],"messages":said,
                     "agent":agent,"face":face,"ask":ask,"closedBy":t["closedBy"],
@@ -666,6 +664,18 @@ impl State {
             })
             .collect()
     }
+}
+/// Who wrote something of their own since the agent asked.
+fn theirs_since(t: &Value) -> Option<String> {
+    let all = rows(&t["messages"]);
+    let from = all
+        .iter()
+        .rposition(|m| field(m, "from") == "agent")
+        .map_or(0, |i| i + 1);
+    all[from..]
+        .iter()
+        .rfind(|m| field(m, "from") == "visitor")
+        .map(by)
 }
 /// Whose words they are: an address, when there is one.
 fn by(m: &Value) -> String {
@@ -678,7 +688,7 @@ fn by(m: &Value) -> String {
 fn on_you(t: &Value) -> bool {
     match field(t, "state") {
         "new" | "failed" => true,
-        "asking" => t["ask"]["to"].is_null() || t["more"] == true,
+        "asking" => true,
         "closed" => false,
         _ => t["more"] == true,
     }
@@ -1788,15 +1798,24 @@ pub(super) fn waiting(s: &State, a: &Value, v: &Value, w: f32) -> El {
     let typed = s.sharing.replies.get(&id);
     let (ask, open, shut) = (id.clone(), id.clone(), id.clone());
     let show = id.clone();
-    let asks = field(v, "state") == "asking" && v["ask"]["to"].is_null();
+    let asks = field(v, "state") == "asking";
+    let instead = theirs_since(v);
     let agent = s.agent_of(&of);
     // What the agent asks, or couldn't do, is its to say.
-    let theirs = (rows(&v["messages"]).last()).filter(|m| field(m, "from") == "agent");
+    let theirs = (rows(&v["messages"])
+        .iter()
+        .rev()
+        .take(if asks { 2000 } else { 1 }))
+    .find(|m| field(m, "from") == "agent");
     let (words, about) = match theirs {
-        Some(m) => (
-            plain(field(m, "text")),
-            format!("{}, for {who} on {}", plain(field(m, "name")), name(a)),
-        ),
+        Some(m) => {
+            let by = plain(field(m, "name"));
+            let about = match &instead {
+                Some(_) => format!("{by}, on {} · {who}: {words}", name(a)),
+                None => format!("{by}, for {who} on {}", name(a)),
+            };
+            (plain(field(m, "text")), about)
+        }
         None => (words, format!("{who}, on {}", name(a))),
     };
     let face = match theirs {
@@ -1863,7 +1882,7 @@ pub(super) fn waiting(s: &State, a: &Value, v: &Value, w: f32) -> El {
             ),
     );
     let answers = rows(&v["ask"]["answers"]);
-    if asks && !answers.is_empty() {
+    if asks && (!answers.is_empty() || instead.is_some()) {
         let mut all = row().w_full().wrap().gap(8.).pl(37.);
         for (i, words) in answers.iter().filter_map(Value::as_str).enumerate() {
             let (id, said) = (id.clone(), words.to_owned());
@@ -1875,19 +1894,16 @@ pub(super) fn waiting(s: &State, a: &Value, v: &Value, w: f32) -> El {
                     }),
             )
         }
-        let pass = id.clone();
-        out = out.child(
-            all.child(
-                act(
-                    format!("talk-pass-{id}"),
-                    &format!("Let {who} answer"),
-                    false,
-                )
-                .fill(veil(0.))
-                .disabled(going)
-                .on_press(move |s: &mut State| s.pass_talk(&pass)),
-            ),
-        )
+        if let Some(by) = &instead {
+            let id = id.clone();
+            let words = format!("Use {}’s answer", first(by));
+            all = all.child(
+                act(format!("talk-use-{id}"), &words, true)
+                    .disabled(going)
+                    .on_press(move |s: &mut State| s.use_words(&id)),
+            )
+        }
+        out = out.child(all)
     }
     if let Some(t) = typed {
         let (edit, enter, press) = (id.clone(), id.clone(), id.clone());
@@ -1952,7 +1968,7 @@ impl State {
             .map(|t| t.text.clone())
             .unwrap_or_default();
         let t = find(&self.sharing.talks, id);
-        if field(t, "state") == "asking" && t["ask"]["to"].is_null() {
+        if field(t, "state") == "asking" {
             self.answer_talk(id, &words, false);
         } else {
             self.reply(id, &words, false);

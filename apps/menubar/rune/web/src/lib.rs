@@ -71,9 +71,9 @@ pub enum Did {
     Halt(String),
     Close(String),
     Reopen(String),
-    /// Answer what the agent asks, or let the visitor answer it.
+    /// Answer what the agent asks, or with what the visitor wrote.
     Pick(String, String),
-    Pass(String),
+    Use(String),
     /// See the page as it was before a conversation changed it, or as it is now.
     Was(String),
     /// The conversation that is open on the page now.
@@ -495,7 +495,7 @@ fn did(rest: &str) -> Option<Did> {
         "close" => Did::Close(after?),
         "reopen" => Did::Reopen(after?),
         "pick" if !want.trim().is_empty() => Did::Pick(after?, want),
-        "pass" => Did::Pass(after?),
+        "use" => Did::Use(after?),
         "was" => Did::Was(after?),
         "talk" => Did::Talk(after),
         "left" => Did::Left,

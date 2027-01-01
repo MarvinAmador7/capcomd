@@ -6561,25 +6561,37 @@ fn what_people_wrote_is_answered_in_the_library_and_on_the_page() {
     });
     settle(&mut rt);
     calls(&mut rx);
-    assert!(shows(&rt, "Which green?") && shows(&rt, "Let Ana answer"));
-    press(&mut rt, "talk-pass-tlk-1");
+    assert!(shows(&rt, "Which green?") && rt.find("talk-use-tlk-1").is_none());
+    // She wrote instead of pressing one: her words go to the agent when the person says so.
+    rt.update(|s, _| {
+        let all = s.sharing.talks[0]["messages"].as_array_mut().unwrap();
+        all.push(
+            json!({"from":"visitor","name":"ana","email":"ana@atlas.co","text":"Teal","at":""}),
+        )
+    });
+    settle(&mut rt);
+    assert!(shows(&rt, "Use Ana’s answer") && shows(&rt, "Selene, on Open deals · Ana: Teal"));
+    press(&mut rt, "talk-use-tlk-1");
     let sent = calls(&mut rx);
-    assert_eq!(sent[0].3, json!({"pass":true,"seen":2}));
+    assert_eq!(sent[0].3, json!({"use":true,"seen":3}));
     let t = rt.state.sharing.talks[0].clone();
     answer(&mut rt, sent[0].0.clone(), Ok(t));
+    rt.update(|s, _| {
+        s.sharing.talks[0]["messages"].as_array_mut().unwrap().pop();
+        s.sharing.talks[0]["state"] = json!("asking")
+    });
+    settle(&mut rt);
     calls(&mut rx);
     press(&mut rt, "talk-pick-tlk-1-1");
     let sent = calls(&mut rx);
     assert_eq!(sent[0].3, json!({"answer":"A softer green","seen":2}));
     assert!(view::share::waits(&rt.state).is_empty());
     answer(&mut rt, sent[0].0.clone(), Ok(json!({})));
-    // Passed to her, it waits for her and not for the person, unless she writes something else.
+    // She can press one too; it waits for the person all the same.
     rt.update(|s, _| {
         let t = &mut s.sharing.talks[0];
         t["state"] = json!("asking");
         t["ask"]["to"] = json!({"email":"ana@atlas.co","name":"ana"});
-        assert!(view::share::waits(s).is_empty());
-        s.sharing.talks[0]["more"] = json!(true);
         assert_eq!(view::share::waits(s).len(), 1);
         // Its change is told in the conversation, not on a label of its own.
         s.sharing.talks[0]["changeId"] = json!("chg-1");
@@ -6589,7 +6601,7 @@ fn what_people_wrote_is_answered_in_the_library_and_on_the_page() {
     let d = rt.state.artifacts.desk.as_ref().unwrap();
     assert_eq!((d.talk.as_deref(), d.called), (Some("tlk-1"), 1));
     assert!(rt.state.labels(d).0.is_empty());
-    assert_eq!(talks(&rt)[0]["ask"]["who"], "Ana");
+    assert_eq!(talks(&rt)[0]["ask"]["also"], "Ana");
     calls(&mut rx);
     rt.update(|s, _| s.did("art-1", Did::Halt("tlk-1".into())));
     assert_eq!(calls(&mut rx)[0].1, "DELETE");

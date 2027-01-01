@@ -204,7 +204,7 @@
   // ---- What people wrote on the page, and what came of it: drawn as they see it (talks.js.txt).
   const held = make('div'); held.className = 'ring'; held.style.boxShadow = '0 0 0 2px rgba(138,91,181,.75)'
   let told = null, calls = null, lists = null, later = 0
-  const KINDS = { ask: 'hand', stop: 'halt', pick: 'pick', pass: 'pass', close: 'close', open: 'reopen' }
+  const KINDS = { ask: 'hand', stop: 'halt', pick: 'pick', use: 'use', close: 'close', open: 'reopen' }
   const talking = conversations({
     root, find, dark: true, ask: true, sure: bare, mount: run, follow: () => run(),
     bot: (dots) => { const c = make('canvas'); draw(c, dots); return c },

@@ -2678,7 +2678,7 @@
                                 }
                               },
                               "to": {
-                                "description": "The visitor the person lets answer; null: it waits for the person",
+                                "description": "The visitor who can press one of the answers too; null: only the person answers",
                                 "type": [
                                   "object",
                                   "null"
@@ -5510,8 +5510,9 @@
                   {
                     "type": "object",
                     "properties": {
-                      "pass": {
-                        "const": true
+                      "use": {
+                        "const": true,
+                        "description": "Answer the agent with what visitors wrote since it asked, as their words"
                       },
                       "seen": {
                         "type": "integer",
@@ -5521,7 +5522,7 @@
                       }
                     },
                     "required": [
-                      "pass",
+                      "use",
                       "seen"
                     ]
                   },
@@ -5678,7 +5679,7 @@
                           }
                         },
                         "to": {
-                          "description": "The visitor the person lets answer; null: it waits for the person",
+                          "description": "The visitor who can press one of the answers too; null: only the person answers",
                           "type": [
                             "object",
                             "null"
