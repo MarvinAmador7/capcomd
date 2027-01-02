@@ -251,6 +251,44 @@ describe("profiles.avatar.v2 persistence & API", () => {
 		expect(w.read("P/helper.yaml")).not.toContain("avatar:");
 	});
 
+	test("a seed-only write (identity.avatar.seed, what the macOS app sends) keeps a profile's avatar/2 look", async () => {
+		const harness = "harness: { provider: claude, auth: subscription }\n";
+		const w = world({
+			"P/seeded.yaml": `name: seeded\nidentity:\n  avatar:\n    seed: v1-seed\n${harness}`,
+			"P/boop.yaml": `name: boop\nidentity:\n  avatar:\n    version: 2\n    seed: captain\n    shape: hexagon\n    mode: skin\n    skin: adularia-moon\n    view: 3d\n    eyeStyle: capsule\n    crest: true\n${harness}`,
+			"P/legacy.yaml": `name: legacy\nidentity:\n  avatar:\n    version: 2\n    seed: legacy-lead\n    collection: sculpted\n    palette: cobalt\n    surface: { finish: ceramic, texture: grain }\n${harness}`,
+		});
+		// What a client that reads only the seed gets: `avatarSeed` on every row that has a face, whatever else it carries.
+		const rows = new Map<string, any>((await w.req("GET", `/v1/profiles${w.q}`)).body.profiles.map((p: any) => [p.name, p]));
+		expect(["seeded", "boop", "legacy"].map((n) => rows.get(n).avatarSeed)).toEqual(["v1-seed", "captain", "legacy-lead"]);
+		const newFace = async (name: string) => {
+			const detail = (await w.req("GET", `/v1/profiles/${name}${w.q}`)).body;
+			expect(detail.fields.find((f: any) => f.id === "identity.avatar.seed")).toMatchObject({ value: rows.get(name).avatarSeed, editable: true });
+			expect(detail.fields.some((f: any) => f.id === "identity.avatar")).toBe(false);
+			const put = await w.req("PUT", `/v1/profiles/${name}${w.q}`, { values: { "identity.avatar.seed": `${name}-new` }, rev: detail.rev });
+			expect(put.status).toBe(200);
+			expect(put.body.profile.avatarSeed).toBe(`${name}-new`);
+			return put.body;
+		};
+
+		const seeded = await newFace("seeded");
+		expect(seeded.profile.avatar).toEqual({ version: 1, seed: "seeded-new" });
+		expect(seeded.changes).toEqual([{ path: "identity.avatar.seed", from: "v1-seed", to: "seeded-new" }]);
+
+		const boop = await newFace("boop");
+		expect(boop.profile.avatar).toEqual({ version: 2, seed: "boop-new", shape: "hexagon", mode: "skin", skin: "adularia-moon", view: "3d", eyeStyle: "capsule", crest: true });
+		expect(w.read("P/boop.yaml")).toContain("skin: adularia-moon");
+
+		// A legacy v2 block keeps the look it was migrated to.
+		const legacy = await newFace("legacy");
+		expect(legacy.profile.avatar).toEqual({ version: 2, seed: "legacy-new", shape: "squircle", mode: "skin", skin: "cobalt-glaze", view: "3d", color: "sky" });
+
+		// null on the seed still removes the face.
+		const gone = await w.req("PUT", `/v1/profiles/boop${w.q}`, { values: { "identity.avatar.seed": null }, rev: boop.rev });
+		expect(gone.status).toBe(200);
+		expect(gone.body.profile).toMatchObject({ avatarSeed: null, avatar: null });
+	});
+
 	test("profile proposals accept unified Boop identity.avatar JSON and materialize it in proposalEdit", () => {
 		const spec = {
 			version: 2,
@@ -269,5 +307,10 @@ describe("profiles.avatar.v2 persistence & API", () => {
 		});
 		const edit = proposalEdit(parsed);
 		expect(edit["identity.avatar"]).toEqual(spec);
+		// The seed beside it (a new face picked on the proposal, by a client that writes only seeds) keeps the proposed look.
+		for (const values of [{ "identity.avatar": JSON.stringify(spec), "identity.avatar.seed": "scout-2" }, { "identity.avatar.seed": "scout-2", "identity.avatar": JSON.stringify(spec) }]) {
+			expect(proposalEdit(parseProposal({ name: "scout", values }))["identity.avatar"]).toEqual({ ...spec, seed: "scout-2" });
+		}
+		expect(proposalEdit(parseProposal({ name: "scout", values: { "identity.avatar.seed": "scout-2" } }))["identity.avatar"]).toEqual({ seed: "scout-2" });
 	});
 });

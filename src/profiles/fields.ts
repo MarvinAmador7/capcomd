@@ -6,8 +6,8 @@
 // prompt text is ever served: a prompt row says only whether it is set.
 import { REDACTED, Redactor, SECRET_KEY, withoutUrlCredentials } from "../agents/redact";
 import { agentSeams } from "../plugins/agents";
-import { defaultModel, defaultModelNote, profileValues } from "./describe";
-import { checkAvatarBlock, normalizeProfileAvatar } from "./avatar";
+import { defaultModel, defaultModelNote, profileAvatar, profileValues } from "./describe";
+import { checkAvatarBlock, normalizeProfileAvatar, type ProfileAvatar } from "./avatar";
 import type { ResolvedProfile } from "./load";
 import { providerEfforts } from "./v1";
 import { v1Field } from "./write";
@@ -273,6 +273,12 @@ export function decodeFieldValue(f: ProfileFieldSpec, raw: string): { key: strin
 /** A catalog row by its id (PROFILE_FIELDS or `identity.avatar`), or undefined. */
 export const fieldSpec = (id: string): ProfileFieldSpec | undefined => (id === AVATAR_SPEC ? AVATAR_SPEC_FIELD : BY_ID.get(id));
 
+/** The avatar block a seed write (`identity.avatar.seed`) leaves: the avatar/2 look there is, with the new seed; else the plain `{ seed }`. */
+export function withSeed(current: ProfileAvatar | null, next: { seed: string }): ProfileAvatar | { seed: string } {
+  if (!current || Object.keys(current).every((k) => k === "version" || k === "seed")) return next;
+  return { ...current, seed: next.seed };
+}
+
 /**
  * PUT's `values` (row id → its encoded value, or null to unset) as an edit (./write.ts ProfileEdit): each must be an
  * editable row of this profile with a value of its type. The rest (ranges, a provider's efforts, narrowing) is checked
@@ -281,6 +287,7 @@ export const fieldSpec = (id: string): ProfileFieldSpec | undefined => (id === A
 export function editOf(p: ResolvedProfile, values: Record<string, string | null>): { edit: Record<string, unknown> } | { field: string; message: string } {
   const rows = new Map(profileFields(p).map((r) => [r.id, r]));
   const edit: Record<string, unknown> = {};
+  let seed: { seed: string } | undefined;
   for (const [id, raw] of Object.entries(values)) {
     const isAvatarSpec = id === AVATAR_SPEC;
     const r = isAvatarSpec ? rows.get(AVATAR_SEED) : rows.get(id);
@@ -291,8 +298,12 @@ export function editOf(p: ResolvedProfile, values: Record<string, string | null>
     if (f.type === "choice" && !r.choices.some((c) => c.value === raw)) return { field: id, message: `${id}: must be one of ${r.choices.map((c) => c.value).join(", ") || "its choices"}` };
     const v = decodeFieldValue(f, raw);
     if ("message" in v) return { field: id, message: v.message };
+    if (id === AVATAR_SEED) { seed = v.value as { seed: string }; continue; }
     edit[v.key] = v.value;
   }
+  // A client that knows only the seed (capability profiles.avatar, the macOS app's "new face") changes the seed and
+  // nothing else: the look the profile has (its shape, color or skin, eyes) stays.
+  if (seed) edit[AVATAR_SPEC] = withSeed(Object.hasOwn(edit, AVATAR_SPEC) ? (edit[AVATAR_SPEC] as ProfileAvatar | null) : profileAvatar(p), seed);
   if (Object.hasOwn(edit, AVATAR_SEED)) {
     if (!Object.hasOwn(edit, AVATAR_SPEC)) edit["identity.avatar"] = edit[AVATAR_SEED];
     delete edit[AVATAR_SEED];

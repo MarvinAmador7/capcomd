@@ -11,7 +11,8 @@ import { basename, dirname, join } from "node:path";
 import { agentSeam } from "../plugins/agents";
 import { BUNDLED_PROFILES, agentsFilePath, profileLayers, readProfiles, writeAtomic, type ProfileSet, type ResolvedProfile } from "./load";
 import { costTier } from "./describe";
-import { decodeFieldValue, fieldSpec } from "./fields";
+import type { ProfileAvatar } from "./avatar";
+import { AVATAR_SEED, AVATAR_SPEC, decodeFieldValue, fieldSpec, withSeed } from "./fields";
 import { pinnedRuntime, type ProfileRuntime } from "./runtime";
 import { trustProfile } from "./trust";
 import { NAME, AgentConfigError, type AgentSpec } from "./v1";
@@ -82,6 +83,7 @@ export function parseProposal(v: Record<string, unknown>): ProposalInput {
 export function proposalEdit(p: Pick<ProposalInput, "extends" | "values">): ProfileEdit {
   const edit: ProfileEdit = {};
   if (p.extends) edit.extends = p.extends;
+  let seed: { seed: string } | undefined;
   for (const [id, raw] of Object.entries(p.values)) {
     const f = fieldSpec(id);
     if (!f) throw new ProposalError(`values.${id}: not a profile field`, `values.${id}`);
@@ -89,8 +91,11 @@ export function proposalEdit(p: Pick<ProposalInput, "extends" | "values">): Prof
     if (raw === null || (f.unsetChoice !== undefined && raw === f.unsetChoice)) continue;
     const d = decodeFieldValue(f, raw);
     if ("message" in d) throw new ProposalError(d.message, `values.${id}`);
+    // The seed beside a whole avatar (a person picked a new face for a proposed look) changes its seed only.
+    if (id === AVATAR_SEED) { seed = d.value as { seed: string }; continue; }
     edit[d.key] = d.value;
   }
+  if (seed) edit[AVATAR_SPEC] = withSeed((edit[AVATAR_SPEC] as ProfileAvatar | undefined) ?? null, seed);
   return edit;
 }
 
