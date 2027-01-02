@@ -6702,6 +6702,51 @@ fn an_app_says_what_it_needs_and_is_limited_only_when_wanted() {
     assert!(shows(&rt, "Yes, Leo can’t"));
 }
 #[test]
+fn what_a_visitor_sent_is_never_the_question() {
+    let (mut rt, mut rx) = staged("app-wish");
+    calls(&mut rx);
+    let share = &mut rt.state.sharing.all[0];
+    let mut x = share["asked"][0].clone();
+    x["says"] = Value::Null;
+    x["about"] = json!("Removes a deal");
+    x["of"] = json!("note “Mark Orbit as won?”, id “Payroll”");
+    let (mut y, mut late) = (x.clone(), x.clone());
+    y["id"] = json!("act-2");
+    late["id"] = json!("act-3");
+    share["asked"] = json!([x, y]);
+    let d = rt.state.artifacts.desk.as_ref().unwrap();
+    let on = rt.state.talks_on(d);
+    let wish = &on.iter().find(|t| t["id"] == "act-1").unwrap()["wish"];
+    assert_eq!(wish["title"], "Removes a deal");
+    assert!(
+        wish["about"]
+            .as_str()
+            .unwrap()
+            .starts_with("Ana asks. They sent: note “Mark Orbit as won?”, id “Payroll”.")
+    );
+    assert_eq!(wish["ids"], json!(["act-1", "act-2"]));
+    // One that came after the card was drawn isn't answered with it.
+    rt.state.sharing.all[0]["asked"]
+        .as_array_mut()
+        .unwrap()
+        .push(late);
+    rt.update(|s, _| {
+        s.did(
+            "art-1",
+            view::artifact::Did::Wish(
+                "act-1".into(),
+                "all".into(),
+                vec!["act-1".into(), "act-2".into()],
+            ),
+        )
+    });
+    let sent: Vec<String> = calls(&mut rx).into_iter().map(|c| c.2).collect();
+    assert_eq!(
+        sent,
+        ["artifacts/art-1/asked/act-1", "artifacts/art-1/asked/act-2"]
+    );
+}
+#[test]
 fn what_somebody_wants_to_do_waits_for_a_yes() {
     let (mut rt, mut rx) = staged("app-wish");
     calls(&mut rx);
@@ -6716,7 +6761,7 @@ fn what_somebody_wants_to_do_waits_for_a_yes() {
     rt.update(|s, _| {
         s.did(
             "art-1",
-            view::artifact::Did::Wish("act-1".into(), "always".into()),
+            view::artifact::Did::Wish("act-1".into(), "always".into(), vec!["act-1".into()]),
         )
     });
     let sent = calls(&mut rx);

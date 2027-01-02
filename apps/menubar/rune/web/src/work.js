@@ -156,7 +156,9 @@
   const close = () => { form.remove(); mark.remove(); about = null; after = ''; box.value = ''; over = null }
   const draft = () => { clearTimeout(quiet); say('draft', after, typed(), about && about.where, about && about.words) }
   // Send is as it was drawn, with nothing of the page's over it: the person pressed Send, and saw what it sends.
-  const bare = () => host.style.cssText === ASIS && ![...doc.querySelectorAll(':popover-open, :modal')].some((x) => x !== host)
+  // A page can draw over everything from inside a part of its own too (an open shadow root).
+  const over_ = (at) => [...at.querySelectorAll(':popover-open, :modal')].some((x) => x !== host) || [...at.querySelectorAll('*')].some((x) => x !== host && x.shadowRoot && over_(x.shadowRoot))
+  const bare = () => host.style.cssText === ASIS && !over_(doc)
   const plain = () => {
     const r = go.getBoundingClientRect(), a = form.getBoundingClientRect()
     return bare() && Math.abs(r.width - 32) < 1 && Math.abs(r.height - 32) < 1 && Math.abs(a.width - form.offsetWidth) < 1
@@ -220,7 +222,7 @@
     opened: (id) => { if (id && !pointing) close(); say('talk', id) },
     typed: (t, part, text) => { clearTimeout(later); if (t) later = setTimeout(() => { told = t.id + S + text; say('replying', t.id, text) }, 200) },
     say: (t, part, text) => { clearTimeout(later); told = null; say('reply', t.id, text) },
-    move: (how, t, a) => { clearTimeout(later); told = null; say(KINDS[how], t.id, t.wish ? how : a) },
+    move: (how, t, a) => { clearTimeout(later); told = null; say(KINDS[how], t.id, t.wish ? how + ' ' + t.wish.ids.join(' ') : a) },
     held: () => pointing || !!form.parentNode,
     was: (t) => say('was', t.id),
   })

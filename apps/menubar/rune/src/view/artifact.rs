@@ -876,9 +876,9 @@ impl State {
             Did::Close(talk) => self.close_talk(&talk),
             Did::Reopen(talk) => self.reopen_talk(&talk),
             Did::Use(talk) => self.use_words(&talk),
-            Did::Wish(wish, how) => {
+            Did::Wish(wish, how, seen) => {
                 let of = id.to_owned();
-                self.decide_wishes(&of, &wish, &how)
+                self.decide_wishes(&of, &wish, &how, &seen)
             }
             Did::Halt(talk) => {
                 let change = field(find(&self.sharing.talks, &talk), "changeId").to_owned();

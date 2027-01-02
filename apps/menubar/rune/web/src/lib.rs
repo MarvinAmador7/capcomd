@@ -74,8 +74,8 @@ pub enum Did {
     /// Answer what the agent asks, or with what the visitor wrote.
     Pick(String, String),
     Use(String),
-    /// Answer what somebody wants to do: yes, no, all or always.
-    Wish(String, String),
+    /// Answer what somebody wants to do: yes, no, all or always, and all that was on the card when it was pressed.
+    Wish(String, String, Vec<String>),
     /// See the page as it was before a conversation changed it, or as it is now.
     Was(String),
     /// The conversation that is open on the page now.
@@ -505,7 +505,14 @@ fn did(rest: &str) -> Option<Did> {
         "reopen" => Did::Reopen(after?),
         "pick" if !want.trim().is_empty() => Did::Pick(after?, want),
         "use" => Did::Use(after?),
-        "wish" if matches!(&*want, "yes" | "no" | "all" | "always") => Did::Wish(after?, want),
+        "wish" => {
+            let mut all = want.split(' ').map(str::to_owned);
+            let how = all.next()?;
+            if !matches!(&*how, "yes" | "no" | "all" | "always") {
+                return None;
+            }
+            Did::Wish(after?, how, all.collect())
+        }
         "was" => Did::Was(after?),
         "talk" => Did::Talk(after),
         "left" => Did::Left,

@@ -339,13 +339,27 @@ pub(super) fn ask(s: &State, a: &Value) -> El {
 }
 
 /// What somebody wants to do, as the app asks it: "Mark Orbit rollout as won?". An app that has no words for it is taken at
-/// what it says the action does, and the name of the thing.
+/// what it says the action does. What they sent is never part of it: they could write anything there.
 pub(super) fn asks(x: &Value) -> String {
-    let about = plain(field(x, "about"));
-    match plain(field(x, "says")) {
-        says if says.is_empty() => about,
-        says if says.ends_with('?') => says,
-        of => format!("{of}: {about}"),
+    let says = plain(field(x, "says"));
+    if says.is_empty() {
+        plain(field(x, "about"))
+    } else {
+        says
+    }
+}
+/// What they sent, in their words, when the app has none.
+fn sent(x: &Value) -> Option<String> {
+    let of = plain(field(x, "of"));
+    (field(x, "says").is_empty() && !of.is_empty()).then(|| format!("They sent: {of}"))
+}
+/// One of several: what it does, and what tells it from the others.
+fn one_of(x: &Value) -> String {
+    let of = plain(field(x, "of"));
+    if field(x, "says").is_empty() && !of.is_empty() {
+        format!("{}: {of}", asks(x))
+    } else {
+        asks(x)
     }
 }
 /// The same person's requests for the same thing are one question.
@@ -382,12 +396,17 @@ pub(super) fn on_page(s: &State, id: &str) -> Vec<Value> {
             let (of, email) = (field(x, "id"), field(x, "email"));
             let who = first(email);
             let mut about = format!("{who} asks.");
+            if let Some(of) = sent(x) {
+                about += &format!(" {of}.")
+            }
             if let Some(more) = as_you(a) {
                 about += &format!(" {more}")
             }
+            let all = alike(share, x);
             json!({"id":of,"part":x["part"],"state":"wish","at":x["at"],"unread":true,
                 "messages":[{"from":"visitor","name":who,"text":asks(x),"at":x["at"],"tone":format!("#{:06x}", super::share::tone(email))}],
-                "wish":{"title":asks(x),"pin":"Asks you","about":about,"many":alike(share, x).len(),
+                "wish":{"title":asks(x),"pin":"Asks you","about":about,"many":all.len(),"ids":all.iter().map(|y| field(y, "id")).collect::<Vec<_>>(),
+                    "all":all.iter().map(|y| one_of(y)).collect::<Vec<_>>(),
                     "busy":s.busy_with(&format!("asked/{of}")),"bad":s.sharing.wrong.get(&format!("asked/{of}"))}})
         })
         .collect()
@@ -401,6 +420,10 @@ pub(super) fn wish(s: &State, a: &Value, x: &Value, shell: El) -> El {
     if let Some(more) = as_you(a) {
         about += &format!(". {more}")
     }
+    if let (1, Some(of)) = (many, sent(x)) {
+        about += &format!(". {of}")
+    }
+    let seen: Vec<String> = all.iter().map(|y| field(y, "id").to_owned()).collect();
     let off = all
         .iter()
         .any(|y| s.busy_with(&format!("asked/{}", field(y, "id"))))
@@ -409,8 +432,8 @@ pub(super) fn wish(s: &State, a: &Value, x: &Value, shell: El) -> El {
         .iter()
         .find_map(|y| s.sharing.wrong.get(&format!("asked/{}", field(y, "id"))));
     let go = |how: &'static str| {
-        let (of, id) = (of.clone(), id.clone());
-        move |s: &mut State| s.decide_wishes(&of, &id, how)
+        let (of, id, seen) = (of.clone(), id.clone(), seen.clone());
+        move |s: &mut State| s.decide_wishes(&of, &id, how, &seen)
     };
     let (yes, no) = if many > 1 {
         ("all", "none")
@@ -421,7 +444,7 @@ pub(super) fn wish(s: &State, a: &Value, x: &Value, shell: El) -> El {
     if many > 1 {
         let mut list = col().w_full().pt(7.).gap(5.).role("list");
         for y in all.iter().take(5) {
-            list = list.child(label(asks(y), 13.5, 450., WHITE).role("listitem"))
+            list = list.child(label(one_of(y), 13.5, 450., WHITE).role("listitem"))
         }
         if many > 5 {
             list = list.child(small(format!("and {} more", many - 5), MUTED))
@@ -518,8 +541,8 @@ impl State {
             }
         }
     }
-    /// yes or no to one; all, none or always: to everything like it that waits too.
-    pub(super) fn decide_wishes(&mut self, of: &str, id: &str, how: &str) {
+    /// yes or no to one; all, none or always: to everything like it that waits too, as far as the person saw it (`seen`).
+    pub(super) fn decide_wishes(&mut self, of: &str, id: &str, how: &str, seen: &[String]) {
         let share = self.share(of);
         let Some(x) = rows(&share["asked"]).iter().find(|x| field(x, "id") == id) else {
             return;
@@ -529,6 +552,7 @@ impl State {
             _ => alike(share, x)
                 .iter()
                 .map(|y| field(y, "id").to_owned())
+                .filter(|y| y == id || seen.contains(y))
                 .collect(),
         };
         for (i, id) in all.iter().enumerate() {
