@@ -834,6 +834,10 @@ impl State {
             Did::Close(talk) => self.close_talk(&talk),
             Did::Reopen(talk) => self.reopen_talk(&talk),
             Did::Use(talk) => self.use_words(&talk),
+            Did::Wish(wish, how) => {
+                let of = id.to_owned();
+                self.decide_wishes(&of, &wish, &how)
+            }
             Did::Halt(talk) => {
                 let change = field(find(&self.sharing.talks, &talk), "changeId").to_owned();
                 if !change.is_empty() {
@@ -1607,6 +1611,9 @@ fn card(s: &State, a: &Value) -> El {
                 2,
             ))
         }
+    }
+    if let Some(news) = super::share::on_card(s, a) {
+        said = said.child(news)
     }
     let to = id.clone();
     out.child(

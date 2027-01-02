@@ -62,6 +62,10 @@ pub struct Sharing {
     pub wrong: HashMap<String, String>,
     /// Its link is copied once it is up.
     copy: Option<String>,
+    /// Who may do what in an app: the list is open for it, or one thing in that list.
+    pub limits: Option<(String, Option<String>)>,
+    /// What people wanted that was let happen and didn't work, by the page.
+    pub undone: HashMap<String, String>,
 }
 
 /// Words somebody else wrote, as plain text: nothing in them moves what is around them.
@@ -168,13 +172,13 @@ fn shows_of(held: &Value) -> &str {
         _ => field(held, "name"),
     }
 }
-fn emails(share: &Value) -> Vec<&str> {
+pub(super) fn emails(share: &Value) -> Vec<&str> {
     rows(&share["people"])
         .iter()
         .map(|p| field(p, "email"))
         .collect()
 }
-fn open_to_all(share: &Value) -> bool {
+pub(super) fn open_to_all(share: &Value) -> bool {
     field(share, "access") == "anyone"
 }
 /// Who a newer version is for, in a button.
@@ -192,14 +196,23 @@ pub(super) fn holds(s: &State, share: &Value) -> Option<(Value, String, String)>
         [one] if !open_to_all(share) => first(one),
         _ => "They".into(),
     };
+    let called = name(s.artifact(field(share, "artifactId")));
+    if field(held, "id").ends_with(":change") {
+        let to = field(held, "name").split(',').next().unwrap_or_default();
+        return Some((
+            json!({"id":held["id"],"name":to}),
+            format!("{who} can’t change {to} yet"),
+            format!("{called} now changes things there, as you"),
+        ));
+    }
     Some((
         held.clone(),
         format!("{who} can’t see {} yet", shows_of(held)),
         format!(
-            "{} now reads {} too",
-            name(s.artifact(field(share, "artifactId"))),
+            "{called} now reads {} too",
             rows(&share["held"])
                 .iter()
+                .filter(|h| !field(h, "id").ends_with(":change"))
                 .map(|h| field(h, "name"))
                 .collect::<Vec<_>>()
                 .join(" and ")
@@ -253,13 +266,19 @@ impl State {
         !self.sharing.all.is_empty() && self.page == Page::Artifacts
             || desk.is_some_and(|d| !self.share(&d.id).is_null())
     }
-    fn share_send(&mut self, key: String, method: &'static str, path: String, body: Value) {
+    pub(super) fn share_send(
+        &mut self,
+        key: String,
+        method: &'static str,
+        path: String,
+        body: Value,
+    ) {
         if self.sharing.going.insert(key.clone()) {
             self.sharing.wrong.remove(&key);
             self.call(Call::Share(key), method, path, body)
         }
     }
-    fn busy_with(&self, key: &str) -> bool {
+    pub(super) fn busy_with(&self, key: &str) -> bool {
         self.sharing.going.contains(key)
     }
     pub(super) fn share_called(&mut self, key: String, result: Result<Value, String>) {
@@ -278,7 +297,16 @@ impl State {
                         }
                     }
                     "unhost" => self.sharing.hosts = vec![v],
-                    "share" | "update" => {
+                    "asked" => {
+                        let of = field(&v["share"], "artifactId").to_owned();
+                        match field(&v, "error") {
+                            "" => self.sharing.undone.remove(&of),
+                            m => self.sharing.undone.insert(of.clone(), plain(m)),
+                        };
+                        self.sharing.all.retain(|s| field(s, "artifactId") != of);
+                        self.sharing.all.push(v["share"].clone())
+                    }
+                    "share" | "update" | "rules" => {
                         if kind == "share" {
                             self.sharing.forms.remove(id);
                             if self.sharing.want == Some(Want::Page(id.into())) {
@@ -498,7 +526,7 @@ impl State {
             self.artifacts.out.push(url)
         }
     }
-    fn decide_share(&mut self, ask: &str, allow: bool) {
+    pub(super) fn decide_share(&mut self, ask: &str, allow: bool) {
         if allow {
             self.sharing.want = Some(Want::Ask(ask.into()));
             if !self.host_ready() {
@@ -603,6 +631,19 @@ impl State {
         self.read_talk(id);
         self.show_work()
     }
+    /// A page, with what somebody wants to do on it asked where they pressed.
+    pub(super) fn open_wish(&mut self, of: &str, id: &str) {
+        if self.page == Page::Artifacts {
+            self.show_artifact(of)
+        } else if self.artifacts.desk.as_ref().is_none_or(|d| d.id != of) {
+            self.open_artifact(of)
+        }
+        if let Some(d) = self.artifacts.desk.as_mut().filter(|d| d.id == of) {
+            d.talk = Some(id.into());
+            d.called += 1;
+        }
+        self.show_work()
+    }
     /// Who made a page, to be asked about it.
     fn agent_of(&self, of: &str) -> Value {
         let a = self.artifact(of);
@@ -624,6 +665,11 @@ impl State {
         };
         let face = crate::avatar::dots(&maker);
         let now = number(&self.artifact(&d.id)["version"]);
+        let wishes = if d.earlier {
+            vec![]
+        } else {
+            limits::on_page(self, &d.id)
+        };
         (self.sharing.talks.iter())
             .filter(|t| field(t, "artifactId") == d.id)
             .filter(|t| !d.earlier || d.talk.as_deref() == Some(field(t, "id")))
@@ -662,6 +708,7 @@ impl State {
                     "unread":unread && !mine && !d.earlier && d.talk.as_deref() != Some(field(t, "id")),
                     "changed":changed.is_some() && number(&t["changes"][0]["was"]) > 0,"old":d.earlier})
             })
+            .chain(wishes)
             .collect()
     }
 }
@@ -791,7 +838,35 @@ pub(super) fn heads(s: &State, d: &Desk, width: f32) -> Vec<El> {
         .filter(|p| p["here"] == true)
         .map(|p| field(p, "email"))
         .collect();
-    if !here.is_empty() && width >= 640. {
+    // What waits for a yes comes before who is there.
+    let asked = rows(&share["asked"]);
+    if let Some(x) = asked.first() {
+        let who: std::collections::BTreeSet<&str> =
+            asked.iter().map(|x| field(x, "email")).collect();
+        let who: Vec<&str> = who.into_iter().take(3).collect();
+        let (of, wish) = (d.id.clone(), field(x, "id").to_owned());
+        let words = format!("{} waiting on you", asked.len());
+        let mut body = line()
+            .h(28.)
+            .px(8.)
+            .gap(7.)
+            .child(heap(&who, 18., 0x2f2f31));
+        body = body.child(label(
+            if width >= 560. {
+                words.clone()
+            } else {
+                asked.len().to_string()
+            },
+            12.5,
+            540.,
+            WHITE,
+        ));
+        out.push(
+            button(body, "artifact-asked", words, false)
+                .radius(8.)
+                .on_press(move |s: &mut State| s.open_wish(&of, &wish)),
+        )
+    } else if !here.is_empty() && width >= 640. {
         let words = format!(
             "{} {} looking at it",
             names(&here),
@@ -903,18 +978,18 @@ fn pick(key: &str, art: &'static Icon, words: &str, other: Option<&str>) -> El {
         .help(format!("Change to: {other}")),
     }
 }
-fn small(words: impl Into<String>, tone: u32) -> El {
+pub(super) fn small(words: impl Into<String>, tone: u32) -> El {
     text(words.into())
         .font(TextStyle::new(12.5, 430.).lh(17.))
         .color(ink(tone))
         .w_full()
         .wrap()
 }
-fn rule() -> El {
+pub(super) fn rule() -> El {
     el().w_full().h(0.5).fill(veil(0.12))
 }
 /// What it is, and what about it.
-fn top(mark: El, title: &str, about: &str, tone: u32) -> El {
+pub(super) fn top(mark: El, title: &str, about: &str, tone: u32) -> El {
     row().w_full().gap(11.).items_center().child(mark).child(
         col()
             .w(0.)
@@ -1127,7 +1202,18 @@ pub(super) fn held_acts(s: &State, share: &Value, id: &str) -> (El, El) {
     (
         act(
             format!("share-show-{id}"),
-            &format!("Show {}", whom(share)),
+            &format!(
+                "{} {}",
+                if rows(&share["held"])
+                    .first()
+                    .is_some_and(|h| field(h, "id").ends_with(":change"))
+                {
+                    "Let"
+                } else {
+                    "Show"
+                },
+                whom(share)
+            ),
             true,
         )
         .disabled(going)
@@ -1153,6 +1239,7 @@ pub(super) fn panel(s: &State, cx: &Cx<State>, d: &Desk) -> El {
         .label(format!("Share {called}"))
         .modal(true, |s: &mut State| {
             s.sure = None;
+            s.sharing.limits = None;
             if let Some(d) = &mut s.artifacts.desk {
                 d.sheet = Sheet::None
             }
@@ -1185,6 +1272,9 @@ pub(super) fn panel(s: &State, cx: &Cx<State>, d: &Desk) -> El {
     }
     if s.sure.as_deref() == Some("share-stop") {
         return out.children(stopping(s, share, &id, &called));
+    }
+    if let Some(one) = limits::one(s, share, &id) {
+        return out.children(one);
     }
     let people = rows(&share["people"]);
     let mut out = out;
@@ -1273,11 +1363,16 @@ pub(super) fn panel(s: &State, cx: &Cx<State>, d: &Desk) -> El {
             _ => small("Everyone who has it can see this page", AMBER),
         }))
     }
+    let online = s.artifact(&id)["online"] == true;
     how = how
         .child(pick(
             "share-fresh",
             &MOON,
-            "Fresh while this Mac is awake",
+            if online {
+                "Works when this Mac is off too"
+            } else {
+                "Fresh while this Mac is awake"
+            },
             None,
         ))
         .child({
@@ -1287,6 +1382,16 @@ pub(super) fn panel(s: &State, cx: &Cx<State>, d: &Desk) -> El {
                 .disabled(going)
                 .on_press(move |s: &mut State| s.switch_updates(&two))
         });
+    if !anyone {
+        let what = if up {
+            limits::list(s, share, &id)
+        } else {
+            limits::needs(s, &id)
+        };
+        if !what.is_empty() {
+            out = out.children(what).child(rule())
+        }
+    }
     out = out.child(how);
     let late = share["behind"] == true && rows(&share["held"]).is_empty();
     if late {
@@ -1345,7 +1450,7 @@ pub(super) fn panel(s: &State, cx: &Cx<State>, d: &Desk) -> El {
     }
     out.child(foot)
 }
-fn row_of(mark: El, name: &str, about: &str, end: Option<El>) -> El {
+pub(super) fn row_of(mark: El, name: &str, about: &str, end: Option<El>) -> El {
     line()
         .role("listitem")
         .label(format!("{name}. {about}"))
@@ -1378,7 +1483,12 @@ fn stopping(s: &State, share: &Value, id: &str, called: &str) -> Vec<El> {
     let mut out = vec![
         label(format!("Stop sharing {called}?"), 14., 570., WHITE),
         text(format!(
-            "{who} {can} open it any more, and it’s removed from your Cloudflare. Yours stays here."
+            "{who} {can} open it any more, and it’s removed from your Cloudflare. {}",
+            if s.artifact(id)["online"] == true && s.artifact(id)["lists"] == true {
+                "What people added comes back here first."
+            } else {
+                "Yours stays here."
+            }
         ))
         .font(TextStyle::new(13., 430.).lh(18.))
         .color(ink(MUTED))
@@ -1482,51 +1592,9 @@ pub(super) fn cards(
     };
     let shares = (s.sharing.asks.iter().filter(mine)).map(|a| (place(a), share_ask(s, a)));
     let keys = (s.sharing.key_asks.iter().filter(mine)).map(|a| (place(a), key_ask(s, a)));
-    let mut out: Vec<_> = shares.chain(keys).collect();
-    // What an agent did on a page for somebody, where it happened in the thread of whoever made the page.
-    let mut lines: Vec<(usize, &str, Vec<&Value>)> = vec![];
-    let mut came: Vec<_> = (s.sharing.talks.iter())
-        .filter_map(|t| {
-            let a = s.artifact(field(t, "artifactId"));
-            // From when its agent was first on it, where its last change or word is.
-            let said = rows(&t["messages"]);
-            let spoke = said.iter().rfind(|m| field(m, "from") == "agent");
-            let busy = said.last().filter(|_| field(t, "state") == "working");
-            let at = (rows(&t["changes"]).iter().chain(spoke).chain(busy))
-                .filter_map(|v| steps::millis(field(v, "at")))
-                .max()?;
-            (mine(&a) && !a.is_null()).then_some((at, t))
-        })
-        .collect();
-    came.sort_by_key(|(at, _)| *at);
-    for (at, t) in came {
-        let when = |t: &Turn| match t {
-            Turn::Said(v) | Turn::Heard(v) => steps::millis(field(v, "at")),
-            _ => None,
-        };
-        let i = all
-            .iter()
-            .rposition(|t| when(t).is_some_and(|w| w <= at))
-            .unwrap_or(last);
-        let (i, of) = (below(all, i), field(t, "artifactId"));
-        match lines.last_mut() {
-            Some(l) if l.0 == i && l.1 == of => l.2.push(t),
-            _ => lines.push((i, of, vec![t])),
-        }
-    }
-    for (i, of, talks) in lines {
-        let shown = if talks.len() > 3 { 1 } else { talks.len() };
-        let (older, newest) = talks.split_at(talks.len() - shown);
-        let mut all = col().w_full().gap(6.);
-        if !older.is_empty() {
-            all = all.child(more_changes(s, of, older))
-        }
-        all = all.children(newest.iter().map(|t| changed_line(s, t)));
-        out.push((i, all))
-    }
-    out
+    shares.chain(keys).collect()
 }
-fn came_line(key: String, face: El, title: String, about: String) -> El {
+pub(super) fn came_line(key: String, face: El, title: String, about: String) -> El {
     button(
         line()
             .w_full()
@@ -1554,7 +1622,7 @@ fn came_line(key: String, face: El, title: String, about: String) -> El {
     .fill(veil(0.05))
 }
 /// What somebody asked for on a page, and how it stands.
-fn changed_line(s: &State, t: &Value) -> El {
+fn changed_line(s: &State, t: &Value, more: usize) -> El {
     let id = field(t, "id").to_owned();
     let all = rows(&t["messages"]);
     let asked = all
@@ -1579,44 +1647,53 @@ fn changed_line(s: &State, t: &Value) -> El {
             last.map_or(String::new(), |m| plain(field(m, "text")))
         ),
     };
-    let about = format!(
-        "{}, on {} · {came}",
-        first(&email),
-        name(s.artifact(field(t, "artifactId")))
-    );
+    let mut about = format!("{} · {came}", first(&email));
+    if more > 0 {
+        about += &format!(" · {more} earlier")
+    }
     came_line(format!("talk-came-{id}"), person(&email, 26.), words, about)
         .on_press(move |s: &mut State| s.open_talk(&id))
 }
-fn more_changes(s: &State, of: &str, talks: &[&Value]) -> El {
-    let mut who: Vec<String> = vec![];
-    for m in talks
-        .iter()
-        .flat_map(|t| rows(&t["messages"]))
-        .filter(|m| field(m, "from") == "visitor")
-    {
-        let by = by(m);
-        if !who.contains(&by) {
-            who.push(by)
-        }
+/// What people did with a page last, on its card in the thread: one line, however much there is.
+pub(super) fn on_card(s: &State, a: &Value) -> Option<El> {
+    let id = field(a, "id");
+    let share = s.share(id);
+    if let Some(w) = s.sharing.undone.get(id) {
+        return Some(small(
+            format!("What you said yes to didn’t work: {w}"),
+            AMBER,
+        ));
     }
-    let who: Vec<&str> = who.iter().map(String::as_str).collect();
-    let n = talks.len();
-    let to = of.to_owned();
-    came_line(
-        format!("talk-more-{}", field(talks[0], "id")),
-        heap(&who[..who.len().min(2)], 24., 0x2b2b2d),
-        format!("{n} more asked on {}", name(s.artifact(of))),
-        names(&who),
-    )
-    .on_press(move |s: &mut State| {
-        s.open_artifact(&to);
-        if let Some(d) = &mut s.artifacts.desk {
-            d.lists += 1
-        }
-        s.show_work()
-    })
+    if let Some(x) = rows(&share["asked"]).first() {
+        let (to, wish) = (id.to_owned(), field(x, "id").to_owned());
+        return Some(
+            came_line(
+                format!("asked-came-{id}"),
+                person(field(x, "email"), 26.),
+                limits::says(share, x),
+                "Waiting for your yes".into(),
+            )
+            .on_press(move |s: &mut State| s.open_wish(&to, &wish)),
+        );
+    }
+    // From when its agent was first on it, where its last change or word is.
+    let at = |t: &Value| {
+        let said = rows(&t["messages"]);
+        let spoke = said.iter().rfind(|m| field(m, "from") == "agent");
+        let busy = said.last().filter(|_| field(t, "state") == "working");
+        (rows(&t["changes"]).iter().chain(spoke).chain(busy))
+            .filter_map(|v| steps::millis(field(v, "at")))
+            .max()
+    };
+    let mut came: Vec<_> = (s.sharing.talks.iter())
+        .filter(|t| field(t, "artifactId") == id)
+        .filter_map(|t| Some((at(t)?, t)))
+        .collect();
+    came.sort_by_key(|(at, _)| *at);
+    let (_, last) = came.pop()?;
+    Some(changed_line(s, last, came.len()))
 }
-fn answered(id: &str, words: &str, yes: bool) -> El {
+pub(super) fn answered(id: &str, words: &str, yes: bool) -> El {
     vault::quiet(
         if yes { &CHECK } else { &CLOSE },
         words,
@@ -1626,12 +1703,15 @@ fn answered(id: &str, words: &str, yes: bool) -> El {
     .h(24.)
     .px(2.)
 }
-fn card(id: &str, title: &str) -> El {
+pub(super) fn card(id: &str, title: &str) -> El {
     artifact::boxed(format!("ask-{id}"), title)
         .padding(14.)
         .gap(12.)
 }
 fn share_ask(s: &State, a: &Value) -> El {
+    if a["rules"].is_object() {
+        return limits::ask(s, a);
+    }
     let id = field(a, "id").to_owned();
     let called = match name(s.artifact(field(a, "artifactId"))) {
         "" => "this page",
@@ -1695,16 +1775,22 @@ fn share_ask(s: &State, a: &Value) -> El {
 fn key_ask(s: &State, a: &Value) -> El {
     let id = field(a, "id").to_owned();
     let (page, reads) = (field(a, "page"), field(a, "keyName"));
+    let change = a["change"] == true;
+    let can = if change { "use" } else { "read" };
     match field(a, "state") {
-        "allowed" => return answered(&id, &format!("{page} can read {reads}"), true),
-        "declined" => return answered(&id, &format!("{page} can’t read {reads}"), false),
+        "allowed" => return answered(&id, &format!("{page} can {can} {reads}"), true),
+        "declined" => return answered(&id, &format!("{page} can’t {can} {reads}"), false),
         _ => (),
     }
-    let title = format!("Let {page} read {reads}");
+    let title = format!("Let {page} {can} {reads}");
     let key = format!("key/{id}");
     let wrong = s.sharing.wrong.get(&key);
     let about = wrong.map_or(
-        "With the key you saved. It can’t change anything.",
+        if change {
+            "With the key you saved. It can change things there as you."
+        } else {
+            "With the key you saved. It can’t change anything."
+        },
         String::as_str,
     );
     let tone = if wrong.is_some() { AMBER } else { MUTED };
@@ -1741,7 +1827,14 @@ pub(crate) fn waits(s: &State) -> Vec<(&Value, &Value)> {
         .filter(|h| !rows(&h["held"]).is_empty())
         .map(|h| (of(h), h))
         .filter(|(a, _)| !a.is_null());
-    talks.into_iter().chain(held).collect()
+    let asked = (s.sharing.all.iter())
+        .flat_map(|h| {
+            (rows(&h["asked"]).iter())
+                .filter(move |x| limits::leads(h, x))
+                .map(move |x| (of(h), x))
+        })
+        .filter(|(a, _)| !a.is_null());
+    asked.chain(talks).chain(held).collect()
 }
 /// One of them in the library, answered right there.
 pub(super) fn waiting(s: &State, a: &Value, v: &Value, w: f32) -> El {
@@ -1776,6 +1869,17 @@ pub(super) fn waiting(s: &State, a: &Value, v: &Value, w: f32) -> El {
             .child(label(about, 12.5, 430., MUTED))
     };
     let of = field(a, "id").to_owned();
+    if v["action"].is_string() {
+        return limits::wish(
+            s,
+            a,
+            v,
+            shell(
+                format!("asked-{}", field(v, "id")),
+                limits::says(s.share(&of), v),
+            ),
+        );
+    }
     if let Some((what, title, about)) = holds(s, v) {
         let (yes, no) = held_acts(s, v, &of);
         let wrong = s.sharing.wrong.get(&format!("update/{of}"));
@@ -2008,6 +2112,15 @@ pub(super) fn band(s: &State, d: &Desk) -> Option<(String, El)> {
     let share = s.share(&d.id);
     if d.earlier || d.sheet == Sheet::Share {
         return None;
+    }
+    if let Some(w) = s.sharing.undone.get(&d.id) {
+        let of = d.id.clone();
+        return Some((
+            format!("That didn’t work: {w}"),
+            act("undone-seen".into(), "OK", false).on_press(move |s: &mut State| {
+                s.sharing.undone.remove(&of);
+            }),
+        ));
     }
     let (_, title, about) = holds(s, share)?;
     let (yes, no) = held_acts(s, share, &d.id);

@@ -6630,11 +6630,11 @@ fn what_people_wrote_is_answered_in_the_library_and_on_the_page() {
 fn what_was_changed_for_somebody_is_in_the_thread() {
     let (mut rt, _rx) = staged("talk-lines");
     assert!(shows(&rt, "Can we make them green?"));
-    assert!(shows(&rt, "Ana, on Open deals · Selene changed it"));
+    assert!(shows(&rt, "Ana · Selene changed it"));
     for (state, words) in [
-        ("working", "Ana, on Open deals · Selene is on it"),
-        ("asking", "Ana, on Open deals · Selene has a question"),
-        ("failed", "Ana, on Open deals · Selene couldn’t do it"),
+        ("working", "Ana · Selene is on it"),
+        ("asking", "Ana · Selene has a question"),
+        ("failed", "Ana · Selene couldn’t do it"),
     ] {
         rt.update(|s, _| s.sharing.talks[0]["state"] = json!(state));
         settle(&mut rt);
@@ -6646,10 +6646,7 @@ fn what_was_changed_for_somebody_is_in_the_thread() {
         s.sharing.talks[0]["changes"] = json!(null)
     });
     settle(&mut rt);
-    assert!(shows(
-        &rt,
-        "Ana, on Open deals · Selene: All three are green now."
-    ));
+    assert!(shows(&rt, "Ana · Selene: All three are green now."));
     let mut words = rt.state.sharing.talks[0].clone();
     rt.update(|s, _| {
         s.sharing.talks[0]["messages"].as_array_mut().unwrap().pop();
@@ -6667,10 +6664,106 @@ fn what_was_changed_for_somebody_is_in_the_thread() {
         }
     });
     settle(&mut rt);
-    assert!(shows(&rt, "4 more asked on Open deals"));
+    // However many there were, the card has one line.
+    assert!(shows(
+        &rt,
+        "Ana · Selene: All three are green now. · 4 earlier"
+    ));
     press(&mut rt, "talk-came-tlk-5");
     let d = rt.state.artifacts.desk.as_ref().unwrap();
     assert_eq!(d.talk.as_deref(), Some("tlk-5"));
+}
+#[test]
+fn an_app_says_what_it_needs_and_is_limited_only_when_wanted() {
+    let (rt, _) = staged("app-needs");
+    assert!(shows(&rt, "A place for its lists") && shows(&rt, "Your CRM key"));
+    assert!(shows(&rt, "Reads and changes things there, as you"));
+    // A plain page needs nothing, and says nothing of it.
+    let (rt, _) = staged("share-on");
+    assert!(!shows(&rt, "What it needs online") && rt.find("share-limit").is_none());
+    let (mut rt, mut rx) = staged("app-free");
+    calls(&mut rx);
+    assert!(shows(&rt, "It changes CRM as you"));
+    press(&mut rt, "share-limit");
+    press(&mut rt, "limit-won");
+    press(&mut rt, "rule-leo@atlas.co-no");
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].1, sent[0].2.as_str(), &sent[0].3),
+        (
+            "PUT",
+            "artifacts/art-1/share/rules",
+            &json!({"rules":{"won":{"people":{"leo@atlas.co":"no"}}}})
+        )
+    );
+    let share = rt.state.sharing.all[0].clone();
+    answer(&mut rt, sent[0].0.clone(), Ok(share));
+    press(&mut rt, "limit-back");
+    assert!(shows(&rt, "Yes, Leo can’t"));
+}
+#[test]
+fn what_somebody_wants_to_do_waits_for_a_yes() {
+    let (mut rt, mut rx) = staged("app-wish");
+    calls(&mut rx);
+    let share = rt.state.sharing.all[0].clone();
+    // On the page it is asked on its row, in the app's own words. Over the page only that something waits.
+    let d = rt.state.artifacts.desk.as_ref().unwrap();
+    let on = rt.state.talks_on(d).pop().unwrap();
+    assert_eq!(on["wish"]["title"], "Mark Orbit rollout as won?");
+    assert_eq!(
+        on["wish"]["about"],
+        "Ana asks. It may change CRM as you."
+    );
+    assert_eq!(on["part"]["words"], "Orbit rollout");
+    assert!(shows(&rt, "1 waiting on you") && !shows(&rt, "wants to"));
+    rt.update(|s, _| {
+        s.did(
+            "art-1",
+            view::artifact::Did::Wish("act-1".into(), "always".into()),
+        )
+    });
+    let sent = calls(&mut rx);
+    assert_eq!(
+        (sent[0].2.as_str(), &sent[0].3),
+        (
+            "artifacts/art-1/asked/act-1",
+            &json!({"allow":true,"always":true})
+        )
+    );
+    // Allowed, and the service said no: that is said, once.
+    let mut after = share.clone();
+    after["asked"] = json!([]);
+    answer(
+        &mut rt,
+        sent[0].0.clone(),
+        Ok(json!({"share":after,"error":"a closing date is missing"})),
+    );
+    assert!(rt.find("asked-yes-act-1").is_none());
+    assert!(shows(&rt, "That didn’t work: a closing date is missing"));
+    press(&mut rt, "undone-seen");
+    assert!(!shows(&rt, "That didn’t work: a closing date is missing"));
+    let (mut rt, mut rx) = staged("app-wishes-library");
+    calls(&mut rx);
+    // Three like it are one question, with one answer.
+    assert_eq!(
+        view::share::waits(&rt.state)
+            .iter()
+            .filter(|w| w.1["action"].is_string())
+            .count(),
+        1
+    );
+    assert!(shows(&rt, "Ana asks for 3 things") && shows(&rt, "Mark Kite support as won?"));
+    press(&mut rt, "asked-yes-act-1");
+    let sent = calls(&mut rx);
+    assert_eq!(sent.len(), 3);
+    assert!(sent.iter().all(|c| c.3 == json!({"allow":true})));
+    let (mut rt, mut rx) = staged("app-limit-ask");
+    calls(&mut rx);
+    assert!(shows(&rt, "Delete a deal") && shows(&rt, "ana@atlas.co"));
+    press(&mut rt, "share-yes-sha-1");
+    assert_eq!(calls(&mut rx)[0].2, "share-asks/sha-1");
+    let (rt, _) = staged("page-key-change");
+    assert!(shows(&rt, "Let Open deals use Stripe"));
 }
 #[test]
 fn addresses_are_taken_apart_and_words_stay_plain() {

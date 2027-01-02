@@ -58,6 +58,7 @@ mod folders;
 mod hire;
 mod lead_menu;
 pub(crate) mod library;
+mod limits;
 mod profile;
 mod reader;
 pub(crate) mod result;

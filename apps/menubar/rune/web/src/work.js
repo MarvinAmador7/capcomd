@@ -204,14 +204,15 @@
   // ---- What people wrote on the page, and what came of it: drawn as they see it (talks.js.txt).
   const held = make('div'); held.className = 'ring'; held.style.boxShadow = '0 0 0 2px rgba(138,91,181,.75)'
   let told = null, calls = null, lists = null, later = 0
-  const KINDS = { ask: 'hand', stop: 'halt', pick: 'pick', use: 'use', close: 'close', open: 'reopen' }
+  const KINDS = { ask: 'hand', stop: 'halt', pick: 'pick', use: 'use', close: 'close', open: 'reopen', yes: 'wish', no: 'wish', all: 'wish', always: 'wish' }
   const talking = conversations({
     root, find, dark: true, ask: true, sure: bare, mount: run, follow: () => run(),
     bot: (dots) => { const c = make('canvas'); draw(c, dots); return c },
     opened: (id) => { if (id && !pointing) close(); say('talk', id) },
     typed: (t, part, text) => { clearTimeout(later); if (t) later = setTimeout(() => { told = t.id + S + text; say('replying', t.id, text) }, 200) },
     say: (t, part, text) => { clearTimeout(later); told = null; say('reply', t.id, text) },
-    move: (how, t, a) => { clearTimeout(later); told = null; say(KINDS[how], t.id, a) },
+    move: (how, t, a) => { clearTimeout(later); told = null; say(KINDS[how], t.id, t.wish ? how : a) },
+    held: () => pointing || !!form.parentNode,
     was: (t) => say('was', t.id),
   })
   listen(window, 'pointerdown', (e) => { if (!ours(e)) { talking.hide(); talking.shut() } }, true)

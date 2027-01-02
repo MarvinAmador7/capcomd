@@ -259,6 +259,49 @@ pub const ALL: &[Scene] = &[
     }),
     ("library-talks", library_talks),
     ("talk-lines", talk_lines),
+    ("app-needs", |s| {
+        share_app(s);
+        s.sharing.all.clear();
+        typed(s, "ana@atlas.co")
+    }),
+    ("app-free", share_app),
+    ("app-limits", |s| {
+        share_app(s);
+        s.sharing.all[0]["rules"] =
+            json!({"won":{"people":{"leo@atlas.co":"no"}},"remove":{"all":"ask"}})
+    }),
+    ("app-limit-one", |s| {
+        share_app(s);
+        s.sharing.all[0]["rules"] = json!({"won":{"people":{"leo@atlas.co":"no"}}});
+        s.sharing.limits = Some(("art-1".into(), Some("won".into())))
+    }),
+    ("app-wish", |s| {
+        share_app(s);
+        s.sharing.all[0]["asked"] = json!([wish()]);
+        s.artifacts.desk.as_mut().unwrap().sheet = Default::default()
+    }),
+    ("app-wish-library", |s| {
+        library_talks(s);
+        s.sharing.all[0]["asked"] = json!([wish()])
+    }),
+    ("app-wishes-library", |s| {
+        library_talks(s);
+        s.sharing.all[0]["asked"] = wishes()
+    }),
+    ("app-wish-card", |s| {
+        talk_lines(s);
+        s.sharing.all[0]["asked"] = json!([wish()])
+    }),
+    ("app-limit-ask", |s| {
+        share_ask(s, "people");
+        an_app(s);
+        s.sharing.asks[0]["rules"] =
+            json!({"remove":{"people":{"ana@atlas.co":"no"}},"won":{"all":"ask"}})
+    }),
+    ("page-key-change", |s| {
+        page_key_ask(s);
+        s.sharing.key_asks[0]["change"] = json!(true)
+    }),
     ("library-asks", |s| {
         library_talks(s);
         let t = &mut s.sharing.talks[0];
@@ -2509,6 +2552,39 @@ fn page_key_ask(s: &mut State) {
 pub(crate) fn wrote(id: &str, email: &str, state: &str, words: &str) -> Value {
     json!({"id":id,"artifactId":"art-1","part":{"where":"table","words":"Orbit rollout"},"at":iso(steps_now()),"state":state,"changeId":null,
         "messages":[{"from":"visitor","name":"ana","email":email,"text":words,"at":iso(steps_now())}]})
+}
+/// Open deals as an app that runs where it is shared.
+fn an_app(s: &mut State) {
+    let a = (s.artifacts.all.iter_mut())
+        .find(|a| a["id"] == "art-1")
+        .unwrap();
+    a["online"] = json!(true);
+    a["lists"] = json!(true);
+    a["uses"] = json!([{"id":"crm","name":"CRM","on":true,"change":true}]);
+    a["does"] = json!([{"name":"tick","about":"Tick off a call"},{"name":"won","about":"Mark a deal as won"},{"name":"remove","about":"Delete a deal"}])
+}
+fn share_app(s: &mut State) {
+    share_panel(
+        s,
+        shared(&[
+            ("ana@atlas.co", Some(1), true),
+            ("leo@atlas.co", Some(70), false),
+        ]),
+    );
+    s.sharing.all[0]["fresh"] = json!("always");
+    an_app(s)
+}
+fn wish() -> Value {
+    json!({"id":"act-1","email":"ana@atlas.co","action":"won","about":"Mark a deal as won","input":{"deal":"d1"},"at":iso(steps_now()),
+        "says":"Mark Orbit rollout as won?","part":{"where":"tr","words":"Orbit rollout"}})
+}
+fn wishes() -> Value {
+    let (mut b, mut c) = (wish(), wish());
+    b["id"] = json!("act-2");
+    b["says"] = json!("Mark Kite support as won?");
+    c["id"] = json!("act-3");
+    c["says"] = json!("Mark Lumen pilot as won?");
+    json!([wish(), b, c])
 }
 /// The thread of whoever made a page, with what somebody asked for on it.
 fn talk_lines(s: &mut State) {
