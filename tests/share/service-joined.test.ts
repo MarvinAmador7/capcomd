@@ -142,7 +142,8 @@ test("a page is shared, read, written on, answered, changed, taken from one and 
 	expect((await Sh.unhost()).state).toBe("off");
 }, 30_000);
 
-test("an app runs where it is shared: what people do goes in, a key works without the app having it, and all of it comes back", async () => {
+// Building a live artifact needs a Mac for now.
+test.if(process.platform === "darwin")("an app runs where it is shared: what people do goes in, a key works without the app having it, and all of it comes back", async () => {
 	const V = await import("../../src/vault/keys"), K = await import("../../src/artifacts/keys"), crm = "sk-real-0123456789abcdef", asked: string[] = [], stage = { d1: "Negotiation" } as Record<string, string>, was = globalThis.fetch;
 	const service = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(q) {
 		asked.push(`${q.method} ${q.headers.get("authorization") === `Bearer ${crm}`}`);

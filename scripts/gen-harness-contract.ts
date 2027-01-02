@@ -61,6 +61,9 @@ payloads.AgentThreadItemChangedData = { type: "object", properties: { agentId: {
 {
 	const agent = (spec as any).paths["/v1/runs/{runId}/agents"].get.responses["200"].content["application/json"].schema.items.properties;
 	agent.brief = { type: "array", items: { $ref: "#/components/schemas/ThreadBlock" }, description: agent.brief.description };
+	// The same agent in the stream's snapshot: its own copy of the tree would point at definitions this file doesn't have.
+	const frame = payloads.SnapshotAgentsFrame;
+	frame.properties.agents.items.properties.brief = agent.brief; delete frame.$defs;
 	const text = (spec as any).paths["/v1/skills/text"].get.responses["200"].content["application/json"].schema.properties;
 	text.blocks = { type: ["array", "null"], items: { $ref: "#/components/schemas/ThreadBlock" }, description: "The same as a thread's blocks, for Markdown; null for any other file" };
 }
@@ -96,6 +99,7 @@ const sseEvent = (n: any, what: string): any => {
 for (const ops of Object.values<any>(spec.paths ?? {})) for (const op of Object.values<any>(ops)) for (const r of Object.values<any>(op.responses ?? {}))
 	sseEvent(r.content?.["text/event-stream"], op.operationId === "plugins.hooks" ? "Frame type: the frame's `frame` (hook.call, hook.dropped, session.closing)" : "Frame type: the envelope's dotted type, or stream.reset / snapshot.*");
 const folded = nullFold(spec);
+if (JSON.stringify(folded).includes('"#/$defs/')) throw new Error("a schema in openapi/capcomd.json points at $defs of its own, which the file doesn't have: name the type as a component");
 // One pattern per timestamp: zod stacks extra patterns in allOf, which makes generators wrap the string (value1/value2).
 const onePattern = (n: any): void => {
 	if (!n || typeof n !== "object") return;
