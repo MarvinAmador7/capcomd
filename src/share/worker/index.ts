@@ -2,15 +2,14 @@
 // Plain JavaScript kept as text (./*.txt), because it runs there and in a visitor's browser, never here.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import lists from "../../artifacts/lists.js" with { type: "text" };
-import standin from "../../artifacts/standin.js" with { type: "text" };
-import spell from "../../vault/spell.js" with { type: "text" };
 import appEntry from "./app-entry.js.txt" with { type: "text" };
 import appShim from "./app-shim.js.txt" with { type: "text" };
 import keeper from "./keeper.js.txt" with { type: "text" };
 import program_ from "./program.js.txt" with { type: "text" };
 import visitor_ from "./visitor.js.txt" with { type: "text" };
 import talks from "./talks.js.txt" with { type: "text" };
+// Code here as well, so their text comes from a generated copy (scripts/gen-share-sources.ts).
+import { lists, spell, standin } from "./shared.gen";
 
 /** What runs in a visitor's browser: the conversations are drawn by the same script as in the app. */
 const visitor = visitor_.replace("/* talks.js.txt */", () => talks);
