@@ -61,7 +61,7 @@ export async function artifactOp(runId: string, agentId: string, args: Record<st
 			if (!args.name) {
 				const d = (there ? await there("about", []) : { lists: own.names(), acts: own.acts() }) as { acts?: Array<{ by: string }> };
 				// Who they are is theirs: a name is enough to tell them apart.
-				return fit({ ...d, acts: (d.acts ?? []).map((x) => ({ ...x, by: String(x.by).split("@")[0] })), ...theirs(a.id) });
+				return { ...theirs(a.id), value: fit({ ...d, acts: (d.acts ?? []).map((x) => ({ ...x, by: String(x.by).split("@")[0] })) }) };
 			}
 			return { ...theirs(a.id), value: fit(there ? await there("list", [String(args.name), "all", agentId, q]) : own.do("all", agentId, [String(args.name), q])) };
 		}
