@@ -275,7 +275,8 @@ case "$prompt" in *"[command-lost]"*)
   emit '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"Bash","input":{"command":"npm test"}}]}}';;
 esac
 case "$prompt" in *"[listen]"*|*"[listen:"*|*"[listen-once:"*)
-  n=$(printf '%s' "$prompt" | sed -n 's/.*\[listen\(-once\)\{0,1\}:\([0-9]*\)\].*/\2/p')
+  # (A prompt rebuilt from its thread holds the task's and the message's: the last one counts.)
+  n=$(printf '%s' "$prompt" | sed -n 's/.*\[listen\(-once\)\{0,1\}:\([0-9]*\)\].*/\2/p' | tail -1)
   once=0; case "$prompt" in *"[listen-once:"*) once=1;; esac
   for i in $(seq 1 "${n:-8}"); do
     # Wait up to 1 s for a message's first byte, then read the rest of its line without a timeout: a timeout in the
