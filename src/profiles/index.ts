@@ -5,6 +5,7 @@
 // client edits (./fields.ts) and the writes (./write.ts; a persona's text: ./persona-edit.ts), moving agents.json into profile files (./migrate.ts).
 export * from "./v1";
 export * from "./v2";
+export * from "./avatar";
 export * from "./runtime";
 export * from "./load";
 export * from "./skills";

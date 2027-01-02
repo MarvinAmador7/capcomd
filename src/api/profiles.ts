@@ -5,7 +5,7 @@
 // GET and PUT /v1/profiles/{name}/persona (capability profiles.persona): its persona's text, the one route that serves
 // it (src/profiles/persona-edit.ts). Local files only.
 import type { z } from "zod";
-import { AgentConfigError, agentsFilePath, avatarSeed, AVATAR_SEED, editOf, editProfile, PROFILE_FIELDS, profileFacts, profileFields, profileLayers, profileRev, profileRow, profileRows, ProfileWriteError, personaView, readProfiles, skillRows, untrustedPersona, untrustedSandbox, writePersona, type ProfileChange, type ProfileSet, type ResolvedProfile } from "../profiles";
+import { AgentConfigError, agentsFilePath, avatarSeed, AVATAR_SEED, AVATAR_SPEC, editOf, editProfile, normalizeProfileAvatar, PROFILE_FIELDS, profileAvatar, profileFacts, profileFields, profileLayers, profileRev, profileRow, profileRows, ProfileWriteError, personaView, readProfiles, skillRows, untrustedPersona, untrustedSandbox, writePersona, type ProfileChange, type ProfileSet, type ResolvedProfile } from "../profiles";
 import { readiness } from "../cli/commands/profiles";
 import type { ProfileDetail, ProfilePersona, ProfilePersonaWritten, Profiles, ProfileSummary, ProfileWritten } from "./contract";
 
@@ -23,8 +23,9 @@ export function profileSummaryOf(set: ProfileSet, p: ResolvedProfile, source: En
 		ready: ready.ready, readiness: ready.detail, applied: r.applied,
 		title: facts.title, fit: facts.fit, cost: facts.cost, canReport: facts.canReport, skills, untrustedSkills: skills.filter((s) => !s.trusted).map((s) => s.name),
 		untrustedPersona: untrustedPersona(p.persona, source), untrustedSandbox: untrustedSandbox(p.machineFiles, p.runtime.sandboxProvider, source),
-		// Capability profiles.avatar: one face for every agent of it.
+		// Capability profiles.avatar & profiles.avatar.v2: one face for every agent of it.
 		avatarSeed: avatarSeed(p),
+		avatar: profileAvatar(p),
 	};
 }
 
@@ -82,13 +83,44 @@ export async function profileFor(name: string, repo: string | undefined, base: E
 const FIELD = new Map(PROFILE_FIELDS.map((f) => [f.id, f]));
 /** A changed value in the rows' encoding (null: unset, a prompt, or a value outside the rows). */
 function encoded(path: string, v: unknown): string | null {
+	if (path === AVATAR_SPEC) {
+		if (v === undefined || v === null) return null;
+		const norm = normalizeProfileAvatar(v);
+		return norm ? JSON.stringify(norm) : null;
+	}
 	const f = FIELD.get(path);
 	if (!f || f.prompt || v === undefined || v === null) return null;
 	return typeof v === "string" ? v : JSON.stringify(v);
 }
-/** The avatar block (`identity.avatar: {seed}`) as its row, identity.avatar.seed, which is what PUT names it by. */
+/** Plain v1 `{ seed }` avatar block changes report as `identity.avatar.seed`; v2 blocks report as `identity.avatar`. */
 const seedOf = (v: unknown) => (v && typeof v === "object" && typeof (v as { seed?: unknown }).seed === "string" ? (v as { seed: string }).seed : undefined);
-const asRow = (c: ProfileChange): ProfileChange => (c.path === "identity.avatar" ? { path: AVATAR_SEED, from: seedOf(c.from), to: seedOf(c.to) } : c);
+const isV2Avatar = (v: unknown): boolean => {
+	if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+	const o = v as Record<string, unknown>;
+	return (
+		o.version === 2 ||
+		o.shape !== undefined ||
+		o.roundness !== undefined ||
+		o.mode !== undefined ||
+		o.color !== undefined ||
+		o.skin !== undefined ||
+		o.view !== undefined ||
+		o.eyeStyle !== undefined ||
+		o.eyeTint !== undefined ||
+		o.knockoutEyes !== undefined ||
+		o.crest !== undefined ||
+		o.expression !== undefined ||
+		o.collection !== undefined ||
+		o.palette !== undefined ||
+		o.surface !== undefined ||
+		o.traits !== undefined
+	);
+};
+const asRow = (c: ProfileChange): ProfileChange => {
+	if (c.path !== "identity.avatar") return c;
+	if (isV2Avatar(c.from) || isV2Avatar(c.to)) return { path: AVATAR_SPEC, from: c.from, to: c.to };
+	return { path: AVATAR_SEED, from: seedOf(c.from), to: seedOf(c.to) };
+};
 export const changesOf = (changes: ProfileChange[]) => changes.map(asRow).map((c) => ({ path: c.path, from: encoded(c.path, c.from), to: encoded(c.path, c.to) }));
 
 /** A value the event's text may say: capcomd's own words (a number, a toggle, a choice) or a name; never a file's free text. */

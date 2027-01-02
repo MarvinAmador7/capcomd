@@ -24,7 +24,7 @@ export function BotsCta() {
       <div className="bcta__top">
         <h2 className="big" id="bcta-title" data-reveal><span>Every agent</span> <span>gets a bot.</span></h2>
         <div className="bcta__copy" data-reveal style={delay(80)}>
-          <p>Drawn from the agent&apos;s id: 14 parts, over {WORKERS} million different workers. Change any part, keep a crew, download it or share the link.</p>
+          <p>Drawn from the agent&apos;s id: 16 silhouettes, 45 skins, over {WORKERS} million different workers. Tune the look, keep a crew, download it or share the link.</p>
           <div className="bcta__do">
             <a className="button bcta__go" href="/bots/">Open the bot builder</a>
             <button type="button" className="bcta__pull" onClick={() => { setSeeds(ROLES.map(() => randomSeed())); setPulls((n) => n + 1); }}>Pull another lineup</button>
