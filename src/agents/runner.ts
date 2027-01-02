@@ -135,6 +135,9 @@ export interface AgentRunOptions {
   isCancelled?: () => Promise<boolean>;
   /** The operator asked to pause the agent: stop it like a limit ("paused"), keeping its work on the branch. */
   isPaused?: () => Promise<boolean>;
+  /** As isCancelled last saw it: the agent's next attempt has begun. That one stops this one's CLI (stopStaleRun), and
+   *  the files here are its own by now: nothing of them is this attempt's to read, stop or commit. */
+  isReplaced?: () => boolean;
   onEvent?: (e: AgentEvent) => void;
   /**
    * ADR-019: spend so far (usd is 0 on a subscription), reported every few seconds while the agent runs. The engine
@@ -1547,14 +1550,21 @@ if [ -s ${sq(acknowledged)} ]; then echo started; else wait "$b"; c=$?; echo "ru
         const waited = awakeSince(outageSince);
         if (waited >= windowMs) throw unreachable(providerLabel(provider), "exec", waited, msg, vmId);
         if (opts.isCancelled && (await opts.isCancelled().catch(() => false))) {
-          await kill();
+          if (!opts.isReplaced?.()) await kill();
           addSpanEvent(span, "agent.cancelled");
           throw new AgentError("cancelled", `${name} cancelled for ${key}`);
         }
         await new Promise((res) => setTimeout(res, Math.min(5000, Math.max(cfg.pollMs, windowMs / 20))));
         continue;
       }
-      if (exitCode !== null) break;
+      if (exitCode !== null) {
+        // Ended because its next attempt stopped it: what is in the checkout is that one's.
+        if (opts.isCancelled && (await opts.isCancelled().catch(() => false)) && opts.isReplaced?.()) {
+          addSpanEvent(span, "agent.cancelled");
+          throw new AgentError("cancelled", `${name} cancelled for ${key}`);
+        }
+        break;
+      }
       reportWork();
       // §16.1: an orchestrate agent that wrote something in the turn that just ended is stopped there (it fails below).
       if (turnEnded) {
@@ -1608,7 +1618,7 @@ if [ -s ${sq(acknowledged)} ]; then echo started; else wait "$b"; c=$?; echo "ru
         }
       }
       if (opts.isCancelled && (await opts.isCancelled().catch(() => false))) {
-        await kill(); await drain(true);
+        if (!opts.isReplaced?.()) { await kill(); await drain(true); }
         addSpanEvent(span, "agent.cancelled");
         throw new AgentError("cancelled", `${name} cancelled for ${key}`);
       }

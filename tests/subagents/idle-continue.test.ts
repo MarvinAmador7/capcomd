@@ -274,3 +274,21 @@ test("a stopped thread goes on with the next message, every time it is stopped",
   expect((await awaitOne(run, more.j?.agentId))?.status).toBe("done");
   expect(await events(run, "RUN_ENDED")).toHaveLength(2);
 }, 180_000);
+
+test("what is left of a stopped attempt never ends the one a message started after it", async () => {
+  const run = await newRun(), ops = await import("../../src/primitives/ops");
+  const id = (await cj(["spawn", run, "--profile", "lead", "--task", "[listen:60] work and listen", "--key", "late"])).j?.agentId;
+  for (let i = 0; i < 100 && !existsSync(join(dir, "vm", id, "prompt-seen.txt")); i++) await new Promise((r) => setTimeout(r, 200));
+  await cj(["cancel", run]);
+  expect((await cj(["send", run, id, "[listen:60] go on"])).j).toMatchObject({ continued: true });
+  // The first attempt's endings arrive late, whichever it came to.
+  const pushed = { kind: "pushed", pushed: { sha: "0".repeat(40), already: false, costUsd: 0, turns: 1, wallSeconds: 1, resultText: "fixed sum" } } as any;
+  expect(await ops.settleAttempt(run, id, 1, pushed)).toMatchObject({ status: "running", epoch: 2 });
+  expect(await ops.finishFailed(run, id, 1, { message: "exited with 143" })).toMatchObject({ status: "running", epoch: 2 });
+  const s = await scope(run);
+  expect(await s.claimDriver({ agentId: id, driver: `wf-${id}-e1`, ttlMs: 1000, epoch: 1 })).toMatchObject({ ok: false });
+  await new Promise((r) => setTimeout(r, 4000));
+  expect(await s.getAgent({ agentId: id })).toMatchObject({ status: "running", epoch: 2 });
+  await cj(["cancel", run]);
+  expect((await awaitOne(run, id))?.status).toBe("cancelled");
+}, 120_000);

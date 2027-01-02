@@ -1274,7 +1274,8 @@ async function settlePushed(runId: string, a: ScopeAgent, w: any, out: Extract<A
   const c = client();
   const agentId = a.agentId, exec = execOf(a), mode = env("SPAWN_EXEC");
   const s = c.scope.getOrCreate([runId]);
-  const cancelled = async () => (await s.getAgent({ agentId }))?.status === "cancelled";
+  // Stopped; or stopped and sent a message since, so that its next attempt has begun.
+  const cancelled = async () => { const now = await s.getAgent({ agentId }); return now?.status === "cancelled" || (!!now && now.epoch !== a.epoch); };
   const login = exec ? loginOf(a.spec) : null;
   const branch = `capcomd/${runId}/${agentId}`;
   const review = reviewOf(a);
@@ -1465,9 +1466,9 @@ async function driveOnce(runId: string, agentId: string, driver = `${process.pid
 
 /** Claim the agent for the workflow and make the driver's checks. "end": nothing to do (finished, paused, cancelled,
  *  or driven by a live driver); "paused": paused before it ran (its usage reset, or 0). */
-export async function prepareDrive(runId: string, agentId: string, driver: string, ttlMs: number): Promise<{ kind: "go"; startedAt: number } | { kind: "end" } | { kind: "paused"; until: number }> {
+export async function prepareDrive(runId: string, agentId: string, driver: string, ttlMs: number, epoch?: number): Promise<{ kind: "go"; startedAt: number } | { kind: "end" } | { kind: "paused"; until: number }> {
   const s = client().scope.getOrCreate([runId]);
-  const claim = await s.claimDriver({ agentId, driver, ttlMs }).catch(asRelay);
+  const claim = await s.claimDriver({ agentId, driver, ttlMs, ...(epoch !== undefined ? { epoch } : {}) }).catch(asRelay);
   if (!claim.ok) return { kind: "end" };
   const paused = await preflightDrive(runId, agentId, s, claim.agent);
   return paused ? { kind: "paused", until: Number(paused.pausedUntil ?? 0) } : { kind: "go", startedAt: Date.now() };
@@ -1591,10 +1592,12 @@ export function agentEnvNames(provider: string | undefined): string[] {
   return [...names];
 }
 
-/** The workflow's settle step after a run that came to an outcome. Returns the agent as it ends (paused included). */
+/** The workflow's settle step after a run that came to an outcome. Returns the agent as it ends (paused included). An
+ *  attempt whose next one has begun (stopped, then sent a message) settles nothing: the agent's record is that one's. */
 export async function settleAttempt(runId: string, agentId: string, epoch: number, out: AttemptOutcome): Promise<ScopeAgent> {
   const a = await getAgentOrThrow(runId, agentId);
   const w = workerOf(runId, agentId, epoch);
+  if (a.epoch !== epoch) return a;
   if (out.kind === "ended" || TERMINAL_AGENT.has(a.status)) return settleEnded(runId, agentId, epoch);
   return settlePushed(runId, a, w, out);
 }
@@ -1654,6 +1657,7 @@ export async function recordAgentRunSpan(runId: string, agentId: string, started
 /** The agent failed for good: its result says why (a cancel meanwhile wins: its VM is released). */
 export async function finishFailed(runId: string, agentId: string, epoch: number, err: { message: string; exitCode?: number; kind?: string; resultText?: string }): Promise<ScopeAgent> {
   const a = await getAgentOrThrow(runId, agentId);
+  if (a.epoch !== epoch) return a;
   if (a.status === "cancelled") return settleEnded(runId, agentId, epoch);
   // Its jobs settle and its machine goes once it has failed (here too when an earlier settle recorded the failure but
   // stopped before this).

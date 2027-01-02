@@ -1276,12 +1276,14 @@ export const scopeActor = actor({
     },
 
     /** Driver lease: one live driver per agent; a stale lease (crashed CLI) can be taken over. */
-    async claimDriver(c, params: { agentId: string; driver: string; ttlMs: number }) {
+    async claimDriver(c, params: { agentId: string; driver: string; ttlMs: number; epoch?: number }) {
       const r = await c.db.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId);
       if (!r.length) fail("not_found", `agent ${params.agentId} not found`);
       const a = rowToAgent(r[0]);
       // `instance`: which engine process answered (a driver tells a daemon restart from a fault by it).
       if (TERMINAL_AGENT.has(a.status) || a.status === "paused") return { ok: false, agent: a, instance: ENGINE_INSTANCE };
+      // The driver of an attempt that isn't its current one (stopped, then sent a message): the agent isn't its to drive.
+      if (params.epoch !== undefined && params.epoch !== a.epoch) return { ok: false, agent: a, instance: ENGINE_INSTANCE };
       const now = Date.now();
       if (a.driver && a.driver !== params.driver && a.driverUntil > now) return { ok: false, agent: a, instance: ENGINE_INSTANCE };
       await txn(c, async (tx: RawAccess) => {

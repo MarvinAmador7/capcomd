@@ -616,7 +616,7 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
     // ADR-019 §1: liveness is reported up by the in-VM supervisor (or, without one, the agent CLI's own events), for
     // every agent, so one that can't spawn isn't flagged stuck while it works. Checkpoints are recorded too.
     const scope = workerId.startsWith("agt-") ? (c as any).client().scope.getOrCreate([runId]) : null;
-    let pauseAsked = false;
+    let pauseAsked = false, replaced = false;
     const beatEvery = heartbeatEveryMs();
     let beatAt = 0;
     /** The stuck notice the runner raised and hasn't cleared (ADR-019 §2). */
@@ -713,6 +713,8 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
           if (run?.state === "cancelled") cancelSeen = true;
           return run?.state === "cancelled";
         }
+        // Stopped, and a message started its next attempt before this one looked: this one is over all the same.
+        if (a.epoch > epoch) { replaced = cancelSeen = true; return true; }
         pauseAsked = !!a?.pauseRequested;
         if (a?.status === "cancelled") cancelSeen = true;
         return a?.status === "cancelled";
@@ -720,6 +722,7 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
       // The operator's pause (scope requestPause): the runner stops the agent and keeps its work; the driver pauses it.
       // Read from the agent row isCancelled just fetched (the runner asks right after it), so no extra actor call per poll.
       ...(scope ? { isPaused: async () => pauseAsked } : {}),
+      isReplaced: () => replaced,
     });
     const asking: Promise<unknown>[] = [];
     const res = await attempt(false)
