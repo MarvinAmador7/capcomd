@@ -12,6 +12,7 @@
 //   - The user can always answer, and the user's answer wins: it replaces an agent's answer (the asker is told so), and
 //     an agent can't answer once the user has.
 //   - Its agent cancelled (or reaped): the question is withdrawn.
+import type { AskedPart } from "../../packages/agent-thread/src/ask";
 import type { RawAccess } from "rivetkit/db";
 import { ASK_LIMITS, questionDraft, type ItemDraft } from "../../packages/agent-thread/src/index";
 
@@ -23,9 +24,21 @@ export interface QuestionRow {
   passed: string[];
   /** Capability profiles.propose: `profile`, a profile its asker proposed (always the user's: only a person decides it). */
   kind: "question" | "profile";
+  /** Where each option leads, beside `options`; null where the asker didn't say. */
+  leads?: Array<string | null>;
+  /** The parts of files the asker decided from: their text is an attachment of the scope. */
+  files?: QuestionFile[];
+  /** Several questions its CLI asked at once, each with its answers: `question` says them all, numbered, and `options` is empty. */
+  questions?: AskedPart[];
   /** The proposal (kind profile), as recorded; null for a question. */
   proposal: StoredProposal | null;
 }
+
+/** A part of a file a question is about: its path (with its lines) and the attachment that holds its text. */
+export interface QuestionFile { name: string; attachment: string }
+/** The same as asked, with the text still in hand. */
+export interface AskedFile { name: string; text: string }
+export const ASK_FILE_BYTES = 64 * 1024;
 
 /** Capability profiles.propose: a proposal's id (`prp-…`), kept in the questions table beside the questions (`qst-…`). */
 export const isProposalId = (id: string) => id.startsWith("prp-");
@@ -49,10 +62,13 @@ export const servedProposal = (p: StoredProposal, why: string | null, holds: str
 });
 
 /** What agents_v2.asked keeps while a question is open (harness.v1 Agent.asked). */
-export type AskedState = { questionId: string; question: string; recommend: string; options: string[]; why: string | null; holds: string | null; to: string | null; at: number; kind?: "profile"; proposal?: { name: string } };
+export type AskedState = { questionId: string; question: string; recommend: string; options: string[]; why: string | null; holds: string | null; to: string | null; at: number; leads?: Array<string | null>; files?: QuestionFile[]; questions?: AskedPart[]; kind?: "profile"; proposal?: { name: string } };
+
+/** What only some questions carry: where answers lead, the files behind them, and the questions when it asked several. */
+export const context = (q: Pick<QuestionRow, "leads" | "files" | "questions">) => ({ ...(q.questions?.length ? { questions: q.questions } : {}), ...(q.leads?.some(Boolean) ? { leads: q.leads } : {}), ...(q.files?.length ? { files: q.files } : {}) });
 
 /** agents_v2.asked for an open question (a proposal also says its kind and the profile's name). */
-export const askedState = (q: QuestionRow): AskedState => ({ questionId: q.questionId, question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds, to: q.to, at: q.askedAt,
+export const askedState = (q: QuestionRow): AskedState => ({ questionId: q.questionId, question: q.question, recommend: q.recommend, options: q.options, ...context(q), why: q.why, holds: q.holds, to: q.to, at: q.askedAt,
   ...(q.kind === "profile" && q.proposal ? { kind: "profile" as const, proposal: { name: q.proposal.name } } : {}) });
 
 export const QUESTIONS_SQL = [
@@ -63,7 +79,7 @@ export const QUESTIONS_SQL = [
   "CREATE INDEX IF NOT EXISTS questions_agent ON questions (agent_id, state)",
 ];
 /** Capability profiles.propose: the columns a proposal adds (added to an existing table on migration). */
-export const QUESTION_PROPOSAL_COLUMNS: Array<[string, string]> = [["kind", "TEXT"], ["proposal", "TEXT"]];
+export const QUESTION_PROPOSAL_COLUMNS: Array<[string, string]> = [["kind", "TEXT"], ["proposal", "TEXT"], ["leads", "TEXT"], ["files", "TEXT"], ["questions", "TEXT"]];
 
 export const questionRow = (r: any): QuestionRow => ({
   questionId: r.question_id, agentId: r.agent_id, epoch: Number(r.epoch), to: r.to_agent ?? null, question: r.question, recommend: r.recommend,
@@ -71,6 +87,7 @@ export const questionRow = (r: any): QuestionRow => ({
   answer: r.answer ?? null, answeredBy: r.answered_by ?? null, note: r.note ?? null, answeredAt: r.answered_at == null ? null : Number(r.answered_at),
   messageSeq: r.message_seq == null ? null : Number(r.message_seq), passed: r.passed ? JSON.parse(r.passed) : [],
   kind: r.kind === "profile" ? "profile" : "question", proposal: r.proposal ? (JSON.parse(r.proposal) as StoredProposal) : null,
+  ...(r.leads ? { leads: JSON.parse(r.leads) } : {}), ...(r.files ? { files: JSON.parse(r.files) } : {}), ...(r.questions ? { questions: JSON.parse(r.questions) } : {}),
 });
 
 /** Most a question, an option, a reason and "what waits on it" may be (characters), and how many options besides the
@@ -95,24 +112,69 @@ function line(v: unknown, max: number, what: string, hint = ASK_BRIEFLY): string
 /** Validate what an agent asks (from the RPC): a question, its recommended answer, other options, an optional reason and
  *  what waits on it. The recommended answer is the first option; the others follow, without repeats. Anything over a
  *  limit throws (the asker is told and asks again): the text is never cut short. */
-export function parseAsk(v: any): { question: string; recommend: string; options: string[]; why: string | null; holds: string | null } {
+export function parseAsk(v: any): { question: string; recommend: string; options: string[]; leads: Array<string | null>; files: AskedFile[]; why: string | null; holds: string | null } {
   const question = line(v?.question, ASK_LIMITS.question, "the question");
   if (!question) throw new Error("ask needs the question");
-  const recommend = line(v?.recommend, ASK_LIMITS.option, "your recommended answer (--recommend)");
+  const picked = answerPart(v?.recommend, "your recommended answer (--recommend)"), recommend = picked.label;
   if (!recommend) throw new Error("ask needs your recommended answer (--recommend): the answer you would pick, so whoever answers can just take it");
   const raw = Array.isArray(v?.options) ? v.options : v?.options !== undefined ? [v.options] : [];
   const seen = new Set([recommend.toLowerCase()]);
-  const options = [recommend];
+  const options = [recommend], leads = [picked.leads];
   raw.forEach((x: unknown, i: number) => {
-    const o = line(x, ASK_LIMITS.option, `option ${i + 1} (--option)`);
+    const { label: o, leads: to } = answerPart(x, `option ${i + 1} (--option)`);
     if (!o || seen.has(o.toLowerCase())) return;
     seen.add(o.toLowerCase());
     options.push(o);
+    leads.push(to);
   });
   if (options.length > ASK_LIMITS.options + 1) throw new Error(`at most ${ASK_LIMITS.options} options besides the recommended one (you gave ${options.length - 1}): keep the ones that matter and put the rest in --why`);
   const why = line(v?.why, ASK_LIMITS.why, "--why") || null;
   const holds = line(v?.holds, ASK_LIMITS.holds, "--holds") || null;
-  return { question, recommend, options, why, holds };
+  return { question, recommend, options, leads, files: parseFiles(v?.files), why, holds };
+}
+
+/**
+ * What an agent's own CLI asked (AgentAsk), as a question: it says neither what it recommends nor why, and nor does this.
+ * It can't be told to
+ * ask again, so what is over a limit is cut with an ellipsis instead of refused. Several are kept apart (`questions`).
+ */
+export function parseOwn(asked: AskedPart[]): Omit<ReturnType<typeof parseAsk>, "files"> & { files: AskedFile[]; questions?: AskedPart[] } {
+  const cut = (x: unknown, max: number) => { const t = [...String(x ?? "").replace(/\s+/g, " ").trim()]; return t.length > max ? `${t.slice(0, max - 1).join("")}…` : t.join(""); };
+  const parts = asked.map((q) => ({ question: cut(q.question, ASK_LIMITS.question),
+    options: q.options.map((o) => ({ label: cut(o.label, ASK_LIMITS.option), ...(o.leads ? { leads: cut(o.leads, ASK_LIMITS.leads) } : {}) })).filter((o) => o.label) })).filter((q) => q.question);
+  if (!parts.length) throw new Error("it asked nothing");
+  const one = parts.length === 1 ? parts[0]! : null;
+  return { question: one ? one.question : cut(parts.map((q, i) => `${i + 1}. ${q.question}`).join(" "), ASK_LIMITS.question), recommend: "",
+    options: one ? one.options.map((o) => o.label) : [], leads: one ? one.options.map((o) => o.leads ?? null) : [], files: [],
+    why: null, holds: null, ...(one ? {} : { questions: parts }) };
+}
+
+/** An answer as an agent writes it: its label, and after " :: " where it leads ("Adyen :: Needs a new account"). */
+function answerPart(v: unknown, what: string): { label: string; leads: string | null } {
+  const text = String(v ?? ""), at = text.search(/\s::\s/);
+  if (at < 0) return { label: line(v, ASK_LIMITS.option, what), leads: null };
+  return { label: line(text.slice(0, at), ASK_LIMITS.option, what), leads: line(text.slice(at + 4), ASK_LIMITS.leads, `where ${what} leads (after ::)`, "Say what happens if it's picked in a few words.") || null };
+}
+
+/** The files an ask names, with the text the asker's command read. */
+function parseFiles(v: unknown): AskedFile[] {
+  const files = (Array.isArray(v) ? v : []).map((f: any) => ({ name: line(f?.name, 300, "a file's path"), text: String(f?.text ?? "") })).filter((f) => f.name);
+  for (const f of files) if (!f.text.trim()) throw new Error(`nothing to show from ${f.name}: name a text file and lines it has. Nothing was sent.`);
+  if (files.length > ASK_LIMITS.files) throw new Error(`at most ${ASK_LIMITS.files} files (you gave ${files.length}): name the ones that decide it. Nothing was sent.`);
+  for (const f of files) if (Buffer.byteLength(f.text) > ASK_FILE_BYTES) throw new Error(`${f.name} is over ${ASK_FILE_BYTES / 1024} KB. Nothing was sent. Name the lines that matter: --file path:40-60`);
+  return files;
+}
+
+/** Everyone held up by each of `asked`: who waits on it, and who waits on them. `edges`: who waits on whom. */
+export function heldUp(asked: string[], edges: Array<[waiter: string, target: string]>): Record<string, string[]> {
+  const by = new Map<string, string[]>();
+  for (const [waiter, target] of edges) by.set(target, [...(by.get(target) ?? []), waiter]);
+  return Object.fromEntries(asked.map((id) => {
+    const seen = new Set([id]);
+    for (const x of seen) for (const w of by.get(x) ?? []) seen.add(w);
+    seen.delete(id);
+    return [id, [...seen]];
+  }));
 }
 
 /** A profile proposal's reason and "what waits on it" (agent-written): refused over the same limits instead of cut. */
@@ -122,7 +184,7 @@ export function parseWhyHolds(v: { why?: unknown; holds?: unknown }): { why: str
 }
 
 /** Whether an answer is the recommended one (the card says when it wasn't). */
-export const isRecommended = (q: Pick<QuestionRow, "recommend">, answer: string) => answer.trim().toLowerCase() === q.recommend.trim().toLowerCase();
+export const isRecommended = (q: Pick<QuestionRow, "recommend">, answer: string) => !!q.recommend.trim() && answer.trim().toLowerCase() === q.recommend.trim().toLowerCase();
 
 /** A sender whose message answers a question: a person (the operator, an app's client, the driving harness), not an agent,
  *  a wake, a job or capcomd itself. */
@@ -147,12 +209,14 @@ export function answerMessage(q: QuestionRow, o: { by: string; answer: string; n
  * asker. Agent-written parts are the asker's own words; the commands are capcomd's.
  */
 export function questionMessage(q: QuestionRow, o: { up: string | null; passedFrom?: string | null }): string {
-  const others = q.options.slice(1);
+  const from = q.recommend ? 1 : 0, others = q.options.slice(from), led = (i: number) => `${q.options[i]}${q.leads?.[i] ? `, which leads to: ${q.leads[i]}` : ""}`;
   return [
     o.passedFrom ? `${o.passedFrom} couldn't decide ${q.agentId}'s question ${q.questionId} and passed it to you:` : `${q.agentId} asked you a question (${q.questionId}) and stopped until it's answered:`,
     q.question,
-    `Recommended: ${q.recommend}${q.why ? ` (${q.why})` : ""}`,
-    others.length ? `Other options: ${others.join("; ")}` : "",
+    q.recommend ? `Recommended: ${led(0)}${q.why ? ` (${q.why})` : ""}` : "",
+    others.length ? `${q.recommend ? "Other options" : "Its options"}: ${others.map((_, i) => led(i + from)).join("; ")}` : "",
+    ...(q.questions ?? []).map((p, i) => (p.options.length ? `Options for ${i + 1}: ${p.options.map((o) => `${o.label}${o.leads ? `, which leads to: ${o.leads}` : ""}`).join("; ")}` : "")),
+    q.files?.length ? `It looked at: ${q.files.map((f) => f.name).join(", ")}` : "",
     q.holds ? `Waiting on this: ${q.holds}` : "",
     questionHint(q, o.up),
   ].filter(Boolean).join("\n");
@@ -160,13 +224,13 @@ export function questionMessage(q: QuestionRow, o: { up: string | null; passedFr
 
 /** How the addressee answers: in its own words, the recommendation, or passing it up when it can't decide. */
 export function questionHint(q: QuestionRow, up: string | null): string {
-  return `Answer: capcomd answer ${q.questionId} "<your answer>" [--note "why"], or capcomd answer ${q.questionId} --recommended. ` +
+  return `Answer: capcomd answer ${q.questionId} "<your answer>" [--note "why"]${q.recommend === "" ? "" : `, or capcomd answer ${q.questionId} --recommended`}. ` +
     `Can't decide: capcomd answer ${q.questionId} --up passes it to ${up ?? "the user"}. It continues by itself once answered.`;
 }
 
 /** agent.asked's data: the question as the contract carries it (agent-written parts are untrusted text). */
 export function askedData(q: QuestionRow): Record<string, unknown> {
-  return { questionId: q.questionId, to: q.to, question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds,
+  return { questionId: q.questionId, to: q.to, question: q.question, recommend: q.recommend, options: q.options, ...context(q), why: q.why, holds: q.holds,
     // A proposal's event carries it whole (as its approval's subject does), so approval.requested can.
     ...(q.kind === "profile" && q.proposal ? { kind: "profile", proposal: servedProposal(q.proposal, q.why, q.holds) } : {}) };
 }
@@ -192,9 +256,9 @@ export function questionItem(q: QuestionRow, o: { rev: number; replaces?: string
   return questionDraft({
     id: o.holder ? `itm-${o.holder}-asked-${q.questionId}` : `itm-${q.agentId}-question-${q.questionId}`, rev: o.rev, at: o.holder ? o.at ?? Date.now() : q.askedAt,
     question: {
-      questionId: q.questionId, asker: q.agentId, state: q.state, question: q.question, options: q.options.map((label, i) => ({ label, recommended: i === 0 })),
+      questionId: q.questionId, asker: q.agentId, state: q.state, question: q.question, options: q.options.map((label, i) => ({ label, recommended: i === 0 && !!q.recommend, ...(q.leads?.[i] ? { leads: q.leads[i]! } : {}) })), ...(q.questions?.length ? { questions: q.questions } : {}), ...(q.files?.length ? { files: q.files } : {}),
       why: q.why, holds: q.holds, to: q.to, passedBy: q.passed,
-      answer: answered ? q.answer : null, recommended: answered && q.answer != null ? isRecommended(q, q.answer) : null,
+      answer: answered ? q.answer : null, recommended: answered && q.answer != null && q.recommend ? isRecommended(q, q.answer) : null,
       by: answered ? q.answeredBy : null, note: answered ? q.note : null, replaces: answered ? o.replaces ?? null : null,
       reason: q.state === "withdrawn" ? "cancelled" : null, askedAt: iso(q.askedAt)!, decidedAt: q.state === "open" ? null : iso(q.answeredAt),
       ...(q.kind === "profile" && q.proposal ? { kind: "profile" as const, proposal: {

@@ -8,16 +8,17 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
-import { readSkillSync, SKILL_MAX_BYTES, SKILLS_PER_MESSAGE_MAX } from "../agents/skills";
+import { catalog, filesOf, type Skill } from "../agents/skill-catalog";
+import { SKILL_MAX_BYTES, SKILLS_PER_MESSAGE_MAX } from "../agents/skills";
 import { CONTEXT_SKILLS, contextSkills } from "../context/skills";
 
 /** capcomd's orchestration skill (plugins/capcomd/skills/capcomd-orchestration), the only bundled one. */
 export const ORCHESTRATION_SKILL_NAME = "capcomd-orchestration";
 
 /** A skill as pinned on an agent (its spec's `skills`, plugin API §6.6.7's sources): name, origin, sha256 (hex) of its SKILL.md. */
-export interface SkillPin { name: string; source: "builtin" | "project" | "user"; hash: string }
+export interface SkillPin { name: string; source: "builtin" | "project" | "user" | "plugin"; hash: string; /** The files it comes with, kept as a folder (src/files/store.ts), when it was pinned with some. */ folder?: string }
 /** A profile's skill, resolved: its pin, its SKILL.md and the file it came from (null for a user skill read by name). */
-export interface ProfileSkill extends SkillPin { text: string; path: string | null }
+export interface ProfileSkill extends SkillPin { text: string; path: string | null; /** The folder of a skill read by name, when it comes with more than its SKILL.md. */ dir?: string }
 
 /** What an agent that may spawn keeps free for the orchestration skill it gets at preparation: one of the 8 skills, and
  *  this many of the 256 KB (its text is about 10 KB). */
@@ -32,9 +33,10 @@ const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
  * `children.allowSpawn`; `hasContext`: it has a context block, whose skills the router attaches (ADR-025 step 6).
  * Errors are `<prefix>: skills[i] …`, as a profile's others are.
  */
-export function profileSkills(prefix: string, list: unknown, dirs: Array<{ dir: string; layer: "project" | "user" }>, maySpawn: boolean, hasContext = false): { skills: ProfileSkill[]; errors: string[] } {
+export function profileSkills(prefix: string, list: unknown, dirs: Array<{ dir: string; layer: "project" | "user" }>, maySpawn: boolean, hasContext = false, project: string | null = null): { skills: ProfileSkill[]; errors: string[] } {
   const skills: ProfileSkill[] = [], errors: string[] = [];
   if (!Array.isArray(list)) return { skills, errors };
+  let named: Skill[] | null = null;
   const at = (i: number, m: string) => errors.push(`${prefix}: skills[${i}] ${m}`);
   list.forEach((entry, i) => {
     if (!isMap(entry) || typeof entry.name !== "string") return; // ./v2.ts checkManifest said why
@@ -46,7 +48,7 @@ export function profileSkills(prefix: string, list: unknown, dirs: Array<{ dir: 
       else if (!maySpawn) at(i, `(${name}): capcomd's orchestration skill goes only to an agent that may spawn (children.allowSpawn: true), which gets it by itself`);
       return; // the skill-orchestration plugin attaches it at agent.preparing
     }
-    let found: { text: string; path: string | null; source: SkillPin["source"] } | null = null;
+    let found: { text: string; path: string | null; source: SkillPin["source"]; dir?: string } | null = null;
     if (source === undefined || source === "package") {
       for (const d of dirs) {
         const p = join(d.dir, "skills", name, "SKILL.md");
@@ -57,12 +59,17 @@ export function profileSkills(prefix: string, list: unknown, dirs: Array<{ dir: 
         found = { text: readFileSync(real, "utf8"), path: p, source: d.layer };
         break;
       }
-    } else if (source === "user") {
-      const s = readSkillSync(name);
-      if (s?.source === "user") found = { text: s.content, path: null, source: "user" };
+    } else if (source === "user" || source === "project" || source === "plugin") {
+      // By name, from the list a person picks from (src/agents/skill-catalog.ts). The project's own need no trust of
+      // their own: its agents read them from the repository anyway.
+      named ??= catalog(project);
+      const s = named.find((x) => x.name === name && x.source === source);
+      if (s) try { found = { text: s.read(), path: null, source, ...(s.dir && filesOf(s.dir).length ? { dir: s.dir } : {}) }; } catch { /* gone meanwhile: said below */ }
     }
     if (!found) {
-      at(i, source === "user" ? `(${name}): you have no skill named ${name} (~/.claude/skills/${name}/SKILL.md; \`capcomd skills\` lists yours)`
+      at(i, source === "project" ? `(${name}): the project has no skill named ${name} (\`capcomd skills\` lists what there is)`
+        : source === "plugin" ? `(${name}): none of your Claude Code plugins has a skill named ${name} (\`capcomd skills\` lists what there is)`
+        : source === "user" ? `(${name}): you have no skill named ${name} (~/.claude/skills/${name}/SKILL.md; \`capcomd skills\` lists yours)`
         : source === "bundled" ? `(${name}): capcomd bundles no skill named ${name} (only ${ORCHESTRATION_SKILL_NAME})`
         : `(${name}): ${dirs.length ? `no skills/${name}/SKILL.md in the profile's directory` : "a single-file profile has no skills/ directory (make it <name>/profile.yaml)"}${source === undefined ? `; a skill of your own (~/.claude/skills) needs source: user` : ""}`);
       return;
@@ -73,7 +80,7 @@ export function profileSkills(prefix: string, list: unknown, dirs: Array<{ dir: 
     const hash = sha256(found.text);
     // Pinned in the manifest: a changed SKILL.md is never taken silently.
     if (pin !== undefined && pin !== `sha256:${hash}`) { at(i, `(${name}): its SKILL.md changed: it is sha256:${hash} now, and the profile pins ${pin}. Read it, then pin the new hash`); return; }
-    skills.push({ name, source: found.source, hash, text: found.text, path: found.path });
+    skills.push({ name, source: found.source, hash, text: found.text, path: found.path, ...(found.dir ? { dir: found.dir } : {}) });
   });
   // The context router's skills (src/context/skills.ts) for a profile with a context block: the doctrine, and the
   // routing paragraph for an agent that may spawn. An agent that may not spawn gets the routing paragraph too (it has
@@ -95,6 +102,6 @@ export function profileSkills(prefix: string, list: unknown, dirs: Array<{ dir: 
 export function pinnedSkills(spec: unknown): SkillPin[] {
   const list = isMap(spec) ? spec.skills : undefined;
   if (!Array.isArray(list)) return [];
-  return list.filter((s): s is SkillPin => isMap(s) && typeof s.name === "string" && typeof s.hash === "string" && /^[0-9a-f]{64}$/.test(s.hash) && ["builtin", "project", "user"].includes(s.source as string))
-    .map(({ name, source, hash }) => ({ name, source, hash }));
+  return list.filter((s): s is SkillPin => isMap(s) && typeof s.name === "string" && typeof s.hash === "string" && /^[0-9a-f]{64}$/.test(s.hash) && ["builtin", "project", "user", "plugin"].includes(s.source as string))
+    .map(({ name, source, hash, folder }) => ({ name, source, hash, ...(typeof folder === "string" ? { folder } : {}) }));
 }

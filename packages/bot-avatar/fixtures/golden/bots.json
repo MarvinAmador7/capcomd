@@ -1,5 +1,1897 @@
 {
  "format": "bot-golden/1",
+ "swaps": [
+  {
+   "seed": "nova",
+   "slot": "palette",
+   "part": "orange",
+   "parts": "orange none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "palette",
+   "part": "purple",
+   "parts": "purple none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "palette",
+   "part": "orange-purple",
+   "parts": "orange-purple none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "palette",
+   "part": "purple-orange",
+   "parts": "purple-orange none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "palette",
+   "part": "lavender",
+   "parts": "lavender none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "palette",
+   "part": "steel",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "palette",
+   "part": "ivory",
+   "parts": "ivory none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "ball",
+   "parts": "steel ball none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "dual",
+   "parts": "steel dual none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "bolt",
+   "parts": "steel bolt none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "tab",
+   "parts": "steel tab none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "dish",
+   "parts": "steel dish none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "none",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "crown",
+   "parts": "steel crown none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "antenna",
+   "part": "flag",
+   "parts": "steel flag none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "none",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "cap",
+   "parts": "steel none cap capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "hardhat",
+   "parts": "steel none hardhat capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "headlamp",
+   "parts": "steel none headlamp capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "party",
+   "parts": "steel none party capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "bow",
+   "parts": "steel none bow capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "monocle",
+   "parts": "steel none monocle capsule disc night ovals flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "accessory",
+   "part": "headphones",
+   "parts": "steel none headphones capsule none night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "head",
+   "part": "dome",
+   "parts": "steel none none dome disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "head",
+   "part": "round",
+   "parts": "steel none none round disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "head",
+   "part": "square",
+   "parts": "steel none none square disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "head",
+   "part": "octagon",
+   "parts": "steel none none octagon disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "head",
+   "part": "capsule",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "head",
+   "part": "helm",
+   "parts": "steel none none helm disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "ears",
+   "part": "disc",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "ears",
+   "part": "pod",
+   "parts": "steel none none capsule pod night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "ears",
+   "part": "bolt",
+   "parts": "steel none none capsule bolt night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "ears",
+   "part": "none",
+   "parts": "steel none none capsule none night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "screen",
+   "part": "night",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "screen",
+   "part": "plum",
+   "parts": "steel none none capsule disc plum happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "screen",
+   "part": "lilac",
+   "parts": "steel none none capsule disc lilac happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "ovals",
+   "parts": "steel none none capsule disc night ovals flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "dots",
+   "parts": "steel none none capsule disc night dots flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "wide",
+   "parts": "steel none none capsule disc night wide flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "happy",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "wink",
+   "parts": "steel none none capsule disc night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "sleepy",
+   "parts": "steel none none capsule disc night sleepy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "squint",
+   "parts": "steel none none capsule disc night squint flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "bar",
+   "parts": "steel none none capsule disc night bar flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "eyes",
+   "part": "hearts",
+   "parts": "steel none none capsule disc night hearts flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "mouth",
+   "part": "smile",
+   "parts": "steel none none capsule disc night happy smile on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "mouth",
+   "part": "small",
+   "parts": "steel none none capsule disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "mouth",
+   "part": "grin",
+   "parts": "steel none none capsule disc night happy grin on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "mouth",
+   "part": "cat",
+   "parts": "steel none none capsule disc night happy cat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "mouth",
+   "part": "flat",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "mouth",
+   "part": "o",
+   "parts": "steel none none capsule disc night happy o on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "mouth",
+   "part": "none",
+   "parts": "steel none none capsule disc night happy none on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "blush",
+   "part": "on",
+   "parts": "steel none none capsule disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "nova",
+   "slot": "blush",
+   "part": "none",
+   "parts": "steel none none capsule disc night happy flat none",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "palette",
+   "part": "orange",
+   "parts": "orange bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "palette",
+   "part": "purple",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "palette",
+   "part": "orange-purple",
+   "parts": "orange-purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "palette",
+   "part": "purple-orange",
+   "parts": "purple-orange bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "palette",
+   "part": "lavender",
+   "parts": "lavender bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "palette",
+   "part": "steel",
+   "parts": "steel bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "palette",
+   "part": "ivory",
+   "parts": "ivory bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "ball",
+   "parts": "purple ball bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "dual",
+   "parts": "purple dual bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "bolt",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "tab",
+   "parts": "purple tab bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "dish",
+   "parts": "purple dish bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "none",
+   "parts": "purple none bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "crown",
+   "parts": "purple crown bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "antenna",
+   "part": "flag",
+   "parts": "purple flag bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "none",
+   "parts": "purple bolt none square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "cap",
+   "parts": "purple none cap dome disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "hardhat",
+   "parts": "purple none hardhat square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "headlamp",
+   "parts": "purple none headlamp square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "party",
+   "parts": "purple none party square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "bow",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "monocle",
+   "parts": "purple bolt monocle square disc night ovals small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "accessory",
+   "part": "headphones",
+   "parts": "purple none headphones square none night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "head",
+   "part": "dome",
+   "parts": "purple bolt bow dome disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "head",
+   "part": "round",
+   "parts": "purple bolt bow round disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "head",
+   "part": "square",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "head",
+   "part": "octagon",
+   "parts": "purple bolt bow octagon disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "head",
+   "part": "capsule",
+   "parts": "purple bolt bow capsule disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "head",
+   "part": "helm",
+   "parts": "purple dual bow helm disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "ears",
+   "part": "disc",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "ears",
+   "part": "pod",
+   "parts": "purple bolt bow square pod night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "ears",
+   "part": "bolt",
+   "parts": "purple bolt bow square bolt night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "ears",
+   "part": "none",
+   "parts": "purple bolt bow square none night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "screen",
+   "part": "night",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "screen",
+   "part": "plum",
+   "parts": "purple bolt bow square disc plum happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "screen",
+   "part": "lilac",
+   "parts": "orange bolt bow square disc lilac happy small on",
+   "distinct": true
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "ovals",
+   "parts": "purple bolt bow square disc night ovals small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "dots",
+   "parts": "purple bolt bow square disc night dots small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "wide",
+   "parts": "purple bolt bow square disc night wide small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "happy",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "wink",
+   "parts": "purple bolt bow square disc night wink small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "sleepy",
+   "parts": "purple bolt bow square disc night sleepy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "squint",
+   "parts": "purple bolt bow square disc night squint small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "bar",
+   "parts": "purple bolt bow square disc night bar small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "eyes",
+   "part": "hearts",
+   "parts": "purple bolt bow square disc night hearts small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "mouth",
+   "part": "smile",
+   "parts": "purple bolt bow square disc night happy smile on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "mouth",
+   "part": "small",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "mouth",
+   "part": "grin",
+   "parts": "purple bolt bow square disc night happy grin on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "mouth",
+   "part": "cat",
+   "parts": "purple bolt bow square disc night happy cat on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "mouth",
+   "part": "flat",
+   "parts": "purple bolt bow square disc night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "mouth",
+   "part": "o",
+   "parts": "purple bolt bow square disc night happy o on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "mouth",
+   "part": "none",
+   "parts": "purple bolt bow square disc night happy none on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "blush",
+   "part": "on",
+   "parts": "purple bolt bow square disc night happy small on",
+   "distinct": false
+  },
+  {
+   "seed": "alba",
+   "slot": "blush",
+   "part": "none",
+   "parts": "purple bolt bow square disc night happy small none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "palette",
+   "part": "orange",
+   "parts": "orange bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "palette",
+   "part": "purple",
+   "parts": "purple bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "palette",
+   "part": "orange-purple",
+   "parts": "orange-purple bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "palette",
+   "part": "purple-orange",
+   "parts": "purple-orange bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "palette",
+   "part": "lavender",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "palette",
+   "part": "steel",
+   "parts": "steel bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "palette",
+   "part": "ivory",
+   "parts": "ivory bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "ball",
+   "parts": "lavender ball bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "dual",
+   "parts": "lavender dual bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "bolt",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "tab",
+   "parts": "lavender tab bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "dish",
+   "parts": "lavender dish bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "none",
+   "parts": "lavender none bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "crown",
+   "parts": "lavender crown bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "antenna",
+   "part": "flag",
+   "parts": "lavender flag bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "none",
+   "parts": "lavender bolt none dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "cap",
+   "parts": "lavender none cap dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "hardhat",
+   "parts": "lavender none hardhat dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "headlamp",
+   "parts": "lavender none headlamp dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "party",
+   "parts": "lavender none party dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "bow",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "monocle",
+   "parts": "lavender bolt monocle dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "accessory",
+   "part": "headphones",
+   "parts": "lavender none headphones dome none plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "head",
+   "part": "dome",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "head",
+   "part": "round",
+   "parts": "lavender bolt bow round bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "head",
+   "part": "square",
+   "parts": "lavender bolt bow square bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "head",
+   "part": "octagon",
+   "parts": "lavender bolt bow octagon bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "head",
+   "part": "capsule",
+   "parts": "lavender bolt bow capsule bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "head",
+   "part": "helm",
+   "parts": "lavender dual bow helm bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "ears",
+   "part": "disc",
+   "parts": "lavender bolt bow dome disc plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "ears",
+   "part": "pod",
+   "parts": "lavender bolt bow dome pod plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "ears",
+   "part": "bolt",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "ears",
+   "part": "none",
+   "parts": "lavender bolt bow dome none plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "screen",
+   "part": "night",
+   "parts": "lavender bolt bow dome bolt night ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "screen",
+   "part": "plum",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "screen",
+   "part": "lilac",
+   "parts": "orange bolt bow dome bolt lilac ovals cat none",
+   "distinct": true
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "ovals",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "dots",
+   "parts": "lavender bolt bow dome bolt plum dots cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "wide",
+   "parts": "lavender bolt bow dome bolt plum wide cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "happy",
+   "parts": "lavender bolt bow dome bolt plum happy cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "wink",
+   "parts": "lavender bolt bow dome bolt plum wink cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "sleepy",
+   "parts": "lavender bolt bow dome bolt plum sleepy cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "squint",
+   "parts": "lavender bolt bow dome bolt plum squint cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "bar",
+   "parts": "lavender bolt bow dome bolt plum bar cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "eyes",
+   "part": "hearts",
+   "parts": "lavender bolt bow dome bolt plum hearts cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "mouth",
+   "part": "smile",
+   "parts": "lavender bolt bow dome bolt plum ovals smile none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "mouth",
+   "part": "small",
+   "parts": "lavender bolt bow dome bolt plum ovals small none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "mouth",
+   "part": "grin",
+   "parts": "lavender bolt bow dome bolt plum ovals grin none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "mouth",
+   "part": "cat",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "mouth",
+   "part": "flat",
+   "parts": "lavender bolt bow dome bolt plum ovals flat none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "mouth",
+   "part": "o",
+   "parts": "lavender bolt bow dome bolt plum ovals o none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "mouth",
+   "part": "none",
+   "parts": "lavender bolt bow dome bolt plum ovals none none",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "blush",
+   "part": "on",
+   "parts": "lavender bolt bow dome bolt plum ovals cat on",
+   "distinct": false
+  },
+  {
+   "seed": "ive",
+   "slot": "blush",
+   "part": "none",
+   "parts": "lavender bolt bow dome bolt plum ovals cat none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "palette",
+   "part": "orange",
+   "parts": "orange dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "palette",
+   "part": "purple",
+   "parts": "purple dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "palette",
+   "part": "orange-purple",
+   "parts": "orange-purple dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "palette",
+   "part": "purple-orange",
+   "parts": "purple-orange dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "palette",
+   "part": "lavender",
+   "parts": "lavender dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "palette",
+   "part": "steel",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "palette",
+   "part": "ivory",
+   "parts": "ivory dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "ball",
+   "parts": "steel ball none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "dual",
+   "parts": "steel dual none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "bolt",
+   "parts": "steel bolt none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "tab",
+   "parts": "steel tab none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "dish",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "none",
+   "parts": "steel none none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "crown",
+   "parts": "steel crown none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "antenna",
+   "part": "flag",
+   "parts": "steel flag none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "none",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "cap",
+   "parts": "steel none cap capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "hardhat",
+   "parts": "steel none hardhat capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "headlamp",
+   "parts": "steel none headlamp capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "party",
+   "parts": "steel none party capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "bow",
+   "parts": "steel dish bow capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "monocle",
+   "parts": "steel dish monocle capsule pod plum ovals none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "accessory",
+   "part": "headphones",
+   "parts": "steel none headphones capsule none plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "head",
+   "part": "dome",
+   "parts": "steel dish none dome pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "head",
+   "part": "round",
+   "parts": "steel dish none round pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "head",
+   "part": "square",
+   "parts": "steel dish none square pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "head",
+   "part": "octagon",
+   "parts": "steel dish none octagon pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "head",
+   "part": "capsule",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "head",
+   "part": "helm",
+   "parts": "steel dual none helm pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "ears",
+   "part": "disc",
+   "parts": "steel dish none capsule disc plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "ears",
+   "part": "pod",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "ears",
+   "part": "bolt",
+   "parts": "steel dish none capsule bolt plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "ears",
+   "part": "none",
+   "parts": "steel dish none capsule none plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "screen",
+   "part": "night",
+   "parts": "steel dish none capsule pod night wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "screen",
+   "part": "plum",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "screen",
+   "part": "lilac",
+   "parts": "steel dish none capsule pod lilac wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "ovals",
+   "parts": "steel dish none capsule pod plum ovals none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "dots",
+   "parts": "steel dish none capsule pod plum dots none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "wide",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "happy",
+   "parts": "steel dish none capsule pod plum happy none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "wink",
+   "parts": "steel dish none capsule pod plum wink none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "sleepy",
+   "parts": "steel dish none capsule pod plum sleepy none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "squint",
+   "parts": "steel dish none capsule pod plum squint none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "bar",
+   "parts": "steel dish none capsule pod plum bar none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "eyes",
+   "part": "hearts",
+   "parts": "steel dish none capsule pod plum hearts none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "mouth",
+   "part": "smile",
+   "parts": "steel dish none capsule pod plum wide smile none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "mouth",
+   "part": "small",
+   "parts": "steel dish none capsule pod plum wide small none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "mouth",
+   "part": "grin",
+   "parts": "steel dish none capsule pod plum wide grin none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "mouth",
+   "part": "cat",
+   "parts": "steel dish none capsule pod plum wide cat none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "mouth",
+   "part": "flat",
+   "parts": "steel dish none capsule pod plum wide flat none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "mouth",
+   "part": "o",
+   "parts": "steel dish none capsule pod plum wide o none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "mouth",
+   "part": "none",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "blush",
+   "part": "on",
+   "parts": "steel dish none capsule pod plum wide none on",
+   "distinct": false
+  },
+  {
+   "seed": "reviewer",
+   "slot": "blush",
+   "part": "none",
+   "parts": "steel dish none capsule pod plum wide none none",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "palette",
+   "part": "orange",
+   "parts": "orange ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "palette",
+   "part": "purple",
+   "parts": "purple ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "palette",
+   "part": "orange-purple",
+   "parts": "orange-purple ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "palette",
+   "part": "purple-orange",
+   "parts": "purple-orange ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "palette",
+   "part": "lavender",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "palette",
+   "part": "steel",
+   "parts": "steel ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "palette",
+   "part": "ivory",
+   "parts": "ivory ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "ball",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "dual",
+   "parts": "lavender dual none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "bolt",
+   "parts": "lavender bolt none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "tab",
+   "parts": "lavender tab none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "dish",
+   "parts": "lavender dish none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "none",
+   "parts": "lavender none none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "crown",
+   "parts": "lavender crown none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "antenna",
+   "part": "flag",
+   "parts": "lavender flag none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "none",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "cap",
+   "parts": "lavender none cap dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "hardhat",
+   "parts": "lavender none hardhat dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "headlamp",
+   "parts": "lavender none headlamp dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "party",
+   "parts": "lavender none party dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "bow",
+   "parts": "lavender ball bow dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "monocle",
+   "parts": "lavender ball monocle dome bolt night ovals flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "accessory",
+   "part": "headphones",
+   "parts": "lavender none headphones dome none night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "head",
+   "part": "dome",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "head",
+   "part": "round",
+   "parts": "lavender ball none round bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "head",
+   "part": "square",
+   "parts": "lavender ball none square bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "head",
+   "part": "octagon",
+   "parts": "lavender ball none octagon bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "head",
+   "part": "capsule",
+   "parts": "lavender ball none capsule bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "head",
+   "part": "helm",
+   "parts": "lavender dual none helm bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "ears",
+   "part": "disc",
+   "parts": "lavender ball none dome disc night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "ears",
+   "part": "pod",
+   "parts": "lavender ball none dome pod night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "ears",
+   "part": "bolt",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "ears",
+   "part": "none",
+   "parts": "lavender ball none dome none night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "screen",
+   "part": "night",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "screen",
+   "part": "plum",
+   "parts": "lavender ball none dome bolt plum wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "screen",
+   "part": "lilac",
+   "parts": "orange ball none dome bolt lilac wink flat on",
+   "distinct": true
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "ovals",
+   "parts": "lavender ball none dome bolt night ovals flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "dots",
+   "parts": "lavender ball none dome bolt night dots flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "wide",
+   "parts": "lavender ball none dome bolt night wide flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "happy",
+   "parts": "lavender ball none dome bolt night happy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "wink",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "sleepy",
+   "parts": "lavender ball none dome bolt night sleepy flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "squint",
+   "parts": "lavender ball none dome bolt night squint flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "bar",
+   "parts": "lavender ball none dome bolt night bar flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "eyes",
+   "part": "hearts",
+   "parts": "lavender ball none dome bolt night hearts flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "mouth",
+   "part": "smile",
+   "parts": "lavender ball none dome bolt night wink smile on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "mouth",
+   "part": "small",
+   "parts": "lavender ball none dome bolt night wink small on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "mouth",
+   "part": "grin",
+   "parts": "lavender ball none dome bolt night wink grin on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "mouth",
+   "part": "cat",
+   "parts": "lavender ball none dome bolt night wink cat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "mouth",
+   "part": "flat",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "mouth",
+   "part": "o",
+   "parts": "lavender ball none dome bolt night wink o on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "mouth",
+   "part": "none",
+   "parts": "lavender ball none dome bolt night wink none on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "blush",
+   "part": "on",
+   "parts": "lavender ball none dome bolt night wink flat on",
+   "distinct": false
+  },
+  {
+   "seed": "atlas",
+   "slot": "blush",
+   "part": "none",
+   "parts": "lavender ball none dome bolt night wink flat none",
+   "distinct": false
+  }
+ ],
  "catalog": "bot-catalog/1",
  "hash": [
   {

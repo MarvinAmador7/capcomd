@@ -15,7 +15,9 @@ export function shellCommand(cmd: string): string {
 }
 
 /** capcomd's own tools (MCP tool name or in-VM op) as a phrase. */
+const ARTIFACT_STEP: Record<string, string> = { guide: "Read how artifacts are made", make: "Make the page", get: "Open the page's files", list: "Look at the project's artifacts", connect: "Ask to connect a service", read: "Read from a connected service", use: "Try the page" };
 export function capcomdSummary(op: string, input: Record<string, any>): string | null {
+	if (op.replace(/^capcomd_/, "") === "artifact") return ARTIFACT_STEP[str(input.action)] ?? "Work on an artifact";
 	switch (opKind(op)) {
 		case "spawn": return op.replace(/^capcomd_/, "") === "handoff" ? "Hand off the work" : `Spawn ${typeof input.profile === "string" ? `a ${oneLine(input.profile, 40)}` : "an agent"}`;
 		case "wait": return "Wait for agents";
@@ -27,6 +29,14 @@ export function capcomdSummary(op: string, input: Record<string, any>): string |
 		case "plan": return "Update the task board";
 		default: return null;
 	}
+}
+
+/** The skills a call opened: Claude's Skill tool names one; any agent opens one by reading its SKILL.md. Not a call that
+ *  changes the file, nor one that only looks for them. */
+export function skillsOf(name: string, kind: string, args: string | null): string[] {
+	if (!args || kind === "edit" || kind === "write") return [];
+	if (name === "Skill") { const m = /"skill"\s*:\s*"\/?([\w.:-]+)"/.exec(args); return m ? [m[1]!] : []; }
+	return [...new Set([...args.matchAll(/(?:^|[\/"'\s])skills\/([a-z0-9][\w.-]*)\/SKILL\.md/g)].map((m) => m[1]!))].slice(0, 8);
 }
 
 export function claudeSummary(name: string, input: Record<string, any>, rel: (p: unknown) => string): string {
@@ -47,6 +57,7 @@ export function claudeSummary(name: string, input: Record<string, any>, rel: (p:
 			case "Task": case "Agent": return `Delegate${input.description ? `: ${str(input.description)}` : " a task"}`;
 			case "TodoWrite": return "Update the plan";
 			case "ExitPlanMode": return "Present the plan";
+			case "Skill": return `Open the ${str(input.skill) || "chosen"} skill`;
 		}
 		const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
 		if (mcp) return (mcp[1] === "capcomd" ? capcomdSummary(mcp[2]!, input) : null) ?? `${mcp[1]}: ${mcp[2]}`;

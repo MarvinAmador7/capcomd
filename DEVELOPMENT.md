@@ -157,12 +157,12 @@ src/
 apps/
   canvas/       - web UI (capcomd ui)
   tui/          - terminal debugger
-  menubar/      - the macOS app (SwiftUI: the window and the menu bar item); its README says how to run it and build capcomd.app
+  menubar/      - the macOS app (Rust and Rune, including the menu bar item); its README says how to run it and build capcomd.app
 packages/
   agent-thread/ - agent CLI streams (Claude stream-json, Codex --json) → harness.v1 thread items with a sanitized
                   blocks/1 tree; pure functions (no imports from src/), own tsconfig, tests and golden fixtures
   bot-avatar/   - (proposal) deterministic pixel bot avatars: agent id + role + size → SVG, from a parts catalog;
-                  pure, no dependencies; catalog.json and golden bots for the Swift renderer
+                  pure, no dependencies; catalog.json and golden bots for the desktop renderers
   plugin/       - @capcomd/plugin: the plugin API's manifest schema and loading, context, hook registry,
                   seams, protocol and its client library (client.ts `connect`), the host's machinery (src/host/: states,
                   order, dispatch, breaker, process.ts the out-of-process runtime) and the test
@@ -200,7 +200,7 @@ What CI runs, and where (`.github/workflows/`):
 | `ci.yml` scenarios (7 shards) | `test:scenarios`, balanced by `tests/scenario-timings.json` |
 | `ci.yml` evals | the three evals above (the primitives eval with `--report-latency`: its baseline is a developer machine's, so on a shared runner a slow case is printed, not failed), and the context eval on the fake sandbox (`--seed 1 --expect` with every runnable arm, below); on a PR, only when something they run changed (src/, packages/, evals/, `scripts/eval-*`, tests/helpers/, plugins/, the dependencies, `ci.yml`) |
 | `ci.yml` install-smoke | what a user installs, installed and driven (`scripts/release-smoke.sh`): the npm package (`bun pm pack`), installed with `bun add -g` and no lockfile, as a user installs it (every `@rivet-dev/services` resolved is the pinned version, and the engine runs rivet-services as on the default port); the Linux single executable; and `@capcomd/plugin` packed (`packages/plugin/scripts/pack.ts`), installed into a fresh project and used from Node 20, typechecked by a TypeScript 5 consumer (`packages/plugin/scripts/smoke.sh`) |
-| `menubar.yml` macos | when the app, the contract or a file its tests read changes: the Swift app tests (`swift test --parallel`); on main, and on a PR that changes the client or the contract, also the client tests (`swift test`) and the mock daemon checked against the contract (`client/mock/validate.ts`) |
+| `menubar.yml` macos | when the app, the contract or a file its tests read changes: the Rune app tests (`cargo test --locked --manifest-path apps/menubar/rune/Cargo.toml`) and a debug bundle build; on main, and on a PR that changes the client or the contract, also the client tests (`swift test`) and the mock daemon checked against the contract (`client/mock/validate.ts`) |
 | `release.yml` test | typecheck, `test:fast`, `test:apps` and `test:scenarios` on Linux and macOS, unsharded |
 
 Both scripts run their files in parallel: `test:fast` on 8 workers, `test:scenarios` on 4 (most of its files start an
@@ -237,7 +237,7 @@ Every `*.test.ts` in the repository is in one of them. Gated off by default, bec
 `tests/agents/egress.live.test.ts` (`CAPCOMD_BOXD_LIVE=1` and `BOXD_API_KEY`: a boxd VM's egress allowlist), and the
 live scripts below. A new test file goes in a directory one of the scripts lists (or the script gets the directory).
 
-A change to the desktop window is also verified in the window itself, not only by `swift test`: the e2e harness drives the
+A change to the desktop window is also verified in the window itself, in addition to `cargo test`: the e2e harness drives the
 built app (`bun run e2e:desktop`, see `e2e/README.md`); agents follow
 `.claude/skills/verify-desktop/SKILL.md` for the loop and its rules.
 

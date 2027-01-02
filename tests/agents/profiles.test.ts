@@ -50,11 +50,11 @@ describe("agent profiles", () => {
       cx: { provider: "codex", auth: "apikey", model: "gpt-5-codex", maxTurns: 7, maxBudgetUsd: 0.5, timeoutMs: 60000, sandbox: "danger-full-access", egress: ["github.com", "api.openai.com"], systemPrompt: "SYS", appendSystemPrompt: "APP", allowedTools: ["Read"], disallowedTools: ["WebFetch"] },
       sub: { provider: "claude", auth: "subscription" },
     });
-    const c = loadAgentConfig({ CAPCOMD_AGENTS_FILE: path, OPENAI_API_KEY: "sk-proj-x" }, "cx");
+    const c = loadAgentConfig({ CAPCOMD_HOME: join(path, ".."), CAPCOMD_AGENTS_FILE: path, OPENAI_API_KEY: "sk-proj-x" }, "cx");
     expect(c).toMatchObject({ profile: "cx", model: "gpt-5-codex", maxTurns: 7, maxBudgetUsd: 0.5, timeoutMs: 60000, codexSandbox: "danger-full-access", egress: ["github.com", "api.openai.com"], systemPrompt: "SYS", appendSystemPrompt: "APP", allowedTools: ["Read"], disallowedTools: ["WebFetch"], credentialMode: "auto" });
-    expect(loadAgentConfig({ CAPCOMD_AGENTS_FILE: path, CAPCOMD_AGENT_MAX_TURNS: "3" }, "cx").maxTurns).toBe(3);
+    expect(loadAgentConfig({ CAPCOMD_HOME: join(path, ".."), CAPCOMD_AGENTS_FILE: path, CAPCOMD_AGENT_MAX_TURNS: "3" }, "cx").maxTurns).toBe(3);
     // Profile says subscription: a local API key does not change that (no fallback either way).
-    expect(loadAgentConfig({ CAPCOMD_AGENTS_FILE: path, ANTHROPIC_API_KEY: "sk-ant-x" }, "sub").credentialMode).toBe("subscription");
+    expect(loadAgentConfig({ CAPCOMD_HOME: join(path, ".."), CAPCOMD_AGENTS_FILE: path, ANTHROPIC_API_KEY: "sk-ant-x" }, "sub").credentialMode).toBe("subscription");
     const sf = "/w/system.txt", af = "/w/append.txt";
     const cmd = claudeAdapter.command({ bin: "claude", repo: "/r", promptFile: "/p", jsonl: "/j", errFile: "/e", dir: "/w", cfg: c, systemFile: sf, appendSystemFile: af }, (s) => `'${s}'`);
     expect(cmd).toContain(`--system-prompt "$(cat '${sf}')"`);

@@ -311,6 +311,11 @@ jobs:
       - name: The toolchain
         run: xcodebuild -version && swift --version
 
+      - name: Install Rust for both macOS architectures
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          echo "RUSTUP_TOOLCHAIN=1.101.0" >> "$GITHUB_ENV"
+
       - name: Build the universal app, its zip and SHA-256
         run: BUN_BIN="$(command -v bun)" apps/menubar/scripts/build-app.sh --universal --zip
 

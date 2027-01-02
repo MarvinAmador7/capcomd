@@ -2,7 +2,7 @@
 // schemas capcomd ships (handback@1, review-verdict@1), and what reads them: a hand-back's prose form, a reviewer's
 // findings, the parent's card and the fenced view another agent gets.
 import { expect, test } from "bun:test";
-import { checkPayload, getSchema, HANDBACK, HANDBACK_V1, handbackMarkdown, listSchemas, registerSchema, REVIEW_VERDICT, schemaProblem, SchemaError, validate } from "../../src/schemas";
+import { checkPayload, getSchema, HANDBACK, HANDBACK_V1, handbackMarkdown, listSchemas, registerSchema, REVIEW_VERDICT, REVIEW_VERDICT_2, schemaProblem, SchemaError, validate } from "../../src/schemas";
 import { handoffOf } from "../../src/actors/scope";
 import { parseReview, parseVerdict } from "../../src/primitives/review";
 import { fenceTyped } from "../../src/subagents/results";
@@ -15,8 +15,8 @@ const good = {
   risks: ["the logo isn't dithered"], decide: ["keep the Google Fonts import, or self-host the fonts?"],
 };
 
-test("capcomd ships handback@1 and review-verdict@1; a good hand-back passes as it is", () => {
-  expect(listSchemas().map((s) => s.id)).toEqual(["handback@1", "review-verdict@1"]);
+test("capcomd ships handback@1 and review-verdict@1 and @2; a good hand-back passes as it is", () => {
+  expect(listSchemas().map((s) => s.id)).toEqual(["handback@1", "review-verdict@1", "review-verdict@2"]);
   expect(getSchema(HANDBACK)).toMatchObject({ name: "handback", version: 1 });
   expect(checkPayload(HANDBACK, good)).toEqual({ ok: true, schema: HANDBACK, value: good });
   expect(checkPayload(HANDBACK, { status: "blocked", outcome: "no access to the staging database" }).ok).toBe(true);
@@ -39,7 +39,7 @@ test("a payload that doesn't fit is refused field by field, in words a model can
   expect(checkPayload(HANDBACK, { outcome: "x".repeat(301), status: "done" })).toMatchObject({ ok: false, errors: ["outcome: at most 300 characters (it has 301)"] });
   expect(checkPayload(HANDBACK, { status: "done", outcome: "x", risks: Array(11).fill("r") })).toMatchObject({ ok: false, errors: ["risks: at most 10 items (it has 11)"] });
   expect(checkPayload(REVIEW_VERDICT, { passed: "yes", findings: [{ text: "t", line: 2.5 }] })).toMatchObject({ ok: false, errors: ["passed: must be a boolean, not a string", "findings[0].line: must be an integer, not a number"] });
-  expect(checkPayload("handback@9", good)).toMatchObject({ ok: false, errors: ["handback@9 is not a registered schema (registered: handback@1, review-verdict@1)"] });
+  expect(checkPayload("handback@9", good)).toMatchObject({ ok: false, errors: ["handback@9 is not a registered schema (registered: handback@1, review-verdict@1, review-verdict@2)"] });
   expect(checkPayload(HANDBACK, { status: "done", outcome: "x", risks: Array(10).fill("é".repeat(300)) }).ok).toBe(true);
   expect(checkPayload(HANDBACK, { status: "done", outcome: "x", changed: Array(50).fill({ path: "p".repeat(300), what: "w".repeat(200) }) })).toMatchObject({ ok: false, errors: [expect.stringMatching(/^the payload is \d+ bytes; at most 8192/)] });
 });
@@ -89,6 +89,17 @@ test("a reviewer's verdict: review-verdict@1 findings, or the older reasons, are
   expect(checkPayload(REVIEW_VERDICT, { passed: false, findings: r!.findings }).ok).toBe(true);
   expect(parseReview({ passed: true, reasons: ["does what the task asks"] }, undefined)).toEqual({ verdict: { passed: true, reasons: ["does what the task asks"] }, findings: [{ text: "does what the task asks" }] });
   expect(parseVerdict(null, '{"passed": true, "findings": [{"text": "fine", "severity": "huge", "line": 4}]}')).toEqual({ passed: true, reasons: ["fine"] });
+});
+
+test("review-verdict@2: each requirement with its proof; what isn't met fails the change, what isn't proven is told", () => {
+  const requirements = [{ text: "Errors show under their field", state: "met", proof: "src/form.tsx:31" }, { text: "Works on a phone", state: "unproven", proof: "nobody ran it" }];
+  const r = parseReview({ passed: true, requirements, findings: [] }, undefined)!;
+  expect(r).toEqual({ verdict: { passed: true, reasons: ["Not proven: Works on a phone (nobody ran it)"] }, findings: [], requirements: requirements as any });
+  expect(checkPayload(REVIEW_VERDICT_2, { passed: true, findings: [], requirements }).ok).toBe(true);
+  // It contradicts itself: the requirement wins. A state nobody knows is not met by mistake.
+  const no = parseReview({ passed: true, requirements: [{ text: "Sends a receipt", state: "unmet" }, { text: "Fast", state: "probably" }, { text: "" }, 3] }, undefined)!;
+  expect(no.verdict).toEqual({ passed: false, reasons: ["Not met: Sends a receipt"] });
+  expect(no.requirements!.map((x) => x.state)).toEqual(["not met", "unproven"]);
 });
 
 test("the parent's card carries the typed fields; another agent reads them fenced", () => {

@@ -35,7 +35,8 @@ beforeAll(async () => {
   const memory = { providers: [{ name: "memory" }] };
   writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: {
     worker: { provider: "claude", auth: "apikey", maxTurns: 20, appendSystemPrompt: "Work carefully.", context: memory },
-    plain: { provider: "claude", auth: "apikey", maxTurns: 20, appendSystemPrompt: "Work carefully." },
+    // A stock name, as the other is: a profile of the project's own is also told who it is on the team.
+    "claude-worker": { provider: "claude", auth: "apikey", maxTurns: 20, appendSystemPrompt: "Work carefully." },
     lead: { provider: "claude", auth: "apikey", maxTurns: 20, context: memory, children: { allowSpawn: true, maxChildren: 1, maxDepth: 1, allowedChildProfiles: ["worker"] } },
   } }));
   env = {
@@ -89,10 +90,10 @@ test("no memory yet: no brief and no context skill (the prompt as without a cont
   const { DOCTRINE_SKILL, ROUTING_SKILL } = await import("../../src/context/skills");
   const run = (await cj(["run", "new", "--key", `ce-${Date.now()}`])).j.runId as string;
   const w = await finished(run, "worker", "w");
-  // Byte for byte what the same profile without a context block gets (its agent id aside), and proposing a lesson
+  // Byte for byte what the same profile without a context block gets (its agent id and profile name aside), and proposing a lesson
   // stays open: its own capcomd lines say how.
-  const p = await finished(run, "plain", "p");
-  expect(w.system.replaceAll(w.id, "<agent>")).toBe(p.system.replaceAll(p.id, "<agent>"));
+  const p = await finished(run, "claude-worker", "p");
+  expect(w.system.replaceAll(w.id, "<agent>")).toBe(p.system.replaceAll(p.id, "<agent>").replaceAll("`claude-worker`", "`worker`"));
   expect(w.system).toStartWith("Work carefully.\n\n");
   expect(w.system).toContain(`--data '{"context": [{"title": "…", "text": "…"}]}'`);
   expect(w.system).not.toContain("Context: loaded");

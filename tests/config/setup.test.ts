@@ -124,9 +124,9 @@ describe("setup steps (non-interactive)", () => {
     expect(agents["context-consolidator"]).toMatchObject({ provider: "claude", sandbox: "read-only", context: { review: "human" } });
     expect(set.profiles.reviewer!.manifest).toMatchObject({ tags: ["review"], permissions: { report: true } });
     expect(readFileSync(join(repo, ".capcomd", "profiles", "lead.yaml"), "utf8")).toStartWith("# Leads a part: up to 3 worker helpers at once, one level down.");
-    // The reviewer runs the check and the package manager's test runner (bun test as well as bun run).
-    expect(agents.reviewer.allowedTools).toEqual(expect.arrayContaining(["Bash(bun run:*)", "Bash(bun test:*)"]));
-    expect(agents.reviewer.allowedTools).not.toContain("Edit");
+    // The reviewer runs what it needs and edits nothing.
+    expect(agents.reviewer.allowedTools).toBeUndefined();
+    expect(agents.reviewer.disallowedTools).toEqual(expect.arrayContaining(["Edit", "Write"]));
     // No turn, time or money limits on the profiles setup makes (ADR-019).
     for (const p of Object.values(agents) as any[]) expect([p.maxTurns, p.timeoutMs, p.maxBudgetUsd]).toEqual([undefined, undefined, undefined]);
     // Re-running keeps existing profiles (your edits survive).

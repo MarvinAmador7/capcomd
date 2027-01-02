@@ -14,6 +14,9 @@
 // With `input` ({ prompt, inbox }), the agent CLI reads user messages on stdin (claude --input-format stream-json):
 // the supervisor sends the prompt, then each message the engine appends to `inbox`, and closes stdin once the agent
 // has finished (a result) with nothing sent since, which ends the CLI.
+// With `input.stay` (the planner on This Mac), the CLI is left running then instead, waiting for the next message: the
+// supervisor reports `rested`, and the engine ends the attempt with the process still there for the next one. It lives as
+// long as capcomd (`input.owner`, its pid): once that is gone, a resting CLI's input is closed.
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, lstatSync, statSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
@@ -202,13 +205,16 @@ child.once("spawn", () => {
 });
 
 // Messages in: one JSON line per user message on the CLI's stdin.
-let feed = null;
+let feed = null, resting = false, lastSeq = cfg.input?.seq ?? 0;
 if (cfg.input) {
   const say = (text) => { try { child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: text } }) + "\n"); } catch {} };
   child.stdin.on("error", () => {});
   say(readFileSync(cfg.input.prompt, "utf8"));
   // sentN: user messages handed to the CLI (its prompt first), resultN: the results it gave; lastIsResult: the newest line
   // of its output is a result (it is waiting for input, not working on the next message).
+  let rested = false;
+  const stay = cfg.input.stay === true, settleMs = stay ? 300 : 1000;
+  const ownerGone = () => { try { process.kill(cfg.input.owner, 0); return false; } catch (e) { return e?.code !== "EPERM"; } };
   let inboxRead = 0, outRead = 0, sentAt = Date.now(), resultAt = 0, closed = false, sentN = 1, resultN = 0, lastIsResult = false, lastOutAt = Date.now();
   // Complete lines appended to `file` since `from`; returns [lines, new offset].
   const tail = (file, from) => {
@@ -235,9 +241,10 @@ if (cfg.input) {
       try { m = JSON.parse(l); } catch { continue; }
       if (typeof m.text !== "string") continue;
       say(m.text);
-      sentAt = Date.now(); sentN++;
+      sentAt = Date.now(); sentN++; rested = false; resting = false;
       if (typeof m.from === "string" && m.from.startsWith("job-")) deliveredJobs.add(m.from);
       if (typeof m.from === "string" && m.from.startsWith("wake-wk-")) retireWake(m.from.slice(5));
+      if (Number(m.seq) > lastSeq) lastSeq = Number(m.seq);
       report("delivered", { seq: m.seq ?? null });
     }
     [lines, outRead] = tail(cfg.jsonl, outRead);
@@ -257,17 +264,20 @@ if (cfg.input) {
     // than messages: it is then left alone for ANSWER_WAIT_MS with nothing new from it.
     // Nor does it wait forever for a result that won't come, or for a line after the last one: ANSWER_WAIT_MS of silence.
     const answered = (lastIsResult && resultN >= sentN) || Date.now() - lastOutAt >= ANSWER_WAIT_MS;
-    if (resultAt && sentAt <= resultAt && answered && Date.now() - resultAt >= 1000) {
+    if (rested && ownerGone()) { closed = true; try { child.stdin.end(); } catch {} return; }
+    if (!rested && resultAt && sentAt <= resultAt && answered && Date.now() - resultAt >= settleMs) {
       // The engine asked for its input to end at the end of this turn (a message changed its model: ADR-026, its next
       // attempt runs with it), whatever it waits on.
       const ask = existsSync(`${cfg.dir}/input.close`);
       const j = ask ? null : jobs();
-      if (ask || (!j.running && !j.waiting && !pendingWakes())) { closed = true; try { child.stdin.end(); } catch {} }
+      if (!ask && stay && !j.running && !j.waiting && !pendingWakes()) { rested = true; resting = true; report("rested", { seq: lastSeq }); }
+      else if (ask || (!j.running && !j.waiting && !pendingWakes())) { closed = true; try { child.stdin.end(); } catch {} }
     }
-  }, 500);
+  }, stay ? 50 : 500);
 }
 
 const beat = setInterval(() => {
+  if (resting) return;
   sample();
   const tree = heartbeatTree();
   report("heartbeat", { events, lastEventAt, ...(tree ? { tree } : {}), ...(cfg.jobs ? { jobs: jobs().running } : {}), ...(cfg.wakes ? { wakes: pendingWakes() } : {}) });

@@ -6,11 +6,12 @@ import { HarnessEvent, Timestamp, TIMESTAMP_DOC } from "./envelope";
 import { EVENTS_AGENTS_MAX, EVENTS_PAGE_MAX, EVENTS_TYPES_MAX, EVENTS_WAIT_MAX_S, STATE_TYPES } from "./events-wait";
 import { AgentProvider, AgentResult, DriverProvider, AgentTitleSource, HeldBy, LegacyEventData, PROFILE_SOURCE_TEXT, PROFILE_VERSION_TEXT, ProfileSource, ProfileVersion, UntrustedText } from "./legacy-events";
 import { RENAME_WINDOW_MS, RENAMES_MAX, TITLE_MAX_CHARS, TITLE_WORDS_MAX } from "../primitives/agent-title";
-import { AttachmentRef, INLINE_TEXT_MAX_BYTES } from "./inline-cap";
+import { AttachmentRef, INLINE_TEXT_MAX_BYTES, SentFile } from "./inline-cap";
 import { LIFECYCLE_TYPES, LifecycleCause, RunLifecycleData } from "./lifecycle";
 import { ACTIVITY_KINDS, SETUP_PHASES } from "../agents/activity";
 import { AgentWorkspace } from "./workspace";
 import { PROFILE_WORK_MAX, PROFILE_WORK_OUTCOMES } from "./profile-work";
+import { FEED_OUTCOMES, FEED_THREADS } from "./feed";
 export { PROFILE_WORK_MAX, PROFILE_WORK_OUTCOMES };
 import { TITLE_MAX, TITLE_SOURCES } from "./run-title";
 import { SKILL_MAX_BYTES, SKILLS_PER_MESSAGE_MAX } from "../agents/skills";
@@ -20,7 +21,7 @@ import { PLUGIN_NAME_PATTERN } from "../../packages/plugin/src/manifest";
 import { PLUGIN_STATES } from "../../packages/plugin/src/host/host";
 import { HOOK_NAMES, type HookName } from "../../packages/plugin/src/hooks";
 import { EVENT_NAME_PATTERN } from "../../packages/plugin/src/event-type";
-import { CODE_MAX_LINES, DIFF_LINE_MAX_CHARS, DIFF_MAX_LINES, ITEM_MAX_BYTES, TABLE_MAX_COLS, TABLE_MAX_ROWS, THREAD_FORMAT, ThreadItem } from "../../packages/agent-thread/src/index";
+import { Block, CODE_MAX_LINES, DIFF_LINE_MAX_CHARS, DIFF_MAX_LINES, ITEM_MAX_BYTES, TABLE_MAX_COLS, TABLE_MAX_ROWS, THREAD_FORMAT, ThreadItem } from "../../packages/agent-thread/src/index";
 
 export { ThreadItem };
 
@@ -34,7 +35,7 @@ export const Scope = z.string().regex(/^(daemon|prj-[A-Za-z0-9_-]+|run-[A-Za-z0-
 
 /** Every non-2xx response. Switch on `code`. */
 export const ApiError = z.looseObject({
-	code: z.enum(["unauthorized", "forbidden", "not_found", "already_decided", "idempotency_conflict", "conflict", "stopped", "archived", "invalid", "internal", "unavailable", "timeout"])
+	code: z.enum(["unauthorized", "forbidden", "not_found", "already_decided", "idempotency_conflict", "conflict", "host_needed", "stopped", "archived", "invalid", "internal", "unavailable", "timeout"])
 		.describe("archived (409, capability runs.archive): a message to an agent of an archived run; the message says so (\"… is archived · restore to continue\"): offer Restore (POST /v1/runs/{runId}/restore). stopped (409, capability runs.goal_branch): POST /v1/runs/{runId}/pull-request on a run whose planner stopped before it finished; the message is the question to ask the person, and the body `{\"stopped\": true}` opens it once they agree. conflict (409): the run or agent is in a state the action can't apply to (nothing to pause, resume or cancel; a run to archive whose agents still work), or a machine changed since it was read, or a folder's origin changed since it was inspected (POST /v1/projects), or a folder is already a git checkout or already has an origin (capability projects.git), or a repository name is taken on GitHub (POST /v1/projects/publish, `field` name), or a profile changed since it was read (PUT /v1/profiles/{name}, capability profiles.edit: `rev` is its current one). unavailable (503, capability sandboxes.actions): a provider didn't answer during an action; (capability projects.git) the GitHub CLI couldn't publish. timeout (504, capability plugins.routes): a plugin's route under /v1/x/ didn't answer within its deadline (30 s); invalid is also 413 there, a body over 1 MiB. Treat a code you don't know as a generic error"),
 	message: z.string(),
 	decision: z.lazy(() => Decision).optional().describe("409 already_decided: the existing decision"),
@@ -54,7 +55,10 @@ export const Run = z.object({
 	projectId: z.string().nullable(),
 	label: z.string().nullable(),
 	state: z.string().describe("new, idle, running or unknown; failed or cancelled when the run ended without its agents ending it (a failed start, Stop on a run with no agent running: `run.ended`); starting in the runs.create response, before the run's process has registered it"),
+	reason: UntrustedText.optional().describe("Why the run ended by itself (state failed or cancelled, `run.ended`), e.g. the goal branch couldn't be pushed. Absent otherwise. Older daemons don't send it"),
 	goal: UntrustedText.nullable(),
+	files: z.array(z.lazy(() => SentFile)).optional().describe("Capability files: the files given with the goal"),
+	skills: z.array(z.string()).optional().describe("Capability skills.project: the skills picked for the goal"),
 	title: UntrustedText.nullable().describe(`A short name for the work, to show where a run is listed (a list row, a notification): one line, about ${TITLE_MAX} characters at most (longer text is cut where a clause ends, else at a word with "…"). Changes while the run goes on when a better one arrives (see titleSource); null when the run has no label, goal or task yet. Older daemons don't send it: use the goal's first line`),
 	titleSource: z.enum(TITLE_SOURCES).nullable().describe("Where the title comes from, best first: label (the run's own label, from `capcomd run new --label` or the agent that started it, when it isn't just the goal), agent (capability agents.title: its planner named the run, `capcomd title --run` in its VM; run.titled), merge (the subject capcomd gave the merged work's commit and pull request, when exactly one agent's work merged), goal (the run's goal), task (its first agent's task, for a run with no goal). More may be added"),
 	repo: z.string().nullable().describe("Repository the run works in (absolute path or remote URL)"),
@@ -126,11 +130,15 @@ export const Agent = z.object({
 	profileVersion: ProfileVersion.nullable().optional().describe(`${PROFILE_VERSION_TEXT}. null without a profile (a fake agent, CAPCOMD_AGENT naming a provider) or for an agent spawned before capcomd recorded it. Older daemons don't send it`),
 	profileSource: ProfileSource.nullable().optional().describe(`${PROFILE_SOURCE_TEXT}. null when profileVersion is. Older daemons don't send it`),
 	avatarSeed: z.string().nullable().optional().describe("Capability profiles.avatar. Its profile's `identity.avatar.seed` as it was when it was spawned: draw its bot from this seed, so every agent of a profile has one face (GET /v1/profiles `avatarSeed` is the profile's now). null: its profile sets none, it has no profile, or it was spawned before capcomd recorded it: draw it from its id, as before. Older daemons don't send it"),
+	avatarParts: z.record(z.string(), z.string()).nullable().optional().describe("Capability profiles.avatar.parts. The parts its profile chose for that face when it was spawned (`identity.avatar.parts`: slot to part id of packages/bot-avatar's catalog); draw the rest, and any part you don't know, from the seed. null: none chosen. Older daemons don't send it"),
+	direct: z.literal(true).optional().describe("Capability agents.messages.tag: the user brought it into the thread by writing to it. Without a commit in `result` it only talked with them, and there is no work of its to show"),
+	why: UntrustedText.nullable().optional().describe("Why whoever brought it in chose this profile for the task, in one line (`capcomd spawn --why`); null when they gave none. Older daemons don't send it"),
 	status: AgentStatus,
 	text: z.string().describe("Plain-language status line written by the daemon (trusted)"),
 	activity: AgentActivity.nullable().describe("What it is doing now (or, once it stopped, the last thing it did); null until it reports a step. Live updates: agent.activity_changed with ?activity=1 on a run stream"),
 	task: UntrustedText.nullable().describe("Task text, inline when ≤ 64 KB; null when over (see taskAttachment)"),
 	taskAttachment: AttachmentRef.nullable(),
+	brief: z.array(Block).optional().describe("Capability agents.brief. `task` as formatted text (the blocks a thread item's `data` has), for an agent another agent briefed; left out for a run's own first agent and for a task over 16 KB"),
 	result: AgentResult.nullable(),
 	workspace: AgentWorkspace.nullable(),
 	provider: AgentProvider.nullable().describe("The AI provider the agent runs on: claude, codex or fx; null for a fake (local stand-in) agent"),
@@ -149,16 +157,21 @@ export const Agent = z.object({
 		questionId: z.string().describe("The question (qst-…)"),
 		approvalId: ApprovalId.describe("Its approval (kind question): answer it there, or with a message to the agent"),
 		question: UntrustedText,
-		recommend: UntrustedText.describe("The answer it recommends (options[0])"),
+		recommend: UntrustedText.describe("The answer it recommends (options[0]). Empty: it recommends none (its own tool asked, and doesn't say)"),
+		questions: z.array(z.object({ question: UntrustedText, options: z.array(z.object({ label: UntrustedText, leads: UntrustedText.optional() })) })).optional().describe("Several questions asked at once, in order, each with its own answers (none: it wants the user's words); the question then says them all, numbered, and `options` is empty. One answer answers them all: number it the same way. Absent for one question"),
 		options: z.array(UntrustedText).describe("The answers it offers, the recommended one first"),
 		why: UntrustedText.nullable().describe("Why it recommends that answer; null when it gave no reason"),
 		holds: UntrustedText.nullable().describe("What waits on the answer; null when it didn't say"),
 		to: z.string().nullable().describe("Who it is asked of: an agent (its parent, or an ancestor it was passed up to), or null for the user"),
+		leads: z.array(UntrustedText.nullable()).optional().describe("Where each of `options` leads, in its order; null where it didn't say"),
+		files: z.array(z.object({ name: UntrustedText, attachment: z.string() })).optional().describe("The parts of files it decided from"),
 		at: Timestamp.describe("When it asked"),
 		kind: z.literal("profile").optional().describe("Capability profiles.propose: a profile it proposed (questionId prp-…, its approval of kind profile), the user's alone to decide; absent for a question"),
 		proposal: z.object({ name: z.string() }).optional().describe("Capability profiles.propose: the proposed profile's name"),
 	}).nullable().optional().describe("Capability agents.ask (ADR-026 §4). The question it asked and stopped on, until it is answered: it is **asked** (show it so wherever its status shows, as a quiet state when it is asked of an agent, as needing you when asked of the user). Its turn ended (its status is done once its attempt ended, which a client shows as asked, not idle), so it holds no machine; a message to it is its answer and continues it. null when it has no open question. Older daemons don't send it"),
 });
+const FileIds = z.array(z.string().regex(/^fil-[0-9a-f]{32}$/)).max(50);
+const SENT_FILES_DOC = "Capability files. ";
 /** One thread message. Body inline when ≤ 64 KB (UTF-8), else `attachment`. */
 export const Message = z.object({
 	seq: z.number().int().nonnegative(),
@@ -167,6 +180,9 @@ export const Message = z.object({
 	at: Timestamp,
 	text: UntrustedText.nullable(),
 	attachment: AttachmentRef.nullable(),
+	files: z.array(SentFile).optional().describe("Capability files: the files sent with it (GET /v1/files/{fileId}/content)"),
+	skills: z.array(z.string()).optional().describe("Capability skills.project: the skills picked for it, by name"),
+	tagged: z.array(z.object({ agentId: z.string(), name: z.string() })).optional().describe("Capability agents.messages.tag: whom of the team the user wrote it to, instead of `to`, who only reads of it later"),
 	internal: z.literal(true).optional().describe("Capability agents.ask (ADR-026 §7 bookkeeping): a message capcomd wrote to carry what a thread item of kind question already shows (a question delivered to the agent it is asked of, an answer worded by capcomd for its asker). The agent reads it as any other; a client leaves it out of the thread unless it shows bookkeeping. Absent: not bookkeeping"),
 });
 /** Transcript item: one line of the agent's worker output (model turns, tool calls, stderr), oldest first. */
@@ -259,9 +275,23 @@ export const PayloadSchema = z.object({
 	schema: z.record(z.string(), z.unknown()).describe("The schema, in capcomd's bounded JSON Schema subset: type (object, string, number, integer, boolean, array), properties and required (an object is closed: other fields are refused), maxLength/minLength/enum, minimum/maximum, items/maxItems/minItems, description"),
 });
 export const Skill = z.object({
-	name: ProfileName,
+	name: z.string().regex(/^[a-z0-9][a-z0-9._-]*(:[a-z0-9][a-z0-9._-]*)?$/).describe("Its name; a plugin's is `plugin:skill`"),
 	description: z.string(),
-	source: z.enum(["bundled", "user"]),
+	source: z.enum(["bundled", "user", "project", "plugin"]).describe("Whose it is. project and plugin only with `repo`"),
+	id: z.string().optional().describe("Capability skills.project. What names it in `skills`: its name, or `user/<name>` when the project has another by that name"),
+	plugin: z.string().optional(),
+	scripts: z.number().int().optional().describe("How many scripts it comes with"),
+	guides: z.number().int().optional().describe("How many more Markdown or text files it comes with"),
+	off: z.literal(true).optional().describe("Turned off in this project (POST /v1/skills)"),
+});
+const SkillRepo = z.string().refine((p) => p.startsWith("/"), "repo must be an absolute path").describe("Absolute path of a project checkout on the daemon's machine");
+export const SkillText = z.object({
+	skill: Skill,
+	path: z.string().nullable().describe("The file on the daemon's machine; null for one of capcomd's own"),
+	file: z.string().nullable().describe("The file asked for; null: the SKILL.md"),
+	text: UntrustedText.nullable().describe("Its text, without a SKILL.md's top fields; null for a file that isn't text"),
+	blocks: z.array(Block).nullable().describe("The same as a thread's blocks, for Markdown; null for any other file"),
+	files: z.array(z.object({ path: z.string(), bytes: z.number().int() })).describe("What it comes with besides its SKILL.md"),
 });
 export const Attachment = z.object({
 	attachment: AttachmentRef,
@@ -327,11 +357,14 @@ const ApprovalSubject = z.looseObject({
 	askedBy: z.string().optional().describe("merge: the agent that asked for it and waits on the decision (requestedBy.agentId is the agent whose work merges). Absent for an operator's merge and on older daemons"),
 	heldBy: HeldBy.optional().describe("merge: a plugin held it for this approval (merge.landing): the plugin and its reason, which the question repeats. Approving satisfies only this hold: a merge another plugin then holds asks again. Absent when only the target's protection asks, and on older daemons"),
 	questionId: z.string().optional().describe("question: the question (qst-…), as agent.asked carries it"),
-	options: z.array(z.object({ label: UntrustedText, recommended: z.boolean() })).optional().describe("question: the answers it offers, the recommended one first (a client numbers them 1…n with keys, tags the recommended one, and adds its own \"Something else…\" for a free answer)"),
-	recommend: UntrustedText.optional().describe("question: the answer it recommends (options[0])"),
+	options: z.array(z.object({ label: UntrustedText, recommended: z.boolean(), leads: UntrustedText.optional().describe("Where this answer leads, in a few words; absent when the asker didn't say") })).optional().describe("question: the answers it offers, the recommended one first (a client numbers them 1…n with keys, tags the recommended one, and adds its own \"Something else…\" for a free answer)"),
+	recommend: UntrustedText.optional().describe("question: the answer it recommends (options[0]); absent when it recommends none"),
+	questions: z.array(z.object({ question: UntrustedText, options: z.array(z.object({ label: UntrustedText, leads: UntrustedText.optional() })) })).optional().describe("Several questions asked at once, in order, each with its own answers (none: it wants the user's words); the question then says them all, numbered, and `options` is empty. One answer answers them all: number it the same way. Absent for one question"),
 	why: UntrustedText.nullable().optional().describe("question: why it recommends that answer (one or two lines; shown under the recommended option only); null when it gave no reason"),
 	holds: UntrustedText.nullable().optional().describe("question: what waits on the answer (\"Waiting on this\"); null when it didn't say"),
 	to: z.string().nullable().optional().describe("question: who it is asked of: an agent (its parent, or an ancestor it was passed up to) or null for the user. The user can answer it either way, and a person's answer wins"),
+	sources: z.array(z.object({ name: UntrustedText.describe("The file's path, with its lines (`src/payments.ts:40-60`)"), attachment: z.string().describe("att-…: its text, at GET /v1/runs/{runId}/attachments/{id}/content") })).optional().describe("question: the parts of files it decided from; absent when it named none"),
+	waiting: z.array(z.string()).optional().describe("question: the agents held up until it is answered, as capcomd sees it (they wait on the asker, or on one that does). Absent: none known. Read it from the approvals list: approval.requested never has it"),
 	passedBy: z.array(z.string()).optional().describe("question: the agents that passed it up because they couldn't decide, in order"),
 	proposal: ProfileProposal.optional().describe("profile (capability profiles.propose): the proposed profile; `questionId` is its prp- id"),
 }).describe("Kind-specific detail: merge {target, ref, files, filesTotal, added, removed}, budget {add}, egress {host}, secret {name}, spawn_widen {limits}, question {questionId, options, recommend, why, holds, to, passedBy}, profile {questionId, proposal}");
@@ -362,7 +395,8 @@ Why opt-in on the run stream: the lifecycle feed stays state changes only for cl
 
 export const THREAD_STREAM_DOC = `Live thread items: \`?thread=1\` on a run stream (with or without \`feed=lifecycle\`) adds \`agent.thread_item_changed\` frames, each carrying a full item as GET /v1/runs/{runId}/agents/{agentId}/thread serves it.
 Like agent.activity_changed they are ephemeral (\`durability: "ephemeral"\`): sent only live, never replayed, and their SSE frames carry no \`id:\`, so they never move the Last-Event-ID cursor. Envelope \`seq\` is the last durable seq at the time, \`entitySeq\` 0, \`entity\` the agent.
-Coalesced: the daemon looks for new writes at most four times a second and sends only the latest rev of each item, so an item gets at most four frames a second. Frames start with writes after the client connected, and only connections that asked for \`thread=1\` cost anything.
+A reply being written (\`status: "open"\`, on places that stream it: Claude Code on This Mac) comes as frames of the same item with a growing \`text\` and \`blocks\` and a rising \`rev\`, at most about 25 a second; only its first and finished revs are stored, so the thread route has the in-between ones only as its first rev until it is done.
+Other changes are coalesced: only the latest rev of each item is sent. Frames start with writes after the client connected, and only connections that asked for \`thread=1\` cost anything.
 On (re)connect: open the stream, then read the thread route from your cursor (the highest item \`seq\` you have), then apply frames. Nothing is lost between the two; an item may arrive both ways, and the highest \`rev\` of an id wins.`;
 
 export const STREAM_DOC =`SSE. Each event frame: \`id: <seq>\`, \`event: <type>\`, \`data: <envelope JSON>\`. Resume by sending \`Last-Event-ID: <seq>\`.
@@ -520,6 +554,7 @@ export const Evidence = z.object({
 	vfyId: z.string().nullable(),
 	claimIds: z.array(z.string()),
 	verifier: z.object({ name: z.string(), version: z.string() }),
+	agentId: z.string().max(80).optional().describe("The agent that attached it, for an exhibit an agent added with its own `capcomd evidence add`"),
 	origin: z.enum(["runner", "agent", "judge", "person", "service"]).describe("Who produced the record. An agent's is an exhibit: stored and shown, never enough for a required claim"),
 	subject: Subject,
 	environment: z.object({ envId: z.string(), place: z.string(), checkout: z.enum(["worktree", "clone", "archive", "none"]) }),
@@ -861,20 +896,24 @@ export const RunControl = z.object({
 	changed: z.array(z.string()).describe("Agents this call changed now. Each is confirmed by agent.paused / agent.resumed / agent.cancelled on the run stream"),
 	pending: z.array(z.string()).describe("pause only (else empty): running agents asked to stop. Each stops at its next check with its work pushed to its branch, confirmed by agent.paused (or agent.done / agent.failed when it finished first)"),
 });
-/** Result of POST /v1/runs/{runId}/agents/{agentId}/pause|resume (capability agent.pause). */
+/** Result of POST /v1/runs/{runId}/agents/{agentId}/pause|resume (capability agent.pause) and /cancel (agent.cancel). */
 export const AgentControl = z.object({
 	runId: z.string(),
 	agentId: z.string().describe("The agent the call named; changed and pending may also list its descendants"),
-	action: z.enum(["pause", "resume"]),
-	changed: z.array(z.string()).describe("Agents this call changed now (the agent and its descendants, target first). Each is confirmed by agent.paused / agent.resumed on the run stream"),
+	action: RunAction,
+	changed: z.array(z.string()).describe("Agents this call changed now (the agent and its descendants, target first). Each is confirmed by agent.paused / agent.resumed / agent.cancelled on the run stream"),
 	pending: z.array(z.string()).describe("pause only (else empty): running agents asked to stop. Each stops at its next check with its work pushed to its branch, confirmed by agent.paused (or agent.done / agent.failed when it finished first)"),
 });
+const Tag = z.array(ProfileName.max(63)).max(8);
 const SendBody = z.object({
-	body: z.string().min(1).describe(`Message text (UTF-8, at most ${MESSAGE_BODY_MAX_BYTES} bytes). Delivered to a running Claude agent at its next step; a Codex agent reads it only from its inbox (see note)`),
+	body: z.string().describe(`Message text (not empty, unless files go with it; UTF-8, at most ${MESSAGE_BODY_MAX_BYTES} bytes). Delivered to a running Claude agent at its next step; a Codex agent reads it only from its inbox (see note)`),
 	skills: z.array(z.string()).max(SKILLS_PER_MESSAGE_MAX).optional().describe(`Capability steer.skills. Names from GET /v1/skills (at most ${SKILLS_PER_MESSAGE_MAX}; a repeated name is sent once): the agent gets each skill's SKILL.md with the message. ` +
 		`An unknown name, or SKILL.md files over ${SKILL_MAX_BYTES} bytes together, is 422 \`invalid\` and sends nothing. The confirming message.sent echoes them as data.skills`),
+	provider: AgentProvider.nullable().optional().describe("Capability agents.messages.provider. Hand the thread to another agent from this message on: a GET /v1/run-options drivers[].provider that can run where the agent does (422 `invalid`, field provider, otherwise). It starts a session of its own from the conversation so far, with the profile's instructions and limits; `model` and `effort` are then its own (left out: its defaults). An idle agent continues with it; a working one switches when its current turn ends. agent.model_changed and a `note` thread item record it"),
 	model: z.string().min(1).max(100).nullable().optional().describe("Capability agents.messages.model. The model the agent's next turns run with: one of GET /v1/run-options drivers[].models for the agent's provider (422 `invalid`, field model, otherwise). An idle agent continues with it; a working one switches when its current turn ends (a running CLI can't switch model): it then continues as a new attempt with it. agent.model_changed and a `note` thread item record it; Agent.model shows it once it applies"),
 	effort: z.string().min(1).max(100).nullable().optional().describe("Capability agents.messages.model. The reasoning effort of its next turns: one of drivers[].efforts for its provider (422 `invalid`, field effort). As `model`"),
+	files: FileIds.optional().describe("Capability files. Files of POST /v1/files that go to the agent with this message (or to whom `tag` names), outside the repository. `body` may be empty with them. An unknown one is 422 `invalid`, field files, and sends nothing"),
+	tag: Tag.optional().describe("Capability agents.messages.tag. The profiles of the project's team this message is written to (`@Alba …`), or ids of agents the planner has in this run (that very agent answers), sent on the run's planner: it reaches them, not the planner, which isn't woken and reads of it with its next message. Whoever is in the thread already goes on with it; anyone else joins. Each answer comes as an item of kind handoff in the planner's thread with `child.replyTo` operator. 422 `invalid`, field tag, for a profile that isn't in the project, the planner's own, or an agent that isn't the run's planner; not with `provider`, `model` or `effort`"),
 });
 /** Result of POST /v1/runs/{runId}/agents/{agentId}/messages. */
 export const SentMessage = z.object({
@@ -895,6 +934,105 @@ export const RunArchive = z.object({
 const WRITE_DOC = "Needs the steer scope. `Idempotency-Key` (8-200 chars) is scoped to the calling client and kept 24h: same key + same request: 200 with the first result (replay); " +
 	"same key on a different request (another route, run, agent or body): 409 `idempotency_conflict`. Errors: 404 `not_found` (unknown run or agent), 409 `conflict` (state), 422 `invalid`.";
 
+// Capability artifacts (src/artifacts, src/connections).
+export const ArtifactVersion = z.object({ n: z.number().int(), at: Timestamp, note: z.string().nullable().describe("What changed, in the words of the agent that made it"), runId: z.string() });
+export const Artifact = z.object({
+	id: z.string(), name: z.string(), project: z.string().describe("The project's folder"),
+	runId: z.string().describe("The thread it was last made in"), agentId: z.string(), createdAt: Timestamp, changedAt: Timestamp,
+	version: z.number().int().describe("The version people open"), kind: z.enum(["page", "app"]).describe("page: plain files; app: live data or actions"),
+	versions: z.array(ArtifactVersion).describe("Newest first"),
+	uses: z.array(z.object({ id: z.string(), name: z.string(), on: z.boolean(), change: z.boolean().describe("It may change things there, not only read") })).describe("The services it uses; `on: false`: a person turned it off for this artifact"),
+	does: z.array(z.object({ name: z.string(), about: z.string() })).describe("What people can do in it"),
+	lists: z.boolean().describe("It keeps lists of its own"), online: z.boolean().describe("Shared, it runs where it is shared, with this computer off too"),
+	keeps: z.number().int().describe("How many things it remembers"),
+	fresh: Timestamp.nullable().describe("When everything on it was last read from its services; null: never, or it reads nothing"),
+	problem: z.object({ code: z.enum(["signin", "away", "broken"]), message: z.string(), missing: z.boolean().describe("Part of it has nothing to show, not even what it had last") }).nullable().describe("What went wrong the last time it was opened: signin: the service signed out; away: the service didn't answer; broken: anything else"),
+	seen: z.object({ version: z.number().int(), at: Timestamp }).nullable().describe("The newest version a person has had open, and when they last did; null: nobody has"),
+	deletedAt: Timestamp.nullable().describe("When a person deleted it: it can be put back for 30 days"),
+});
+export const Connection = z.object({
+	id: z.string(), name: z.string(), reads: z.string().describe("What it lets a project do, for a person"), where: z.string().describe("Where a person finds its link"),
+	state: z.enum(["off", "waiting", "on", "signed-out"]).describe("waiting: a person is signing in"),
+	known: z.boolean().describe("Its link is saved: signing in needs none"), projects: z.array(z.string()).describe("The projects that may read it"),
+	signinUrl: z.string().optional().describe("The page to sign in on: only in the answer to a request that started it"),
+	error: z.string().optional().describe("Why the last sign-in didn't work"), connectedAt: Timestamp.optional(),
+});
+export const ConnectionAsk = z.object({ id: z.string(), connection: z.string(), runId: z.string(), agentId: z.string(), project: z.string(), why: z.string(), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]) });
+export const ArtifactChange = z.object({
+	artifactId: z.string(), id: z.string(), part: z.object({ where: z.string(), words: z.string() }).nullable().describe("The part it is about; null: the whole page"), want: z.string(), at: z.string(),
+	state: z.enum(["waiting", "working", "asking", "handed", "done", "failed"]).describe("waiting: for another change of the same part; asking: `ask` wants an answer; handed: it was too big, and whoever made the artifact has it in its thread"),
+	says: z.string().nullable().describe("What is being done, then what was, in a few words"),
+	ask: z.object({ question: z.string(), answers: z.array(z.string()) }).nullable(), version: z.number().int().nullable().describe("The version it is in"), endedAt: z.string().nullable(),
+}).describe("A small change asked for on the page itself: several run at once, each lands when it is ready. A done one is listed for ten minutes");
+// Sharing one (src/share).
+const TalkPart = z.object({ where: z.string(), words: z.string() }).nullable().describe("The part it is about; null: the whole page");
+const ShareRule = z.enum(["yes", "ask", "no"]);
+const ShareRules = z.record(z.string(), z.object({ all: ShareRule.optional(), people: z.record(z.string(), ShareRule).optional() })).describe("By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything");
+export const ArtifactShare = z.object({
+	artifactId: z.string(), url: z.string().nullable().describe("The link; null until it is up"),
+	state: z.enum(["starting", "on", "stopping", "failed"]), problem: z.object({ code: z.enum(["key", "signin", "away", "limit", "failed"]), message: z.string() }).nullable(),
+	access: z.enum(["people", "anyone"]).describe("people: those named, by a code sent to their email; anyone: whoever has the link, only to look"),
+	people: z.array(z.object({ email: z.string(), openedAt: Timestamp.nullable(), here: z.boolean().describe("Has it open now") })),
+	opens: z.number().int(), fresh: z.enum(["awake", "always"]).describe("awake: this computer sends new values while it is on; always: the app runs where it is shared"), updates: z.enum(["now", "ask"]).describe("now: a change goes out once it is made; ask: when the person says so"),
+	version: z.number().int().nullable().describe("The version people see"), behind: z.boolean().describe("A newer version waits for the person"),
+	held: z.array(z.object({ id: z.string(), name: z.string() })).describe("Services the newer version reads that these people haven't been shown: it waits until the person says yes"),
+	sentAt: Timestamp.nullable().describe("When fresh values last reached it"),
+	rules: ShareRules, asked: z.array(z.object({ id: z.string(), email: z.string(), action: z.string(), about: z.string().describe("What it does, in the app's words"), input: z.unknown().describe("x-untrusted"), at: Timestamp,
+		says: UntrustedText.nullable().describe("It as a short question, in the app's words; null: it has none, show `about`"), of: UntrustedText.nullable().describe("Without `says`: what they sent, each value quoted under its name. Their words: never show it as the question"), part: z.object({ where: z.string(), words: UntrustedText }).nullable().describe("Where on the page it was pressed") })).describe("What people want to do in it that waits for the person's yes"),
+});
+export const ArtifactShareAsk = z.object({ id: z.string(), artifactId: z.string(), runId: z.string(), agentId: z.string(), project: z.string(), access: z.enum(["people", "anyone"]), people: z.array(z.string()), rules: ShareRules.optional(), why: z.string(), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]) }).describe("An agent asks to share a page, or with `rules` to set who may do what in it: only a person can");
+export const ArtifactTalk = z.object({
+	id: z.string(), artifactId: z.string(), part: TalkPart, at: Timestamp.describe("When it last moved"),
+	state: z.enum(["new", "waiting", "working", "asking", "done", "failed", "closed"]).describe("new: a visitor wrote last; waiting: the person did; working: an agent is on it; asking: it wants an answer to the last thing it said; done: its change is in the page; failed: it couldn't; closed: somebody pressed Done, and it can be opened again"),
+	messages: z.array(z.object({ from: z.enum(["visitor", "owner", "agent"]), name: z.string(), email: z.string().optional(), text: z.string().describe("x-untrusted"), at: Timestamp })),
+	changeId: z.string().nullable().describe("The change an agent is making for it"),
+	ask: z.object({ answers: z.array(z.string()), to: z.object({ email: z.string(), name: z.string() }).nullable().describe("The visitor who can press one of the answers too; null: only the person answers") }).nullable().describe("With `asking`: the answers the agent offers"),
+	closedBy: z.string().nullable().describe("Who pressed Done"), more: z.boolean().describe("A visitor wrote while an agent was on it, and the person hasn't answered that"),
+	changes: z.array(z.object({ version: z.number().int(), was: z.number().int().nullable().describe("The version before it"), at: Timestamp })).describe("What came of it: the versions its changes are in"),
+}).describe("A conversation about a part of a shared page. Everybody the page is shared with sees it, without addresses. No agent sees it until the person asks one");
+export const ShareHost = z.object({ id: z.literal("cloudflare"), name: z.string(), state: z.enum(["off", "needs-signin", "on"]).describe("needs-signin: connected, but its sign-in for visitors is off"), account: z.string().nullable(), keyUrl: z.string().describe("Where a person makes the key, filled in"), signinUrl: z.string().nullable(), problem: z.string().nullable() });
+export const ArtifactKeyAsk = z.object({ id: z.string(), key: z.string().describe("The key's id"), keyName: z.string(), page: z.string().describe("The page's name"), artifactId: z.string().nullable().describe("null: it isn't made yet"), runId: z.string(), agentId: z.string(), project: z.string(), why: z.string(), change: z.boolean().describe("It may change things there too, not only read"), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]) }).describe("An agent asks that a page may use a service with a key the person saved");
+export const ArtifactShareBody = z.object({ access: z.enum(["people", "anyone"]).optional(), people: z.array(z.string().trim().toLowerCase().email()).max(50).optional(), updates: z.enum(["now", "ask"]).optional() }).strict();
+export const ArtifactShareUpdateBody = z.object({ show: z.boolean().optional().describe("For a newer version that reads a new service: true shows it, false keeps the older one"), held: z.array(z.string()).optional().describe("With `show`: the ids of the services (`held`) the person read about. One that came since keeps waiting") }).strict().refine((b) => b.show === undefined || !!b.held, "show needs held");
+export const ArtifactRulesBody = z.object({ rules: ShareRules }).strict();
+export const ArtifactAskedBody = z.object({ allow: z.boolean(), always: z.boolean().optional().describe("With `allow`: don't ask again for this person and action") }).strict();
+export const ShareAskBody = z.object({ allow: z.boolean() }).strict();
+const Seen = z.number().int().nonnegative().describe("How many of its messages the person has read; 409 when there are more");
+export const ArtifactTalkBody = z.union([z.object({ reply: z.string().trim().min(1).max(2000), seen: Seen }).strict(), z.object({ ask: z.literal(true), seen: Seen }).strict(), z.object({ answer: z.string().trim().min(1).max(2000), seen: Seen }).strict(), z.object({ use: z.literal(true).describe("Answer the agent with what visitors wrote since it asked, as their words"), seen: Seen }).strict(), z.object({ close: z.literal(true), seen: Seen }).strict(), z.object({ open: z.literal(true), seen: Seen }).strict()]).describe("reply: write in it; ask: hand it to the agent that made the page; answer: what the agent asked; pass: let the visitor pick one of its answers; close: done with it; open: open it again");
+export const ShareHostBody = z.union([z.object({ key: z.string().trim().min(10).max(400) }).strict(), z.object({ check: z.literal(true) }).strict()]);
+export const Artifacts = z.object({
+	shares: z.array(ArtifactShare), shareAsks: z.array(ArtifactShareAsk), talks: z.array(ArtifactTalk).describe("Open ones, and the last few hundred that are closed"), hosts: z.array(ShareHost), keyAsks: z.array(ArtifactKeyAsk),
+	changes: z.array(ArtifactChange), artifacts: z.array(Artifact), deleted: z.array(Artifact).describe("Deleted in the last 30 days, the last one first"), asks: z.array(ConnectionAsk), connections: z.array(Connection) });
+export const ArtifactsQuery = z.object({ repo: z.string().optional().describe("Only this project's"), runId: z.string().optional().describe("Only this thread's requests") });
+export const ArtifactPatch = z.object({ version: z.number().int().positive().optional().describe("Make this version the one people open"), off: z.array(z.string()).optional().describe("The services it may not read"), clear: z.literal(true).optional().describe("Forget what it remembers") }).strict();
+export const ArtifactOpenBody = z.object({ version: z.number().int().positive().optional(), seen: z.literal(true).optional().describe("A person has it in front of them: `seen` says so from now on"), brief: z.literal(true).optional().describe("Only for a look, such as a picture: it closes soon after") }).strict();
+export const ArtifactChangeBody = z.object({ part: z.object({ where: z.string().min(1).max(1000), words: z.string().max(400) }).optional().describe("The part pressed: a CSS selector in the page, and its words"), want: z.string().trim().min(1).max(4000), after: z.string().optional().describe("The change this one corrects: \"not quite\"") }).strict();
+export const ArtifactAnswerBody = z.union([z.object({ answer: z.string().trim().min(1).max(4000) }).strict(), z.object({ again: z.literal(true).describe("Try one that failed again, as it was asked") }).strict()]);
+export const ConnectionAskBody = z.object({ allow: z.boolean(), url: z.string().max(4000).optional().describe("The service's link, when it isn't known") }).strict();
+export const ConnectionBody = z.object({ action: z.enum(["connect", "cancel"]), url: z.string().max(4000).optional() }).strict();
+const ARTIFACTS_DOC = "Capability artifacts. What agents made to be opened and used (a page, a dashboard, a small tool), oldest first, the services they read and the agents' requests to read one. An artifact belongs to a project, not to its repository.";
+const ARTIFACT_OPEN_DOC = "Open an artifact on this machine: an address on 127.0.0.1 with a key in it, good while it is open (15 minutes after its last use). It may reach nothing but the services a person allowed. In a browser other than the app's own, nothing asks before the page follows a link out, so what it shows could go along in the address. Needs the steer scope.";
+const CONNECTION_DOC = "Sign in to a service (its answer's `signinUrl` is the page to open; GET /v1/artifacts `connections` says when it worked), or stop signing in. capcomd keeps the sign-in and only ever reads.";
+
+// Capability vault (src/vault).
+const VaultWho = z.object({ name: z.string(), runId: z.string(), agentId: z.string(), project: z.string() });
+export const VaultKey = z.object({
+	id: z.string().describe("What agents call it"), name: z.string().describe("For a person, without the word key: Resend"), does: z.string(),
+	sites: z.array(z.string()).describe("The hosts it may be sent to"), projects: z.array(z.string()).nullable().describe("The projects that may use it; null: all of them"),
+	readable: z.boolean().describe("A command an agent runs may read it"), by: VaultWho.nullable().describe("The agent that made it; null: a person gave it"),
+	createdAt: Timestamp, changedAt: Timestamp, uses: z.number().int(), last: z.object({ at: Timestamp, by: z.string(), runId: z.string() }).nullable(),
+	refusedAt: Timestamp.nullable().describe("The service has refused it since then"),
+}).describe("Never its value: nothing returns that");
+export const VaultAsk = z.object({
+	id: z.string(), kind: z.enum(["new", "replace", "widen"]).describe("new and replace need `value`; widen: a key that is saved, for one more project, site or use"),
+	key: z.string(), name: z.string(), does: z.string(), sites: z.array(z.string()).describe("What allowing it adds; replace: every site the key goes to. An ask never changes: another request is another ask"), readable: z.boolean().describe("A command is to read it (replace: one may already)"), why: z.string(),
+	runId: z.string(), agentId: z.string(), project: z.string(), at: Timestamp, state: z.enum(["asked", "allowed", "declined"]),
+});
+export const Vault = z.object({ keys: z.array(VaultKey), asks: z.array(VaultAsk) });
+export const VaultKeyBody = z.object({ name: z.string().min(1).max(80), does: z.string().max(200).optional(), sites: z.array(z.string().max(300)).max(8), projects: z.array(z.string()).nullable().describe("null: all of them"), readable: z.boolean().optional(), value: z.string().max(20_000) }).strict();
+export const VaultKeyPatch = z.object({ value: z.string().max(20_000).optional(), sites: z.array(z.string().max(300)).max(8).optional(), projects: z.array(z.string()).nullable().optional(), readable: z.boolean().optional() }).strict();
+export const VaultAskBody = z.object({ allow: z.boolean(), value: z.string().max(20_000).optional(), everywhere: z.literal(true).optional().describe("For every project, not only the one that asked") }).strict();
+
 /**
  * GET /v1/health `capabilities`: features added to harness.v1 after clients shipped, so a client checks for one
  * instead of guessing from the version. A name is never reused for something else; a client ignores names it doesn't know.
@@ -902,8 +1040,12 @@ const WRITE_DOC = "Needs the steer scope. `Idempotency-Key` (8-200 chars) is sco
 export const CAPABILITIES = {
 	"run.controls": "POST /v1/runs/{runId}/pause, /resume and /cancel",
 	"agents.messages": "POST /v1/runs/{runId}/agents/{agentId}/messages: steer an agent with a message",
+	"skills.project": "GET /v1/skills takes `repo`: the skills of that project, the user and their plugins, whichever agent uses them, with `id`, `scripts`, `guides` and `off`; GET /v1/skills/text reads one; POST /v1/skills turns one off in a project; POST /v1/runs takes `skills`; Message.skills, Run.skills. A skill sent with a message or goal goes with the files it comes with",
+	artifacts: "Pages, dashboards and small tools an agent made for a project, opened on this machine: GET /v1/artifacts, POST /v1/artifacts/{artifactId}/open, PATCH and DELETE /v1/artifacts/{artifactId}, POST …/restore, POST …/changes for small changes made at once; the services they read (GET /v1/artifacts `connections`, POST and DELETE /v1/connections/{connection}); and an agent's request to read one (`asks`, POST /v1/connection-asks/{askId})",
+	vault: "Keys agents use without seeing them: GET /v1/vault, POST /v1/vault/keys, PATCH and DELETE /v1/vault/keys/{keyId}; and an agent's request for one (`asks`, POST /v1/vault/asks/{askId})",
 	"steer.skills": "POST …/agents/{agentId}/messages takes `skills`: names from GET /v1/skills, sent to the agent with the message",
 	"agent.pause": "POST /v1/runs/{runId}/agents/{agentId}/pause and /resume: one agent and its descendants",
+	"agent.cancel": "POST /v1/runs/{runId}/agents/{agentId}/cancel: stop one agent and its descendants; a message starts it again",
 	"runs.options": "POST /v1/runs takes `driver` (claude or codex), `effort` (the driver's reasoning effort) and `sandbox` (docker or boxd); GET /v1/run-options lists them and whether each is available",
 	"runs.options.repo": "GET /v1/run-options takes `repo` (a project checkout, as POST /v1/runs `repo`): the options for a run of that project, with its own agent profiles",
 	"runs.options.sandbox": "GET /v1/run-options `drivers[].sandboxes`: whether each driver can run in each sandbox (logins and agent environments are per sandbox); POST /v1/runs refuses a `driver` and `sandbox` that can't go together (422)",
@@ -919,6 +1061,7 @@ export const CAPABILITIES = {
 	"sandboxes.actions": "POST /v1/sandboxes/{name}/resources/{id}/actions/delete (the steer scope, an Idempotency-Key): delete a machine. An agent's machine is deleted by cancelling that agent, a machine left behind by its provider; capcomd's own jobs' machines can't be. Resources carry `destructive` and the daemon's `confirm` question; sandbox.resource_action and sandbox.resource_deleted audit it on the daemon stream",
 	"projects.setup": "GET /v1/projects/inspect and POST /v1/projects (the `configure` scope, an Idempotency-Key): set up a folder on the daemon's machine as a capcomd project (a GitHub checkout), as `capcomd setup project` does, and add it to capcomd's projects; each setup is a project.configured event on the daemon stream",
 	"projects.known": "GET /v1/projects/known: capcomd's projects with their checkout folders on the daemon's machine, and which is the default",
+	"projects.folder": "Any folder as a project, with no git or GitHub: POST /v1/projects/folder (the `configure` scope) opens one or makes a new one; GET /v1/projects/inspect `folder`; GET /v1/runs/{runId}/goal `folder` and POST /v1/runs/{runId}/folder (the steer scope) put a run's work in it or take it back",
 	"projects.git": "POST /v1/projects/git-init, GET /v1/projects/publish-options and POST /v1/projects/publish (the `configure` scope for the POSTs, each with an Idempotency-Key): take a plain folder to a GitHub checkout before setting it up: start a git repository in it, then create its GitHub repository with the GitHub CLI (the first commit made when there is none, likely secrets refused) and push. Audited as project.git_initialized and project.published on the daemon stream. POST /v1/projects takes `check` as optional and `gitignore`",
 	"runs.goal_branch": "Goal branches: POST /v1/runs takes `base` and `goalBranch`; Run.goalBranch; GET /v1/projects/branches (the base menu and the suggested goal branch); GET /v1/runs/{runId}/goal (the branch against its base, what landed and what didn't, the planner's summary); POST /v1/runs/{runId}/pull-request and /keep-branch (the steer scope); run.goal_completed, run.pr_opened and run.branch_kept events",
 	"agents.title": "Agent titles: Agent.title and titleSource (the user's, else the agent's own, its parent's or the driving harness's, else derived from the task); PUT and DELETE /v1/runs/{runId}/agents/{agentId}/title (the steer scope): the user's title, which sticks until they clear it; agent.titled on run streams and the lifecycle feed; Run.titleSource agent (the planner named the run) and run.titled",
@@ -937,22 +1080,30 @@ export const CAPABILITIES = {
 	"plugins.seam_stats": "GET /v1/plugins (and GET /v1/plugins/{name}) `stats.seams`: the daemon's calls to each seam a plugin provides (sandbox, agent, forge, context) since it started, and the failed ones by their error kind (plugin API §13.5)",
 	"logins.fx": "GET /v1/logins takes `provider` (claude, codex or fx): only that AI's logins; fx's (a Vercel or Grok plan login with `capcomd auth login fx`, or AI_GATEWAY_API_KEY) are listed only when asked for with `provider=fx`",
 	"agents.setup": "Agent.activity of kind setup, with `setup` (phase, bytes, totalBytes): while an agent is being set up (its machine starting, its workspace prepared, the repository copied to it, its CLI installed and started), before its first step, live on agent.activity_changed",
+	"agents.brief": "Agent.brief: an agent's task as formatted text, as a thread item's blocks",
 	"agents.idle": "An agent is idle, not done (ADR-026 §1): an agent whose attempt ended (done, failed, cancelled) in a run that isn't archived takes messages; a message continues it as a new attempt, on its parked machine when it has one (capability agents.park), else a fresh one (POST …/messages answers `continued: true`; agent.continued on run streams and the lifecycle feed, cause continued, and run.started when the run had ended), continuing its conversation (its saved CLI session, or one rebuilt from its thread, with a `note` thread item saying so). Agent.continued says a message woke its current attempt; Agent.activity setup phase `restore` while its conversation is restored. A parent's await counts an idle child as ended; a woken child runs again. Its wall-time budget counts only while it works (asleep between turns or idle, it pauses); turns and spend count across attempts",
+	"agents.messages.tag": "POST …/agents/{agentId}/messages and POST /v1/runs take `tag`: profiles of the project's team the message is written to. They answer in the planner's thread (handoff items with `child.replyTo`); the planner isn't woken",
+	"agents.messages.provider": "POST …/agents/{agentId}/messages takes `provider`: another agent (claude, codex, fx) takes the thread over from that message on, given the conversation so far; agent.model_changed (`provider`, `previousProvider`) and a `note` thread item record it",
 	"agents.messages.model": "POST …/agents/{agentId}/messages takes `model` and `effort` (from GET /v1/run-options drivers[].models / efforts for the agent's provider): its next turns run with them, at once for an idle agent, after its current turn for a working one; agent.model_changed and a `note` thread item record it",
+	files: "POST /v1/files keeps a file (at most 100 MB) and POST /v1/files/local one of the daemon's machine by path, or a folder; POST …/agents/{agentId}/messages and POST /v1/runs take their ids as `files`, and the agent reads them from its own machine, outside the repository; Message.files, Run.files, message.sent `files`; GET /v1/files/{fileId}/content",
 	"runs.archive": "POST /v1/runs/{runId}/archive and /restore (the steer scope, an Idempotency-Key): an archived run is read-only, a message to its agents is 409 `archived` until it is restored; Run.archived; run.archived and run.restored on run streams and the lifecycle feed. Archiving is refused (409 conflict) while an agent of it works",
 	"agents.wake": "Waits between turns (ADR-026 §3): an agent ends its turn with a wake armed instead of waiting inside a tool call. agent.wake_armed, agent.woken and agent.wake_cancelled on run streams and the lifecycle feed (causes waiting, woken, wake_cancelled), and Agent.activity of kind wait with `wake` (what it waits for, since when) while it waits",
 	"agents.park": "Parked machines (ADR-026 §6): when a planner or lead (an orchestrate profile, or a root agent) ends its turn idle, its machine is parked (hibernated: boxd hibernate, Docker stop) instead of deleted, and a message to it wakes that machine and resumes its conversation there in a moment (Agent.activity setup shows no restore phase). A worker's machine is deleted when it ends, as before. Parked machines aren't shown with agents: GET /v1/sandboxes/{name}/resources lists them with state `parked`, their agent as owner and `deleteAfter` (when they are deleted), and Delete (capability sandboxes.actions) deletes only the machine (its agent stays idle; sandbox.resource_action `parked: true`). They are deleted when the place's `parkedRetention` setting (4 h, 24 h or 7 days; 24 h by default; recorded with each run) runs out, when more than 10 are parked at the place (the oldest first), when the run is archived or the agent cancelled. Descriptors' caps carry `hibernate` (memory, disk or none). A parked machine holds no memory slot",
 	"agents.thread_internal": "Thread items carry `internal: true` for an agent's bookkeeping (ADR-026 §7: a wake armed or a check-in booked, a wait on other agents, a poll of its own state, a CLI system event). GET …/thread and …/thread/tail leave them out unless asked for with `internal=true`, and `?thread=1` frames unless the stream asks with `internal=1`",
-	"agents.handback_typed": "Typed hand-backs (ADR-026 §7): GET /v1/schemas lists the registered payload schemas (handback@1, review-verdict@1; `name@version`, never changed once registered). An agent hands back with `capcomd result --handback JSON`, checked against handback@1 before it is recorded (a payload that doesn't fit is refused, field by field); a reviewer's verdict is recorded as review-verdict@1. Agent.result.typed is `{schema, value}`; a handoff thread item carries `child.handback` and `child.verdict.findings`",
+	"agents.handback_typed": "Typed hand-backs (ADR-026 §7): GET /v1/schemas lists the registered payload schemas (handback@1, review-verdict@1, review-verdict@2; `name@version`, never changed once registered). An agent hands back with `capcomd result --handback JSON`, checked against handback@1 before it is recorded (a payload that doesn't fit is refused, field by field); a reviewer's verdict is recorded as review-verdict@2 when it answers the requirements one by one (`requirements`: text, state met, unproven or not met, proof), else as review-verdict@1. Agent.result.typed is `{schema, value}`; a handoff thread item carries `child.handback` and `child.verdict.findings`",
 	"agents.ask": "Ask and stop (ADR-026 §4): an agent asks a question (`capcomd ask`, `capcomd_ask` in its VM) and its turn ends: Agent.asked carries the question while it is open, agent.asked / agent.answered / agent.question_passed / agent.question_withdrawn on run streams and the lifecycle feed (causes asked, answered, passed_up, withdrawn), and an approval of kind question (subject: questionId, options with the recommended one first, why, holds, to) for every open question. What an agent asks is never cut short: an ask over a limit (the question 1,500 characters, an option or the recommended answer 300, why 1,200, holds 400, at most 5 options besides the recommended one; whitespace folded to single spaces) is refused and the asker told which part and how long it is, so every question a client shows is whole. Answer it with POST /v1/approvals/{approvalId}/decision (decision answer with `answer`, or approve for its recommendation), or with a plain message to the agent (POST …/agents/{agentId}/messages): either continues its conversation. A person's answer replaces an agent's. The thread is the record (ADR-026 §1): the asker's thread has one item of kind `question` per question (written when it asks, a new rev when it is passed up, answered or withdrawn; `question` carries the question, its options, who it is asked of, and its state, answer, `recommended`, who answered, their note, and when), and every other agent it concerns has one item for it in its thread at the same state (\`itm-<agent>-asked-<qst>\`, placed when the question reached it): each agent it was asked of (its parent, then each one it was passed up to), an agent that answered it, and, once it is the user's, the asker's root agent; one item per thread and question, so GET …/thread and …/thread/tail rebuild the card, the answered line or the addressee's line after any reconnect The messages capcomd writes to carry them (the question delivered to the agent it is asked of, an answer worded by capcomd for its asker) are bookkeeping: message.sent and Message carry \`internal: true\`, and a client leaves them out of the thread unless it shows bookkeeping. Schedules (ADR-026 §3): agent.wake_armed `every`/`times` for a recurring check-in, agent.woken `slot`/`skipped`, agent.wake_cancelled reason `archived`; a check-in outlives the agent's turn and continues it when it is idle",
 	"events.wait": `GET /v1/events/wait, a filtered, cursor-resumable wait (ADR-026 §3): \`type\` and \`agent\` filter a scope's durable events, \`wait\` (seconds, at most ${EVENTS_WAIT_MAX_S}) holds the request until one matches; it answers an EventsPage (\`events\`, \`cursor\` to resume from, \`reached\`, \`timedOut\`). GET /v1/events is unchanged. A wait on agent.done, agent.failed, agent.cancelled, agent.paused or agent.asked of named agents already in that state answers at once with \`reached\``,
+	"feed": "GET /v1/feed: one row per thread that is under way or ended in the last week, across every project: who is on it, what looks wrong, and whether what came back was proven",
 	"profiles.work": "GET /v1/profiles/{name}/work: a profile's recent work for its page in the app: its latest agents (with `repo`, in that project's runs; without, in every run), newest first, each with its run, project, title and the outcome the daemon read from its state and its verify, review and merge results (running, idle, merged, passed, found_issues, failed, cancelled)",
 	"profiles.persona": "GET and PUT /v1/profiles/{name}/persona (PUT: the `configure` scope, an Idempotency-Key): a profile's persona (`identity.persona`, its SOUL.md) as text, the one route that serves it, with `hash` (PUT's `rev`), whether it can be edited here and why not. PUT writes it in the profile's own directory (a profile that has none gets a SOUL.md, its single file becoming a <name>/ package), its version bumped; a project's persona then waits for the operator's trust again, as any change does. Each write is a profile.changed event on the daemon stream, which never carries the text",
+	"profiles.soul": "An agent's soul, one text whatever file holds it: GET and PUT /v1/profiles/{name}/soul, POST …/soul/approve (the `configure` scope, an Idempotency-Key). What a person writes or approves is kept; once approved, a change from git, an agent or an editor waits (`waiting`) while new agents keep the last approved words. GET /v1/profiles/{name}/reads lists what an agent of it reads, in order. GET and POST /v1/profile-souls show and do a project's move of `prompt.append` into SOUL.md files. GET /v1/runs/{runId}/agents/{agentId}/soul is the one an agent started with",
 	"profiles.avatar": "One face per profile: GET /v1/profiles rows carry `avatarSeed` (`identity.avatar.seed`), and so do Agent and agent.spawned (the seed its profile had at spawn); PUT /v1/profiles/{name} takes the field identity.avatar.seed (text; null removes it)",
+	"profiles.avatar.parts": "A face built part by part: `avatarParts` (`identity.avatar.parts`) beside every `avatarSeed`; PUT /v1/profiles/{name} takes the field identity.avatar.parts (a JSON object as text: palette, head, ears, screen, eyes, mouth, blush, antenna, accessory; null removes it). Setting the seed alone removes the parts",
 	"runs.planner": "POST /v1/runs takes `planner`: the profile that plans the run (`capcomd run --planner <name>`), one of GET /v1/run-options `planners`; not with `profile` (422)",
 	"profiles.propose": "Profile proposals: an agent can't write a profile; it proposes one (`capcomd profile propose`, `capcomd_profile_propose` in its machine) with the values PUT /v1/profiles/{name} takes, a persona and the profile it extends, and stops until the user decides. Only a person decides it, never an agent (an agent's `capcomd answer` is refused, and a message doesn't answer it). An approval of kind profile per open proposal (subject: questionId prp-…, proposal: name, extends, why, holds, persona, values, place, project, the would-be profile and its rows, powers: what it could do beyond its proposer); Agent.asked with kind profile; agent.asked / agent.answered (answer created or declined, `profile` when created) and approval.decided (status approved with `profile`, or denied with the note as `reason`). POST /v1/approvals/{approvalId}/decision approve creates it where `place` says (the project's profiles, or user: All projects), with the user's `profile` changes, trusts its persona, its skills and its sandbox file, adds it to the profiles its proposer may spawn, and continues the proposer with a message saying so (profile.changed on the daemon stream); deny declines it with `reason` as the note. The thread keeps it as a `question` item of kind profile (`question.proposal`: its name, project, and where it went once created), in the proposer's thread and its run's root's. At most CAPCOMD_PROFILE_PROPOSALS_MAX (3) per run; past it a proposal is refused",
 	"runs.board": "GET /v1/runs/{runId}/board reads the outcome board as the driver, including revisions and blockers. Use next=decision for pending decisions.",
 	"evidence": "A run's evidence records (verification layer): GET /v1/runs/{runId}/evidence lists them newest first, filtered and paged; GET …/evidence/{evidenceId} is one record with its excerpt; GET …/evidence/{evidenceId}/artifacts/{name} a slice of an artifact's lines, or a binary artifact's bytes; POST /v1/runs/{runId}/evidence (the steer scope) adds an exhibit, a record whose origin is always agent",
+	"runs.fork": "POST /v1/runs takes `fork` ({runId, agentId?}): the new run's planner starts with that conversation as history, and its work from that run's goal branch when something landed there",
 } as const;
 /** Capability events.wait: GET /v1/events/wait's filters and wait, and the page it answers. */
 const ListParam = z.union([z.string(), z.array(z.string())]).optional();
@@ -1007,6 +1158,11 @@ export const CreateRunBody = z.object({
 	model: z.string().min(1).max(100).regex(/^[A-Za-z0-9._:\/-]+$/, "model must be a model id").optional().describe("Capability runs.options.models. The model the run's planner (the driver) runs on (`capcomd run --planner-model`): one of that driver's `models[].id` in GET /v1/run-options (the `driver` given, else the default driver), else 422. Passed to the agent CLI as a profile's model is (Claude Code `--model`, Codex `-m`). Omitted: the driver's `model` there (the planner profile's, else the CLI's default)."),
 	plugins: z.record(z.string(), z.record(z.string(), z.unknown())).optional().describe("Capability plugins.config. The run's own plugin settings (`capcomd run --plugin-config <plugin>.<key>=<value>`), by plugin name: only the settings a plugin's config schema marks per-run (`x-per-run`), each valid against its schema; anything else is 422 with `field` plugins.<name>.<key>. Kept for the run in the plugin's run storage (plugin API §10.2); the plugins' own config is unchanged"),
 	sandbox: SandboxName.optional().describe("Capability runs.options. Where this run's agents and checks run (`capcomd run --sandbox`): a listed place's name (GET /v1/run-options `sandboxes`), today docker (containers on the daemon's machine) or boxd (cloud VMs), for this run only; the daemon's own CAPCOMD_SANDBOX is unchanged. 422 when it isn't one, or isn't available (Docker not running, no boxd API key). Given, it beats every agent profile's `sandbox.provider` for every agent of the run (and a project profile's sandbox then waits on no trust). Omitted: the daemon's sandbox, where a profile that names its own `sandbox.provider` puts its agents there (a project's profile only once its file is trusted, `untrustedSandbox` in GET /v1/profiles)."),
+	fork: z.object({ runId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/).max(128), agentId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/).max(128).optional() }).strict().optional()
+		.describe("Capability runs.fork. Start from another run's conversation (`capcomd run --fork <runId>[/<agentId>]`): the new run's planner is given what was said in it (its planner's thread, or `agentId`'s), as history, before `goal`. That run isn't changed. Without `base`, the new goal branch is cut from that run's goal branch when work landed on it, else from its base. 422 with `field` fork when there is no such conversation or it is of another repository; not with `profile`."),
+	skills: z.array(z.string().min(1).max(200)).max(SKILLS_PER_MESSAGE_MAX).optional().describe("Capability skills.project. Skills that go to the agent with `goal` (`capcomd run --skill`): ids from GET /v1/skills with the same `repo`. An unknown one is 422 `invalid`, field skills"),
+	files: FileIds.optional().describe("Capability files. Files of POST /v1/files that go to the agent with `goal` (`capcomd run --file`), outside the repository. An unknown one is 422 `invalid`, field files"),
+	tag: Tag.optional().describe("Capability agents.messages.tag. Whom of the project's team `goal` is written to (`capcomd run --tag`): they answer it, and the run's planner stays free until it is written to. Not with `profile`; 422 with `field` tag for a profile that isn't in the project or is its planner."),
 });
 export const CREATE_RUN_DOC = "Start a run on a goal, always detached (`capcomd run --detach <goal>` in the project's directory): returns at once with the new run, `state: \"starting\"`; " +
 	"the `daemon` and `prj-…` streams then announce it with `run.created` like a run started from the CLI. Needs the `steer` scope. " +
@@ -1098,6 +1254,7 @@ export const ENVIRONMENTS_DOC = "Capability environments. The agent environment 
 export const ServiceStatus = z.object({
 	installed: z.boolean().describe("The service definition is installed (`capcomd service install`: a launchd agent on macOS, a systemd user unit on Linux)"),
 	loaded: z.boolean().describe("launchd (systemd) has it loaded: it starts capcomd at login and restarts it when it crashes"),
+	atLogin: z.boolean().optional().describe("It starts at login; false when it was installed with --no-login"),
 	installCommand: z.string().describe("`capcomd service install`"),
 	uninstallCommand: z.string().describe("`capcomd service uninstall`"),
 });
@@ -1258,6 +1415,7 @@ export const ProfileSummary = z.object({
 	untrustedPersona: z.string().nullable().optional().describe("Capability profiles.facts. The file of its project persona (`identity.persona`, e.g. SOUL.md) when the operator hasn't trusted it as it is now: a spawn of it is refused until `capcomd profiles trust <name>`. null when it has no persona, the persona is the user's own, or it is trusted. Never the persona's text"),
 	untrustedSandbox: z.array(z.string()).optional().describe("Capability profiles.facts. The project's profile files (`<name>.yaml`, `<name>/profile.yaml`, `<name>/override.yaml`) that set its `sandbox.provider`, `sandbox.environment` or `sandbox.size` and that the operator hasn't trusted as they are now, while it names a `sandbox.provider`: a spawn of it on a run started without a sandbox of its own is refused (`untrusted`) until `capcomd profiles trust <name>`. A run started with one (`POST /v1/runs` `sandbox`, `capcomd run --sandbox`) puts every agent there instead, whatever the profile names, and doesn't wait on this. Empty when none: your own profiles need no trust"),
 	avatarSeed: z.string().nullable().optional().describe("Capability profiles.avatar. Its bot's face: `identity.avatar.seed` as its file says it, the input packages/bot-avatar draws one bot from, so every agent of the profile has the same face (Agent.avatarSeed, agent.spawned avatarSeed). Set it with PUT /v1/profiles/{name} (field identity.avatar.seed). Not inherited by a profile that extends it. null: it sets none (draw each agent from its own id, as before). Older daemons don't send it"),
+	avatarParts: z.record(z.string(), z.string()).nullable().optional().describe("Capability profiles.avatar.parts. The parts of that face chosen by hand (`identity.avatar.parts`); the rest come from the seed. Set them with PUT /v1/profiles/{name} (field identity.avatar.parts, a JSON object as text). null: none chosen. Older daemons don't send it"),
 });
 export const Profiles = z.object({
 	file: z.string().describe("The agents.json the profiles are read with, on the daemon's machine (it may not exist); the profiles/ folder beside it is the project's layer"),
@@ -1312,6 +1470,30 @@ export const PROFILE_DOC = "Capability profiles.edit. One agent profile as the r
 export const PROFILE_WRITE_DOC = "Capability profiles.edit. Change a profile: each field by id with its new value (or null to remove it), and the `rev` it was read with. Needs the `configure` scope (403 `forbidden` without it: a profile is what every later agent of it runs with) and an `Idempotency-Key` (the same key with the same request replays the first 200; with another, 409 `idempotency_conflict`). " +
 	"Written to the profile's own file (`writesTo`), atomically, keeping a YAML file's comments; a profile file's `version` goes up by one (an agents.json entry has none and stays 1). Agents already spawned keep the spec and version they started with; the next spawn uses the new one. Every write that changed something is audited: a durable profile.changed event on the `daemon` stream. Answers like GET /v1/profiles/{name}, with `changed` and `changes`. " +
 	"409 `conflict` when `rev` isn't the current one (the body carries the current `rev`: read the profile again, then retry). 422 `invalid` with `field` for a field it doesn't have or that isn't `editable`, or a value not of its type; 422 `invalid` when the profiles the change would leave can't be read (a value out of range, a widening child, a missing parent: `message` says which, as `capcomd profiles validate`), which writes nothing. 404 `not_found` for a name that isn't a profile.";
+/** GET /v1/feed (capability feed): every thread under way or just ended, for a screen of all agents. */
+const FeedPerson = z.object({
+	agentId: z.string(),
+	profile: z.string().nullable().describe("Its profile: a client shows that profile's name and face"),
+	avatarSeed: z.string().nullable(),
+	avatarParts: z.record(z.string(), z.string()).nullable().describe("The parts chosen for its face; null when it is drawn from its seed alone"),
+	title: UntrustedText.nullable().describe("Agent-written text. Its part of the work; null for the thread's lead"),
+});
+export const FeedThread = z.object({
+	runId: z.string().describe("Its run: GET /v1/runs has its title and project"),
+	state: z.enum(["working", "ended"]).describe("working: someone is on it. ended: nobody is, and `result` says how it ended. A thread that only waits for an answer isn't in the feed: its question is in the approvals"),
+	at: z.number().int().nonnegative().describe("When it last changed (working) or ended, in milliseconds since the epoch"),
+	lead: FeedPerson.describe("Who the user talks to in this thread"),
+	on: z.array(FeedPerson).describe("working: who is doing something now, helpers first (whoever only waits on them is left out); empty once it ended"),
+	helpers: z.object({ total: z.number().int(), working: z.number().int(), done: z.number().int(), failed: z.number().int() }).describe("Everyone the lead brought in"),
+	trouble: FeedPerson.extend({ text: z.string().describe("Written by the daemon, to follow the agent's name: \"keeps hitting the same error\"") }).nullable().describe("working: an agent that looks stuck (agent.notice); null when nobody does"),
+	result: FeedPerson.extend({
+		outcome: z.enum(FEED_OUTCOMES).describe("proven: its checks or its review passed; unproven: `text` is what nobody proved, in the work of this agent; failed: the lead failed; answered: it changed nothing there was to check"),
+		text: UntrustedText.nullable().describe("Agent-written text: what came back, or what wasn't proven, as one plain line"),
+	}).nullable().describe("ended: how; null while it works"),
+});
+export const Feed = z.object({ threads: z.array(FeedThread).describe("Under way first, then ended; each newest first") });
+export const FEED_DOC = `Capability feed. What every thread is doing or came back with, across projects: one row per thread, never per step. Covers the newest ${FEED_THREADS} runs; an ended thread stays a week. One small read per run: read it when the screen opens and when an agent changes (agent.* events), not on a tight timer. Never a task's text or a whole result.`;
+
 /** GET /v1/profiles/{name}/work (capability profiles.work): a profile's latest agents, for its page in the app. */
 
 
@@ -1353,6 +1535,44 @@ export const ProfilePersonaBody = z.object({
 	text: z.string().describe(`The persona's new text: not blank, at most ${PERSONA_TEXT_MAX_BYTES} bytes (UTF-8)`),
 	rev: z.string().min(1).max(200).describe("The `hash` of the GET it was edited from"),
 });
+/** Capability profiles.soul: who an agent is and how it works, one text whatever file holds it. */
+export const ProfileSoul = z.object({
+	kind: z.enum(["file", "prompt", "none"]).describe("file: a file of its own (SOUL.md). prompt: its profile's `prompt.append`, not moved yet. none: it has none"),
+	file: z.string().nullable().describe("The file that holds it, by name"),
+	text: UntrustedText.nullable().describe("The words as its files have them now: prompt text, shown as plain text. While `waiting`, new agents get `approved` instead"),
+	rev: z.string().describe("What PUT and approve take as `rev`"),
+	from: z.string().nullable().describe("The profile whose soul this is, when it isn't its own: a PUT gives it a copy"),
+	editable: z.boolean(),
+	why: z.string().nullable().describe("Why it can't be changed here, one sentence"),
+	waiting: z.boolean().describe("It changed outside capcomd (git, an agent, an editor) since a person approved it"),
+	system: UntrustedText.nullable().optional().describe("The system prompt that waits with it: new, or changed since the soul was approved. null: none waits"),
+	blocked: z.boolean().describe("There is no approved text to run with, so no agent of it starts until it is approved"),
+	approved: UntrustedText.nullable().describe("The last approved words, while a change waits; null when nothing waits or none are kept"),
+	also: UntrustedText.nullable().describe("Prompt text its profile adds after its soul file"),
+	starter: z.string().nullable().describe("A first draft for one that has none. Its agents don't get it until it is saved"),
+});
+export const ProfileSoulBody = z.object({ text: z.string().describe(`The new words: not blank, at most ${PERSONA_TEXT_MAX_BYTES} bytes (UTF-8)`), rev: z.string().min(1).max(200) });
+export const SoulRevBody = z.object({ rev: z.string().min(1).max(200).describe("The `rev` that was shown") });
+export const ProfileReads = z.object({
+	items: z.array(z.object({
+		id: z.string(), title: z.string(),
+		by: z.string().describe("Who wrote it: you, capcomd or project. More may be added"),
+		text: UntrustedText,
+	})).describe("What an agent of the profile is given before its task, in the order it reads it: its soul, the team, capcomd's rules, the project's AGENTS.md or CLAUDE.md, its skills"),
+});
+const SoulFileText = z.object({ file: z.string(), text: UntrustedText });
+export const SoulMovePlan = z.object({
+	rev: z.string().describe("What POST takes: the move is refused when a file changed since"),
+	items: z.array(z.object({ name: ProfileName, title: z.string().nullable(), text: UntrustedText, now: SoulFileText, after: z.array(SoulFileText) })),
+	left: z.array(z.object({ name: z.string(), why: z.string() })).describe("Profiles with prompt text that stay as they are, and why"),
+});
+export const AgentSoul = z.object({
+	text: UntrustedText.nullable().describe("The soul the agent started with; null when it had none"),
+	at: z.string().describe("When it started"),
+	now: UntrustedText.nullable().describe("What new agents of its profile get now; null when there is none, or the profile isn't here"),
+	changed: z.boolean(),
+});
+const SOUL = "Capability profiles.soul. ";
 export const PROFILE_PERSONA_DOC = "Capability profiles.persona. A profile's persona (`identity.persona`, e.g. SOUL.md): the prompt text its agents read first. This is the one route that serves a persona's text: no other route, event or row carries it (GET /v1/profiles has only `untrustedPersona`, a file name). Needs the `read` scope. Local files only. " +
 	"A persona it inherits from a profile it extends is that one's (`layer` says where); a PUT gives it its own. `repo` as GET /v1/profiles (422 `invalid` when it isn't a project checkout). 404 `not_found` for a name that isn't a profile; 422 `invalid` when the profiles can't be read.";
 export const PROFILE_PERSONA_WRITE_DOC = "Capability profiles.persona. Change a profile's persona: its new `text` and the `rev` (GET's `hash`) it was edited from. Needs the `configure` scope (403 `forbidden` without it) and an `Idempotency-Key` (the same key with the same request replays the first 200; with another, 409 `idempotency_conflict`). " +
@@ -1528,7 +1748,11 @@ export const KnownProjects = z.object({
 		name: z.string().describe("The project's name in capcomd's list"),
 		path: z.string().describe("Absolute path of its checkout on the daemon's machine (it may have moved or gone since)"),
 		default: z.boolean().describe("The default project: where a run without `repo` goes"),
+		repo: z.string().nullable().describe("The repository its runs use (CAPCOMD_REPO in its .capcomd/config.json), as a run's `repo` says it: what tells which checkout a run belongs to, since a folder can have any name. null when the folder is gone or names none. Absent from older daemons"),
 		apple: z.boolean().describe("An Apple project: its checkout has an .xcodeproj or .xcworkspace, a Package.swift, a Tuist Project.swift, an XcodeGen project.yml or a Podfile, at its root or in its ios/ or macos/ folder (React Native, Expo, Flutter, Capacitor). Work on one needs a Mac (Xcode, the Simulator), so a client defaults it to Local and offers Isolated (a Linux container) as unavailable. Read from the folder on every request; false when the folder is gone. Absent from older daemons: treat as false"),
+		folder: z.boolean().optional().describe("Capability projects.folder. Only a folder: no repository of its own"),
+		missing: z.boolean().optional().describe("Its folder isn't there any more: it moved, or was deleted"),
+		earlier: z.array(z.string()).optional().describe("Other `repo` values its runs had before, e.g. as only a folder before it was put on GitHub"),
 	})).describe("In the order capcomd lists them"),
 });
 export const PROJECTS_KNOWN_DOC = "Capability projects.known. capcomd's projects (the list `capcomd setup project` and POST /v1/projects add to) with their checkout folders, for a client choosing where a first run goes. Read only; folders aren't checked (one may have moved).";
@@ -1549,6 +1773,13 @@ export const ProjectInspect = z.object({
 	agents: z.array(ProjectAgentInfo).describe("claude, then codex, then fx (fx: a plan login with `capcomd auth login fx`, or AI_GATEWAY_API_KEY, which bills per use)"),
 	budgetAsked: z.boolean().describe("One of suggestedAgents would bill an API key, so the form asks for a spend cap per run. For another choice: any chosen agent whose `auth` is apikey"),
 	problems: z.array(ProjectProblem).describe("What blocks setting it up; empty when it can be set up. POST /v1/projects refuses with the first one's message"),
+	folder: z.object({
+		opened: z.boolean().describe("Already a project of this kind, here. false: POST /v1/projects/folder opens it (also after it moved)"),
+		files: z.number().int().describe("Files agents would get"),
+		secrets: z.array(z.string()).describe("Files kept from them because they look like they hold secrets"),
+		tooBig: z.boolean().describe("Too many files to hand to agents"),
+		results: z.enum(["straight", "ask"]),
+	}).nullable().optional().describe("Capability projects.folder. It can be worked in as only a folder, whatever `problems` says about GitHub. null when it can't, or needn't. Older daemons don't send it"),
 });
 export const PROJECTS_INSPECT_DOC = "Capability projects.setup. What the app needs to set up a folder as a capcomd project, without writing anything: the git checkout it is in, its origin (the repository setup uses), branches from the local refs, the check to suggest, whether pull requests can be opened (`gh auth status` on the daemon's machine, asked at most every 30 s), and the agents with how each would log in (from GET /v1/logins). " +
 	"Needs the `read` scope. Local reads only (git refs, files, the login ledgers): no fetch, no network. A folder that can't be set up is still 200, with `problems`. 422 `invalid` for a relative path.";
@@ -1580,6 +1811,23 @@ export const PROJECTS_SETUP_DOC = "Capability projects.setup. Set a folder up as
 
 /** POST /v1/projects/git-init, GET /v1/projects/publish-options, POST /v1/projects/publish (capability projects.git). */
 const AbsolutePath = z.string().min(1).max(4096).refine((p) => p.startsWith("/"), "path must be an absolute path");
+export const ProjectFolderBody = z.object({
+	path: AbsolutePath.optional().describe("The folder to open. One that moved is found again; anything on GitHub is set up with POST /v1/projects instead"),
+	name: z.string().min(1).max(200).optional().describe("Instead of path: make a new, empty folder with this name in ~/Projects (CAPCOMD_PROJECTS_DIR). A name that is taken gets a number"),
+	budgetUsd: z.number().positive().optional().describe("With name: a spend cap per run in USD, kept only when one of its agents bills an API key"),
+	parent: AbsolutePath.optional().describe("With name: the folder to make it in, instead of ~/Projects. It is made when it isn't there"),
+	allow: z.array(z.string().min(1).max(1024)).max(200).optional().describe("Files that look like secrets (inspect `folder.secrets`) agents may see anyway: the whole list, paths relative to the folder. Without it, what was allowed before"),
+}).refine((b) => (b.path === undefined) !== (b.name === undefined), "send path or name")
+	.refine((b) => b.parent === undefined || b.name !== undefined, "parent goes with name");
+export const ProjectFolderResult = z.object({
+	project: z.object({ root: z.string().describe("POST /v1/runs takes it as `repo`"), name: z.string(), values: ProjectSettings }),
+	created: z.boolean().describe("The folder is new: finished work goes straight into it. In any other folder it waits for the user (POST /v1/runs/{runId}/folder)"),
+	changed: z.boolean(),
+	secrets: z.array(z.string()).describe("Files kept from agents because they look like they hold secrets"),
+});
+export const PROJECTS_FOLDER_DOC = "Capability projects.folder. Work in any folder, with no git or GitHub: open one by `path`, or make one by `name`. Agents never work in the folder itself: capcomd keeps a copy of its files beside its own state, brings it up to date before each run, and puts results back. The folder only gets a .capcomd/ (a .git it has is never touched). " +
+	"Needs the `configure` scope. 422 `invalid` (`field` path or name, `problem` as inspect's codes) for the home folder, a folder that holds it, a missing one or one with too many files; 409 `conflict` for a checkout on GitHub. " +
+	"Audited: project.configured on the `daemon` stream when something changed. `Idempotency-Key` (8-200 chars, required) as for POST /v1/projects.";
 export const ProjectGitInitBody = z.object({ path: AbsolutePath.describe("The folder (absolute) inspect reported as not_git") });
 export const ProjectPublishOptions = z.object({
 	path: z.string().describe("The path as given"),
@@ -1634,6 +1882,29 @@ export const ProjectBranchesQuery = z.object({
 	base: z.string().max(256).optional().describe("The base the user picked (checked; preselected)"),
 });
 
+/** Capability projects.folder: a run's work and the user's folder. */
+export const RunFolder = z.object({
+	path: z.string().describe("The folder"), name: z.string(),
+	results: z.enum(["straight", "ask"]).describe("straight: finished work goes in at once (a folder capcomd made); ask: it waits for the user"),
+	state: z.enum(["none", "waiting", "added", "undone"]).describe("none: nothing was made; waiting: there is work that isn't in the folder; added: all of it is; undone: the user took it back"),
+	both: z.array(UntrustedText).describe("Files the user changed too, on the same lines: adding with `keepBoth` leaves theirs and puts the new one beside it"),
+	kept: z.array(z.object({ path: UntrustedText, as: UntrustedText })).optional().describe("added: files that went in beside the user's own (`keepBoth`), and the name each got"),
+	left: z.array(UntrustedText).describe("Files that won't be written: links, or paths through one"),
+	at: z.number().nullable().describe("When it was last added (ms)"),
+	missing: z.boolean().describe("The folder isn't where it was"),
+});
+export const FolderActionBody = z.object({
+	action: z.enum(["add", "undo"]),
+	keepBoth: z.boolean().optional().describe("add: files in `both` are kept next to the user's, as \"name (new).ext\". Without it such an add writes nothing"),
+});
+export const FolderActionResult = z.object({
+	runId: z.string(), folder: RunFolder,
+	added: z.number().int().optional(), both: z.array(UntrustedText).optional(), left: z.array(UntrustedText).optional(),
+	undone: z.number().int().optional(), changed: z.array(UntrustedText).optional().describe("undo: files the user changed since, left as they are"),
+});
+export const FOLDER_ACTION_DOC = "Capability projects.folder. In a project that is only a folder: put a run's work in the user's folder (`add`), or take back the last addition (`undo`). Nothing of the user's is written over: files both sides changed are merged, and where they can't be, nothing is written until `keepBoth`. " +
+	"409 `conflict` while agents work, with nothing to add or undo, or in another kind of project; 404 when the folder isn't where it was, or for an unknown run. Needs the steer scope. " + WRITE_DOC;
+
 /** GET /v1/runs/{runId}/goal (capability runs.goal_branch). */
 export const GOAL_FILES_MAX = 200;
 const GoalWork = z.object({
@@ -1678,6 +1949,7 @@ export const GoalView = z.object({
 		files: z.array(FileChange.omit({ agentId: true })).describe(`The files the goal branch changes against where it left the base (\`git diff --numstat\`), the ${GOAL_FILES_MAX} with the most changed lines first`),
 		filesTotal: z.number().int().nonnegative().nullable(),
 		added: z.number().int().nonnegative().nullable(), removed: z.number().int().nonnegative().nullable(),
+		conflicts: z.array(UntrustedText).optional().describe("The files that would conflict if the goal branch were merged into the base as it is now; empty when it merges cleanly (or this machine's git can't say). Older daemons don't send it"),
 		error: z.string().nullable().describe("Why the branches couldn't be compared (daemon-written): the remote unreachable, a branch deleted; the rest of the answer still holds"),
 	}).describe("The goal branch against its base, fetched now"),
 	landed: z.array(GoalLanded).describe("Each child whose work was merged onto the goal branch, in the order the agents were spawned"),
@@ -1690,9 +1962,26 @@ export const GoalView = z.object({
 		confirm: z.string().nullable().optional().describe("State stopped (the planner failed or was cancelled before it finished): the question to ask the person before opening a pull request with what landed (daemon-written, trusted), e.g. \"The planner stopped before it finished (it failed): 2 of 3 tasks landed on capcomd/add-x. Open a pull request with what landed?\"; then POST …/pull-request with `{\"stopped\": true}`. null otherwise. Older daemons don't send it"),
 	}),
 	decision: z.object({ choice: z.enum(["pull_request", "keep"]), by: z.string(), at: Timestamp }).nullable().describe("What the user chose; null before"),
+	folder: RunFolder.nullable().optional().describe("Capability projects.folder. The project is only a folder: where the work stands there. null for a project with a repository of its own. Older daemons don't send it"),
 });
 export const GOAL_DOC = "Capability runs.goal_branch. A goal-branch run's result, for the planner's column and the run's \"ready\" card: the goal branch against its base (commits, files, lines; fetched now), each child that landed (its task, branch, checks and review), each that didn't and why, the planner's summary, and whether a pull request can be opened (`openPullRequest`, with the reason when it can't). " +
 	"Works while the run is working too (what landed so far). Needs the `read` scope. Refetch on run.goal_completed, run.pr_opened, run.branch_kept and merge.succeeded. 404 `not_found` for an unknown run or a run without a goal branch (Run.goalBranch null).";
+export const GoalPatchQuery = z.object({
+	runId: z.string(),
+	path: z.string().min(1).max(4096).describe("A file of GET …/goal `compare.files`"),
+	head: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/).optional().describe("GET …/goal `compare.headSha`: the lines then agree with the counts shown beside them. Omitted: the goal branch's tip"),
+});
+export const GoalPatch = z.object({
+	path: UntrustedText, oldPath: UntrustedText.nullable(),
+	binary: z.boolean().describe("It has no lines to show"),
+	lines: z.array(z.object({
+		op: z.enum(["+", "-", " ", "@"]).describe("added, removed, unchanged, or a gap between two parts of the file (`text`: the function or section it is in)"),
+		text: UntrustedText,
+		n: z.number().int().nonnegative().nullable().describe("The line's number in the new file; in the old file for a removed line; null for a gap"),
+	})).describe("The first 3000 lines of the change, each at most 2000 characters"),
+	truncated: z.boolean().describe("There are more lines"),
+});
+export const GOAL_PATCH_DOC = "Capability runs.goal_branch. What the goal branch changes in one file, line by line, against where it left the base. Needs the `read` scope. The answer for a `path` and `head` never changes, so keep it. 404 `not_found` for an unknown run, a run without a goal branch, a file it doesn't change or a commit that isn't on it; 409 `conflict` when the repository can't be read now.";
 export const GoalPullRequestResult = z.object({
 	runId: z.string(), branch: z.string(), base: z.string(),
 	created: z.boolean().describe("This call opened it; false: it was open (or merged) already and is returned as it is"),
@@ -1757,7 +2046,7 @@ export const AgentTitleResult = z.object({
 	changed: z.boolean().describe("This call changed something (false: the same title again, or nothing to clear)"),
 });
 export const AGENT_TITLE_DOC = "Capability agents.title. The user's title for the agent (`{\"title\": \"login redirect\"}`): what its tab, row and column header say. " +
-	"It sticks until the user clears it (DELETE): the agent's own renames (`capcomd title` in its VM), its parent's and the driving harness's are still recorded under it, and the latest of them shows once it is cleared. " +
+	"It sticks until the user clears it (DELETE): the agent's own renames (`capcomd title` in its VM; an agent with no parent names itself once), its parent's and the driving harness's are still recorded under it, and the latest of them shows once it is cleared. " +
 	`The user's renames aren't rate limited (an agent's and a parent's are: one per ${RENAME_WINDOW_MS / 1000} s, ${RENAMES_MAX} per agent). Works on an agent that has ended. Confirmed by agent.titled (by user) on the run's streams. ` +
 	"422 `invalid` (field title) for a title with no words, more than 4 words or more than 32 characters. " + WRITE_DOC;
 export const AGENT_TITLE_CLEAR_DOC = "Capability agents.title. Clear the user's title for the agent (no body): Agent.title goes back to the latest title the agent, its parent or the driving harness set, else the derived one. Confirmed by agent.titled (by cleared) on the run's streams; `changed: false` when there was none. " + WRITE_DOC;
@@ -1780,12 +2069,70 @@ export const contract = {
 			.input(z.object({ headers: IdempotencyHeaders, body: ProjectSetupBody })).output(ProjectSetupResult),
 		gitInit: oc.route({ method: "POST", path: "/v1/projects/git-init", inputStructure: "detailed", description: PROJECTS_GIT_INIT_DOC })
 			.input(z.object({ headers: IdempotencyHeaders, body: ProjectGitInitBody })).output(ProjectInspect),
+		folder: oc.route({ method: "POST", path: "/v1/projects/folder", inputStructure: "detailed", description: PROJECTS_FOLDER_DOC })
+			.input(z.object({ headers: IdempotencyHeaders, body: ProjectFolderBody })).output(ProjectFolderResult),
 		publishOptions: oc.route({ method: "GET", path: "/v1/projects/publish-options", description: PUBLISH_OPTIONS_DOC })
 			.input(z.object({ path: AbsolutePath.describe("Absolute path of the checkout (or a folder inside it)") })).output(ProjectPublishOptions),
 		publish: oc.route({ method: "POST", path: "/v1/projects/publish", inputStructure: "detailed", description: PROJECTS_PUBLISH_DOC })
 			.input(z.object({ headers: IdempotencyHeaders, body: ProjectPublishBody })).output(ProjectInspect),
 		branches: oc.route({ method: "GET", path: "/v1/projects/branches", description: PROJECT_BRANCHES_DOC }).input(ProjectBranchesQuery).output(ProjectBranches),
 	},
+	artifacts: {
+		list: oc.route({ method: "GET", path: "/v1/artifacts", description: ARTIFACTS_DOC }).input(ArtifactsQuery).output(Artifacts),
+		open: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/open", inputStructure: "detailed", description: ARTIFACT_OPEN_DOC })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactOpenBody.optional() })).output(z.object({ url: z.string() })),
+		update: oc.route({ method: "PATCH", path: "/v1/artifacts/{artifactId}", inputStructure: "detailed", description: "Go back to a version, turn a service off for it, or make it forget what it remembers. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactPatch })).output(Artifact),
+		restore: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/restore", description: "Put a deleted artifact back as it was. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string() })).output(Artifact),
+		change: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/changes", inputStructure: "detailed", description: "Ask for a small change of a part of an artifact. It gets a helper of its own (the person's Claude Code or Codex on this machine) and lands as a new version, usually in seconds; ask for others meanwhile. GET /v1/artifacts `changes` follows them. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactChangeBody })).output(ArtifactChange),
+		answer: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/changes/{changeId}", inputStructure: "detailed", description: "Answer what a change asked, or try one that failed again. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string(), changeId: z.string() }), body: ArtifactAnswerBody })).output(ArtifactChange),
+		stop: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}/changes/{changeId}", description: "Stop one change, or put away one that is over. The others go on. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string(), changeId: z.string() })).output(z.object({ stopped: z.boolean() })),
+		remove: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}", description: "Delete an artifact. It can be put back for 30 days (GET /v1/artifacts `deleted`, POST …/restore); then every version and what it remembers is gone. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string() })).output(z.object({ deleted: z.boolean() })),
+		share: oc.route({ method: "PUT", path: "/v1/artifacts/{artifactId}/share", inputStructure: "detailed", description: "Share an artifact, or change who may open it: it goes up in the person's own Cloudflare and `shares` in GET /v1/artifacts follows it. What is left out stays as it was; at first: people, now. 409 `host_needed`: Cloudflare isn't connected, or its sign-in is off. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactShareBody })).output(ArtifactShare),
+		sendShare: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/share/update", inputStructure: "detailed", description: "Send the newest version to the people it is shared with, or say whether they may see the service it now reads. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactShareUpdateBody })).output(ArtifactShare),
+		limitShare: oc.route({ method: "PUT", path: "/v1/artifacts/{artifactId}/share/rules", inputStructure: "detailed", description: "Say who may do what in a shared app. Actions and people that aren't named stay as they were. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string() }), body: ArtifactRulesBody })).output(ArtifactShare),
+		answerAsked: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/asked/{askedId}", inputStructure: "detailed", description: "Somebody a page is shared with wants to do something that waits for the person: let it happen now, or not. `error`: it was allowed and didn't work. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string(), askedId: z.string() }), body: ArtifactAskedBody })).output(z.object({ share: ArtifactShare, error: z.string().nullable() })),
+		unshare: oc.route({ method: "DELETE", path: "/v1/artifacts/{artifactId}/share", description: "Stop sharing: nobody can open it any more, and what was made in Cloudflare is taken away. Needs the configure scope." })
+			.input(z.object({ artifactId: z.string() })).output(z.object({ stopped: z.boolean() })),
+		talk: oc.route({ method: "POST", path: "/v1/artifacts/{artifactId}/talks/{talkId}", inputStructure: "detailed", description: "Answer what somebody wrote on a shared page, hand it to the agent that made the page, or close it. Needs the configure scope." })
+			.input(z.object({ params: z.object({ artifactId: z.string(), talkId: z.string() }), body: ArtifactTalkBody })).output(ArtifactTalk),
+		answerShare: oc.route({ method: "POST", path: "/v1/share-asks/{askId}", inputStructure: "detailed", description: "An agent's request to share a page: share it, or not. The agent goes on once it is answered. Needs the configure scope." })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: ShareAskBody })).output(ArtifactShareAsk),
+		answerKey: oc.route({ method: "POST", path: "/v1/artifact-key-asks/{askId}", inputStructure: "detailed", description: "An agent's request that a page may read a service with a saved key: allow it or not. The page can only read. Needs the configure scope." })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: ShareAskBody })).output(ArtifactKeyAsk),
+		connectHost: oc.route({ method: "POST", path: "/v1/share-hosts/cloudflare", inputStructure: "detailed", description: "Connect the person's Cloudflare with the key they made there (kept sealed on this machine), or check again whether its sign-in is on. Needs the configure scope." })
+			.input(z.object({ body: ShareHostBody })).output(ShareHost),
+		disconnectHost: oc.route({ method: "DELETE", path: "/v1/share-hosts/cloudflare", description: "Forget the Cloudflare key. 409 `conflict` while a page is still shared. Needs the configure scope." }).output(ShareHost),
+	},
+	connections: {
+		change: oc.route({ method: "POST", path: "/v1/connections/{connection}", inputStructure: "detailed", description: `${CONNECTION_DOC} Needs the configure scope.` })
+			.input(z.object({ params: z.object({ connection: z.string() }), body: ConnectionBody })).output(Connection),
+		remove: oc.route({ method: "DELETE", path: "/v1/connections/{connection}", description: "Disconnect a service: its link and sign-in are forgotten here. Needs the configure scope." })
+			.input(z.object({ connection: z.string() })).output(Connection),
+		answer: oc.route({ method: "POST", path: "/v1/connection-asks/{askId}", inputStructure: "detailed", description: `An agent's request to read a service for its project: allow it (signing in first when needed, as POST /v1/connections/{connection} does) or not. The agent goes on once it is answered. Needs the configure scope.` })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: ConnectionAskBody })).output(Connection),
+	},
+	vault: {
+		list: oc.route({ method: "GET", path: "/v1/vault", description: "Capability vault. The keys people gave capcomd, never their values, and agents' requests for one. An agent uses a key by name: capcomd sends the request, only to the key's own sites." }).output(Vault),
+		add: oc.route({ method: "POST", path: "/v1/vault/keys", inputStructure: "detailed", description: "Save a key. 422 `invalid` with `field` when it can't be one. Needs the configure scope." })
+			.input(z.object({ body: VaultKeyBody })).output(VaultKey),
+		update: oc.route({ method: "PATCH", path: "/v1/vault/keys/{keyId}", inputStructure: "detailed", description: "Replace a key's value, or change where it may be used. Needs the configure scope." })
+			.input(z.object({ params: z.object({ keyId: z.string() }), body: VaultKeyPatch })).output(VaultKey),
+		remove: oc.route({ method: "DELETE", path: "/v1/vault/keys/{keyId}", description: "Forget a key here. The service still takes it: revoke it there too. Needs the configure scope." })
+			.input(z.object({ keyId: z.string() })).output(z.object({ removed: z.boolean() })),
+		answer: oc.route({ method: "POST", path: "/v1/vault/asks/{askId}", inputStructure: "detailed", description: "Answer an agent's request for a key. The agent goes on once it is answered, and never sees the value. Needs the configure scope." })
+			.input(z.object({ params: z.object({ askId: z.string() }), body: VaultAskBody })).output(Vault),
+	},
+	feed: oc.route({ method: "GET", path: "/v1/feed", description: FEED_DOC }).output(Feed),
 	runs: {
 		list: oc.route({ method: "GET", path: "/v1/runs" }).output(z.array(Run)),
 		create: oc.route({ method: "POST", path: "/v1/runs", successStatus: 201, inputStructure: "detailed", description: CREATE_RUN_DOC })
@@ -1802,10 +2149,13 @@ export const contract = {
 		files: oc.route({ method: "GET", path: "/v1/runs/{runId}/files", description: FILES_DOC })
 			.input(z.object({ runId: z.string(), agentId: z.string().optional(), limit: z.coerce.number().int().positive().max(FILES_MAX).optional() })).output(RunFiles),
 		goal: oc.route({ method: "GET", path: "/v1/runs/{runId}/goal", description: GOAL_DOC }).input(z.object({ runId: z.string() })).output(GoalView),
+		goalPatch: oc.route({ method: "GET", path: "/v1/runs/{runId}/goal/patch", description: GOAL_PATCH_DOC }).input(GoalPatchQuery).output(GoalPatch),
 		pullRequest: oc.route({ method: "POST", path: "/v1/runs/{runId}/pull-request", inputStructure: "detailed", description: PULL_REQUEST_DOC })
 			.input(z.object({ params: z.object({ runId: z.string() }), headers: IdempotencyHeaders, body: PullRequestBody.optional() })).output(GoalPullRequestResult),
 		keepBranch: oc.route({ method: "POST", path: "/v1/runs/{runId}/keep-branch", inputStructure: "detailed", description: KEEP_BRANCH_DOC })
 			.input(z.object({ params: z.object({ runId: z.string() }), headers: IdempotencyHeaders })).output(z.object({ runId: z.string(), branch: z.string(), base: z.string(), kept: z.literal(true), changed: z.boolean().describe("This call recorded it (false: it was kept already)") })),
+		folder: oc.route({ method: "POST", path: "/v1/runs/{runId}/folder", inputStructure: "detailed", description: FOLDER_ACTION_DOC })
+			.input(z.object({ params: z.object({ runId: z.string() }), headers: IdempotencyHeaders, body: FolderActionBody })).output(FolderActionResult),
 		brainProposals: oc.route({ method: "GET", path: "/v1/runs/{runId}/brain-proposals", description: BRAIN_PROPOSALS_DOC }).input(z.object({ runId: z.string() })).output(BrainProposals),
 		sendBrainProposals: oc.route({ method: "POST", path: "/v1/runs/{runId}/brain-proposals/send", inputStructure: "detailed", description: BRAIN_PROPOSALS_SEND_DOC })
 			.input(z.object({ params: z.object({ runId: z.string() }), headers: IdempotencyHeaders, body: BrainProposalsSendBody.optional() })).output(BrainProposalsSent),
@@ -1850,6 +2200,8 @@ export const contract = {
 		threadTail: oc.route({ method: "GET", path: "/v1/runs/{runId}/agents/{agentId}/thread/tail", description: `Capability agents.thread_tail. The agent's newest thread items by position (\`order\`): \`before\` (from a previous page) for the items above, \`limit\` at most ${THREAD_PAGE_MAX}. \`cursor\` is where GET …/thread (\`after\`) and live frames take over. See "Agent threads" in docs/harness-contract.md.` })
 			.input(z.object({ runId: z.string(), agentId: z.string(), before: z.coerce.number().int().nonnegative().optional(), limit: z.coerce.number().int().positive().max(THREAD_PAGE_MAX).optional(), internal: InternalQuery }))
 			.output(ThreadTail),
+		soul: oc.route({ method: "GET", path: "/v1/runs/{runId}/agents/{agentId}/soul", description: SOUL + "The soul an agent started with, and whether its profile's is different now. `repo`: the project whose profiles to compare with." })
+			.input(z.object({ runId: z.string(), agentId: z.string(), repo: ProfilesQuery.shape.repo })).output(AgentSoul),
 		workspace: oc.route({ method: "GET", path: "/v1/runs/{runId}/agents/{agentId}/workspace", description: "A file of the agent's latest work, raw bytes (workspace media). See \"Agent threads\" in docs/harness-contract.md." })
 			.input(z.object({ runId: z.string(), agentId: z.string(), path: z.string().min(1).max(1024) })).output(z.string().describe("The file's bytes")),
 		send: oc.route({
@@ -1864,6 +2216,12 @@ export const contract = {
 				"One that hasn't started is paused now (`changed`); a running one is asked to stop (`pending`): at its next check (about every 2 s) it stops, its work is committed and pushed to its branch (`Capcomd-Stop: paused`), and it is paused. " +
 				"Confirmed by agent.paused per agent (data.result.limit \"paused\", data.result.by client:<id>). The run's own state follows its agents: run.paused when this leaves every live agent of the run paused, else the run stays running. " +
 				`409 \`conflict\` when neither the agent nor any descendant is pending or running. ${WRITE_DOC}`,
+		}).input(z.object({ params: z.object({ runId: z.string(), agentId: z.string() }), headers: IdempotencyHeaders })).output(AgentControl),
+		cancel: oc.route({
+			method: "POST", path: "/v1/runs/{runId}/agents/{agentId}/cancel", inputStructure: "detailed",
+			description: "Capability agent.cancel. Stop one agent and its descendants now (no body), as `capcomd cancel <runId> <agt>`; the rest of the run keeps working, and whoever waits for it hears that it was cancelled. " +
+				"Its thread stays: a message continues it. Confirmed by agent.cancelled per agent. " +
+				`409 \`conflict\` when the agent and every descendant have ended. ${WRITE_DOC}`,
 		}).input(z.object({ params: z.object({ runId: z.string(), agentId: z.string() }), headers: IdempotencyHeaders })).output(AgentControl),
 		setTitle: oc.route({ method: "PUT", path: "/v1/runs/{runId}/agents/{agentId}/title", inputStructure: "detailed", description: AGENT_TITLE_DOC })
 			.input(z.object({ params: z.object({ runId: z.string(), agentId: z.string() }), headers: IdempotencyHeaders, body: AgentTitleBody })).output(AgentTitleResult),
@@ -1967,9 +2325,25 @@ export const contract = {
 		persona: oc.route({ method: "GET", path: "/v1/profiles/{name}/persona", description: PROFILE_PERSONA_DOC }).input(ProfileQuery).output(ProfilePersona),
 		updatePersona: oc.route({ method: "PUT", path: "/v1/profiles/{name}/persona", inputStructure: "detailed", description: PROFILE_PERSONA_WRITE_DOC })
 			.input(z.object({ params: z.object({ name: ProfileName }), query: z.object({ repo: ProfilesQuery.shape.repo }), headers: IdempotencyHeaders, body: ProfilePersonaBody })).output(ProfilePersonaWritten),
+		soul: oc.route({ method: "GET", path: "/v1/profiles/{name}/soul", description: SOUL + "Who an agent of the profile is and how it works. Needs the `read` scope. 404 `not_found` for a name that isn't a profile; 422 `invalid` when the profiles can't be read." }).input(ProfileQuery).output(ProfileSoul),
+		updateSoul: oc.route({ method: "PUT", path: "/v1/profiles/{name}/soul", inputStructure: "detailed", description: SOUL + "Write it where it is: its SOUL.md, or its profile file's prompt while that hasn't moved; one it takes from another profile, or none, becomes a SOUL.md of its own. A person's words: approved with the write, and new agents get them at once. Agents already started keep theirs. Answers like GET. 409 `conflict` with the current `rev` when it changed since it was read. Audited as profile.changed, without the text." })
+			.input(z.object({ params: z.object({ name: ProfileName }), query: z.object({ repo: ProfilesQuery.shape.repo }), headers: IdempotencyHeaders, body: ProfileSoulBody })).output(ProfileSoul),
+		approveSoul: oc.route({ method: "POST", path: "/v1/profiles/{name}/soul/approve", inputStructure: "detailed", description: SOUL + "Approve the words its files have now, as they were shown (`rev`). Not its skills or its sandbox. Answers like GET. 409 `conflict` with the current `rev` when it changed since." })
+			.input(z.object({ params: z.object({ name: ProfileName }), query: z.object({ repo: ProfilesQuery.shape.repo }), headers: IdempotencyHeaders, body: SoulRevBody })).output(ProfileSoul),
+		reads: oc.route({ method: "GET", path: "/v1/profiles/{name}/reads", description: SOUL + "What an agent of the profile reads before its task, in order, with who wrote each part. A thread adds what depends on it (its goal, its branch, its budget)." }).input(ProfileQuery).output(ProfileReads),
+	},
+	profileSouls: {
+		plan: oc.route({ method: "GET", path: "/v1/profile-souls", description: SOUL + "What moving the project's `prompt.append` texts into SOUL.md files would do, file by file. Writes nothing." }).input(ProfilesQuery).output(SoulMovePlan),
+		move: oc.route({ method: "POST", path: "/v1/profile-souls", inputStructure: "detailed", description: SOUL + "Do the move as GET showed it (`rev`), and approve the words with it. The words don't change: if any profile would read differently, nothing is moved. Needs the `configure` scope." })
+			.input(z.object({ query: z.object({ repo: ProfilesQuery.shape.repo }), headers: IdempotencyHeaders, body: SoulRevBody })).output(SoulMovePlan),
 	},
 	skills: {
-		list: oc.route({ method: "GET", path: "/v1/skills", description: "Skills for the picker: bundled capcomd skills and the user's ~/.claude/skills." }).output(z.array(Skill)),
+		list: oc.route({ method: "GET", path: "/v1/skills", description: "Skills for the picker. Without `repo`: capcomd's own and the user's. With it (capability skills.project), everything an agent of that project can use: the project's (its .claude, .agents, .codex and .fx skills folders), the user's (the same folders in their home) and their Claude Code plugins', read from disk each time." })
+			.input(z.object({ repo: SkillRepo.optional() }).optional()).output(z.array(Skill)),
+		read: oc.route({ method: "GET", path: "/v1/skills/text", description: "Capability skills.project. One skill to read: its SKILL.md, or with `file` one of the files it comes with." })
+			.input(z.object({ id: z.string().min(1).max(200), repo: SkillRepo.optional(), file: z.string().min(1).max(1024).optional() })).output(SkillText),
+		set: oc.route({ method: "POST", path: "/v1/skills", description: "Capability skills.project. Turn a skill off in one project, or on again. Neither the project nor the skill's files change." , inputStructure: "detailed" })
+			.input(z.object({ body: z.object({ repo: SkillRepo, id: z.string().min(1).max(200), off: z.boolean() }) })).output(z.object({ ok: z.literal(true) })),
 	},
 	schemas: {
 		list: oc.route({ method: "GET", path: "/v1/schemas", description: "Capability agents.handback_typed. The registered payload schemas (ADR-026 §7), by id." }).output(z.object({ schemas: z.array(PayloadSchema) })),
@@ -1985,7 +2359,7 @@ export const contract = {
 			.output(EventsPage),
 		stream: oc
 			.route({ method: "GET", path: "/v1/streams/{scope}/events", inputStructure: "detailed", description: STREAM_DOC })
-			.input(z.object({ params: z.object({ scope: Scope }), query: z.object({ feed: z.enum(["lifecycle"]).optional().describe("Run scopes: lifecycle events only"), activity: z.enum(["0", "1"]).optional().describe("Run scopes: 1 adds live, ephemeral agent.activity_changed frames (at most one per agent per second)"), thread: z.enum(["0", "1"]).optional().describe("Run scopes: 1 adds live, ephemeral agent.thread_item_changed frames (at most four per item per second)") }), headers: z.object({ "last-event-id": z.string().regex(/^\d+$/).optional() }) }))
+			.input(z.object({ params: z.object({ scope: Scope }), query: z.object({ feed: z.enum(["lifecycle"]).optional().describe("Run scopes: lifecycle events only"), activity: z.enum(["0", "1"]).optional().describe("Run scopes: 1 adds live, ephemeral agent.activity_changed frames (at most one per agent per second)"), thread: z.enum(["0", "1"]).optional().describe("Run scopes: 1 adds live, ephemeral agent.thread_item_changed frames (a reply being written: about 25 a second)") }), headers: z.object({ "last-event-id": z.string().regex(/^\d+$/).optional() }) }))
 			.output(eventIterator(HarnessEvent)),
 	},
 	approvals: {
@@ -1998,6 +2372,15 @@ export const contract = {
 			})
 			.input(z.object({ params: z.object({ approvalId: ApprovalId }), headers: IdempotencyHeaders, body: DecideBody }))
 			.output(Decision),
+	},
+	// Capability files: served natively (src/api/server.ts).
+	files: {
+		add: oc.route({ method: "POST", path: "/v1/files", successStatus: 201, inputStructure: "detailed", description: SENT_FILES_DOC + "Keep a file for a message or a goal: the request's body is the file's bytes (at most 100 MB, else 413 `invalid`). The same name and bytes answer the same id. One that nothing is sent with is deleted after a day. Needs the steer scope." })
+			.input(z.object({ query: z.object({ name: z.string().min(1).max(1024).describe("The file's name") }) })).output(SentFile),
+		addLocal: oc.route({ method: "POST", path: "/v1/files/local", successStatus: 201, inputStructure: "detailed", description: SENT_FILES_DOC + "The same for a path on the daemon's machine: a file is copied, a folder is only pointed at (its agent reads it as it is then). 413 `invalid` over 100 MB, 404 `not_found` for a path that isn't there. Needs the configure scope." })
+			.input(z.object({ body: z.object({ path: z.string().min(1).max(4096).describe("Absolute") }) })).output(SentFile),
+		content: oc.route({ method: "GET", path: "/v1/files/{fileId}/content", description: SENT_FILES_DOC + "Its bytes. Never HTML or SVG: anything but pictures, video, audio and text is a download. 404 for a folder." })
+			.input(z.object({ fileId: z.string() })).output(z.string().describe("The file's bytes")),
 	},
 	// Capability ops.front_door: served natively (src/api/server.ts).
 	frontDoor: {

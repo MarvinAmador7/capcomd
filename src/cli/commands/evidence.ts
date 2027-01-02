@@ -54,9 +54,9 @@ export function artifactSlice(store: EvidenceStore, artifact: ArtifactRef, asked
 /** Stores an exhibit (evidence-store.md §7): one artifact and a record of it. The record is an agent's, whoever asks:
  *  the kernel's writer sets `origin`, and nothing ran, so its outcome is not_run (not_applicable), with no reach, no
  *  sensitivity and no verification. The store's errors pass through (artifact_too_large, run_full, invalid_result). */
-export async function addExhibit(store: EvidenceStore, runId: string, body: z.infer<typeof ExhibitBody>): Promise<Evidence> {
+export async function addExhibit(store: EvidenceStore, runId: string, body: z.infer<typeof ExhibitBody>, agentId?: string): Promise<Evidence> {
 	const w = evidenceWriter(store, {
-		runId, vfyId: null, verifier: { name: "exhibit", version: "1", kind: "exhibit" },
+		runId, vfyId: null, verifier: { name: "exhibit", version: "1", kind: "exhibit" }, ...(agentId ? { agentId } : {}),
 		// An exhibit names no tree and no place: the body says neither, and nothing was run.
 		subject: { tree: "", commit: "", baseTree: null, targetSha: null }, environment: { envId: "none", place: "none", checkout: "none" },
 	});
@@ -340,6 +340,15 @@ async function cat(open: () => Promise<Source>, c: Cmd): Promise<number> {
 	return EXIT.ok;
 }
 
+/** An image's media type, from its first bytes (never its name). */
+export function imageType(b: Uint8Array): string | null {
+	const at = (i: number, s: string) => [...s].every((c, n) => b[i + n] === c.charCodeAt(0));
+	if (b[0] === 0x89 && at(1, "PNG")) return "image/png";
+	if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+	if (at(0, "GIF8")) return "image/gif";
+	return at(0, "RIFF") && at(8, "WEBP") ? "image/webp" : null;
+}
+
 async function add(open: () => Promise<Source>, { positionals, values, json }: Cmd): Promise<number> {
 	const how = "capcomd evidence add <file|-> --run-id <runId> --summary <text> [--claim <id>] [--name <n>]";
 	const file = positionals[2] ?? usage(`a file (or - for stdin) required: ${how}`);
@@ -353,7 +362,7 @@ async function add(open: () => Promise<Source>, { positionals, values, json }: C
 	const body = ExhibitBody.safeParse({
 		name: (values.name as string | undefined) ?? (file === "-" ? "stdin.txt" : basename(file)), summary: values.summary,
 		...(values.claim ? { claimIds: [values.claim as string] } : {}),
-		...(text !== null ? { mediaType: "text/plain", text } : { mediaType: "application/octet-stream", data: Buffer.from(bytes).toString("base64") }),
+		...(text !== null ? { mediaType: "text/plain", text } : { mediaType: imageType(bytes) ?? "application/octet-stream", data: Buffer.from(bytes).toString("base64") }),
 	});
 	if (!body.success) usage(`${body.error.issues[0]!.path.join(".") || "exhibit"}: ${body.error.issues[0]!.message} (${how})`);
 	const source = await open();

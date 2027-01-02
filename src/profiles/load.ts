@@ -124,6 +124,8 @@ export interface ResolvedProfile {
   /** Its `skills`, read and hashed (./skills.ts), which an agent of it is pinned with too; not capcomd's orchestration
    *  skill, which every agent that may spawn gets by itself. */
   skills: ProfileSkill[];
+  /** The project whose skills it may name (`source: project`); null: read outside one. */
+  project?: string | null;
   /** Its `identity.persona`, read and hashed (./persona.ts), which an agent of it is pinned with too; null: it has none. */
   persona: ProfilePersona | null;
   /** The files that set its machine's `sandbox.provider`, `sandbox.environment` or `sandbox.size` (the values it
@@ -285,7 +287,7 @@ export function readProfiles(path = agentsFilePath(), source: Record<string, str
     if (e.length) errs.push(...e.map((x) => `bundled profile ${name}: ${x}`));
     else bottom.profiles.set(name, { name, layer: "bundled", path: null, dir: null, format: "v2", doc: withContext(doc) });
   }
-  const v1Layer = dirs[0]!.layer;
+  const v1Layer = dirs[0]!.layer, projectRoot = v1Layer === "project" ? dirname(dirname(dirs[0]!.dir)) : null;
 
   if (!errs.length && layers.every((l) => !l.profiles.size && !l.overrides.size)) {
     const f = parseAgentsFile(path, fs.exists(path) ? fs.text(path) : null, seams);
@@ -400,7 +402,7 @@ export function readProfiles(path = agentsFilePath(), source: Record<string, str
       const runtime = runtimeOf(doc);
       e.push(...runtimeProblems(name, runtime, spec));
       // Its skills, read from the nearest directory that has each (an override's, its own, then its ancestors').
-      const sk = profileSkills(`profiles.${name}`, doc.skills, [...dirs].reverse(), spec.children?.allowSpawn === true, !!spec.context?.providers?.length);
+      const sk = profileSkills(`profiles.${name}`, doc.skills, [...dirs].reverse(), spec.children?.allowSpawn === true, !!spec.context?.providers?.length, projectRoot);
       e.push(...sk.errors);
       // Its persona, from the directory of the file that named it (its own, an ancestor's or an override's).
       const pe = profilePersona(`profiles.${name}`, doc, setBy, applied);
@@ -411,7 +413,7 @@ export function readProfiles(path = agentsFilePath(), source: Record<string, str
       if (def?.on) defaults.push({ name, at: def.at, v1: false });
       const notYet = notApplied(doc);
       if (notYet.length) warnings.push(`profiles.${name}: ${notYet.join(", ")} ${notYet.length > 1 ? "are" : "is"} read but not used yet by this capcomd`);
-      const r: ResolvedProfile = { name, version: typeof doc.version === "number" ? doc.version : 1, source: entry.layer, path: entry.path, format: entry.format, applied, manifest: { ...doc, name }, setBy: { ...setBy, name: applied.findIndex((a) => a.as === "profile") }, spec, skills: sk.skills, persona: pe.persona, runtime, machineFiles: machineFiles(setBy, applied) };
+      const r: ResolvedProfile = { name, version: typeof doc.version === "number" ? doc.version : 1, source: entry.layer, path: entry.path, format: entry.format, applied, manifest: { ...doc, name }, setBy: { ...setBy, name: applied.findIndex((a) => a.as === "profile") }, spec, skills: sk.skills, project: projectRoot, persona: pe.persona, runtime, machineFiles: machineFiles(setBy, applied) };
       done.set(name, r);
       return r;
     } finally { resolving.pop(); }

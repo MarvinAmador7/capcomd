@@ -67,6 +67,9 @@ jobs:
       - name: src/primitives/title-shim.gen.ts matches title-rules.mjs
         run: bun scripts/gen-title-shim.ts --check
 
+      - name: Shared page sources are current (scripts/gen-share-sources.ts)
+        run: bun scripts/gen-share-sources.ts --check
+
       - name: src/context/limits.gen.ts matches docs/evidence/context
         run: bun scripts/gen-context-limits.ts --check
 

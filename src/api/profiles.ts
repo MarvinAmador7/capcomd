@@ -5,7 +5,7 @@
 // GET and PUT /v1/profiles/{name}/persona (capability profiles.persona): its persona's text, the one route that serves
 // it (src/profiles/persona-edit.ts). Local files only.
 import type { z } from "zod";
-import { AgentConfigError, agentsFilePath, avatarSeed, AVATAR_SEED, editOf, editProfile, PROFILE_FIELDS, profileFacts, profileFields, profileLayers, profileRev, profileRow, profileRows, ProfileWriteError, personaView, readProfiles, skillRows, untrustedPersona, untrustedSandbox, writePersona, type ProfileChange, type ProfileSet, type ResolvedProfile } from "../profiles";
+import { AgentConfigError, agentsFilePath, avatarParts, avatarSeed, AVATAR_PARTS, AVATAR_SEED, editOf, editProfile, PROFILE_FIELDS, profileFacts, profileFields, profileLayers, profileRev, profileRow, profileRows, ProfileWriteError, personaView, readProfiles, skillRows, untrustedPersona, untrustedSandbox, writePersona, type ProfileChange, type ProfileSet, type ResolvedProfile } from "../profiles";
 import { readiness } from "../cli/commands/profiles";
 import type { ProfileDetail, ProfilePersona, ProfilePersonaWritten, Profiles, ProfileSummary, ProfileWritten } from "./contract";
 
@@ -24,7 +24,7 @@ export function profileSummaryOf(set: ProfileSet, p: ResolvedProfile, source: En
 		title: facts.title, fit: facts.fit, cost: facts.cost, canReport: facts.canReport, skills, untrustedSkills: skills.filter((s) => !s.trusted).map((s) => s.name),
 		untrustedPersona: untrustedPersona(p.persona, source), untrustedSandbox: untrustedSandbox(p.machineFiles, p.runtime.sandboxProvider, source),
 		// Capability profiles.avatar: one face for every agent of it.
-		avatarSeed: avatarSeed(p),
+		avatarSeed: avatarSeed(p), avatarParts: avatarParts(p),
 	};
 }
 
@@ -42,7 +42,7 @@ export function profilesOf(source: Env = process.env): z.infer<typeof Profiles> 
 
 /** The environment of GET /v1/profiles?repo=: a project's, as POST /v1/runs with that `repo` resolves its profiles
  *  (CreateRunError, a 422, when it isn't a project); the daemon's own without one. */
-async function sourceFor(repo: string | undefined, base: Env): Promise<Env> {
+export async function sourceFor(repo: string | undefined, base: Env): Promise<Env> {
 	if (repo === undefined) return base;
 	const { projectSource } = await import("./create-run");
 	return projectSource(repo, base);
@@ -86,10 +86,13 @@ function encoded(path: string, v: unknown): string | null {
 	if (!f || f.prompt || v === undefined || v === null) return null;
 	return typeof v === "string" ? v : JSON.stringify(v);
 }
-/** The avatar block (`identity.avatar: {seed}`) as its row, identity.avatar.seed, which is what PUT names it by. */
-const seedOf = (v: unknown) => (v && typeof v === "object" && typeof (v as { seed?: unknown }).seed === "string" ? (v as { seed: string }).seed : undefined);
-const asRow = (c: ProfileChange): ProfileChange => (c.path === "identity.avatar" ? { path: AVATAR_SEED, from: seedOf(c.from), to: seedOf(c.to) } : c);
-export const changesOf = (changes: ProfileChange[]) => changes.map(asRow).map((c) => ({ path: c.path, from: encoded(c.path, c.from), to: encoded(c.path, c.to) }));
+/** The avatar block (`identity.avatar: {seed, parts}`) as its rows, which is what PUT names them by: those that changed. */
+const asRows = (c: ProfileChange): ProfileChange[] => {
+	if (c.path !== "identity.avatar") return [c];
+	const of = (v: unknown, k: string) => (v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined);
+	return ([[AVATAR_SEED, "seed"], [AVATAR_PARTS, "parts"]] as const).map(([path, k]) => ({ path, from: of(c.from, k), to: of(c.to, k) })).filter((r) => JSON.stringify(r.from) !== JSON.stringify(r.to));
+};
+export const changesOf = (changes: ProfileChange[]) => changes.flatMap(asRows).map((c) => ({ path: c.path, from: encoded(c.path, c.from), to: encoded(c.path, c.to) }));
 
 /** A value the event's text may say: capcomd's own words (a number, a toggle, a choice) or a name; never a file's free text. */
 const SAYABLE = /^[A-Za-z0-9][A-Za-z0-9._:@\[\]*-]{0,63}$/;
@@ -106,7 +109,7 @@ function say(path: string, v: unknown): string | null {
 export function profileChangedText(name: string, changes: ProfileChange[]): string {
 	// The file changed and no value did: it now sets what it inherited, or no longer sets a value it inherits the same.
 	if (!changes.length) return `Profile ${name}'s file changed; its values are the same.`;
-	const parts = changes.slice(0, 5).map(asRow).map((c) => { const a = say(c.path, c.from), b = say(c.path, c.to); return a !== null && b !== null ? `${c.path} ${a} → ${b}` : `${c.path} changed`; });
+	const parts = changes.slice(0, 5).flatMap(asRows).map((c) => { const a = say(c.path, c.from), b = say(c.path, c.to); return a !== null && b !== null ? `${c.path} ${a} → ${b}` : `${c.path} changed`; });
 	const more = changes.length > 5 ? `, and ${changes.length - 5} more` : "";
 	return `Profile ${name} changed: ${parts.join(", ")}${more}.`;
 }
@@ -160,6 +163,7 @@ export async function updateProfileFor(name: string, repo: string | undefined, b
 	return run;
 }
 
+export type PersonaEvent = ProfileChangedEvent;
 export type PersonaLookup = { ok: true; persona: z.infer<typeof ProfilePersona> } | ProfileRefusal;
 export type PersonaUpdate = { ok: true; persona: z.infer<typeof ProfilePersonaWritten>; event: ProfileChangedEvent | null } | ProfileRefusal;
 

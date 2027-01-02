@@ -22,6 +22,13 @@ import type { JobMachine } from "../jobs/machine";
 import { WAKE_MAX_MS } from "../actors/wakes";
 import { noteOpWake } from "../primitives/wake-sweep";
 import { env } from "../utils/env";
+import { stateDir } from "../utils/home";
+import { ExhibitBody } from "../api/contract";
+import { addExhibit, imageType } from "../cli/commands/evidence";
+import { openStore } from "../verification/store";
+
+/** After this many messages from one teammate to another in a thread, their leader settles it. */
+const TEAMMATE_MESSAGES_MAX = 4;
 
 /** `holdMs`: how long the caller still waits for this answer, less a margin for the spool's round trip (the CLI sends it;
  *  a verify, merge or check is held no longer than that, so a retry with little time left isn't answered after it gave up). */
@@ -63,7 +70,13 @@ export async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<RpcRe
     // Never store a capability token (or other known secret shapes) an agent pasted into its args.
     const asked = typeof req?.holdMs === "number" ? req.holdMs : NaN;
     const holdMs = Number.isFinite(asked) && asked >= 0 ? Math.min(VERIFY_HOLD_MS, asked) : VERIFY_HOLD_MS;
-    let result = await dispatch(claims, req.op as Op, redactShapes(req.args ?? {}), id, { ...ctx, holdMs });
+    const args = redactShapes(req.args ?? {}) as Record<string, any>;
+    // The one place a secret is meant to arrive: it goes from here into the vault and nowhere else.
+    if (req.op === "vault" && req.args?.action === "save") args.value = req.args.value;
+    // A request that would go out changed is not sent: what was taken out may be what the service needs.
+    if (req.op === "vault" && req.args?.action === "call" && JSON.stringify(args.request) !== JSON.stringify(req.args.request)) throw new RelayError("usage", "that request has a key or token written in it", "Leave it out: --auth puts the key in. For one a service gave you, keep it with capcomd vault save and use it by name.");
+    if (req.op === "artifact" && req.args?.action === "read" && JSON.stringify(args) !== JSON.stringify(req.args)) throw new RelayError("usage", "that request has a key or token written in it", "Leave it out: capcomd puts the key in.");
+    let result = await dispatch(claims, req.op as Op, args, id, { ...ctx, holdMs });
     const js = JSON.stringify(result ?? null);
     const bytes = Buffer.byteLength(js);
     if (bytes > RESPONSE_MAX_BYTES) {
@@ -111,6 +124,21 @@ async function assertWritable(c: Claims, target: string, strict = false) {
   const own = subtree(all, c.sub);
   if (!own.has(target) || (strict && target === c.sub)) deny(`${target} is outside your subtree (${c.sub})`);
 }
+/** Skills an agent hands on with a task or a message, read whole. One of the user's own only goes to this Mac: what is
+ *  copied to another machine is theirs to pick. */
+async function handed(run: string, names: unknown): Promise<AttachedSkill[]> {
+  const want = ([] as unknown[]).concat(names ?? []).map(String).filter(Boolean);
+  if (!want.length) return [];
+  const { readSkill, readSkillSync, resolveSkills } = await import("../agents/skills");
+  const project = (await (await import("../mcp/projects")).runProject(run))?.path ?? null;
+  const RS = await import("../providers/run-sandbox"), place = (await RS.agentSandbox(run, null)) ?? (await import("../providers/registry")).sandboxName();
+  const theirs = place === "host" ? undefined : want.find((n) => ["user", "plugin"].includes(readSkillSync(n, project)?.source ?? ""));
+  if (theirs) throw new RelayError("usage", `${theirs} is the user's own skill, and this work runs on another machine`, "Say in the task what it needs, or ask the user to send the skill themselves.");
+  const r = await resolveSkills(want, { read: (n) => readSkill(n, project), listedBy: "your instructions" });
+  if ("error" in r) throw new RelayError("usage", r.error, "Leave out --skill, or name one you know of.");
+  return r.skills;
+}
+
 async function readable(c: Claims): Promise<{ all: ScopeAgent[]; ids: Set<string>; me: ScopeAgent }> {
   const all = await scopeAgents(c.run);
   const me = all.find((a) => a.agentId === c.sub)!;
@@ -172,12 +200,18 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       // Parent is always the caller; never operator; contracts can't carry host-side checks.
       const contract = { ...(args.contract ?? {}) };
       for (const k of Object.keys(HOST_CONTRACT_KEYS)) delete contract[k]; // review mode is verify's alone; from is --continue's
+      if (args.owns !== undefined) contract.owns = args.owns; // the files it may change (ops.ts checks them)
+      if (args.why !== undefined) contract.why = args.why; // why this one of the team: the person reads it on the task
       const key = args.key ? `${c.sub}:${args.key}` : undefined;
+      // Someone added to the team since this thread began: the planner's list is its profile's as it is now.
+      const by = await s.getAgent({ agentId: c.sub });
+      if (by && args.profile && !by.limits.allowedChildProfiles.includes(String(args.profile))) await (await import("../primitives/team")).followed(run, by);
+      const picked = await handed(run, args.skills);
       const go = (task: string, contract: Record<string, unknown>, start?: false) => O.spawnAgent({
         runId: run, parent: c.sub, task, profile: args.profile, key,
         budget: args.budget !== undefined ? parseBudget(args.budget) : undefined, contract, grant: args.children, operator: false,
         overrides: args.set ? { set: args.set } : undefined, ...(args.check !== undefined ? { check: String(args.check) } : {}), ...(args.report === true || args.report === "true" ? { report: true } : {}),
-        ...(typeof args.continue === "string" && args.continue ? { continueFrom: args.continue } : {}),
+        ...(picked.length ? { skills: picked } : {}), ...(typeof args.continue === "string" && args.continue ? { continueFrom: args.continue } : {}),
         ...(args.title !== undefined ? { title: String(args.title) } : {}), ...(start === false ? { start } : {}),
       });
       const shown = (a: Awaited<ReturnType<typeof go>>) => ({ agentId: a.agentId, status: a.status, depth: a.depth, budget: a.budget, limits: a.limits, created: a.created, ...(a.title ? { title: a.title } : {}) });
@@ -240,6 +274,10 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
         } : waiting?.inboxAfter !== undefined ? { inboxAfter: waiting.inboxAfter } : {}),
       };
     }
+    case "team": {
+      const { all, ids, me } = await readable(c);
+      return (await import("../primitives/team")).teamNow(run, me, all.filter((a) => ids.has(a.agentId) || a.agentId === me.parent));
+    }
     case "tree": {
       const root = args.root ? String(args.root) : c.sub;
       await assertReadable(c, [root]);
@@ -254,13 +292,20 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const { me } = await readable(c);
       let to = String(args.to ?? "");
       if (to === "parent") to = me.parent ?? deny("you have no parent agent (you were spawned by the operator)");
-      if (to !== me.parent) await assertWritable(c, to, true);
+      // A teammate under the same leader, by name or profile: people of a team talk to each other.
+      const mate = await (await import("../primitives/team")).teammate(run, me, to);
+      if (mate) {
+        const said = await s.saidSince({ from: c.sub, to: mate.agentId, leader: me.parent });
+        if (said >= TEAMMATE_MESSAGES_MAX) throw new RelayError("conflict", `you have written to ${mate.name} ${said} times about this`, "Settle it with your leader: capcomd send parent \"<where you two differ, and what you'd do>\".", { code: "back_and_forth" });
+        to = mate.agentId;
+      } else if (to !== me.parent) await assertWritable(c, to, true);
       const tr: Truncation[] = [];
       const body = capText(String(args.body ?? ""), MESSAGE_MAX_BYTES, "body", tr);
-      const sent = await s.sendMessage({ to, from: c.sub, body, ...(args.key ? { key: `${c.sub}:${args.key}` } : {}) });
+      const picked = await handed(run, args.skills);
+      const sent = await s.sendMessage({ to, from: c.sub, body, ...(picked.length ? { skills: picked } : {}), ...(args.key ? { key: `${c.sub}:${args.key}` } : {}) });
       // ADR-026 §1: an idle child continues with the message as its next turn.
       const note = (sent as { continued?: boolean }).continued ? O.continuedNote(to) : await O.messageNote(run, to);
-      return { ...sent, ...(tr.length ? { truncated: tr } : {}), ...(note ? { note } : {}) };
+      return { ...sent, to, ...(tr.length ? { truncated: tr } : {}), ...(note ? { note } : {}), ...(mate ? { hint: `${mate.name}'s answer comes to you as a message. If you can't go on without it: capcomd await ${to}` } : {}) };
     }
     case "inbox": {
       // The transport discards oversized responses. Fit whole fenced messages before moving
@@ -349,9 +394,28 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
       const said = typeof args.summary === "string" && args.summary.trim() ? args.summary : typed?.schema === HANDBACK ? handbackMarkdown(typed.value) : args.summary;
       const r = normalizeResult({ ...args, summary: said, ...(typed ? { typed } : {}) });
       // An empty call (a tool called before its schema was read gives `{}`) would record nothing, or erase a result.
-      if (!r.summary.trim() && !r.artifacts.length && r.data === undefined && !r.typed) throw new RelayError("usage", "result needs a summary (or a hand-back, artifacts or data): nothing was recorded", "capcomd result --handback '{\"status\": \"done\", \"outcome\": \"…\"}' or capcomd result --summary \"<what you did, what you checked, what is left>\"");
+      if (!r.summary.trim() && !r.say && !r.artifacts.length && r.data === undefined && !r.typed) throw new RelayError("usage", "result needs a summary (or a hand-back, artifacts or data): nothing was recorded", "capcomd result --handback '{\"status\": \"done\", \"outcome\": \"…\"}' or capcomd result --summary \"<what you did, what you checked, what is left>\"");
       await S.kvWrite(run, { k: `_result/${c.sub}`, value: r, writer: c.sub });
       return { recorded: true, ...(r.truncated ? { truncated: r.truncated } : {}) };
+    }
+    case "evidence": {
+      const body = ExhibitBody.safeParse({ name: args.name, mediaType: args.mediaType, summary: args.summary, ...(args.text !== undefined ? { text: args.text } : { data: args.data }) });
+      const how = 'capcomd evidence add <file> --summary "<one line: what it shows>"';
+      if (!body.success) throw new RelayError("usage", `${body.error.issues[0]!.path.join(".") || "evidence"}: ${body.error.issues[0]!.message}`, how);
+      // What the bytes are decides how it is shown, not what the caller says.
+      const media = body.data.data === undefined ? "text/plain" : imageType(Buffer.from(body.data.data, "base64")) ?? "application/octet-stream";
+      const r = await addExhibit(openStore(stateDir()), run, { ...body.data, mediaType: media }, c.sub);
+      return { evidenceId: r.evidenceId, name: r.artifacts[0]!.name, mediaType: r.artifacts[0]!.mediaType };
+    }
+    case "artifact": {
+      const { artifactOp } = await import("../artifacts/op");
+      return artifactOp(run, c.sub, args);
+    }
+    case "vault": {
+      // A command with a key is still a command: only for who may run any (as `job start`).
+      if (args.action === "run" && (!c.ops.includes("job.start") || ((await O.getAgentOrThrow(run, c.sub)).spec as { toolMode?: unknown } | null)?.toolMode === "orchestrate")) deny("you may not run commands, so not one with a key either", "Use capcomd vault call, or have a helper that runs commands do it.");
+      const { vaultOp } = await import("../vault/op");
+      return vaultOp(run, c.sub, args, reqId);
     }
     case "kv": {
       const action = String(args.action ?? "get"), k = String(args.k ?? "");
@@ -495,7 +559,8 @@ async function dispatch(c: Claims, op: Op, args: Record<string, any>, reqId: str
     case "ask": {
       // ADR-026 §4: `capcomd ask "<question>" --recommend "<answer>" [--option …] [--why …] [--holds …]`: recorded and sent
       // to the parent (the user at the root); the agent ends its turn and its answer continues it.
-      const r: any = await s.ask({ agentId: c.sub, question: String(args.question ?? ""), recommend: String(args.recommend ?? ""),
+      if (String(args.recommend ?? "").trim() && !String(args.why ?? "").trim()) throw new RelayError("usage", "ask needs --why: what you found, in a line or two, so whoever answers can decide without reading your work. Nothing was sent.", 'Ask again with --why "<what you found>".');
+      const r: any = await s.ask({ agentId: c.sub, files: Array.isArray(args.files) ? args.files : [], question: String(args.question ?? ""), recommend: String(args.recommend ?? ""),
         options: [].concat(args.options ?? args.option ?? []).map(String), why: args.why !== undefined ? String(args.why) : null, holds: args.holds !== undefined ? String(args.holds) : null,
         key: `ask:${args.key}` }).catch(O.asRelay);
       const q = r.question;
@@ -814,6 +879,7 @@ async function fetchInto(ctx: RpcContext, args: Record<string, any>) {
   // redirect it or see a credential.
   const cfg = (await import("../merge/config")).loadMergeConfig(await (await import("../merge/run-config")).runEnv(ctx.runId));
   if (!cfg?.remote) throw new RelayError("usage", "this run has no repository to fetch from", "Runs with a repository (CAPCOMD_REPO) can fetch.");
+  await (await import("../primitives/run-setup")).runSetupDone(ctx.runId);
   const T = await import("../merge/transfer");
   try {
     await T.sendToSandbox({ remote: cfg.remote, workdir: cfg.workdir }, { exec: ctx.exec, upload: ctx.upload }, dir, { branches: refs.length ? refs : "all", timeoutMs: 300_000 });

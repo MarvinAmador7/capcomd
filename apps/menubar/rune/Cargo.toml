@@ -1,0 +1,39 @@
+[package]
+name = "capcomd-desk"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "CapcomdApp"
+path = "src/main.rs"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["metal-backend", "text-full", "embedded-fonts", "icons", "accessibility", "desktop-shell", "native-file-dialog", "text-edit", "macos-standard-menus", "png", "jpeg", "gif", "webp", "macos-media", "devtools", "text-selection", "cpu-boot", "virtual-list"] }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+tokio = { version = "1", features = ["rt", "time", "sync", "net", "macros"] }
+hyper = { version = "1", features = ["http1", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+percent-encoding = "2"
+unicode-normalization = "0.1"
+capcomd-web = { path = "web" }
+
+[profile.release]
+strip = "debuginfo"
+
+[features]
+# `--scene`, `--snap` and the rest of Rune's headless tools: cargo run --features scenes -- --scene tasks
+scenes = ["rune/tooling"]
+
+# Debug builds are used all day: an unoptimized renderer drops frames.
+[profile.dev]
+debug = 0
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+debug-assertions = false

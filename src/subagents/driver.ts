@@ -1,7 +1,7 @@
 // ADR-017 driver glue: give an agent its in-VM capcomd (token + spool pump) for as long as it runs.
 //  - Real agents (every one that may spawn or does work of its own: skill.ts `hasVmCapcomd`): VmSpool over boxd exec;
-//    the runner installs the CLI + skill. (A reviewer, a report agent and the consolidator answer with their final
-//    message and name their tab with a local shim the daemon reads from their tool calls: no RPC, see runner.ts.)
+//    the runner installs the CLI + skill. (A reviewer and the consolidator answer with their final message and
+//    name their tab with a local shim the daemon reads from their tool calls: no RPC, see runner.ts.)
 //  - Scripted fake agents (CAPCOMD_SPAWN_EXEC=script, tests/scenarios): the contract's `script` runs
 //    on this host with a scrubbed env (no host secrets, no engine endpoint) and the same CLI on a
 //    LocalSpool, so scenarios exercise exactly the in-VM code path minus boxd.

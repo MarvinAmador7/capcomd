@@ -79,7 +79,7 @@ export function progressLine(what: string, p: TransferProgress): string {
  * sandbox never holds the file twice). An upload that breaks halfway (the sandbox gone, a provider error) leaves
  * neither the parts nor a partial file behind, when the sandbox still answers. Answers its size.
  */
-async function uploadFile(s: SandboxGit, file: string, to: string, report: Report): Promise<number> {
+export async function uploadFile(s: SandboxGit, file: string, to: string, report: Report): Promise<number> {
   const size = statSync(file).size;
   const chunk = CHUNK();
   report(0);   // it starts (the log hears it only once it takes a while)

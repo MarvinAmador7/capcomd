@@ -6,8 +6,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { execFileSync, spawn } from "node:child_process";
 
 const DIR = process.env.CAPCOMD_RPC_DIR || "/tmp/capcomd-rpc";
 const TOKEN_FILE = process.env.CAPCOMD_TOKEN_FILE || join(DIR, "token");
@@ -175,7 +175,8 @@ function usage(msg) { const e = new Error(msg); e.usage = true; throw e; }
 
 export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is JSON.
   title "<2-4 lowercase words>"   name your tab (what you're working on); title <agt> "…" names a child; title --run "…" (the planner) names the run
-  spawn --task T [--title "…"] [--profile P] [--key K] [--budget usd=1,turns=20,wallSeconds=600] [--check NAME] [--report] [--continue agt] [--work JSON]
+  spawn --task T [--title "…"] [--profile P] [--key K] [--budget usd=1,turns=20,wallSeconds=600] [--check NAME] [--owns GLOBS] [--why "<why this person>"] [--skill NAME]… [--report] [--continue agt] [--work JSON]
+        (--owns 'src/a/**,tests/a/**': the files it may change; its verify says what fell outside them)
         (--report: read-only; the child's final message is its result, nothing is pushed)
         (--continue: start from a finished child's work, its branch or last checkpoint, e.g. one stopped at a limit)
         (--work: delegate with an outcome: one plan-v2 task without workers; the child is its worker, you its owner; needs --key (refused without one), reuse it on a retry)
@@ -183,14 +184,29 @@ export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is
          --children.allowedChildProfiles=a,b --children.budgetShare=0.5] [--contract JSON]
   await <agt…> [--timeout-ms N]   wait-any <agt…> [--timeout-ms N]
         Orchestrators can return done=false, interrupted=inbox. Read inbox --after <inbox.after> unless nextTurn is set.
+  team   the project's team: who is free, who is on what, who is stuck, what each finished
   status [agt…]   tree [--root agt]   inspect <agt> [--tail N]   logs <agt> [--tail N]
-  cancel <agt> [--reason R]   send <agt|parent> <text> [--key K]   inbox [--after N]
+  cancel <agt> [--reason R]   send <agt|parent|teammate's name> <text> [--key K]   inbox [--after N]
         If inbox returns more=true, read again with --after <after>.
   handoff --task T [--profile P] [--context JSON]
   events [--follow] [--after N | --since-seq N] [--until TYPE] [--timeout-ms N]
   budget [show]   grant <agt> --budget usd=1,turns=20 [--key K]  (more for a child, from what you have left)   heartbeat [note]
   result --handback JSON [--summary S] [--artifact name=ref]… [--data JSON]   your typed hand-back (handback@1: status,
-        outcome, changed, checked, risks, decide), checked before it is recorded; or --summary S alone, in prose
+        outcome, changed, checked, risks, decide), checked before it is recorded; or --summary S alone, in prose.
+        With --say "<one to three sentences>" on a team: your message in the thread, beside the report
+  evidence add <file> --summary "<one line: what it shows>" [--name N]   attach a file that proves your work (a screenshot, a
+        log; at most 4 MB); the person sees an image itself, on your task
+  artifact guide   how to make something the person opens and uses (a page, a dashboard, a small tool); read it first
+  artifact make <folder> [--id ID] [--name N] [--note "<what changed>"] | get <id> <folder> | list
+  artifact share <id> --with <email>… [--anyone] --why "<what for>"   ask the person to share it
+  artifact limit <id> <action> --rule yes|ask|no [--for <email>…] --why "<what for>"   ask the person to set who may do it
+  artifact data <id> [<list>] [--args '{"where": …}']   its lists and who did what, or the rows of one
+  artifact connect <service> --why "<what for>" | read <service> [tool] [--args JSON] | use <id> <name> [--args JSON]
+  artifact connect <key> --page "<page's name or id>" [--change] --why "<what for>" | read <key> <url> [--args '{"auth": …}']
+  vault guide      how to use the person's keys (an API key, a token) without seeing them; read it first
+  vault list | call <name> <url> [--method M] [--header "Name: value"]… [--data BODY|@file] [--auth HOW]
+  vault ask <name> --site <host> --does "…" --why "…" [--command] [--again] | run <name> [--env NAME] -- <command…>
+  vault save <name> --site <host> --does "…" < file
   task schema [verb] | work [--brief] [--next ACTION] [--since-seq N] | show|history <wrk-id> | wait <wrk-id> --since-seq N [--wake]
        For verify.handbacks, return each owned output, revision and submission in handbacks before integration verification.
        work and show list submit.required per outcome. Complete submit.data and pass --epoch E separately.
@@ -229,8 +245,8 @@ export const HELP = `capcomd (in-VM) — orchestrate child agents. All output is
         the op or agents; then end your turn. Never wait inside a tool call (no sleep loops, no blocking await).
   wake --every 30m [--times N] [--in 5m] [--note "…"]   a recurring check-in (first at --in/--at, else one interval out);
         a missed one is skipped. It outlives your turn: if you are idle when it comes, it starts your next turn.
-  ask "<question>" --recommend "<answer>" [--option "<other>"]… [--why "<one line: why that answer>"] [--holds "<what
-        waits on it>"]   need a decision? Ask and stop: it goes to your parent (the user, at the root); end your turn
+  ask "<question>" --recommend "<answer> :: <where it leads>" [--option "<other> :: <where it leads>"]… --why "<what you
+        found>" [--file <path:40-60>]… [--holds "<what waits on it>"]   need a decision? Ask and stop: it goes to your parent (the user, at the root); end your turn
         right after. Your work is saved; the answer comes as a message that starts your next turn. Keep it short, one
         question of a sentence or two: at most 1,500 characters; an option or --recommend 300; --why 1,200; --holds 400;
         5 options besides yours. A longer ask is refused, never cut short: put a plan or details in your own reply
@@ -260,7 +276,7 @@ export function toCall(argv) {
       for (const [k, v] of Object.entries(fl)) if (k.startsWith("children.")) children[k.slice(9)] = v;
       const set = {};
       for (const s of arr(fl.set)) { const [k, v] = String(s).split(/=(.*)/s); set[k] = isNaN(Number(v)) ? v : Number(v); }
-      return { op: "spawn", args: { task: fl.task, ...(fl.title !== undefined ? { title: String(fl.title) } : {}), profile: fl.profile, key, budget: fl.budget, check: fl.check, ...(fl.report !== undefined ? { report: true } : {}), ...(fl.continue ? { continue: fl.continue } : {}), contract: json(fl.contract, "--contract"), ...(fl.work !== undefined ? { work: json(fl.work, "--work") } : {}), ...(Object.keys(children).length ? { children } : {}), ...(Object.keys(set).length ? { set } : {}) } };
+      return { op: "spawn", args: { task: fl.task, ...(fl.title !== undefined ? { title: String(fl.title) } : {}), profile: fl.profile, key, budget: fl.budget, check: fl.check, ...(fl.report !== undefined ? { report: true } : {}), ...(fl.skill !== undefined ? { skills: arr(fl.skill).map(String) } : {}), ...(fl.why !== undefined ? { why: String(fl.why) } : {}), ...(fl.continue ? { continue: fl.continue } : {}), contract: json(fl.contract, "--contract"), ...(fl.owns !== undefined ? { owns: arr(fl.owns).join(",") } : {}), ...(fl.work !== undefined ? { work: json(fl.work, "--work") } : {}), ...(Object.keys(children).length ? { children } : {}), ...(Object.keys(set).length ? { set } : {}) } };
     }
     case "await": case "wait-any": if (!pos.length) usage(`${cmd} needs agent ids`);
       if (fl.wake !== undefined) return { op: cmd, args: { agents: pos, wake: true, ...wakeArgs(fl) }, wake: true };
@@ -276,9 +292,9 @@ export function toCall(argv) {
     }
     case "ask": {
       const question = pos.join(" ").trim() || (typeof fl.question === "string" ? fl.question : "");
-      if (!question) usage('ask "<question>" --recommend "<answer>" [--option "<other>"]… [--why "…"] [--holds "…"]');
+      if (!question) usage('ask "<question>" --recommend "<answer> :: <where it leads>" [--option "<other> :: <where it leads>"]… --why "<what you found>" [--file path:40-60]… [--holds "…"]');
       if (!fl.recommend || fl.recommend === "true") usage('ask needs --recommend "<the answer you would pick>"');
-      return { op: "ask", args: { question, recommend: String(fl.recommend), options: arr(fl.option).map(String), ...(fl.why !== undefined ? { why: String(fl.why) } : {}), ...(fl.holds !== undefined ? { holds: String(fl.holds) } : {}), ...(key !== undefined ? { key } : {}) } };
+      return { op: "ask", args: { question, recommend: String(fl.recommend), options: arr(fl.option).map(String), ...(fl.file !== undefined ? { files: arr(fl.file).map(askFile) } : {}), ...(fl.why !== undefined ? { why: String(fl.why) } : {}), ...(fl.holds !== undefined ? { holds: String(fl.holds) } : {}), ...(key !== undefined ? { key } : {}) } };
     }
     case "profile":
     case "profiles": {
@@ -312,10 +328,11 @@ export function toCall(argv) {
       return { op: "answer", args: { ...ref, answer, ...(fl.note !== undefined ? { note: String(fl.note) } : {}), ...(key !== undefined ? { key } : {}) } };
     }
     case "status": return { op: "status", args: pos.length ? { agents: pos } : {} };
+    case "team": return { op: "team", args: {} };
     case "tree": return { op: "tree", args: { root: fl.root ?? pos[0] } };
     case "inspect": case "logs": if (!pos[0]) usage(`${cmd} needs an agent id`); return { op: cmd, args: { agent: pos[0], tail: fl.tail } };
     case "cancel": if (!pos[0]) usage("cancel needs an agent id"); return { op: "cancel", args: { agent: pos[0], reason: fl.reason } };
-    case "send": if (pos.length < 2) usage("send <agt|parent> <text>"); return { op: "send", args: { to: pos[0], body: pos.slice(1).join(" "), key } };
+    case "send": if (pos.length < 2) usage("send <agt|parent> <text>"); return { op: "send", args: { to: pos[0], body: pos.slice(1).join(" "), key, ...(fl.skill !== undefined ? { skills: arr(fl.skill).map(String) } : {}) } };
     case "inbox": return { op: "inbox", args: { after: fl.after } };
     case "handoff": if (!fl.task) usage("handoff needs --task"); return { op: "handoff", args: { task: fl.task, profile: fl.profile, context: json(fl.context, "--context") } };
     case "events": return { op: "events", args: { follow: fl.follow === "true", after: fl.after ?? fl["since-seq"], until: fl.until, timeoutMs }, events: true };
@@ -330,7 +347,7 @@ export function toCall(argv) {
       return { op: "title", args: { title: words, ...(agent ? { agent } : {}), ...(fl.run !== undefined ? { run: true } : {}), key } };
     }
     // --handback goes as written: the orchestrator parses and checks it, and says what to fix.
-    case "result": return { op: "result", args: { summary: fl.summary ?? pos.join(" "), artifacts: arr(fl.artifact).map((a) => { const [name, ref] = String(a).split(/=(.*)/s); return { name, ref: ref ?? name }; }), data: json(fl.data, "--data"), ...(fl.handback !== undefined ? { handback: String(fl.handback) } : {}), ...(fl.schema !== undefined ? { schema: String(fl.schema) } : {}) } };
+    case "result": return { op: "result", args: { summary: fl.summary ?? pos.join(" "), artifacts: arr(fl.artifact).map((a) => { const [name, ref] = String(a).split(/=(.*)/s); return { name, ref: ref ?? name }; }), data: json(fl.data, "--data"), ...(fl.handback !== undefined ? { handback: String(fl.handback) } : {}), ...(fl.schema !== undefined ? { schema: String(fl.schema) } : {}), ...(fl.say !== undefined ? { say: String(fl.say) } : {}) } };
     case "task": {
       const action = pos.shift();
       if (action === "add") return { op: "task", args: { action, title: fl.title, data: json(fl.data, "--data"), after: fl.after ? String(fl.after).split(",") : undefined, key } };
@@ -343,6 +360,39 @@ export function toCall(argv) {
       return { op:"task", args:{action, task:pos[0], key, epoch:num("epoch"), data:json(fl.data,"--data"),
         vfy:action === "recover" ? fl.vfy : undefined,leaseMs:num("lease-ms"),brief:fl.brief === undefined ? undefined : fl.brief === "true",next:fl.next,
         since:num("since-seq"),limit:num("limit"),timeoutMs:num("timeout-ms"),wake},wake };
+    }
+    case "evidence": {
+      if (pos.shift() !== "add" || !pos[0] || typeof fl.summary !== "string" || fl.summary === "true") usage('evidence add <file> --summary "<one line: what it shows>"');
+      return { op: "evidence", args: exhibit(pos[0], fl.summary, fl.name) };
+    }
+    case "artifact": {
+      const action = pos.shift() ?? "guide", str = (v) => (typeof v === "string" && v !== "true" ? v : undefined);
+      if (action === "guide" || action === "list") return { op: "artifact", args: { action } };
+      if (action === "make") { if (!pos[0]) usage("artifact make <folder>"); return { op: "artifact", args: { action, files: folder(pos[0]), id: str(fl.id), name: str(fl.name), note: str(fl.note) } }; }
+      if (action === "get") { if (!pos[0] || !pos[1]) usage("artifact get <id> <folder>"); return { op: "artifact", args: { action, id: pos[0] }, saveTo: pos[1] }; }
+      if (action === "connect") { if (!pos[0] || !str(fl.why)) usage('artifact connect <service or key> [--page "<for a key: the page>"] --why "<what for>"'); return { op: "artifact", args: { action, service: pos[0], why: fl.why, page: str(fl.page), ...(fl.change !== undefined ? { change: true } : {}) } }; }
+      if (action === "share") { if (!pos[0] || !str(fl.why) || (!fl.with && fl.anyone === undefined)) usage('artifact share <id> --with <email>… [--anyone] --why "<what for>"'); return { op: "artifact", args: { action, id: pos[0], with: arr(fl.with).flatMap((p) => String(p).split(",")), ...(fl.anyone !== undefined ? { anyone: true } : {}), why: fl.why } }; }
+      if (action === "limit") { if (!pos[0] || !pos[1] || !str(fl.rule) || !str(fl.why)) usage('artifact limit <id> <action> --rule yes|ask|no [--for <email>…] --why "<what for>"'); return { op: "artifact", args: { action, id: pos[0], name: pos[1], rule: fl.rule, with: arr(fl.for).flatMap((p) => String(p).split(",")), why: fl.why } }; }
+      if (action === "data") { if (!pos[0]) usage("artifact data <id> [<list>] [--args JSON]"); return { op: "artifact", args: { action, id: pos[0], name: pos[1], input: json(fl.args, "--args") } }; }
+      if (action === "read") { if (!pos[0]) usage("artifact read <service> [tool] [--args JSON]"); return { op: "artifact", args: { action, service: pos[0], tool: pos[1], input: json(fl.args, "--args") } }; }
+      if (action === "use") { if (!pos[0] || !pos[1]) usage("artifact use <id> <name> [--args JSON]"); return { op: "artifact", args: { action, id: pos[0], name: pos[1], input: json(fl.args, "--args") } }; }
+      return usage("artifact guide|make|get|list|data|share|limit|connect|read|use");
+    }
+    case "vault": {
+      const action = pos.shift() ?? "guide", str = (v) => (typeof v === "string" && v !== "true" ? v : undefined);
+      if (action === "guide" || action === "list") return { op: "vault", args: { action } };
+      if (!pos[0]) usage(`vault ${action} needs the key's name`);
+      const about = { action, name: pos[0], sites: arr(fl.site).map(String), does: str(fl.does), command: fl.command !== undefined };
+      if (action === "ask") { if (!str(fl.why)) usage('vault ask <name> --site <host> --does "<what it does>" --why "<what for>"'); return { op: "vault", args: { ...about, why: fl.why, again: fl.again !== undefined } }; }
+      if (action === "save") { if (process.stdin.isTTY) usage("vault save reads the key from standard input"); return { op: "vault", args: { ...about, value: readFileSync(0, "utf8") } }; }
+      if (action === "call") {
+        if (!pos[1]) usage("vault call <name> <url>");
+        const headers = {};
+        for (const h of arr(fl.header)) { const i = String(h).indexOf(":"); if (i < 1) usage(`vault call: --header "Name: value", not ${h}`); headers[String(h).slice(0, i).trim()] = String(h).slice(i + 1).trim(); }
+        return { op: "vault", args: { action, name: pos[0], request: { url: pos[1], method: str(fl.method), headers, body: sent(str(fl.data)), auth: str(fl.auth) } } };
+      }
+      if (action === "run") { if (!rest.length) usage("vault run <name> [--env NAME] -- <command…>"); return { op: "vault", args: { action, name: pos[0], env: str(fl.env), program: rest[0] }, runWith: rest }; }
+      return usage("vault guide|list|call|ask|run|save");
     }
     case "kv": {
       const action = pos.shift();
@@ -392,6 +442,88 @@ export function toCall(argv) {
   return usage(cmd ? `unknown command ${cmd}` : "no command");
 }
 
+/** A file to attach as evidence: text as text, anything else (an image) in base64. */
+const EXHIBIT_MAX = 4 * 1024 * 1024;
+function exhibit(file, summary, name) {
+  let bytes;
+  try { bytes = readFileSync(file); } catch { usage(`evidence: can't read ${file}`); }
+  if (bytes.length > EXHIBIT_MAX) usage(`evidence: ${file} is ${(bytes.length / 1048576).toFixed(1)} MB; at most 4 MB. Attach a smaller one`);
+  let text = null;
+  try { if (!bytes.includes(0)) text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { /* not text */ }
+  const safe = String(name ?? file.split("/").pop()).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(0, 120) || "file";
+  return { name: safe, summary: String(summary).slice(0, 240), mediaType: text === null ? "application/octet-stream" : "text/plain", ...(text === null ? { data: bytes.toString("base64") } : { text }) };
+}
+
+/** The files of an artifact's folder: text as text, a picture in base64. */
+function folder(dir) {
+  let names;
+  try { names = readdirSync(dir, { recursive: true, withFileTypes: true }); } catch { usage(`artifact: can't read the folder ${dir}`); }
+  const files = names.filter((f) => f.isFile()).map((f) => join(f.parentPath ?? f.path, f.name)).map((p) => ({ p, path: p.slice(join(dir, "/").length) })).filter(({ path }) => !path.split("/").some((x) => x.startsWith(".") || x === "node_modules"));
+  if (files.length > 60) usage(`artifact: ${dir} has ${files.length} files: give it a folder of its own`);
+  return files.map(({ p, path }) => {
+    const bytes = readFileSync(p);
+    try { if (!bytes.includes(0)) return { path, text: new TextDecoder("utf-8", { fatal: true }).decode(bytes) }; } catch { /* not text */ }
+    return { path, data: bytes.toString("base64") };
+  });
+}
+function saveFiles(dir, files) {
+  for (const f of files) { const p = join(dir, f.path); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, f.text ?? Buffer.from(f.data, "base64")); }
+  return files.map((f) => f.path);
+}
+
+/** What a request sends: as written, or a file's text. */
+function sent(data) {
+  if (!data?.startsWith("@")) return data;
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(data.slice(1))); } catch { return usage(`vault call: can't read ${data.slice(1)} as text`); }
+}
+/** Run one command with a key in its environment; what it prints comes back without it. The key is in no answer. */
+const PRINTED = 60_000;
+async function runWithKey(args, cmd) {
+  const r = await call("vault", args);
+  if (!r.ok) return r;
+  const { env, value, name } = r.result, b = Buffer.from(value);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env)) return { ok: false, error: { code: "usage", message: `--env ${env} isn't a variable's name` } };
+  const forms = [value, encodeURIComponent(value), JSON.stringify(value).slice(1, -1), b.toString("base64"), b.toString("base64url"), b.toString("hex"), ...value.split("\n").filter((l) => l.trim().length >= 16)].sort((x, y) => y.length - x.length);
+  const clean = (t) => forms.reduce((s, f) => s.replaceAll(f, `[${name} key]`), t);
+  return new Promise((done) => {
+    const out = { stdout: [], stderr: [] }, child = spawn(cmd[0], cmd.slice(1), { env: { ...process.env, [env]: value }, stdio: ["ignore", "pipe", "pipe"] });
+    for (const k of ["stdout", "stderr"]) child[k].on("data", (d) => out[k].push(d));
+    // Cleaned whole, then cut: a cut first could leave half a key at its edge.
+    const said = (k) => { const t = clean(Buffer.concat(out[k]).toString("utf8")); return t.length > PRINTED ? `… ${t.slice(-PRINTED)}` : t; };
+    child.on("error", (e) => done({ ok: false, error: { code: "usage", message: `${cmd[0]} can't be run: ${clean(String(e.message))}` } }));
+    child.on("close", (code, signal) => done({ ok: true, result: { exit: code ?? signal, stdout: said("stdout"), stderr: said("stderr") } }));
+  });
+}
+/** The vault tool's arguments; `run` happens here, on the agent's own machine. */
+async function vaultCall(a) {
+  const { command, ...rest } = a;
+  if (a.action === "save") return { ok: false, error: { code: "usage", message: "save reads the key from standard input: capcomd vault save <name> --site <host> < file" } };
+  if (a.action !== "run") return call("vault", { ...rest, command: command === true || (Array.isArray(command) && command.length > 0) });
+  if (!Array.isArray(command) || !command.length) return { ok: false, error: { code: "usage", message: "run needs command: [program, …arguments]" } };
+  return runWithKey({ action: "run", name: a.name, env: a.env, program: String(command[0]) }, command.map(String));
+}
+
+/** A file a question is about, or its lines (`path:40-60`, `path:12`). */
+function askFile(ref) {
+  const m = /^(.+?):(\d+)(?:-(\d+))?$/.exec(String(ref)), path = m ? m[1] : String(ref);
+  let bytes;
+  try { bytes = readFileSync(path); } catch { usage(`ask: can't read ${path}`); }
+  if (bytes.includes(0)) usage(`ask: ${path} isn't text: attach a picture with evidence add`);
+  const text = bytes.toString("utf8"), from = m ? Number(m[2]) : 1, to = m ? Number(m[3] ?? m[2]) : 0;
+  return { name: String(ref), text: m ? text.split("\n").slice(from - 1, to).join("\n") : text };
+}
+
+/** The ask tool's arguments: each option with where it leads, and its files read. */
+function askArgs(a) {
+  const { files, ...rest } = a;
+  try { return files?.length ? { ...rest, files: [].concat(files).map(askFile) } : rest; } catch (e) { return { ...rest, files: [{ name: String(e.message).slice(0, 280), text: "" }] }; }
+}
+
+/** The evidence tool's arguments; an unreadable file is left for the orchestrator to refuse, so the server keeps running. */
+function exhibitArgs(a) {
+  try { return exhibit(String(a.file ?? ""), String(a.summary ?? ""), a.name); } catch (e) { return { name: "unreadable", summary: String(e.message).slice(0, 240) }; }
+}
+
 /** A wake's time and note: --in 10m (90s, 2h, 1500ms; a bare number is seconds) | --in-ms N | --at ISO, --note "…". */
 function wakeArgs(fl) {
   return { ...(fl.in !== undefined ? { in: String(fl.in) } : {}), ...(fl["in-ms"] !== undefined ? { inMs: Number(fl["in-ms"]) } : {}), ...(fl.at !== undefined ? { at: fl.at } : {}), ...(fl.note !== undefined ? { note: String(fl.note) } : {}) };
@@ -439,14 +571,15 @@ export const HANDBACK_SCHEMA = {
 };
 const str = { type: "string" }, num = { type: "number" }, ids = { type: "array", items: { type: "string" } };
 export const TOOLS = [
-  ["title", "Name your tab: 2-4 lowercase words for what you're working on (e.g. \"login redirect\"). Rename only when your focus really changes. `agent`: one of your children instead; `run: true` (the planner): the run.", S({ title: str, agent: str, run: { type: "boolean" }, key: str }, ["title"])],
-  ["spawn", "Spawn a child agent under you. Set its fan-out with `children` (narrow-only, ≤ your own limits). `title`: its tab's name (2-4 lowercase words). `work`: delegate with an outcome: one plan-v2 task without workers ({task, title, outcomes:[{id, expect, requires?, verify?}], peers?, after?}); the child becomes its only worker, you its owner, and its prompt names the task (a verify without ref verifies the child). work needs a key (refused without one): a retry must reuse it (same key, same child and task).", S({ task: str, title: str, profile: str, key: str, budget: str, check: str, report: { type: "boolean" }, continue: str, contract: { type: "object" }, work: { type: "object" }, children: S({ maxChildren: num, maxDepth: num, maxTotalDescendants: num, allowedChildProfiles: ids, budgetShare: num }) }, ["task"])],
+  ["title", "Name your tab: 2-4 lowercase words for what you're working on (e.g. \"login redirect\"). If you lead the thread its name is given once and stays; a helper renames only when its focus really changes. `agent`: one of your children instead; `run: true` (the planner): the run.", S({ title: str, agent: str, run: { type: "boolean" }, key: str }, ["title"])],
+  ["spawn", "Spawn a child agent under you. Set its fan-out with `children` (narrow-only, ≤ your own limits). `title`: its tab's name (2-4 lowercase words). `work`: delegate with an outcome: one plan-v2 task without workers ({task, title, outcomes:[{id, expect, requires?, verify?}], peers?, after?}); the child becomes its only worker, you its owner, and its prompt names the task (a verify without ref verifies the child). work needs a key (refused without one): a retry must reuse it (same key, same child and task).", S({ task: str, title: str, profile: str, key: str, budget: str, check: str, owns: ids, why: str, skills: ids, report: { type: "boolean" }, continue: str, contract: { type: "object" }, work: { type: "object" }, children: S({ maxChildren: num, maxDepth: num, maxTotalDescendants: num, allowedChildProfiles: ids, budgetShare: num }) }, ["task"])],
   ["await", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until all given children finish; returns their structured results (fenced). wake: true (prefer it) answers at once and wakes you with a message when they have all ended: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
   ["wait_any", "Orchestrators can return interrupted=inbox with done=false. Follow the hint. Wait until any given child finishes. wake: true (prefer it) answers at once and wakes you with a message when one ends: end your turn after it.", S({ agents: ids, timeoutMs: num, wake: { type: "boolean" }, note: str }, ["agents"])],
   ["status", "Status of agents (default: you; to an agent that may spawn the consolidator, the run's lessons too).", S({ agents: ids })],
+  ["team", "Your project's team, as people: each one's name, what they are for, whether they are yours to bring in, and in this run who is free, who is on what, who is stuck and what each finished.", S({})],
   ["tree", "Your subtree with cost/turn rollups and stuck flags.", S({ root: str })],
   ["cancel", "Cancel a descendant and its whole subtree (VMs torn down).", S({ agent: str, reason: str }, ["agent"])],
-  ["send", "Message a descendant or your parent (to: agent id or \"parent\").", S({ to: str, body: str, key: str }, ["to", "body"])],
+  ["send", "Message a descendant, your parent (\"parent\") or a teammate in this thread (their name).", S({ to: str, body: str, key: str, skills: ids }, ["to", "body"])],
   ["inbox", "Read fenced messages. When more=true, read again with the returned after cursor.", S({ after: num })],
   ["handoff", "Hand the rest of your task to a successor child; then stop.", S({ task: str, profile: str, context: { type: "object" } }, ["task"])],
   ["events", "Events in your visible tree after a cursor.", S({ after: num, until: str })],
@@ -460,7 +593,7 @@ export const TOOLS = [
   ["check", "Run the run's checks on a branch's commit as it is (ref: a branch or a child's agent id; default: the run's target, i.e. the combined code after the merges), in a sandbox: the full output and pass/fail (result.pass, result.text, result.checks.output). Merges and reviews nothing; how you know the combined code works without running it yourself. Identical checks of one commit are shared. wake: true answers at once with its id and wakes you with a message when it ends: end your turn after it.", S({ ref: str, check: str, key: str, wake: { type: "boolean" }, note: str })],
   ["job_start", "Run a long command (tests, a build, a server) in the background in your machine. It answers with the result when the command ends within `foregroundMs` (default: your profile's, 60 s), else state \"running\" and a job id: the result then comes to you as a message. `deadline` (\"40m\"): if it still runs then, a message says so, and its result still comes after: one wait, ended by its result (set no separate wake for a job). An agent that can't be woken by a message (Codex) gets no wake: `deadline` then waits in the foreground (at most 90 s), and it reads the job with job_output. `cmd`: a shell line, or argv. `run: true`: the run's job instead, for one that must outlive you (a server kept for review): it runs in a machine of the run's own (the run's environment image, without your checkout or credentials) until the run ends or its `timeoutMs`.", S({ cmd: { anyOf: [str, ids] }, label: str, foregroundMs: num, timeoutMs: num, deadline: str, note: str, run: { type: "boolean" }, key: str }, ["cmd"])],
   ["wake", "Don't wait: be woken instead. Arms a durable wake for you: when the op settles (op: a vfy-/chk-/mrg- id), the agents end (agents; all: every one), events of these types happen (events: e.g. [\"agent.done\"], agent, after: an event seq), one of your jobs ends (job: a job- id; its result is the message, and in/at its deadline, which a new in/at for the same job moves; an agent that can't be woken by a message, such as Codex, reads it with job_output instead), or at a time (in: \"10m\", or at: ISO; at most 6 h out), a message reaches you as your next turn. every: \"30m\" (times: N) books a recurring check-in instead; a missed one is skipped, and one that comes while you are idle starts your next turn. note: what you'll do then. End your turn after it; never poll, sleep or wait in a tool call. list: true lists yours; cancel: a wk- id takes one back.", S({ op: str, agents: ids, all: { type: "boolean" }, events: ids, agent: str, after: num, job: str, in: str, at: str, every: str, times: num, note: str, key: str, list: { type: "boolean" }, cancel: str })],
-  ["ask", "Need a decision you shouldn't guess (a product choice, a limit the docs don't settle)? Ask and stop: the question goes to your parent (the user, at the root) with the answer you recommend (recommend), other options, why you recommend it (why: one line) and what waits on it (holds). End your turn right after: your work is saved, and the answer comes to you as a message that starts your next turn. Never wait for it inside a tool call. Keep it short: ONE question of a sentence or two (at most 1,500 characters), options as short labels (at most 300 each, 5 besides the recommended), why at most 1,200, holds at most 400. A longer ask is refused with the length (never cut short): put a plan or details in your own reply first (it shows in the thread as markdown), then ask about them.", S({ question: str, recommend: str, options: ids, why: str, holds: str, key: str }, ["question", "recommend"])],
+  ["ask", "Need a decision you shouldn't guess (a product choice, a limit the docs don't settle)? Ask and stop: the question goes to your parent (the user, at the root) with the answer you recommend (recommend), other options, what you found (why: a line or two) and what waits on it (holds). Whoever answers hasn't read your work: write each answer as `label :: where it leads` (\"Adyen :: Needs a new account\"), and name in files the lines you decided from (`src/payments.ts:40-60`, at most 3). End your turn right after: your work is saved, and the answer comes to you as a message that starts your next turn. Never wait for it inside a tool call. Keep it short: ONE question of a sentence or two (at most 1,500 characters), options as short labels (at most 300 each, 5 besides the recommended), why at most 1,200, holds at most 400. A longer ask is refused with the length (never cut short): put a plan or details in your own reply first (it shows in the thread as markdown), then ask about them.", S({ question: str, recommend: str, options: ids, why: str, holds: str, files: ids, key: str }, ["question", "recommend", "why"])],
   ["profile_propose", "You can't write a profile. When none of the profiles you may spawn fits the work, propose one to the user: its `name`, the profile it `extends`, its `values` (field id → value, as the profiles' rows name them: harness.model, harness.effort, tools.allowed as a JSON list, limits.maxTurns, sandbox.egress, children.allowSpawn), its `persona` (its SOUL.md: who it is and how it works), `why` none fits (one line) and what waits on it (`holds`). `place`: project (default) or user (all projects). Only the user decides it, never an agent: end your turn right after; their decision comes as a message that starts your next turn (created: spawn it then; declined, with their note). At most a few per run.", S({ name: str, extends: str, values: { type: "object", additionalProperties: { type: ["string", "null"] } }, persona: str, why: str, holds: str, place: { type: "string", enum: ["project", "user"] }, key: str }, ["name"])],
   ["answer", "Answer a question one of your agents asked (question: its qst- id, or agent: the agent that asked): answer in your words (with note: why), recommended: true takes its recommendation, up: true passes it to your parent (the user, at the root) when it isn't yours to decide. The asker continues with the answer. A person's answer wins over yours.", S({ question: str, agent: str, answer: str, recommended: { type: "boolean" }, note: str, up: { type: "boolean" }, key: str })],
   ["job_output", "The output of one of your background jobs so far (or its result once it ended).", S({ job: str, tail: num }, ["job"])],
@@ -468,8 +601,11 @@ export const TOOLS = [
   ["job_kill", "Stop one of your background jobs (SIGTERM, then SIGKILL after 5 s).", S({ job: str, reason: str }, ["job"])],
   ["inspect", "Everything about one agent: record, children, awaits, VM, logs, events.", S({ agent: str, tail: num }, ["agent"])],
   ["logs", "Tail an agent's logs (fenced).", S({ agent: str, tail: num }, ["agent"])],
+  ["artifact", "Make something the person opens and uses beside the chat (a page, a dashboard, a small tool), with live data if it needs it. It isn't a change to the project. action: guide (read it first: what to write), make (files: [{path, text}]; id to change one, note: what changed), get (id: its files), list, connect (service, why: asks the person to let the project read it; end your turn when it answers `asked`), share (id, with: emails, or anyone: true, why: asks the person to share it; end your turn), limit (id, name: one of its actions, rule: yes, ask or no, with: emails or nobody for everybody, why: asks the person to set who may do it in a shared one; end your turn), data (id: its lists and who did what; with name and input {where, search, sort, limit, skip}: the rows of one), read (service: what can be read; with tool and input: tries it), use (id, name, input: runs one of its views or actions). To use a key the person saved: connect (service: the key's name, page: the page's name or id, why, change: true when it must change things there and not only read) and read (service: the key's name, tool: the full address, input: {auth, headers}).", S({ action: str, page: str, files: { type: "array", items: S({ path: str, text: str }, ["path", "text"]) }, id: str, name: str, note: str, service: str, why: str, with: { type: "array", items: str }, anyone: { type: "boolean" }, rule: str, change: { type: "boolean" }, tool: str, input: { type: "object" } }, ["action"])],
+  ["vault", "Use the person's keys (an API key, a token) by name, without seeing them. Never ask for a key in a message. action: guide (read it first), list (the keys this project may use), call (name, request: {url, method, headers, body, auth}: capcomd sends it with the key and gives you the answer), ask (name, sites, does, why: the person gets a card to paste it in; end your turn when it answers `asked`; command: true when a command-line tool must read the key itself; again: true when the service refused it), run (name, command: [program, …arguments], env: only for keys asked for with command). To keep a key you created, run `capcomd vault save` with the key on standard input, never as an argument here.", S({ action: str, name: str, request: S({ url: str, method: str, headers: { type: "object" }, body: str, auth: str }), sites: { type: "array", items: str }, does: str, why: str, again: { type: "boolean" }, command: { anyOf: [{ type: "boolean" }, { type: "array", items: str }] }, env: str }, ["action"])],
+  ["evidence", "Attach a file that proves your work: a screenshot of what you changed, a log. The person sees an image itself, on your task. file: its path; summary: one line, what it shows. At most 4 MB.", S({ file: str, summary: str, name: str }, ["file", "summary"])],
   ["heartbeat", "Report progress (keeps you from being flagged stuck).", S({ note: str })],
-  ["result", "Declare your result before you exit: your typed hand-back (`handback`, handback@1: checked before it is recorded; a payload that doesn't fit is refused with what to fix) or a `summary` in prose; artifacts, data.", S({ handback: HANDBACK_SCHEMA, schema: str, summary: str, artifacts: { type: "array", items: S({ name: str, ref: str }) }, data: {} })],
+  ["result", "Declare your result before you exit: your typed hand-back (`handback`, handback@1: checked before it is recorded; a payload that doesn't fit is refused with what to fix) or a `summary` in prose; say: your message in the team's thread, one to three sentences; artifacts, data.", S({ handback: HANDBACK_SCHEMA, schema: str, summary: str, say: str, artifacts: { type: "array", items: S({ name: str, ref: str }) }, data: {} })],
 ].map(([name, description, inputSchema]) => ({ name: `capcomd_${name}`, description, inputSchema }));
 
 /** A tool's op: capcomd_wait_any → wait-any, capcomd_job_start → job.start, capcomd_profile_propose → profile.propose. */
@@ -502,11 +638,11 @@ async function mcp() {
       else if (m.method === "tools/call") {
         const name = toolOp(String(m.params?.name ?? ""));
         const a0 = m.params?.arguments ?? {};
-        const args = name === "fetch" ? { refs: [].concat(a0.branches ?? []), dir: checkout() } : name === "job.start" ? { ...a0, ...jobStartArgs() } : a0;
+        const args = name === "fetch" ? { refs: [].concat(a0.branches ?? []), dir: checkout() } : name === "job.start" ? { ...a0, ...jobStartArgs() } : name === "evidence" ? exhibitArgs(a0) : name === "ask" ? askArgs(a0) : a0;
         const r = name === "merge" ? await mergeCall(args)
           : name === "job.kill" ? dropJobWakes(await call(name, args), a0.job)
           : name === "wake" || name === "job.start" || a0.wake === true ? noteWake(await call(name, name === "verify" ? { ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` } : args))
-          : name === "await" || name === "wait-any" ? await awaitLoop(name, args) : name === "verify" ? await verifyLoop({ ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }) : name === "check" ? await checkLoop(args) : await call(name, args);
+          : name === "await" || name === "wait-any" ? await awaitLoop(name, args) : name === "verify" ? await verifyLoop({ ...args, key: args.key ?? `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` }) : name === "check" ? await checkLoop(args) : name === "vault" ? await vaultCall(args) : await call(name, args);
         send({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: JSON.stringify(r.ok ? r.result : r.error) }], isError: !r.ok } });
       } else if (m.method === "ping") send({ jsonrpc: "2.0", id: m.id, result: {} });
       else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `unknown method ${m.method}` } });
@@ -525,6 +661,8 @@ async function main() {
   else if (c.op === "merge") r = await mergeCall(c.args);
   else if (c.wake) r = noteWake(await call(c.op, c.args));
   else if (c.killJob) r = dropJobWakes(await call(c.op, c.args), c.killJob);
+  else if (c.runWith) r = await runWithKey(c.args, c.runWith);
+  else if (c.saveTo) { r = await call(c.op, c.args); if (r.ok) r = { ok: true, result: { ...r.result, files: saveFiles(c.saveTo, r.result.files), folder: c.saveTo } }; }
   else r = c.loop ? await awaitLoop(c.op, c.args) : c.verifyLoop ? await verifyLoop(c.args) : c.checkLoop ? await checkLoop(c.args) : await call(c.op, c.args);
   console.log(JSON.stringify(r.ok ? { ok: true, ...(r.result && typeof r.result === "object" ? r.result : { result: r.result }) } : { ok: false, error: r.error }));
   return exitFor(r);

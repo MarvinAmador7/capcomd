@@ -259,6 +259,7 @@ export function kernelTools(): KernelTool[] {
       profile: z.string().optional().describe("Agent profile (capcomd_profiles); default: the default profile"),
       budget: z.string().optional().describe(`This agent's share, e.g. "usd=1,turns=40,wallSeconds=900". A unit you leave out reserves the profile's own cap (maxTurns, timeoutMs, maxBudgetUsd) if it sets one, else nothing: the agent's spend is metered as it works and counts against your budget and the run's, and it is stopped when one runs out. Name a unit to give a child its own cap. Omit it in a run without a budget: the agent works until done`),
       check: z.string().optional().describe("One of the run's check names (capcomd_setup gates.checks)"),
+      owns: z.array(z.string().min(1)).max(40).optional().describe("The files it may change, as paths or globs (e.g. src/checkout/**), its tests included; its verify says which changes fell outside them"),
       report: z.boolean().optional().describe("Read-only work whose answer is its result; nothing is pushed. A profile whose capcomd_profiles canReport is false refuses it (reason report_not_allowed)"),
       continue: z.string().optional().describe("A finished agent whose work this one continues from (its branch, else its last checkpoint), e.g. one stopped at a limit"),
       children: z.record(z.string(), z.unknown()).optional().describe("Fan-out it may use (narrow-only): maxChildren, maxDepth, maxTotalDescendants, allowedChildProfiles, budgetShare. To delegate a part with sub-parts, spawn a profile that can spawn (capcomd_profiles canLead, e.g. lead) with children: {maxChildren: N, maxDepth: 1}: it spawns its helpers and verifies and merges their work. Fan-out for a profile that can't spawn (e.g. worker) would have no effect, so it is refused (reason cannot_spawn); {maxChildren: 0} is accepted and changes nothing"),
@@ -287,7 +288,7 @@ export function kernelTools(): KernelTool[] {
 
   register("capcomd_title", {
     title: "Name an agent",
-    description: "Name an agent's tab (what the desktop and menu bar apps call it): 1-4 lowercase words for what it works on, at most 32 characters, e.g. \"login redirect\". Agents name themselves once they understand their task, so you rarely need this. The agent's own later renames replace yours; a title the user gave in the apps stays until they clear it (the call then says shown: false).",
+    description: "Name an agent's tab (what the desktop and menu bar apps call it): 1-4 lowercase words for what it works on, at most 32 characters, e.g. \"login redirect\". Agents name themselves once they understand their task, so you rarely need this. A helper's own later renames replace yours; a thread's leader names itself once, and that name stays; a title the user gave in the apps stays until they clear it (the call then says shown: false).",
     inputSchema: { runId: run, agentId: z.string().min(1), title: z.string().min(1), key, project }, annotations: WRITE,
   }, routed("capcomd_title", (a) => D.title(a)));
 

@@ -2,7 +2,7 @@
 // state only (the login and env ledgers of each sandbox, the env build marker, the service definition and, at most once
 // every few seconds and for at most a second, launchctl/systemctl). Never a credential value: `how` and `detail` are
 // written here from what kind of login it is, not from what the ledger holds.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { providerKind } from "../profiles";
 import { BUILTIN_AGENTS } from "../plugins/agents";
@@ -28,7 +28,7 @@ const API_HOST = (provider: (typeof PROVIDERS)[number]) => BUILTIN_AGENTS.find((
 
 export interface LoginState { provider: LoginProvider; sandbox: SettingsSandbox; loggedIn: boolean; how: "plan" | "api_key" | null; detail: string | null; hostBound: boolean; boundTo: string | null; command: string }
 export interface EnvironmentState { sandbox: SettingsSandbox; status: "ready" | "missing" | "building" | "failed"; name: string | null; versions: Record<string, string>; builtAt: string | null; command: string }
-export interface ServiceState { installed: boolean; loaded: boolean; installCommand: string; uninstallCommand: string }
+export interface ServiceState { installed: boolean; loaded: boolean; atLogin?: boolean; installCommand: string; uninstallCommand: string }
 
 /**
  * GET /v1/logins: who each AI's agents log in as, in each sandbox (plan logins are per sandbox: its auth ledger). A plan
@@ -120,6 +120,13 @@ export const askLoaded: LoadedProbe = (platform) => platform === "darwin"
 	? exitsZero(["launchctl", "print", `gui/${process.getuid?.() ?? ""}/${LABEL}`])
 	: platform === "linux" ? exitsZero(["systemctl", "--user", "is-active", "--quiet", UNIT]) : Promise.resolve(false);
 
+/** Whether the installed definition starts it at login (`capcomd service install --no-login` leaves that out). */
+function startsAtLogin(platform: NodeJS.Platform, path: string): boolean {
+	let body = "";
+	try { body = readFileSync(path, "utf8"); } catch { return false; }
+	return platform === "darwin" ? /<key>RunAtLoad<\/key>\s*<true\/>/.test(body) : /^WantedBy=/m.test(body);
+}
+
 /** GET /v1/service. `home`, `platform` and `probe` are for tests (the real service is never touched there). */
 export async function serviceState(o: { home?: string; platform?: NodeJS.Platform; probe?: LoadedProbe } = {}): Promise<ServiceState> {
 	const platform = o.platform ?? process.platform;
@@ -132,5 +139,5 @@ export async function serviceState(o: { home?: string; platform?: NodeJS.Platfor
 			loadedCache = { key, at: Date.now(), result: (o.probe ?? askLoaded)(platform).catch(() => false) };
 		loaded = await loadedCache.result;
 	}
-	return { installed, loaded, installCommand: "capcomd service install", uninstallCommand: "capcomd service uninstall" };
+	return { installed, loaded, ...(installed ? { atLogin: startsAtLogin(platform, path!) } : {}), installCommand: "capcomd service install", uninstallCommand: "capcomd service uninstall" };
 }

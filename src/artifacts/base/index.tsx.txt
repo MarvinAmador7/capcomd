@@ -1,0 +1,13 @@
+import { createFileRoute } from '@tanstack/react-router'
+import Page from '@artifact/page'
+import { call } from '../sdk/call'
+// A refresh that gets no answer leaves the page as it was.
+let last: any
+export const Route = createFileRoute('/')({
+  loader: async () => {
+    if (typeof window === 'undefined') return call({ data: { name: '@views' } })
+    try { return await call({ data: { name: '@views' } }) } catch (e) { if (last) return last; throw e }
+  },
+  component: () => { const now = Route.useLoaderData(); if (typeof window !== 'undefined') last = now; return <Page /> },
+  errorComponent: () => <main style={{ font: '15px system-ui', padding: 32 }}>This page couldn’t be drawn.</main>,
+})

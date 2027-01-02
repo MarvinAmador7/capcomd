@@ -1,0 +1,3 @@
+// What an app finds when it runs here instead of on the Mac: its only way out is the keeper.
+import { env } from 'cloudflare:workers'
+globalThis.fetch = (a, o) => env.KEEPER.fetch(new Request(a, { ...o, redirect: 'manual' }))

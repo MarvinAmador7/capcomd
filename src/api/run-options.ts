@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { agentModel } from "../agents/config";
-import { credentialReady, DEFAULT_PLANNER, DRIVER_LABEL, DRIVERS, plannerDriver, plannerProfile } from "../agents/run-driver";
+import { credentialReady, DEFAULT_PLANNER, DRIVER_LABEL, DRIVERS, plannerDriver, plannerProfile, type Driver } from "../agents/run-driver";
 import { profileFor } from "../auth/profiles";
 import { bootSnapshot, EnvironmentProblem } from "../env/resolve";
 import { lifecycleCheck } from "../plugins/lifecycle";
@@ -27,7 +27,7 @@ export type RunSandbox = ListedProvider;
 export const SANDBOX_LABEL: Record<RunSandbox, string> = PROVIDER_LABEL;
 
 export interface DriverFit { available: boolean; reason: string | null }
-export interface DriverOption { provider: "claude" | "codex"; label: string; model: string | null; models: HarnessModel[]; efforts: string[]; effort: string | null; available: boolean; reason: string | null; default: boolean; sandboxes: Record<RunSandbox, DriverFit> }
+export interface DriverOption { provider: Driver; label: string; model: string | null; models: HarnessModel[]; efforts: string[]; effort: string | null; available: boolean; reason: string | null; default: boolean; sandboxes: Record<RunSandbox, DriverFit> }
 export interface SandboxOption { name: RunSandbox; label: string; available: boolean; reason: string | null; default: boolean }
 export interface PlannerOption { name: string; title: string | null; provider: string; model: string | null; default: boolean; available: boolean; reason: string | null }
 export interface RunOptionsBody { drivers: DriverOption[]; sandboxes: SandboxOption[]; planners: PlannerOption[] }
@@ -115,7 +115,7 @@ export async function sandboxAvailable(name: RunSandbox, source: Env = process.e
  * (src/providers/registry.ts providerStateFile), so the planner's check runs as that sandbox sees it, then the env
  * snapshot a real agent there boots from. Local files only. Whether the sandbox itself is up is sandboxAvailable.
  */
-export function driverFit(provider: "claude" | "codex", name: RunSandbox, source: Env = process.env): DriverFit {
+export function driverFit(provider: Driver, name: RunSandbox, source: Env = process.env): DriverFit {
 	const s = withSandbox(source, name);
 	const where = { name, label: SANDBOX_LABEL[name] };
 	let d: ReturnType<typeof plannerDriver>;
@@ -201,16 +201,18 @@ export async function runOptionsFor(repo: string | undefined, base: Env = proces
 /** GET /v1/run-options. Both drivers and both sandboxes, always, in that order. */
 export async function runOptions(source: Env = process.env, ask?: Parameters<typeof dockerReachable>[1]): Promise<RunOptionsBody> {
 	const current = await defaultSandbox(source, ask);
-	const sandboxes =await Promise.all(RUN_SANDBOXES.map(async (name): Promise<SandboxOption> => ({ name, label: SANDBOX_LABEL[name], ...(await sandboxAvailable(name, source, ask)), default: current === name })));
+	// This Mac as the default place: its agents use the user's own CLI logins, not capcomd's, so the check runs as there.
+	const here = current === "host" ? withSandbox(source, "host") : source;
+	const sandboxes = await Promise.all(RUN_SANDBOXES.map(async (name): Promise<SandboxOption> => ({ name, label: SANDBOX_LABEL[name], ...(await sandboxAvailable(name, source, ask)), default: current === name })));
 	// The daemon's default planner profile: its provider is the default driver.
 	const planner = plannerProfile(undefined, source);
 	let defaultProvider: string | null = null;
 	try { if (planner) defaultProvider = readProfiles(agentsFilePath(source), source).agents[planner]?.provider ?? null; } catch { /* unreadable agents file: no default */ }
 	const drivers = DRIVERS.map((provider): DriverOption => {
 		let d: ReturnType<typeof plannerDriver>;
-		try { d = plannerDriver(provider, undefined, source); } catch (e) { d = { ok: false, code: "planner", reason: (e as Error).message, model: null, defaultEffort: providerDefaultEffort(provider) }; }
+		try { d = plannerDriver(provider, undefined, here); } catch (e) { d = { ok: false, code: "planner", reason: (e as Error).message, model: null, defaultEffort: providerDefaultEffort(provider) }; }
 		const sandboxes = Object.fromEntries(RUN_SANDBOXES.map((n) => [n, driverFit(provider, n, source)])) as Record<RunSandbox, DriverFit>;
 		return { provider, label: DRIVER_LABEL[provider], model: d.model, models: harnessModels(provider, source), efforts: [...providerEfforts(provider)], effort: d.defaultEffort, available: d.ok, reason: d.ok ? null : d.reason, default: defaultProvider === provider, sandboxes };
 	});
-	return { drivers, sandboxes, planners: await plannerOptions(source) };
+	return { drivers, sandboxes, planners: await plannerOptions(here) };
 }

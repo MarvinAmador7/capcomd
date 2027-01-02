@@ -87,6 +87,8 @@ export async function startDetachedRun(input: CreateRunInput & { runId: string }
 	if (input.profile && input.effort) throw new CreateRunError("profile and effort can't be combined: effort is the planner agent's (the driver's), and profile runs one agent of that profile, with no planner");
 	if (input.profile && input.model) throw new CreateRunError("profile and model can't be combined: model is the planner agent's (the driver's), and profile runs one agent of that profile, with no planner");
 	if (input.profile && input.planner) throw new CreateRunError("profile and planner can't be combined: planner runs a planner agent, which picks its own workers; send one of them", "planner");
+	if (input.profile && input.tag?.length) throw new CreateRunError("profile and tag can't be combined: profile runs that one agent, with no planner", "tag");
+	if (input.profile && input.fork) throw new CreateRunError("profile and fork can't be combined: a fork starts a planner with the other conversation, and profile runs one agent with no planner", "fork");
 	const ctx = launchContext(input.repo, o.env ?? process.env, o.cwd ?? process.cwd(), { ...(input.sandbox ? { sandbox: input.sandbox } : {}) });
 	if (input.sandbox) {
 		const s = await (o.sandboxCheck ?? sandboxAvailable)(input.sandbox, ctx.env);
@@ -98,10 +100,12 @@ export async function startDetachedRun(input: CreateRunInput & { runId: string }
 	if (off) throw new CreateRunError(`${off.message}. ${off.hint}`);
 	const [cmd, ...args] = selfArgv("run", "--detach", "--json", "--run-id", input.runId,
 		...(input.targetBranch ? [`--target-branch=${input.targetBranch}`] : []), ...(input.profile ? [`--profile=${input.profile}`] : []), ...(input.planner ? [`--planner=${input.planner}`] : []),
-		...(input.driver ? [`--planner-provider=${input.driver}`] : []), ...(input.effort ? [`--planner-effort=${input.effort}`] : []), ...(input.model ? [`--planner-model=${input.model}`] : []), ...(input.sandbox ? [`--sandbox=${input.sandbox}`] : []),
+		...(input.driver ? [`--planner-provider=${input.driver}`] : []), ...(input.effort ? [`--planner-effort=${input.effort}`] : []), ...(input.model ? [`--planner-model=${input.model}`] : []), ...(input.tag ?? []).map((x) => `--tag=${x}`), ...(input.files ?? []).map((f) => `--file=${f.id}`), ...(input.skills ?? []).map((s) => `--skill=${s}`), ...(input.fork ? [`--fork=${input.fork.runId}${input.fork.agentId ? `/${input.fork.agentId}` : ""}`] : []), ...(input.sandbox ? [`--sandbox=${input.sandbox}`] : []),
 		...(input.base !== undefined ? [`--base=${input.base}`] : []), ...(input.goalBranch === false ? ["--no-goal-branch"] : input.goalBranch !== undefined ? [`--goal-branch=${input.goalBranch}`] : []),
 		...(input.plugins ? (await import("../plugins/run-config")).pluginConfigFlags(input.plugins) : []), "--", input.goal);
-	const child = (o.spawn ?? spawn)(cmd!, args, { cwd: ctx.cwd, env: ctx.env as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
+	const G = await import("../merge/goal");
+	const known = G.recentBranches(ctx.repo);
+	const child = (o.spawn ?? spawn)(cmd!, args, { cwd: ctx.cwd, env: { ...ctx.env, ...(known ? { CAPCOMD_RUN_BRANCHES: JSON.stringify(known) } : {}) } as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] });
 	let stdout = "", stderr = "";
 	child.stdout!.on("data", (b) => { stdout += b; });
 	child.stderr!.on("data", (b) => { stderr += b; });
@@ -113,11 +117,20 @@ export async function startDetachedRun(input: CreateRunInput & { runId: string }
 	});
 	let j: any = null;
 	try { j = JSON.parse(stdout.trim().split("\n").pop() ?? ""); } catch { /* not JSON: reported below */ }
+	if (known) {
+		// The next run of this project mustn't pick the branch this one is about to make; then the list as it is.
+		if (typeof j?.goalBranch === "string") G.rememberBranches(ctx.repo, { ...known, branches: [...known.branches, j.goalBranch] });
+		void (async () => {
+			const merge = loadMergeConfig(ctx.env);
+			const l = await G.listBranches({ remote: ctx.repo, merge, cwd: ctx.cwd });
+			G.rememberBranches(ctx.repo, { ...l, branches: [...new Set([...l.branches, ...(typeof j?.goalBranch === "string" ? [j.goalBranch] : [])])] });
+		})().catch(() => {});
+	}
 	if (code === 0 && j?.ok && j.runId === input.runId) return { repo: ctx.repo, log: typeof j.log === "string" ? j.log : null };
 	const e = j?.error as { code?: string; message?: string; hint?: string; reason?: string } | undefined;
 	// A refusal about the base or the goal branch names the body field it's about (the setup screen shows it there).
 	// A refusal of the chosen planner (it can't plan, its login, its trust) names it (capability runs.planner).
-	const field = e?.reason === "base" || e?.reason === "goalBranch" ? e.reason : input.planner && e?.message?.includes(`profile ${input.planner} `) ? "planner" : undefined;
+	const field = e?.reason === "base" || e?.reason === "goalBranch" || e?.reason === "fork" ? e.reason : input.planner && e?.message?.includes(`profile ${input.planner} `) ? "planner" : undefined;
 	if (e?.code && REFUSALS.has(e.code)) throw new CreateRunError(`${e.message ?? "capcomd run refused the run"}${e.hint && !e.hint.includes("--help") ? ` ${e.hint}` : ""}`, field);
 	throw new Error(`capcomd run failed to start the run (exit ${code}): ${(e?.message ?? (stderr.trim() || stdout.trim())).slice(-500)}`);
 }

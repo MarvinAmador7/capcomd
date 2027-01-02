@@ -129,6 +129,8 @@ export interface AgentCommandCtx {
   appendSystemFile?: string;
   dir: string;
   cfg: AgentConfig;
+  /** The CLI runs as the user on their own machine (This Mac): it leaves their settings and shell profile as they are. */
+  onHost?: boolean;
   capcomd?: { cli: string; mcpConfig: string };
   /** The profile's MCP servers (ADR-024 `tools.mcp`), which the CLI starts in the sandbox: `config` is a file holding
    *  them and capcomd's own (when `capcomd` is set) as `{mcpServers: {<name>: {command, args}}}`; `servers` is the list,
@@ -167,7 +169,11 @@ export interface AgentSession {
 
 /** `commands` (optional, §16.4): the foreground shell commands the event starts (`started`, by the CLI's call id) and
  *  the calls it ends (`ended`), so the kernel knows while the agent waits on one. */
-export interface AgentEvent { type: string; subtype?: string; tool?: string; text?: string; calls?: string[]; results?: Array<{ call: string; error?: string }>; commands?: { started?: string[]; ended?: string[] }; raw: Record<string, unknown> }
+export interface AgentEvent { type: string; subtype?: string; tool?: string; text?: string; calls?: string[]; results?: Array<{ call: string; error?: string }>; commands?: { started?: string[]; ended?: string[] }; ask?: AgentAsk; raw: Record<string, unknown> }
+/** `ask` (optional): the CLI's own tool asked the user something. The kernel records it as the agent's question, as
+ *  `capcomd ask` does: the agent stops, and the answer comes to it as its next message. `id`: the CLI's id for the call.
+ *  A question without `options` wants the user's words. */
+export interface AgentAsk { id: string; questions: Array<{ question: string; options: Array<{ label: string; leads?: string }> }> }
 /** One run's accumulated state. The kernel keeps the same object for the whole run, so a provider may keep fields of
  *  its own on it between `parse` calls (Claude Code's per-message usage, its tool-use ids). */
 export interface AgentRunState {

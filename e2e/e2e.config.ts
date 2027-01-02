@@ -6,7 +6,6 @@ import type { E2EConfig } from 'e2e';
 import { desktop } from '@e2e-dev/desktop';
 import { ACCENTS, launchArguments } from './desktop/harness/launch.ts';
 import { readState } from './desktop/harness/state.ts';
-import { deskControlDir } from './desktop/harness/paths.ts';
 
 const state = readState();
 if (!state) throw new Error('no desktop e2e session: run `bun run e2e:desktop up` first (see e2e/README.md)');
@@ -16,7 +15,7 @@ const target = (name: string, extra: Record<string, string | number> = {}) => ({
   name,
   // Default logical input only: keys and typing go to the app's own event queue, never the real keyboard or pointer.
   engine: desktop(),
-  app: { appPath: state.bundlePath, launchArguments: launchArguments({ ...state, deskControl: deskControlDir(state.sessionDir) }, extra) },
+  app: { appPath: state.bundlePath, launchArguments: launchArguments(state, extra) },
 });
 
 export default {

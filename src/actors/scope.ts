@@ -1,3 +1,7 @@
+import { withFiles, type SentFile } from "../files/store";
+import type { AskedPart } from "../../packages/agent-thread/src/ask";
+import { modelNote } from "../config/models";
+import { notingChanges, runChanged } from "./revision";
 import { dispatchBoard } from "./board-wakes";
 import { countBoard } from "./board-metrics";
 import { decisionKey } from "./board-transfer";
@@ -14,6 +18,7 @@ import { dottedType } from "../api/envelope";
 import { eventTypeOwner } from "../../packages/plugin/src/event-type";
 import { attach, inlineOrAttach } from "../api/inline-cap";
 import { workspaceOf, type AgentWorkspace } from "../api/workspace";
+import type { FeedRow } from "../api/feed";
 import { PROFILE_WORK_MAX, workResult, type WorkRow } from "../api/profile-work";
 import { RUN_REPO_KV } from "../merge/run-config";
 import { sameHold, type PluginHold } from "../merge/types";
@@ -29,7 +34,7 @@ import { agentWorkflowOn } from "../utils/agent-workflow-flag";
 import { changedHooks, tellCreated, tellWorked } from "../plugins/changes";
 import { hooks, principalOf } from "../plugins/hooks";
 import { verdictSummary } from "../plugins/gate-reviewer/review";
-import { HANDBACK, REVIEW_VERDICT } from "../schemas/builtin";
+import { HANDBACK, REVIEW_VERDICT, REVIEW_VERDICT_2 } from "../schemas/builtin";
 
 /**
  * ADR-022: tell connected awaiters that agents changed (status, notice), so they look again instead of polling. (With
@@ -65,7 +70,7 @@ import { applyTitle, normalizeTitle, renameRefusal, shownTitle, type TitleBy, ty
 import { blockers, casOk, claimable, DEFAULT_KV_MAX_BYTES, fence, findCycle, pickNext, valueBytes, type BoardTask } from "../primitives/board";
 import { fitJobRecord } from "../jobs/record";
 import { IMPLICIT_NOTE, WAKES_SQL, jobFilterText, WAKE_MAX_MS, alreadySatisfied, armedData, cancelWake, fireSlot, fireWake, holdIn, matchWakes, parseFilter, recurring, wakeRow, wokenIn, type AddEvent, type WakeRow } from "./wakes";
-import { ASK_LIMITS, PROPOSAL_OPTIONS, QUESTIONS_SQL, QUESTION_PROPOSAL_COLUMNS, answerMessage, proposalMessage, proposalQuestion, type StoredProposal, askedState, askedData, isPerson, openQuestion, parseAsk, parseWhyHolds, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
+import { parseOwn, ASK_LIMITS, PROPOSAL_OPTIONS, QUESTIONS_SQL, QUESTION_PROPOSAL_COLUMNS, answerMessage, proposalMessage, proposalQuestion, type StoredProposal, askedState, askedData, heldUp, isPerson, openQuestion, type QuestionFile, parseAsk, parseWhyHolds, questionItem, questionMessage, questionRow, recordAnswer, withdrawQuestions, type AddEvent as QuestionEvent, type AskedState, type QuestionRow } from "./questions";
 
 function rowToTask(r: any): BoardTask & { key: string | null; createdAt: number; updatedAt: number } {
   return {
@@ -151,14 +156,14 @@ function itemRow(r: any) {
 /**
  * A finished child's hand-back card for its parent's thread. A reviewer declares no summary (its final message is its
  * verdict): its card is the verdict, `{"passed", "reasons"}` on its result, never a bare "Finished.". A typed hand-back
- * (ADR-026 §7, `result.typed`) goes on the card as its fields: handback@1 as `child.handback`, review-verdict@1's
+ * (ADR-026 §7, `result.typed`) goes on the card as its fields: handback@1 as `child.handback`, review-verdict's
  * findings on the verdict.
  */
-export function handoffOf(parent: string, child: string, status: string, result: Record<string, unknown>, epoch = 1): ItemDraft {
+export function handoffOf(parent: string, child: string, status: string, result: Record<string, unknown>, epoch = 1, replyTo: string | null = parent): ItemDraft {
   const s = (x: unknown) => (typeof x === "string" ? x : "");
   const typed = result.typed && typeof result.typed === "object" ? (result.typed as { schema?: unknown; value?: any }) : null;
   const v = result.verdict as { passed?: unknown; reasons?: unknown } | null | undefined;
-  const findings = typed?.schema === REVIEW_VERDICT && Array.isArray(typed.value?.findings) ? { findings: typed.value.findings as unknown[] } : {};
+  const findings = (typed?.schema === REVIEW_VERDICT || typed?.schema === REVIEW_VERDICT_2) && Array.isArray(typed.value?.findings) ? { findings: typed.value.findings as unknown[] } : {};
   const verdict = v && typeof v === "object" && typeof v.passed === "boolean"
     ? { passed: v.passed, reasons: Array.isArray(v.reasons) ? v.reasons.filter((r): r is string => typeof r === "string") : [], ...findings } : null;
   // A reviewer that ended without a verdict says so (its gate fails closed on it).
@@ -168,7 +173,7 @@ export function handoffOf(parent: string, child: string, status: string, result:
   const summary = declared || s(result.report) || s(result.error) || (verdict ? "" : fallback);
   const artifacts = Array.isArray(result.artifacts) ? result.artifacts.filter((a: any) => a && typeof a.ref === "string").map((a: any) => ({ name: s(a.name), ref: s(a.ref) })) : [];
   const handback = typed?.schema === HANDBACK ? typed.value : null;
-  return handoffDraft({ id: perEpoch(`itm-${parent}-handoff-${child}`, epoch), at: Date.now(), child: { agentId: child, status }, summary, verdict, handback, artifacts });
+  return handoffDraft({ id: perEpoch(`itm-${parent}-handoff-${child}`, epoch), at: Date.now(), child: { agentId: child, status, ...(replyTo ? { replyTo } : {}), ...(s(result.say).trim() ? { say: s(result.say) } : {}) }, summary, verdict, handback, artifacts });
 }
 
 export type KvEntry = ReturnType<typeof kvRow>;
@@ -263,6 +268,8 @@ function rowToAgent(r: any) {
     /** Capability profiles.avatar: its profile's `identity.avatar.seed` at spawn (harness.v1 Agent.avatarSeed); null when
      *  it set none, or on a row that predates it. */
     avatarSeed: (r.avatar_seed as string | null) ?? null,
+    /** The parts its profile chose for that face at spawn (Agent.avatarParts). */
+    avatarParts: r.avatar_parts ? (JSON.parse(String(r.avatar_parts)) as Record<string, string>) : null,
     /** ADR-026 §1: what it had spent when its current attempt began (its earlier attempts'); its spend is this plus what
      *  this attempt's runner reports. Null on its first attempt (and rows from before it). */
     spentBase: r.spent_base ? (JSON.parse(r.spent_base as string) as Budget) : null,
@@ -280,9 +287,24 @@ export type ScopeAgent = ReturnType<typeof rowToAgent>;
 /** The wakes an agent still has armed that wait for something (not its own check-ins): what makes an ended agent `held`. */
 const ARMED_WAKES = "(SELECT COUNT(*) FROM wakes w WHERE w.agent_id = a.agent_id AND w.state = 'armed' AND w.filter NOT LIKE '{\"kind\":\"timer\"%') AS armed_wakes";
 /** How a message woke an idle agent into a new attempt (agents_v2.continued). */
-export type Continued = { epoch: number; at: number; by: string; seq: number; from: "done" | "failed" | "cancelled" };
+export type Continued = {
+  epoch: number; at: number; by: string; seq: number; from: "done" | "failed" | "cancelled";
+  /** What woke it was an answer to something it asked: who it was working for when it asked, and still is. */
+  asker?: string | null;
+};
 /** A model or effort a message asked for (capability agents.messages.model). */
-export type NextTurn = { model: string | null; effort: string | null; seq: number; by: string };
+export type NextTurn = { model: string | null; effort: string | null; swap?: AgentSwap; seq: number; by: string };
+/** Capability agents.messages.provider: another agent program takes the thread over, as sendToAgent checked it can. */
+export type AgentSwap = { provider: string; kind: string; auth: string };
+/** The spec an agent goes on with. Another provider's model and effort mean nothing to the new one: its own, or the ones
+ *  asked for. `switched` marks its saved session as the earlier provider's (src/agents/continue.ts). */
+function nextSpec(spec: Record<string, unknown>, next: NextTurn, at: number): Record<string, unknown> {
+  const own = { ...spec, ...(next.model ? { model: next.model } : {}), ...(next.effort ? { effort: next.effort } : {}) };
+  if (!next.swap) return own;
+  if (!next.model) delete (own as { model?: unknown }).model;
+  if (!next.effort) delete (own as { effort?: unknown }).effort;
+  return { ...own, ...next.swap, switched: { from: spec.provider ?? null, at } };
+}
 
 /** An idempotency key for an agent's change that can happen once per attempt (its start, end, cancel): the first
  *  attempt's keys are as before, a later attempt's carry its epoch. */
@@ -316,7 +338,7 @@ async function continueIfUnread(tx: RawAccess, agentId: string): Promise<boolean
 async function pendingContinuation(tx: RawAccess, agentId: string) {
   const [row] = await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", agentId) as any[];
   if (!row || !TERMINAL_AGENT.has(row.status) || (await archivedOf(tx))) return null;
-  const [first] = await tx.execute("SELECT seq, from_agent FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq LIMIT 1", agentId, Number(row.delivered_seq ?? 0)) as any[];
+  const [first] = await tx.execute("SELECT seq, from_agent FROM messages WHERE to_agent = ? AND seq > ? AND quiet = 0 ORDER BY seq LIMIT 1", agentId, Number(row.delivered_seq ?? 0)) as any[];
   return first ? { agent: rowToAgent(row), message: { by: String(first.from_agent), seq: Number(first.seq) } } : null;
 }
 
@@ -331,11 +353,11 @@ const isOrchestrate = (a: Pick<ScopeAgent, "spec">) => (a.spec as { toolMode?: s
  * runs holds nothing. null: nothing is going, it finished.
  */
 async function heldWork(tx: RawAccess, a: ScopeAgent): Promise<HeldWork | null> {
-  const rows = (await tx.execute("SELECT agent_id, parent, status, asked FROM agents_v2")) as any[];
+  const rows = (await tx.execute("SELECT * FROM agents_v2")) as any[];
   const sub = new Set<string>();
   for (let grew = true; grew; ) { grew = false; for (const r of rows) if (r.parent && (r.parent === a.agentId || sub.has(r.parent)) && !sub.has(r.agent_id)) { sub.add(r.agent_id); grew = true; } }
   // A child that asked a question has stopped, waiting for its answer (its question reached this agent as a message).
-  const kids = rows.filter((r) => r.parent === a.agentId && !TERMINAL_AGENT.has(String(r.status)) && !r.asked).map((r) => String(r.agent_id));
+  const kids = rows.filter((r) => r.parent === a.agentId && !TERMINAL_AGENT.has(String(r.status)) && !r.asked && !answersOther(rowToAgent(r))).map((r) => String(r.agent_id));
   const ops: string[] = [];
   for (const o of (await tx.execute("SELECT op_id, data FROM ops WHERE state = 'running'")) as any[]) {
     let d: Record<string, any> = {};
@@ -391,8 +413,11 @@ async function continueTx(tx: RawAccess, a: ScopeAgent, o: { by: string; seq: nu
   const epoch = a.epoch + 1, now = Date.now();
   const from = a.status as Continued["from"];
   const next = o.next ?? a.nextTurn;
-  const spec = next && a.spec ? { ...(a.spec as Record<string, unknown>), ...(next.model ? { model: next.model } : {}), ...(next.effort ? { effort: next.effort } : {}) } : a.spec;
-  const continued: Continued = { epoch, at: now, by: o.by, seq: o.seq, from };
+  const spec = next && a.spec ? nextSpec(a.spec as Record<string, unknown>, next, now) : a.spec;
+  // An answer it asked for is nobody's question to it: without this, two agents that agree thank each other for ever.
+  const [sender] = await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", o.by) as any[];
+  const answer = !!sender && askerOf(rowToAgent(sender)) === a.agentId;
+  const continued: Continued = { epoch, at: now, by: o.by, seq: o.seq, from, ...(answer ? { asker: askerOf(a) === o.by ? a.parent : askerOf(a) } : {}) };
   await tx.execute(`UPDATE agents_v2 SET status = 'running', epoch = ?, spent_base = ?, continued = ?, next_turn = NULL, spec = ?, result = NULL, notice = NULL,
     activity = NULL, paused_until = NULL, pause_requested = NULL, driver = NULL, driver_until = 0, heartbeat_at = ?, updated_at = ? WHERE agent_id = ?`,
     epoch, JSON.stringify(a.spent ?? {}), JSON.stringify(continued), spec ? JSON.stringify(spec) : null, now, now, a.agentId);
@@ -400,6 +425,9 @@ async function continueTx(tx: RawAccess, a: ScopeAgent, o: { by: string; seq: nu
   await tx.execute("UPDATE kv SET deleted = 1, version = version + 1, updated_at = ? WHERE k = ? AND deleted = 0", now, `_result/${a.agentId}`);
   // A planner that goes on isn't stopped: the run's reason (goal_stopped) was for its last attempt's end.
   await tx.execute("DELETE FROM scope_meta WHERE k = 'goal_stopped'");
+  // Nor is a run a person stopped and then went on with: it takes new agents again (a reviewer is one). Only a person
+  // reopens it: word from an agent stopped with it must not.
+  if (isPerson(o.by)) await tx.execute("DELETE FROM scope_meta WHERE k = 'ended' AND json_extract(v, '$.state') = 'cancelled'");
   await addEvent(tx, "AGENT_CONTINUED", a.agentId, { epoch, from, by: o.by, messageSeq: o.seq }, `continue-${a.agentId}-e${epoch}`);
   return epoch;
 }
@@ -408,7 +436,7 @@ async function continueTx(tx: RawAccess, a: ScopeAgent, o: { by: string; seq: nu
 /** What a message carries (scope.sendMessage). `answers`: it answers that question (ADR-026 §4: an approval decided with
  *  an answer, `capcomd answer`), with the answer and note as recorded; without it, a plain message from a person or an
  *  ancestor to an agent that asked is its answer. */
-type SendParams = { to: string; from: string; body: string; key?: string; skills?: AttachedSkill[]; model?: string | null; effort?: string | null; answers?: { questionId: string; answer: string; note: string | null }; internal?: boolean };
+type SendParams = { to: string; from: string; body: string; key?: string; skills?: AttachedSkill[]; model?: string | null; effort?: string | null; swap?: AgentSwap; answers?: { questionId: string; answer: string; note: string | null }; files?: SentFile[]; internal?: boolean; quiet?: boolean; tagged?: Tagged[] };
 
 /**
  * Append a message to an agent's mailbox, with its MESSAGE_SENT event, in the caller's transaction. Returns its seq.
@@ -416,17 +444,38 @@ type SendParams = { to: string; from: string; body: string; key?: string; skills
  * question delivered to its addressee or an answer to its asker (the `question` item says both): the agent reads it as
  * any other, but clients leave it out of the thread unless they show bookkeeping, and a rebuilt conversation skips it.
  */
-async function putMessageTx(tx: RawAccess, params: { to: string; from: string; body: string; key?: string | null; skills?: AttachedSkill[]; nextTurn?: { model: string | null; effort: string | null } | null; internal?: boolean }): Promise<number> {
+async function putMessageTx(tx: RawAccess, params: { to: string; from: string; body: string; key?: string | null; skills?: AttachedSkill[]; files?: SentFile[]; nextTurn?: { model: string | null; effort: string | null } | null; internal?: boolean; quiet?: boolean; tagged?: Tagged[] }): Promise<number> {
   const seq = Number(((await tx.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM messages")) as any[])[0]!.m) + 1;
-  const skills = (params.skills ?? []).map((s) => ({ name: String(s.name), content: String(s.content) }));
-  await tx.execute("INSERT INTO messages (seq, to_agent, from_agent, body, at, idem_key, skills, next_turn, internal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", seq, params.to, params.from, params.body, Date.now(), params.key ?? null, skills.length ? JSON.stringify(skills) : null, params.nextTurn ? JSON.stringify(params.nextTurn) : null, params.internal ? 1 : 0);
+  const skills = (params.skills ?? []).map((s) => ({ name: String(s.name), content: String(s.content), ...(s.folder ? { folder: String(s.folder) } : {}) }));
+  await tx.execute("INSERT INTO messages (seq, to_agent, from_agent, body, at, idem_key, skills, next_turn, internal, quiet, tagged, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", seq, params.to, params.from, params.body, Date.now(), params.key ?? null, skills.length ? JSON.stringify(skills) : null, params.nextTurn ? JSON.stringify(params.nextTurn) : null, params.internal ? 1 : 0, params.quiet ? 1 : 0, params.tagged?.length ? JSON.stringify(params.tagged) : null, params.files?.length ? JSON.stringify(params.files) : null);
   // 64 KB inline cap: longer bodies are stored in full as an attachment and the event carries a pointer.
   const inl = inlineOrAttach(redactShapes(params.body));
   if (inl.attachment) await tx.execute("INSERT OR IGNORE INTO attachments (id, sha256, bytes, media_type, body, at) VALUES (?, ?, ?, ?, ?, ?)", inl.attachment.id, inl.attachment.sha256, inl.attachment.bytes, inl.attachment.mediaType, inl.body, Date.now());
   // The skills' names only: their SKILL.md goes to the agent (inbox, live delivery), not into the event log.
-  await addEvent(tx, "MESSAGE_SENT", params.from, { to: params.to, seq, bytes: params.body.length, text: inl.text, attachment: inl.attachment, skills: skills.map((s) => s.name), ...(params.internal ? { internal: true } : {}) }, `msg-${seq}`);
+  await addEvent(tx, "MESSAGE_SENT", params.from, { to: params.to, seq, bytes: params.body.length, text: inl.text, attachment: inl.attachment, skills: skills.map((s) => s.name), ...(params.files?.length ? { files: params.files } : {}), ...(params.internal ? { internal: true } : {}), ...(params.tagged?.length ? { tagged: params.tagged } : {}) }, `msg-${seq}`);
   return seq;
 }
+
+/** Someone of the team a message was written to by name (`@Alba …`). */
+export interface Tagged { agentId: string; name: string }
+/**
+ * What an agent reads of a quiet message: something said in its thread that wasn't for it (the user wrote to one of its
+ * team, who answered them). It never wakes the agent: it is read with the next message that is for it.
+ */
+function bodyOf(m: { body: string; quiet?: unknown; tagged?: unknown; files?: unknown }): string {
+  const body = withFiles(m.body, m.files ? (JSON.parse(String(m.files)) as SentFile[]) : null);
+  if (!Number(m.quiet)) return body;
+  const to = m.tagged ? (JSON.parse(String(m.tagged)) as Tagged[]).map((x) => `${x.name} (${x.agentId})`).join(" and ") : "";
+  return `[capcomd: for you to know, already taken care of; don't answer or repeat it]\n${to ? `The user wrote to ${to}, who answers them: ` : ""}${body}`;
+}
+/** Who started the attempt an agent is in: who gave it its task, or whose message continued it. Its reply is for them. */
+export function askerOf(a: Pick<ScopeAgent, "parent" | "contract" | "continued" | "epoch">): string | null {
+  if (a.continued?.epoch === a.epoch && a.continued.asker !== undefined) return a.continued.asker;
+  if (a.continued?.epoch === a.epoch && !/^(wake-|job-|capcomd)/.test(a.continued.by)) return isPerson(a.continued.by) ? "operator" : a.continued.by;
+  return (a.contract as { direct?: unknown } | null)?.direct === true ? "operator" : a.parent;
+}
+/** Is it answering someone other than its parent (the user, or a teammate)? Its parent then neither waits for it nor owns it. */
+export const answersOther = (a: Pick<ScopeAgent, "parent" | "contract" | "continued" | "epoch">): boolean => !!a.parent && askerOf(a) !== a.parent;
 
 /** Is `who` an ancestor of `agentId` (its parent, or further up)? */
 async function isAncestor(tx: RawAccess, who: string, agentId: string): Promise<boolean> {
@@ -470,9 +519,9 @@ async function sendImpl(c: any, params: SendParams): Promise<{ seq: number; repl
     const row = ((await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.to)) as any[])[0];
     const target = row ? rowToAgent(row) : null;
     const next = ((await tx.execute("SELECT COALESCE(MAX(seq), 0) AS m FROM messages")) as any[])[0];
-    const change: NextTurn | null = target && (params.model || params.effort) ? { model: params.model ?? null, effort: params.effort ?? null, seq: Number(next!.m) + 1, by: params.from } : null;
-    seq = await putMessageTx(tx, { to: params.to, from: params.from, body: params.body, key: params.key ?? null, ...(params.skills ? { skills: params.skills } : {}), nextTurn: change ? { model: change.model, effort: change.effort } : null, internal: params.internal });
-    if (!target) return;
+    const change: NextTurn | null = target && (params.model || params.effort || params.swap) ? { model: params.model ?? null, effort: params.effort ?? null, ...(params.swap ? { swap: params.swap } : {}), seq: Number(next!.m) + 1, by: params.from } : null;
+    seq = await putMessageTx(tx, { to: params.to, from: params.from, body: params.body, key: params.key ?? null, ...(params.skills ? { skills: params.skills } : {}), ...(params.files ? { files: params.files } : {}), nextTurn: change ? { model: change.model, effort: change.effort } : null, internal: params.internal, quiet: params.quiet, tagged: params.tagged });
+    if (!target || params.quiet) return;
     // ADR-026 §4: the answer to its question (§9.4: a plain message from a person or an ancestor is its answer).
     if (params.answers) {
       const q = questionRow(((await tx.execute("SELECT * FROM questions WHERE question_id = ?", params.answers.questionId)) as any[])[0]);
@@ -490,11 +539,11 @@ async function sendImpl(c: any, params: SendParams): Promise<{ seq: number; repl
     }
     const idle = TERMINAL_AGENT.has(target.status);
     if (change) {
-      const spec = (target.spec ?? {}) as { model?: unknown; effort?: unknown };
+      const spec = (target.spec ?? {}) as { provider?: unknown; model?: unknown; effort?: unknown };
       const previous = { model: typeof spec.model === "string" ? spec.model : null, effort: typeof spec.effort === "string" ? spec.effort : null };
       if (!idle) await tx.execute("UPDATE agents_v2 SET next_turn = ? WHERE agent_id = ?", JSON.stringify(change), target.agentId);
-      await addEvent(tx, "AGENT_MODEL_CHANGED", target.agentId, { model: change.model, effort: change.effort, previous, by: params.from, messageSeq: seq, applied: idle }, `model-${target.agentId}-${seq}`);
-      await putItemTx(tx, target.agentId, noteDraft(`itm-${target.agentId}-model-${seq}`, `${[change.model ? `model → ${change.model}` : "", change.effort ? `effort ${change.effort}` : ""].filter(Boolean).join(" · ")}${idle ? "" : " · from its next turn"}`));
+      await addEvent(tx, "AGENT_MODEL_CHANGED", target.agentId, { model: change.model, effort: change.effort, ...(change.swap ? { provider: change.swap.provider, previousProvider: typeof spec.provider === "string" ? spec.provider : null } : {}), previous, by: params.from, messageSeq: seq, applied: idle }, `model-${target.agentId}-${seq}`);
+      await putItemTx(tx, target.agentId, noteDraft(`itm-${target.agentId}-model-${seq}`, modelNote(change)));
     }
     if (idle) continued = await continueTx(tx, target, { by: params.from, seq, next: change });
   }, { name: "scopeSend" });
@@ -502,6 +551,38 @@ async function sendImpl(c: any, params: SendParams): Promise<{ seq: number; repl
   if (continued !== null || answered) agentsChanged(c);
   if (continued !== null) await startDriver(runIdOf(c) ?? "", params.to).catch(() => {});
   return { seq, ...(continued !== null ? { continued: true, epoch: continued } : {}), ...(answered ? { answered } : {}) } as { seq: number; continued?: true; epoch?: number; answered?: string };
+}
+
+/**
+ * An agent answered someone other than its parent. The card in its parent's thread is the answer the user reads. A teammate
+ * who asked gets it as a message; the parent only reads of it with its next turn, unless there is work to land or it
+ * failed: then it is woken, since only it verifies and merges. Returns whom it told.
+ */
+async function replyTx(tx: RawAccess, a: ScopeAgent, params: { status: string; result: Record<string, unknown> }): Promise<string[]> {
+  const asker = askerOf(a)!, s = (x: unknown) => (typeof x === "string" ? x.trim() : "");
+  const said = s(params.result.summary) || s(params.result.report) || s(params.result.error) || "(nothing)";
+  const who = a.profile ?? a.agentId, peer = asker !== "operator";
+  // Its commit may have landed already: it only answered then, and there is nothing to merge.
+  const commit = s(params.result.commit);
+  const ops = commit ? ((await tx.execute("SELECT * FROM ops WHERE kind IN ('verify', 'merge')")) as any[]).map(opRow) : [];
+  const landed = ops.some((m) => m.kind === "merge" && m.state === "merged" && m.data.agentId === a.agentId && ops.some((v) => v.id === m.data.require && v.result?.commit === commit));
+  const work = !!commit && !landed, told: string[] = [];
+  const key = perEpoch(`reply-${a.agentId}`, a.epoch);
+  if (peer) {
+    // It may have answered with a message already: this is then for them to know, and wakes nobody.
+    const [sent] = await tx.execute("SELECT 1 AS n FROM messages WHERE from_agent = ? AND to_agent = ? AND internal = 0 AND at >= ? LIMIT 1", a.agentId, asker, a.continued?.at ?? 0) as any[];
+    await putMessageTx(tx, { to: asker, from: a.agentId, body: `${who} answered you: ${said}`, key: `${key}-asker`, internal: true, quiet: !!sent });
+    await continueIfUnread(tx, asker);
+    told.push(asker);
+  }
+  const asked = peer ? "a teammate" : "the user";
+  const body = work && params.status === "done"
+    ? `${who} finished what ${asked} asked of them directly, and the user has read their answer: don't repeat it. Their change isn't on the goal branch yet: verify and merge it (\`${a.agentId}\`). They said: ${said}`
+    : params.status === "done" ? `${who} answered ${asked}: ${said}` : `${who} couldn't do what ${asked} asked of them directly: ${said}`;
+  await putMessageTx(tx, { to: a.parent!, from: a.agentId, body, key, internal: true, quiet: params.status === "done" && !work });
+  await continueIfUnread(tx, a.parent!);
+  told.push(a.parent!);
+  return told;
 }
 
 /** After a transaction that told a question's addressee: start its driver when the message continued it (it was idle). */
@@ -562,7 +643,7 @@ export type GoalState = {
   decision: GoalDecision | null;
   /** Why the run is stopped when its planner ended without the goal being ready (a sentence the daemon wrote); null otherwise.
    *  plannerId null: a driver's run it marked done with nothing landed on the goal branch. */
-  stopped?: { at: number; plannerId: string | null; reason: string } | null;
+  stopped?: { at: number; plannerId: string | null; reason: string; talked?: true } | null;
   /** The run's planner agent (null: a driver's run, whose root agents are workers). Absent on records from older daemons. */
   planner?: string | null;
 };
@@ -633,6 +714,8 @@ async function txn(c: any, fn: (tx: RawAccess) => Promise<unknown>, opts?: { nam
     for (const id of new Set(woken)) if (await continueIfUnread(tx, id)) continued.push(id);
     appended = appendedIn(tx);
   }, opts);
+  // Before anyone is told: who hears of it reads the run as it is now.
+  runChanged(runIdOf(c));
   if (appended) eventsChanged(c, appended);
   if (woken.length) messagesChanged(c, woken);
   if (continued.length) {
@@ -659,7 +742,8 @@ async function reapOrphans(c: any, parent: ScopeAgent): Promise<{ reaped: string
   // A child that asked a question (ADR-026 §4) has stopped, waiting for its answer, even while its runner is still
   // ending its turn (its status not yet `done`): it's no orphan to reap, as it isn't once its turn has ended. Its
   // question stays open for whoever it is addressed to now (the user, when it was passed up).
-  const kids = all.filter((a) => a.parent === parent.agentId && !TERMINAL_AGENT.has(a.status) && !a.asked);
+  // Nor is one the user or a teammate wrote to: it answers them, whatever its leader does.
+  const kids = all.filter((a) => a.parent === parent.agentId && !TERMINAL_AGENT.has(a.status) && !a.asked && !answersOther(a));
   const out = { reaped: [] as string[], adopted: [] as string[] };
   if (!kids.length) return out;
   const policy = parent.contract?.orphans === "adopt" ? "adopt" : "reap";
@@ -767,6 +851,7 @@ export const scopeActor = actor({
       await addColumn(database, "agents_v2", "profile_source", "TEXT");
       // Capability profiles.avatar: its profile's identity.avatar.seed at spawn.
       await addColumn(database, "agents_v2", "avatar_seed", "TEXT");
+      await addColumn(database, "agents_v2", "avatar_parts", "TEXT");
       await database.execute(`CREATE TABLE IF NOT EXISTS awaits (waiter TEXT NOT NULL, target TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (waiter, target))`);
       await database.execute(`CREATE TABLE IF NOT EXISTS revoked (jti TEXT PRIMARY KEY, reason TEXT, at INTEGER NOT NULL)`);
       await database.execute(`CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY, to_agent TEXT NOT NULL, from_agent TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, idem_key TEXT UNIQUE)`);
@@ -809,6 +894,9 @@ export const scopeActor = actor({
       await addColumn(database, "messages", "next_turn", "TEXT");
       // ADR-026 §7: 1 for a message that is bookkeeping (a question delivered, an answer worded by capcomd).
       await addColumn(database, "messages", "internal", "INTEGER NOT NULL DEFAULT 0");
+      await addColumn(database, "messages", "quiet", "INTEGER NOT NULL DEFAULT 0");
+      await addColumn(database, "messages", "tagged", "TEXT");
+      await addColumn(database, "messages", "files", "TEXT");
       // ADR-026 §4: ask and stop: the questions agents asked, and the open one on its agent (Agent.asked).
       for (const q of QUESTIONS_SQL) await database.execute(q);
       await addColumn(database, "agents_v2", "asked", "TEXT");
@@ -821,9 +909,9 @@ export const scopeActor = actor({
   }),
 
   // Plugins hear what each action changed (the `*.changed` hooks, src/plugins/changes.ts) only while one listens.
-  actions: changedHooks({
+  actions: notingChanges(changedHooks({
   ...traceActions("scope", {
-    async init(c, params: { runId: string; budget: Budget; label?: string; goal?: string; paramsHash: string }) {
+    async init(c, params: { runId: string; budget: Budget; label?: string; goal?: string; files?: SentFile[]; skills?: string[]; paramsHash: string }) {
       const have = await c.db.execute("SELECT v FROM scope_meta WHERE k = 'init'");
       if (have.length) {
         const prev = JSON.parse(have[0]!.v as string);
@@ -831,7 +919,7 @@ export const scopeActor = actor({
         return { runId: params.runId, created: false, budget: prev.budget as Budget };
       }
       await txn(c, async (tx: RawAccess) => {
-        await tx.execute("INSERT OR IGNORE INTO scope_meta (k, v) VALUES ('init', ?)", JSON.stringify({ budget: params.budget, label: params.label ?? null, ...(params.goal ? { goal: params.goal } : {}), paramsHash: params.paramsHash, createdAt: Date.now() }));
+        await tx.execute("INSERT OR IGNORE INTO scope_meta (k, v) VALUES ('init', ?)", JSON.stringify({ budget: params.budget, label: params.label ?? null, ...(params.goal ? { goal: params.goal } : {}), ...(params.files?.length ? { files: params.files } : {}), ...(params.skills?.length ? { skills: params.skills } : {}), paramsHash: params.paramsHash, createdAt: Date.now() }));
         await addEvent(tx, "RUN_NEW", null, { budget: params.budget, label: params.label ?? null, ...(params.goal ? { goal: params.goal.slice(0, 65536) } : {}) }, `run-new`);
       }, { name: "scopeInit" });
       return { runId: params.runId, created: true, budget: params.budget };
@@ -885,7 +973,7 @@ export const scopeActor = actor({
       const goalBranch: GoalState | null = g ? { ...g, ready: pick("goal_ready"), decision: pick("goal_decision"), stopped: pick("goal_stopped"), planner: await plannerOf(c.db, runIdOf(c)) } : null;
       const rt = await c.db.execute("SELECT v FROM scope_meta WHERE k = 'run_title'");
       const agentTitle = rt.length ? (({ title, setBy, at }: RunAgentTitle) => ({ title, setBy, at }))(JSON.parse(rt[0]!.v as string) as RunAgentTitle) : null;
-      return { budget: meta.budget as Budget, label: meta.label as string | null, goal: (meta.goal as string | undefined) ?? null, createdAt: meta.createdAt as number, spent, unallocated,
+      return { budget: meta.budget as Budget, label: meta.label as string | null, goal: (meta.goal as string | undefined) ?? null, ...(meta.files ? { files: meta.files as SentFile[] } : {}), ...(meta.skills ? { skills: meta.skills as string[] } : {}), createdAt: meta.createdAt as number, spent, unallocated,
         ended: ended.length ? (JSON.parse(ended[0]!.v as string) as RunEnd) : null, goalBranch, agentTitle, archived: await archivedOf(c.db) };
     },
 
@@ -927,7 +1015,8 @@ export const scopeActor = actor({
 
     /**
      * The run itself ended without its agents ending it: its first agent couldn't be spawned (failed), or it was stopped
-     * before any agent of it ran (cancelled). Recorded once (RUN_ENDED); a later call returns the first end unchanged.
+     * (cancelled). Recorded once (RUN_ENDED); a later call returns the first end unchanged, unless a person went on with
+     * the stopped run since (continueTx): it can then be stopped again.
      */
     async endRun(c, params: { state: RunEnd["state"]; reason?: string | null; by?: string | null }) {
       const meta = await c.db.execute("SELECT v FROM scope_meta WHERE k = 'init'");
@@ -937,8 +1026,10 @@ export const scopeActor = actor({
       if (had) return { changed: false, ended: had };
       const end: RunEnd = { state: params.state, reason: params.reason ? redactShapes(String(params.reason)).slice(0, 2000) : null, by: params.by ?? null, at: Date.now() };
       await txn(c, async (tx: RawAccess) => {
-        await tx.execute("INSERT OR IGNORE INTO scope_meta (k, v) VALUES ('ended', ?)", JSON.stringify(end));
-        await addEvent(tx, "RUN_ENDED", null, { state: end.state, reason: end.reason, by: end.by }, "run-ended");
+        if ((await tx.execute("SELECT 1 FROM scope_meta WHERE k = 'ended'")).length) return;
+        await tx.execute("INSERT INTO scope_meta (k, v) VALUES ('ended', ?)", JSON.stringify(end));
+        const before = Number(((await tx.execute("SELECT COUNT(*) AS n FROM scope_events WHERE type = 'RUN_ENDED'")) as any[])[0]!.n);
+        await addEvent(tx, "RUN_ENDED", null, { state: end.state, reason: end.reason, by: end.by }, before ? `run-ended-${before + 1}` : "run-ended");
       }, { name: "scopeEndRun" });
       return { changed: true, ended: (await read())! };
     },
@@ -1008,7 +1099,7 @@ export const scopeActor = actor({
      * title from the same source again changes nothing. `key`: a retry with the same key answers as the first call did.
      */
     async setTitle(c, params: { agentId: string; title: string | null; by: TitleBy; setBy: string; key?: string }) {
-      let out: { agentId: string; changed: boolean; shown: boolean; title: string | null; titleSource: string | null } | null = null;
+      let out: { agentId: string; changed: boolean; shown: boolean; title: string | null; titleSource: string | null; kept?: true } | null = null;
       await txn(c, async (tx: RawAccess) => {
         const r = await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId);
         if (!r.length) fail("not_found", `agent ${params.agentId} not found`);
@@ -1026,6 +1117,12 @@ export const scopeActor = actor({
           if (!n.ok) fail("usage", n.error);
           title = (n as { title: string }).title;
         } else if (params.by !== "user") fail("usage", "only the user clears a title");
+        // A thread keeps the name its own agent first gave it: people find it by that name. Only they, or whatever
+        // they drive capcomd with, name it again. Helpers' names say what each is at, so those may change.
+        if (params.by === "self" && !a.parent && a.titleState?.agent?.by === "self") {
+          out = { agentId: a.agentId, changed: false, shown: true, ...shownTitle(a.titleState, task), kept: true };
+          return;
+        }
         const now = Date.now();
         const ch = applyTitle(a.titleState, task, { title, by: params.by, setBy: params.setBy, now });
         if (ch.changed && (params.by === "self" || params.by === "parent")) {
@@ -1042,10 +1139,10 @@ export const scopeActor = actor({
 
     /**
      * The run's title from its planner (`capcomd title --run`): Run.title with titleSource agent, below a label of the
-     * run's own. Rate limited like an agent's own renames. `key`: a retry with the same key answers as the first did.
+     * run's own. Given once: the first one stays. `key`: a retry with the same key answers as the first did.
      */
     async setRunTitle(c, params: { title: string; setBy: string; key?: string }) {
-      let out: { changed: boolean; title: string } | null = null;
+      let out: { changed: boolean; title: string; kept?: true } | null = null;
       await txn(c, async (tx: RawAccess) => {
         const n = normalizeTitle(params.title);
         if (!n.ok) fail("usage", n.error);
@@ -1054,11 +1151,10 @@ export const scopeActor = actor({
         const prev = await tx.execute("SELECT v FROM scope_meta WHERE k = 'run_title'");
         const had = prev.length ? (JSON.parse(prev[0]!.v as string) as RunAgentTitle) : null;
         if (params.key && (await tx.execute("SELECT 1 FROM scope_events WHERE idem_key = ?", idem)).length) { out = { changed: false, title: had?.title ?? title }; return; }
-        if (had?.title === title) { out = { changed: false, title }; return; }
+        // The first name stays, as a thread's own does (setTitle).
+        if (had) { out = { changed: false, title: had.title, ...(had.title === title ? {} : { kept: true as const }) }; return; }
         const now = Date.now();
-        const no = renameRefusal(had, params.setBy, "the run", now);
-        if (no) fail("rate_limited", no);
-        const next: RunAgentTitle = { title, setBy: params.setBy, at: now, count: (had?.count ?? 0) + 1, last: { ...(had?.last ?? {}), [params.setBy]: now } };
+        const next: RunAgentTitle = { title, setBy: params.setBy, at: now, count: 1, last: { [params.setBy]: now } };
         await tx.execute("INSERT INTO scope_meta (k, v) VALUES ('run_title', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", JSON.stringify(next));
         await addEvent(tx, "RUN_TITLED", params.setBy.startsWith("agt-") ? params.setBy : null, { title, setBy: params.setBy }, idem);
         out = { changed: true, title };
@@ -1080,7 +1176,7 @@ export const scopeActor = actor({
          *  profile was edited is the same spawn, and keeps the version it was first recorded with. */
         profileVersion?: number | null; profileSource?: ProfileLayer | null;
         /** Capability profiles.avatar: its profile's identity.avatar.seed. Not part of the params hash, as its version. */
-        avatarSeed?: string | null;
+        avatarSeed?: string | null; avatarParts?: Record<string, string> | null;
         /** Its profile's skills' SKILL.md texts (ADR-024 §7 step 5), pinned by hash in `spec.skills`: kept as attachments
          *  (content-addressed), so whoever prepares the agent gives it exactly what was resolved at spawn. */
         skillTexts?: string[];
@@ -1131,6 +1227,7 @@ export const scopeActor = actor({
           parent: parent as AgentRow | null, ancestors: ancestors as AgentRow[], descendantCounts: ancestors.map((a) => countDesc(a.agentId)),
           siblings: siblings as AgentRow[], childProfile: params.profile, childSpec: (params.spec as unknown as AgentSpec) ?? null,
           requested: params.budget, runBudget, operator: params.operator, grant: params.grant, review: params.review,
+          direct: params.operator === true && (params.contract as { direct?: unknown } | null | undefined)?.direct === true,
         });
         if (!d.ok) fail(d.code, d.error);
         if (!d.ok) return;
@@ -1142,14 +1239,14 @@ export const scopeActor = actor({
         try { if (repoKv.length) runRepo = envVar("REPO", JSON.parse(repoKv[0]!.v as string) ?? {}); } catch { /* unreadable: fall back */ }
         const workspace = workspaceOf(runRepo ?? envVar("REPO"));
         await tx.execute(
-          `INSERT INTO agents_v2 (agent_id, run_id, parent, depth, profile, ref, spec, limits, task, contract, status, budget, spent, result, idem_key, params_hash, created_at, updated_at, workspace, drive_env, profile_version, profile_source, avatar_seed)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, '{}', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO agents_v2 (agent_id, run_id, parent, depth, profile, ref, spec, limits, task, contract, status, budget, spent, result, idem_key, params_hash, created_at, updated_at, workspace, drive_env, profile_version, profile_source, avatar_seed, avatar_parts)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, '{}', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           params.agentId, params.runId, params.parent ?? null, d.depth, params.profile, params.ref,
           params.spec ? JSON.stringify(params.spec) : null, JSON.stringify(d.limits), params.task,
           params.contract ? JSON.stringify(params.contract) : null, JSON.stringify(d.budget), params.key ?? null, params.paramsHash, now, now,
           workspace ? JSON.stringify(workspace) : null,
           params.driveEnv && Object.keys(params.driveEnv).length ? JSON.stringify(params.driveEnv) : null,
-          params.profileVersion ?? null, params.profileSource ?? null, params.avatarSeed ?? null
+          params.profileVersion ?? null, params.profileSource ?? null, params.avatarSeed ?? null, params.avatarParts ? JSON.stringify(params.avatarParts) : null
         );
         killpoint("scope.spawn.mid");
         // Same redaction path as message bodies: the row keeps the raw task for the worker; event + attachment are redacted.
@@ -1166,7 +1263,7 @@ export const scopeActor = actor({
         }
         await addEvent(tx, "AGENT_SPAWNED", params.agentId, {
           parent: params.parent ?? null, depth: d.depth, profile: params.profile,
-          profileVersion: params.profileVersion ?? null, profileSource: params.profileSource ?? null, avatarSeed: params.avatarSeed ?? null, budget: d.budget, limits: d.limits,
+          profileVersion: params.profileVersion ?? null, profileSource: params.profileSource ?? null, avatarSeed: params.avatarSeed ?? null, avatarParts: params.avatarParts ?? null, budget: d.budget, limits: d.limits,
           agent: params.spec, task: taskInl.text, ...(taskInl.attachment ? { taskAttachment: taskInl.attachment } : {}), key: params.key ?? null, operator: !!params.operator, ...(params.review ? { review: true } : {}),
           ...(params.grant && Object.keys(params.grant).length ? { grant: params.grant } : {}), workspace,
           ...(shown.title ? { title: shown.title, titleSource: shown.titleSource } : {}), ...(params.by ? { by: params.by } : {}),
@@ -1179,12 +1276,14 @@ export const scopeActor = actor({
     },
 
     /** Driver lease: one live driver per agent; a stale lease (crashed CLI) can be taken over. */
-    async claimDriver(c, params: { agentId: string; driver: string; ttlMs: number }) {
+    async claimDriver(c, params: { agentId: string; driver: string; ttlMs: number; epoch?: number }) {
       const r = await c.db.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId);
       if (!r.length) fail("not_found", `agent ${params.agentId} not found`);
       const a = rowToAgent(r[0]);
       // `instance`: which engine process answered (a driver tells a daemon restart from a fault by it).
       if (TERMINAL_AGENT.has(a.status) || a.status === "paused") return { ok: false, agent: a, instance: ENGINE_INSTANCE };
+      // The driver of an attempt that isn't its current one (stopped, then sent a message): the agent isn't its to drive.
+      if (params.epoch !== undefined && params.epoch !== a.epoch) return { ok: false, agent: a, instance: ENGINE_INSTANCE };
       const now = Date.now();
       if (a.driver && a.driver !== params.driver && a.driverUntil > now) return { ok: false, agent: a, instance: ENGINE_INSTANCE };
       await txn(c, async (tx: RawAccess) => {
@@ -1214,6 +1313,7 @@ export const scopeActor = actor({
       let held = null as HeldWork | null;
       const implicit: Array<{ wakeId: string; at: number }> = [];
       let stopReason = null as string | null;
+      let replied: string[] = [];
       const goalMod = params.status === "done" && !a.parent && !a.asked ? await import("../primitives/goal") : null;
       await txn(c, async (tx: RawAccess) => {
         // An open question isn't "nothing going" (ADR-026 §4): an agent that asked and also has agents or ops running is held
@@ -1255,12 +1355,16 @@ export const scopeActor = actor({
           const g = await goalOf(tx);
           if (g) {
             const at = Date.now();
-            const agents = ((await tx.execute("SELECT * FROM agents_v2")) as any[]).map(rowToAgent);
+            // Someone answering the user right now is a conversation going on, not work this planner left behind.
+            const agents = ((await tx.execute("SELECT * FROM agents_v2")) as any[]).map(rowToAgent).filter((x) => TERMINAL_AGENT.has(x.status) || !answersOther(x));
             const ops = ((await tx.execute("SELECT * FROM ops")) as any[]).map(opRow);
             const open = goalMod.landedOf({ branch: g.branch, planner: params.agentId }, agents, ops).notLanded.filter((n) => goalMod.UNSETTLED.has(n.reason));
             if (open.length) {
               stopReason = goalMod.stoppedReason(open);
               await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at, plannerId: params.agentId, reason: stopReason }));
+            } else if (goalMod.onlyTalked(params.agentId, agents, ops)) {
+              // It only talked with the user: nothing was started, so nothing stopped. Their next message continues it.
+              await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at, plannerId: params.agentId, reason: "", talked: true }));
             } else if (!goalMod.landedOnGoal(g.branch, ops)) {
               stopReason = goalMod.nothingLanded(g.branch);
               await tx.execute("INSERT OR REPLACE INTO scope_meta (k, v) VALUES ('goal_stopped', ?)", JSON.stringify({ at, plannerId: params.agentId, reason: stopReason }));
@@ -1274,8 +1378,12 @@ export const scopeActor = actor({
         await tx.execute("DELETE FROM awaits WHERE waiter = ?", params.agentId);
         // The parent's thread gets a hand-back card: the child's summary, its artifacts as links and media (one per attempt).
         // Not for an attempt that ended on a question (ADR-026 §4): it handed nothing back, it asked. Nor one that goes on.
-        if (a.parent && !a.asked && ended) await putItemTx(tx, a.parent, handoffOf(a.parent, params.agentId, params.status, params.result, a.epoch));
+        if (a.parent && !a.asked && ended) {
+          await putItemTx(tx, a.parent, handoffOf(a.parent, params.agentId, params.status, params.result, a.epoch, askerOf(a)));
+          if (answersOther(a) && !(await archivedOf(tx))) replied = await replyTx(tx, a, params);
+        }
       }, { name: "scopeFinish" });
+      for (const to of replied) { messagesChanged(c, [to]); await continueAddressee(c, to); }
       // An agent that asked and stopped (ADR-026 §4) is waiting for its answer, not finished: its children work on. So is
       // one that goes on (held, or continued by a message it hadn't read).
       const orphans = a.asked || held || continued ? { reaped: [], adopted: [] } : await reapOrphans(c, { ...a, status: params.status });
@@ -1444,8 +1552,8 @@ export const scopeActor = actor({
       const grantedAt = Number(all.find((a) => a.agentId === params.agentId)?.grantedAt ?? 0);
       const used = budgetUsed(params.agentId, all, runBudget);
       // An agent that reads messages while it runs gets the ones sent since its cursor with each report.
-      const messages = params.inboxAfter === undefined ? undefined : ((await c.db.execute("SELECT seq, from_agent, body, skills FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq", params.agentId, params.inboxAfter)) as any[])
-        .map((r) => ({ seq: Number(r.seq), from: r.from_agent as string, body: r.body as string, skills: skillsOf(r.skills) }));
+      const messages = params.inboxAfter === undefined ? undefined : ((await c.db.execute("SELECT seq, from_agent, body, quiet, tagged, skills, files FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq", params.agentId, params.inboxAfter)) as any[])
+        .map((r) => ({ seq: Number(r.seq), from: r.from_agent as string, body: bodyOf(r), skills: skillsOf(r.skills) }));
       return { ...(over ? { stop: UNIT_LIMIT[over.unit], over } : { stop: null }), grantedAt, used, ...(messages ? { messages } : {}) };
     },
 
@@ -1532,7 +1640,7 @@ export const scopeActor = actor({
         await tx.execute("DELETE FROM awaits WHERE waiter = ?", params.waiter);
         if (inboxAfter !== undefined) {
           const [first] = await tx.execute(
-            "SELECT seq, next_turn IS NOT NULL AS deferred FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq LIMIT 1",
+            "SELECT seq, next_turn IS NOT NULL AS deferred FROM messages WHERE to_agent = ? AND seq > ? AND quiet = 0 ORDER BY seq LIMIT 1",
             params.waiter, inboxAfter,
           );
           if (first) {
@@ -1632,9 +1740,11 @@ export const scopeActor = actor({
      * parent finds the question in its mailbox (an idle one continues to read it). Idempotent by `key`; one open question
      * per agent.
      */
-    async ask(c, params: { agentId: string; question: string; recommend: string; options?: string[]; why?: string | null; holds?: string | null; key?: string }) {
-      const v = (() => { try { return parseAsk(params); } catch (e) { return fail("usage", (e as Error).message); } })();
-      const idem = params.key ? `${params.agentId}:${params.key}` : null;
+    async ask(c, params: { agentId: string; own?: AskedPart[]; question?: string; recommend?: string; options?: string[]; files?: Array<{ name: string; text: string }>; why?: string | null; holds?: string | null; key?: string }) {
+      const v = (() => { try { return params.own ? { ...parseOwn(params.own) } : { ...parseAsk(params), questions: undefined }; } catch (e) { return fail("usage", (e as Error).message); } })();
+      // A CLI's own call ids start over with each attempt.
+      const epoch = params.own ? `${((await c.db.execute("SELECT epoch FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[])[0]?.epoch ?? 0}:` : "";
+      const idem = params.key ? `${params.agentId}:${epoch}${params.key}` : null;
       if (idem) {
         const r = (await c.db.execute("SELECT * FROM questions WHERE idem_key = ?", idem)) as any[];
         if (r.length) return { question: questionRow(r[0]), replayed: true };
@@ -1648,8 +1758,15 @@ export const scopeActor = actor({
         const open = await openQuestion(tx, params.agentId);
         if (open) fail("conflict", `you already asked ${open.questionId} and it isn't answered yet: end your turn, its answer comes to you as a message`);
         const now = Date.now();
-        await tx.execute(`INSERT INTO questions (question_id, agent_id, epoch, idem_key, to_agent, question, recommend, options, why, holds, state, asked_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`, questionId, params.agentId, a!.epoch, idem, a!.parent, v.question, v.recommend, JSON.stringify(v.options), v.why, v.holds, now);
+        const files: QuestionFile[] = [];
+        for (const f of v.files) {
+          const text = redactShapes(f.text), a = attach(text, "text/plain; charset=utf-8");
+          await tx.execute("INSERT OR IGNORE INTO attachments (id, sha256, bytes, media_type, body, at) VALUES (?, ?, ?, ?, ?, ?)", a.id, a.sha256, a.bytes, a.mediaType, text, now);
+          files.push({ name: redactShapes(f.name), attachment: a.id });
+        }
+        await tx.execute(`INSERT INTO questions (question_id, agent_id, epoch, idem_key, to_agent, question, recommend, options, why, holds, state, asked_at, leads, files, questions)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`, questionId, params.agentId, a!.epoch, idem, a!.parent, v.question, v.recommend, JSON.stringify(v.options), v.why, v.holds, now,
+          v.leads.some(Boolean) ? JSON.stringify(v.leads) : null, files.length ? JSON.stringify(files) : null, v.questions ? JSON.stringify(v.questions) : null);
         const q = questionRow(((await tx.execute("SELECT * FROM questions WHERE question_id = ?", questionId)) as any[])[0]);
         await tx.execute("UPDATE agents_v2 SET asked = ?, updated_at = ? WHERE agent_id = ?", JSON.stringify(askedState(q)), now, params.agentId);
         await addEvent(tx, "AGENT_ASKED", params.agentId, askedData(q), `ask-${questionId}`);
@@ -1674,6 +1791,7 @@ export const scopeActor = actor({
       if (params.key) { const m = (await c.db.execute("SELECT seq FROM messages WHERE idem_key = ?", params.key)) as any[]; if (m.length) return { question: q, seq: Number(m[0]!.seq), replayed: true }; }
       if (q.state === "withdrawn") fail("conflict", `${q.questionId} was withdrawn: ${q.agentId} was cancelled`);
       if (q.state === "answered" && !(isPerson(params.by) && q.answeredBy && !isPerson(q.answeredBy))) fail("already_answered", `${q.questionId} was already answered by ${isPerson(q.answeredBy ?? "") ? "the user" : q.answeredBy}: ${q.answer}`);
+      if (params.recommended && !q.recommend) fail("usage", `${q.agentId} recommended no answer to ${q.questionId}: write the answer`);
       const answer = (params.recommended ? q.recommend : String(params.answer ?? "")).replace(/\s+/g, " ").trim();
       if (!answer) fail("usage", "an answer needs its text (or take the recommendation)");
       const note = params.note ? String(params.note).trim() || null : null;
@@ -1787,6 +1905,22 @@ export const scopeActor = actor({
     },
 
     /** ADR-026 §4: questions, newest first: one agent's (or the run's), `state` narrows (open: what waits on an answer). */
+    /** Who each of these agents holds up: whoever waits on it (an await, an armed wake, a task after one it holds), and
+     *  whoever waits on them. An agent that failed or was cancelled waits on nothing. */
+    async heldUpBy(c, params: { agentIds: string[] }) {
+      const status = new Map(((await c.db.execute("SELECT agent_id, status FROM agents_v2")) as any[]).map((r) => [r.agent_id as string, r.status as string]));
+      const edges: Array<[string, string]> = ((await c.db.execute("SELECT waiter, target FROM awaits")) as any[]).map((r) => [r.waiter, r.target]);
+      for (const w of (await c.db.execute("SELECT agent_id, filter FROM wakes WHERE state = 'armed'")) as any[]) {
+        const f = JSON.parse(w.filter);
+        for (const t of f.kind === "agents" ? f.agents : []) edges.push([w.agent_id, t]);
+      }
+      const tasks = ((await c.db.execute("SELECT * FROM board_tasks")) as any[]).map(rowToTask);
+      const holder = new Map<string, string>();
+      for (const t of tasks) if (t.status !== "done" && t.holder) holder.set(t.taskId, t.holder);
+      for (const t of tasks) for (const before of t.after ?? []) if (holder.has(t.taskId) && holder.has(before)) edges.push([holder.get(t.taskId)!, holder.get(before)!]);
+      const waits = (id: string) => status.has(id) && !["failed", "cancelled", "reaped"].includes(status.get(id)!);
+      return heldUp(params.agentIds, edges.filter(([w, on]) => w !== on && waits(w)));
+    },
     async listQuestions(c, params: { agentId?: string; state?: string } = {}) {
       const rows = (await c.db.execute("SELECT * FROM questions ORDER BY asked_at DESC, question_id")) as any[];
       return rows.map(questionRow).filter((q) => (!params.agentId || q.agentId === params.agentId) && (!params.state || q.state === params.state));
@@ -1799,6 +1933,13 @@ export const scopeActor = actor({
     async getAttachment(c, params: { id: string }) {
       const r = (await c.db.execute("SELECT * FROM attachments WHERE id = ?", params.id)) as any[];
       return r.length ? { id: r[0].id as string, sha256: r[0].sha256 as string, bytes: Number(r[0].bytes), mediaType: r[0].media_type as string, body: r[0].body as string } : null;
+    },
+    /** How many messages `from` wrote to its teammate `to` since a person or their leader last wrote to either. */
+    async saidSince(c, params: { from: string; to: string; leader: string | null }): Promise<number> {
+      const wrote: any[] = await c.db.execute("SELECT from_agent, MAX(seq) AS last FROM messages WHERE to_agent IN (?, ?) AND quiet = 0 GROUP BY from_agent", params.from, params.to);
+      const since = Math.max(0, ...wrote.filter((r) => r.from_agent === params.leader || isPerson(String(r.from_agent))).map((r) => Number(r.last)));
+      const rows: any[] = await c.db.execute("SELECT COUNT(*) AS n FROM messages WHERE from_agent = ? AND to_agent = ? AND seq > ?", params.from, params.to, since);
+      return Number(rows[0]?.n ?? 0);
     },
     async inbox(c, params: { agentId: string; after?: number; vmLimit?: number }) {
       // A VM read must not acknowledge a pending model change or anything queued behind
@@ -1823,7 +1964,7 @@ export const scopeActor = actor({
       );
       return rows.map(r => ({
         seq: Number(r.seq), from: String(r.from_agent), at: Number(r.at),
-        ...(Number(r.seq) === boundary ? { nextTurn: true, body: "", skills: [] } : { body: String(r.body), skills: skillsOf(r.skills) }),
+        ...(Number(r.seq) === boundary ? { nextTurn: true, body: "", skills: [] } : { body: params.vmLimit === undefined ? String(r.body) : bodyOf(r as never), skills: skillsOf(r.skills) }),
       }));
     },
 
@@ -2105,6 +2246,11 @@ export const scopeActor = actor({
       return rows.map(opRow).filter((o: ScopeOp) => (!params.state || o.state === params.state) && (!params.kind || o.kind === params.kind));
     },
 
+    /** Is it the run's planner, the agent the user talks to? */
+    async isPlanner(c, params: { agentId: string }) {
+      return (await plannerOf(c.db, runIdOf(c))) === params.agentId;
+    },
+
     // Indexed lookups keep the completion check independent of swarm size.
     async hasOrchestrated(c, params: { agentId: string; epoch: number }) {
       const rows = await c.db.execute(
@@ -2361,6 +2507,19 @@ export const scopeActor = actor({
      * with only what a profile's page shows (src/api/profile-work.ts WorkRow): their state, the parts of their result an
      * outcome is read from, their title and their task's first characters (for a derived title); never the rest.
      */
+    /** GET /v1/feed's rows (src/api/feed.ts): every agent of the run, without its spec or thread. */
+    async feedRows(c): Promise<FeedRow[]> {
+      const waiting = new Set(((await c.db.execute("SELECT agent_id FROM wakes WHERE state = 'armed' UNION SELECT waiter FROM awaits")) as any[]).map((r) => r.agent_id as string));
+      const rows = (await c.db.execute(
+        `SELECT a.agent_id, a.parent, a.profile, a.avatar_seed, a.avatar_parts, a.status, a.title, substr(a.task, 1, 2000) AS task_head, a.notice, a.asked, a.result, a.created_at, a.updated_at,
+           (SELECT MAX(e.at) FROM scope_events e WHERE e.agent_id = a.agent_id AND e.type IN ('AGENT_DONE', 'AGENT_FAILED', 'AGENT_CANCELLED', 'AGENT_REAPED')) AS ended_at
+         FROM agents_v2 a`)) as any[];
+      const parsed = (v: unknown) => { try { return v ? JSON.parse(String(v)) : null; } catch { return null; } };
+      return rows.map((r) => ({
+        agentId: r.agent_id, parent: r.parent ?? null, profile: r.profile ?? null, avatarSeed: r.avatar_seed ?? null, avatarParts: parsed(r.avatar_parts), status: r.status, titleState: parsed(r.title), taskHead: String(r.task_head ?? ""),
+        notice: parsed(r.notice), waiting: waiting.has(r.agent_id), asked: !!r.asked, result: parsed(r.result), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), endedAt: r.ended_at == null ? null : Number(r.ended_at),
+      }));
+    },
     async profileWork(c, params: { profile: string; limit?: number }) {
       const limit = Math.max(1, Math.min(PROFILE_WORK_MAX, Math.floor(Number(params.limit) || 10)));
       const rows = (await c.db.execute(
@@ -2516,11 +2675,14 @@ export const scopeActor = actor({
       const r = (await c.db.execute("SELECT delivered_seq FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[];
       const after = Math.max(Number(params.after ?? 0), Number(r[0]?.delivered_seq ?? 0));
       const out: { seq: number; from: string; body: string; skills: AttachedSkill[]; nextTurn?: true }[] = [];
-      for (const m of (await c.db.execute("SELECT seq, from_agent, body, skills, next_turn FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq", params.agentId, after)) as any[]) {
+      const rows = (await c.db.execute("SELECT seq, from_agent, body, skills, next_turn, quiet, tagged, files FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq", params.agentId, after)) as any[];
+      // What it only has to know goes with the next message that is for it, never as a turn of its own.
+      while (rows.length && Number(rows.at(-1).quiet)) rows.pop();
+      for (const m of rows) {
         // Capability agents.messages.model: a running CLI can't switch model, so this one (and what came after it) waits
         // for the agent's next attempt; the runner ends its input at the end of this turn (`nextTurn`).
         if (m.next_turn) { out.push({ seq: Number(m.seq), from: m.from_agent as string, body: "", skills: [], nextTurn: true }); break; }
-        out.push({ seq: Number(m.seq), from: m.from_agent as string, body: m.body as string, skills: skillsOf(m.skills) });
+        out.push({ seq: Number(m.seq), from: m.from_agent as string, body: bodyOf(m), skills: skillsOf(m.skills) });
       }
       return out;
     },
@@ -2533,14 +2695,32 @@ export const scopeActor = actor({
       const a = ((await c.db.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[]).map(rowToAgent)[0];
       if (!a) return null;
       const after = Number(((await c.db.execute("SELECT delivered_seq FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[])[0]?.delivered_seq ?? 0);
-      const messages = ((await c.db.execute("SELECT seq, from_agent, body, skills, at FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq", params.agentId, after)) as any[])
-        .map((m) => ({ seq: Number(m.seq), from: m.from_agent as string, body: m.body as string, skills: skillsOf(m.skills), at: Number(m.at) }));
+      const messages = ((await c.db.execute("SELECT seq, from_agent, body, skills, at, quiet, tagged, files FROM messages WHERE to_agent = ? AND seq > ? ORDER BY seq", params.agentId, after)) as any[])
+        .map((m) => ({ seq: Number(m.seq), from: m.from_agent as string, body: bodyOf(m), skills: skillsOf(m.skills), at: Number(m.at) }));
       // Read bookkeeping messages (a question delivered, an answer worded by capcomd) are left out: its question items say them.
-      const earlier = ((await c.db.execute("SELECT seq, from_agent, body, at FROM messages WHERE to_agent = ? AND seq <= ? AND internal = 0 ORDER BY seq DESC LIMIT 50", params.agentId, after)) as any[])
-        .map((m) => ({ seq: Number(m.seq), from: m.from_agent as string, body: m.body as string, at: Number(m.at) }));
+      const earlier = ((await c.db.execute("SELECT seq, from_agent, body, at, quiet, tagged, files FROM messages WHERE to_agent = ? AND seq <= ? AND internal = 0 ORDER BY seq DESC LIMIT 50", params.agentId, after)) as any[])
+        .map((m) => ({ seq: Number(m.seq), from: m.from_agent as string, body: bodyOf(m), at: Number(m.at) }));
       // Its bookkeeping (ADR-026 §7) is left out of a rebuilt conversation: what it did and said, not how it waited.
       const items = ((await c.db.execute("SELECT * FROM agent_items WHERE agent_id = ? AND internal = 0 ORDER BY ord DESC LIMIT ?", params.agentId, Math.min(500, Math.max(1, params.items ?? 200)))) as any[]).map(itemRow);
-      return { continued: a.continued, task: a.task, result: lastResultOf(await c.db.execute("SELECT data FROM scope_events WHERE agent_id = ? AND type IN ('AGENT_DONE','AGENT_FAILED') ORDER BY seq DESC LIMIT 1", params.agentId)), messages, earlier, items };
+      const opened = (a.contract as { opened?: unknown } | null)?.opened;
+      const first = typeof opened === "string" && !(await c.db.execute("SELECT 1 FROM agent_items WHERE agent_id = ? AND json_extract(body, '$.kind') IN ('say', 'tool') LIMIT 1", params.agentId)).length;
+      return { ...(first ? { opened: opened as string } : {}), continued: a.continued, task: a.task, result: lastResultOf(await c.db.execute("SELECT data FROM scope_events WHERE agent_id = ? AND type IN ('AGENT_DONE','AGENT_FAILED') ORDER BY seq DESC LIMIT 1", params.agentId)), messages, earlier, items };
+    },
+    /** The run's planner may bring in whom its profile lists now (src/primitives/team.ts): `was`, what its profile listed
+     *  when last read. A planner started with a narrower list keeps it; a profile it proposed stays. */
+    async followProfile(c, params: { agentId: string; was: string[]; now: string[] }): Promise<{ allowed: string[] | null }> {
+      let allowed: string[] | null = null;
+      await txn(c, async (tx: RawAccess) => {
+        const row = ((await tx.execute("SELECT * FROM agents_v2 WHERE agent_id = ?", params.agentId)) as any[])[0];
+        const a = row ? rowToAgent(row) : null;
+        const has = a?.limits.allowedChildProfiles ?? [];
+        if (!a || a.parent || !a.limits.allowSpawn || !params.was.every((p) => has.includes(p))) return;
+        allowed = [...params.now, ...has.filter((p) => !params.was.includes(p) && !params.now.includes(p))];
+        const spec = (a.spec ?? {}) as { children?: Record<string, unknown> };
+        await tx.execute("UPDATE agents_v2 SET limits = ?, spec = ? WHERE agent_id = ?", JSON.stringify({ ...a.limits, allowedChildProfiles: allowed }),
+          JSON.stringify({ ...spec, children: { ...spec.children, allowedChildProfiles: params.now } }), params.agentId);
+      }, { name: "scopeFollowProfile" });
+      return { allowed };
     },
     /** ADR-026 §5 path 4: one quiet line in the agent's own thread (the fallback to a session rebuilt from its thread). */
     async threadNote(c, params: { agentId: string; id: string; text: string; internal?: boolean }) {
@@ -2615,5 +2795,5 @@ export const scopeActor = actor({
     }, { name: "scopeStep" });
     return { recorded };
   },
-  }, { agent: rowToAgent, op: opRow }),
+  }, { agent: rowToAgent, op: opRow })),
 });

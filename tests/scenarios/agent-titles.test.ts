@@ -55,6 +55,7 @@ id=$(capcomd spawn --profile worker --task "fix the login redirect" --title "Aut
 echo "child: $id"
 out=$(capcomd spawn --profile worker --task "x" --title "a b c d e" --key c2); echo "badspawn: $out exit=$?"
 echo "run: $(capcomd title --run "login fixes")"
+echo "rerun: $(capcomd title --run "other fixes")"
 out=$(capcomd title agt-nope "x"); echo "nobody: $out exit=$?"
 ${wait(parentGo)}
 echo "later: $(capcomd title $id "redirect loop")"
@@ -88,8 +89,8 @@ capcomd result --summary "named" >/dev/null`);
 
   // What each agent heard.
   expect(JSON.parse(/self: (\{.*\})/.exec(p)![1]!)).toMatchObject({ ok: true, title: "plan login fix", shown: true });
-  expect(p).toMatch(/soon: .*"code":"conflict","reason":"rate_limited".* exit=1/);
-  expect(p).toContain("rename at most once every 30 s");
+  // A thread's own name is given once: a second one is no error, and changes nothing.
+  expect(p).toMatch(/soon: .*"changed":false.*"title":"plan login fix".*"kept":true.* exit=0/);
   // Each refusal is one sentence, and the exit code says what kind (2: usage, 1: refused).
   expect(p).toMatch(/bad: .*a title is 1 to 4 words, not 5.* exit=2/);
   expect(p).toMatch(/badspawn: .*--title: a title is 1 to 4 words.* exit=2/);

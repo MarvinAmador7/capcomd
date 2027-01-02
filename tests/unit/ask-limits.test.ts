@@ -3,14 +3,14 @@
 // how to ask quotes the same numbers as the one ASK_LIMITS constant.
 import { expect, test } from "bun:test";
 import { readFileSync } from "fs";
-import { ASK_LIMITS, parseAsk, parseWhyHolds, questionItem, type QuestionRow } from "../../src/actors/questions";
+import { ASK_LIMITS, parseAsk, heldUp, parseWhyHolds, questionItem, questionMessage, type QuestionRow } from "../../src/actors/questions";
 import { workerSkill } from "../../src/subagents/skill";
 
 const BASE = { question: "Ship it?", recommend: "yes" };
 const n = (k: number) => k.toLocaleString("en-US");
 
 test("the limits: one constant", () => {
-  expect(ASK_LIMITS).toEqual({ question: 1500, option: 300, why: 1200, holds: 400, options: 5, note: 2000 });
+  expect(ASK_LIMITS).toEqual({ question: 1500, option: 300, why: 1200, holds: 400, options: 5, note: 2000, leads: 160, files: 3 });
 });
 
 test("each part is taken whole at exactly its limit and refused one character over, saying which and how long", () => {
@@ -91,4 +91,25 @@ test("every surface that tells an agent how to ask quotes the same numbers", () 
   has("planner brief", read("src/recipes/planner-agent.ts"), `at most ${q} characters; an option at most ${ASK_LIMITS.option}, why ${why}, holds ${ASK_LIMITS.holds}`);
   has("contract", read("src/api/contract.ts"), `the question ${q} characters, an option or the recommended answer ${ASK_LIMITS.option}, why ${why}, holds ${ASK_LIMITS.holds}, at most ${ASK_LIMITS.options} options`);
   has("driver guide", read("docs/driver.md"), `the question may be ${q} characters, an option or the recommended answer ${ASK_LIMITS.option}, \`--why\` ${why}, \`--holds\` ${ASK_LIMITS.holds}, with at most ${ASK_LIMITS.options} options`);
+});
+
+test("an answer says where it leads after ::, and the files it was decided from come along", () => {
+  const v = parseAsk({ ...BASE, recommend: "Stripe :: Matches the code", options: ["Adyen  ::  Needs a new account", "std::none", "stripe :: again"], files: [{ name: "src/pay.ts:4-6", text: "a\nb" }] });
+  expect(v.recommend).toBe("Stripe");
+  expect(v.options).toEqual(["Stripe", "Adyen", "std::none"]);
+  expect(v.leads).toEqual(["Matches the code", "Needs a new account", null]);
+  expect(v.files).toEqual([{ name: "src/pay.ts:4-6", text: "a\nb" }]);
+  expect(() => parseAsk({ ...BASE, recommend: `a :: ${"x".repeat(161)}` })).toThrow(/leads \(after ::\) is 161 characters; the limit is 160/);
+  expect(() => parseAsk({ ...BASE, files: [{ name: "gone.ts", text: "" }] })).toThrow(/nothing to show from gone.ts/);
+  expect(() => parseAsk({ ...BASE, files: Array.from({ length: 4 }, (_, i) => ({ name: `f${i}`, text: "x" })) })).toThrow(/at most 3 files/);
+  expect(() => parseAsk({ ...BASE, files: [{ name: "big", text: "x".repeat(64 * 1024 + 1) }] })).toThrow(/over 64 KB/);
+  const q: QuestionRow = { questionId: "qst-1", agentId: "agt-1", epoch: 1, to: "agt-0", question: "Which?", recommend: "Stripe", options: v.options, leads: v.leads, files: [{ name: "src/pay.ts:4-6", attachment: "att-1" }],
+    why: "Found it.", holds: null, state: "open", askedAt: 1, answer: null, answeredBy: null, note: null, answeredAt: null, messageSeq: null, passed: [], kind: "question", proposal: null };
+  expect(questionMessage(q, { up: null })).toContain("Other options: Adyen, which leads to: Needs a new account; std::none\nIt looked at: src/pay.ts:4-6");
+  expect((questionItem(q, { rev: 1 }) as any).question.options[1]).toEqual({ label: "Adyen", recommended: false, leads: "Needs a new account" });
+});
+
+test("who a question holds up: whoever waits on the asker, and whoever waits on them, once each", () => {
+  const edges: Array<[string, string]> = [["ada", "milo"], ["kit", "ada"], ["ada", "kit"], ["sol", "nova"]];
+  expect(heldUp(["milo", "nova", "iris"], edges)).toEqual({ milo: ["ada", "kit"], nova: ["sol"], iris: [] });
 });

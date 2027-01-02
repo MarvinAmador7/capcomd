@@ -1,0 +1,26 @@
+import { useEffect, useSyncExternalStore } from 'react'
+import { useRouter, getRouteApi } from '@tanstack/react-router'
+import { act } from './call'
+// On a shared page: what its owner's Mac sent since the page was drawn (src/share/worker/visitor.js.txt).
+let sent: any
+const heard = new Set<() => void>()
+if (typeof window !== 'undefined') window.addEventListener('capcomd:views', (e) => { e.preventDefault(); sent = (e as CustomEvent).detail; heard.forEach((f) => f()) })
+const hear = (f: () => void) => { heard.add(f); return () => { heard.delete(f) } }
+/** A view's value. It is always there: a view that never answered stops the page from being drawn. */
+export function useLive<T = any>(name: string): T {
+  const router = useRouter(), drawn = getRouteApi('/').useLoaderData() as any, now = useSyncExternalStore(hear, () => sent, () => undefined), v = (now ?? drawn)[name]
+  useEffect(() => {
+    const again = () => { if (!sent && document.visibilityState === 'visible') router.invalidate() }
+    document.addEventListener('visibilitychange', again)
+    const every = setInterval(again, 5 * 60_000)
+    return () => { document.removeEventListener('visibilitychange', again); clearInterval(every) }
+  }, [router])
+  if (!v) throw new Error(`no view "${name}"`)
+  if (v.missing) throw new Error(v.error)
+  return v.value
+}
+/** The actions, each a function of its input. The page's views run again after one. */
+export function useActions(): Record<string, (input?: any) => Promise<any>> {
+  const router = useRouter()
+  return new Proxy({}, { get: (_, name) => async (input?: any) => { const v = await act(String(name), input); await router.invalidate(); sent = undefined; heard.forEach((f) => f()); return v } }) as any
+}

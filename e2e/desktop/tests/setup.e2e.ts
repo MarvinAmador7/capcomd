@@ -6,7 +6,7 @@ import { resetFixtures, setFxLogin } from '../harness/daemon.ts';
 import { medianColor, readPng } from '../harness/pixels.ts';
 import { readState } from '../harness/state.ts';
 import { openSetupCard, pickUnset } from './screens.ts';
-import { appWindow, GOAL_FIELD, maybeShot, projects } from './support.ts';
+import { appWindow, GOAL_FIELD, maybeShot, projects, rememberProject } from './support.ts';
 
 // The setup card: what the composer shows for a folder that is not set up (Repository, Target branch, Changes land as,
 // Agents, and the buttons Cancel and Set Up). The card appears only for a folder the user PICKS in the macOS Open panel:
@@ -23,13 +23,36 @@ test('Choose Project Folder applies defaults and returns to the composer without
     await expect.poll(() => existsSync(join(folder, 'profiles', 'fx-worker.yaml'))).toBe(true);
     const config = JSON.parse(readFileSync(join(folder, 'config.json'), 'utf8'));
     expect(config.env.CAPCOMD_MERGE_TARGET).toBe('main');
-    expect(config.driver.maxRunBudget).toBe('usd=5');
+    expect(config.driver?.maxRunBudget).toBeUndefined();
     await win.getByRole('textbox', GOAL_FIELD).fill('Add a README');
     await expect(win.getByRole('button', 'Start the project')).toBeEnabled();
     await expect(win.getByRole('button', 'Set Up')).toHaveCount(0);
-    await expect(win.getByText('Spend cap', { exact: true })).toHaveCount(0);
+    await expect(win.getByText('Spending limit', { exact: true })).toHaveCount(0);
     await maybeShot(app, 'auto-setup');
     await win.getByRole('textbox', GOAL_FIELD).fill('');
+  } finally {
+    resetFixtures(session);
+  }
+});
+
+// The owner's report (2026-12-26): picking a new folder stopped at the setup card.
+test('browsing to a new folder sets it up with the suggested settings and stays on the composer', { tags: ['setup', 'composer'] }, async ({ app, screen, desktop }) => {
+  const session = readState()!.sessionDir;
+  resetFixtures(session);
+  try {
+    rememberProject('unset'); // the picker opens in the remembered folder
+    await app.open();
+    const win = appWindow(screen);
+    await win.getByRole('textbox', GOAL_FIELD).waitFor();
+    await desktop.keyboard.press('Meta+o');
+    const use = screen.getByRole('button', /^Use This Folder$/);
+    await use.waitFor();
+    await use.tap();
+    await expect.poll(() => existsSync(join(projects.unset, '.capcomd', 'config.json'))).toBe(true);
+    await expect(win.getByTestId('repo')).toHaveAccessibleName('unset');
+    await expect(win.getByRole('textbox', GOAL_FIELD)).toBeVisible();
+    await expect(win.getByRole('button', 'Set Up')).toHaveCount(0);
+    await maybeShot(app, 'browse-new-folder');
   } finally {
     resetFixtures(session);
   }
@@ -56,7 +79,10 @@ test('Set Up with Options shows the setup card with its four rows and Set Up', {
   await openSetupCard(app, screen, desktop);
   const win = appWindow(screen);
   await maybeShot(app, 'setup-card');
-  for (const row of ['Repository', 'Target branch', 'Changes land as', 'Agents']) await expect(win.getByText(row, { exact: true })).toBeVisible();
+  await expect(win.getByText('Repository', { exact: true })).toBeVisible();
+  // The sidebar has an Agents too.
+  await expect(win.getByText('Agents', { exact: true }).last()).toBeVisible();
+  for (const row of ['Target branch', 'Changes land as']) await expect(win.getByRole('combobox', row)).toBeVisible();
   await expect(win.getByText(/Repository: e2e-fixtures\/unset/)).toBeVisible();
   await expect(win.getByRole('button', 'Set Up')).toBeEnabled();
   await expect(win.getByRole('button', 'Cancel')).toBeEnabled();
@@ -113,17 +139,10 @@ test('Cancel closes the setup card and gives the composer back', { tags: ['setup
   await expect(win.getByRole('textbox', GOAL_FIELD)).toBeVisible();
 });
 
-// ── system controls (PR #331; the owner's report on 0.15.0-beta.1: Set Up was a fixed blue on a Graphite Mac) ──
-//
-// What the accessibility tree can and cannot tell apart (printed on 0.15.0-beta.1 and on #331; README, "Setup card"):
-//   Target branch / Changes land as   main: role `button` (a SwiftUI Menu drawn by hand)   #331: role `combobox` with a value
-//   Set Up, Cancel, Log In…           `button` in both     Claude Code / Codex   `switch` in both (no difference)
-// So the pop-ups are checked by role; the buttons and toggles only by their pixels (next test) and by `run --accent`.
-
-test('Target branch and Changes land as are system pop-up buttons, with their value', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+// Check the role and announced selection of each Rune picker.
+test('Target branch and Changes land as expose their selected values', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
   await openSetupCard(app, screen, desktop);
   const win = appWindow(screen);
-  // A system pop-up button (a menu-style Picker) is a `combobox` whose value is the choice. A hand-drawn Menu is a plain `button`.
   const branch = win.getByRole('combobox', /^Target branch/);
   await expect(branch).toHaveCount(1);
   await expect(branch).toHaveValue('main');
@@ -132,10 +151,8 @@ test('Target branch and Changes land as are system pop-up buttons, with their va
   await expect(land).toHaveValue(/^Pushes to main$/);
 });
 
-// A background window draws system controls inactive (grey), and a hand-drawn blue stays blue: so in this run (the copy is
-// never brought to the front) the system prominent button is NOT the old fixed blue (#0A84FF-ish) and the hand-drawn one is.
-// This does not judge the accent (that needs the app in front: `run --accent`): it tells the drawn button from the system's.
-test('Set Up is drawn by the system: in a background window it is not a fixed blue', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
+// A background window should use the inactive fill. Comparing live accents needs --accent.
+test('Set Up in a background window avoids a fixed blue fill', { tags: ['setup'] }, async ({ app, screen, desktop }) => {
   await openSetupCard(app, screen, desktop);
   const win = appWindow(screen);
   const [winBox, box] = [(await win.boundingBox())!, (await win.getByRole('button', 'Set Up').boundingBox())!];

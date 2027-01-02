@@ -1,0 +1,410 @@
+// Serves one shared page to the people it is for: what the Mac last sent or, for an app, what the app beside it draws and
+// does (keeper.js). Everything it keeps is in one place, Page below.
+import visitor from './visitor.txt'
+import { App } from './keeper.js'
+
+const MB = 1024 * 1024
+const NO = 'This page isn’t shared with you', OWNER_ONLY = 'Only the owner can change this here.'
+// The page gets what it needs from its own address and nowhere else, as on the Mac (src/artifacts/host.ts).
+const CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+const GUARD = { 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store', 'cross-origin-resource-policy': 'same-origin', 'x-robots-tag': 'noindex, nofollow, noarchive', 'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' }
+const reply = (body, status = 200, headers = {}) => new Response(body, { status, headers: { ...GUARD, ...headers } })
+const json = (value, status = 200, headers = {}) => reply(JSON.stringify(value), status, { 'content-type': 'application/json', ...headers })
+const words = (text, status) => reply(text, status, { 'content-type': 'text/plain; charset=utf-8' })
+const refused = () => reply(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${NO}</title><style>html{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-content:center;text-align:center;padding:24px;box-sizing:border-box;font:15px/22px -apple-system,system-ui,"Segoe UI",sans-serif;background:light-dark(#fff,#1d1d1f);color:light-dark(#1d2026,#f2f2f5)}h1{font-size:18px;line-height:26px;font-weight:600;margin:0 0 6px}p{margin:0;color:light-dark(#5d646d,#a6a6ae)}</style><h1>${NO}</h1><p>Ask the person who sent you the link.</p></html>`, 403, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
+
+const bytes = (text) => new TextEncoder().encode(text)
+const hash = async (data) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((b) => b.toString(16).padStart(2, '0')).join('')
+/** As long to say no as to say yes, whatever was sent. */
+async function same(a, b) {
+  const [x, y] = await Promise.all([a, b].map(async (s) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes(s)))))
+  let off = 0
+  for (let i = 0; i < x.length; i++) off |= x[i] ^ y[i]
+  return off === 0
+}
+class Refusal extends Error { constructor(status, message, more) { super(message); this.status = status; this.more = more } }
+/** What was sent, as text, never reading past `max`. */
+async function textOf(request, max) {
+  const big = () => new Refusal(413, 'too big')
+  if (+(request.headers.get('content-length') ?? 0) > max) throw big()
+  if (!request.body) return ''
+  const parts = [], reader = request.body.getReader()
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if ((size += value.byteLength) > max) { reader.cancel().catch(() => {}); throw big() }
+    parts.push(value)
+  }
+  return new TextDecoder().decode(await new Blob(parts).arrayBuffer())
+}
+async function objectOf(request, max) {
+  let v
+  const text = await textOf(request, max)
+  try { v = JSON.parse(text) } catch { /* below */ }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Refusal(400, 'not what was expected')
+  return v
+}
+
+// ---- Who is asking: Cloudflare's sign-in stands in front, and its word is checked here again.
+
+const keys = new Map() // team → { at, byId }
+async function keyFor(team, kid) {
+  let had = keys.get(team)
+  const now = Date.now()
+  // A new key is looked for at once, but not at the pace of whoever makes up names of keys.
+  if (!had || now - had.at > 3600_000 || (!had.byId.has(kid) && now - had.at > 30_000)) {
+    try {
+      const r = await fetch(`https://${team}/cdn-cgi/access/certs`)
+      if (!r.ok) throw new Error('no answer')
+      const byId = new Map()
+      for (const k of (await r.json()).keys ?? []) if (k.kid && k.kty === 'RSA') byId.set(k.kid, await crypto.subtle.importKey('jwk', { kty: k.kty, n: k.n, e: k.e }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']))
+      keys.set(team, (had = { at: now, byId }))
+    } catch { if (!had || now - had.at > 86_400_000) return null }
+  }
+  return had.byId.get(kid) ?? null
+}
+const from64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+/** The email Cloudflare signed for, or null. */
+async function signedIn(request, env) {
+  try {
+    const team = String(env.TEAM ?? '').replace(/^https:\/\//, '').replace(/\/$/, '').toLowerCase(), aud = env.AUD
+    const token = request.headers.get('cf-access-jwt-assertion')
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(team) || typeof aud !== 'string' || !aud || !token || token.length > 8192) return null
+    const parts = token.split('.')
+    if (parts.length !== 3) return null
+    const [head, says] = parts.slice(0, 2).map((p) => JSON.parse(new TextDecoder().decode(from64(p))))
+    if (head.alg !== 'RS256' || typeof head.kid !== 'string') return null
+    const now = Date.now() / 1000
+    if (says.iss !== `https://${team}` || ![says.aud].flat().includes(aud)) return null
+    if (typeof says.exp !== 'number' || says.exp <= now || (says.nbf !== undefined && !(says.nbf <= now + 30))) return null
+    if (typeof says.email !== 'string' || !says.email.includes('@')) return null
+    const key = await keyFor(team, head.kid)
+    if (!key || !(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, from64(parts[2]), bytes(`${parts[0]}.${parts[1]}`)))) return null
+    return says.email.toLowerCase()
+  } catch { return null }
+}
+
+const MAC = new Map([['PUT /_capcomd/page', 32 * MB], ['PATCH /_capcomd/values', 16 * MB], ['POST /_capcomd/beat', 1024], ['GET /_capcomd/news', 0], ['PUT /_capcomd/talks', 1.5 * MB], ['GET /_capcomd/data', 0], ['PUT /_capcomd/data', 8 * MB], ['POST /_capcomd/door', 4 * MB], ['POST /_capcomd/answer', 4096]])
+const MACS = new Set([...MAC.keys()].map((k) => k.split(' ')[1]))
+
+export default {
+  async fetch(request, env) {
+    try {
+      const { pathname } = new URL(request.url), headers = new Headers(request.headers)
+      // Only this says who is asking, whatever came in.
+      headers.delete('x-from-mac'); headers.delete('x-from-person'); headers.delete('x-from-app')
+      if (MACS.has(pathname)) {
+        const given = /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? '', right = typeof env.SECRET === 'string' && env.SECRET.length >= 16
+        if (!(await same(given, right ? env.SECRET : crypto.randomUUID())) || !right) return json({ error: 'not found' }, 404)
+        if (!MAC.has(`${request.method} ${pathname}`)) return json({ error: 'not found' }, 405)
+        headers.set('x-from-mac', '1')
+      } else {
+        if (pathname === '/robots.txt') return words('User-agent: *\nDisallow: /\n', 200)
+        // A script that would stay in the browser after the page is gone.
+        if (request.headers.get('service-worker')) return words('not found', 404)
+        const email = await signedIn(request, env)
+        if (email) headers.set('x-from-person', encodeURIComponent(email))
+      }
+      headers.delete('cf-access-jwt-assertion'); headers.delete('authorization')
+      const page = env.PAGE.get(env.PAGE.idFromName('page'))
+      return await page.fetch(new Request(request.url, { method: request.method, headers, body: request.body, redirect: 'manual', ...(request.body ? { duplex: 'half' } : {}) }))
+    } catch { return words('It didn’t answer. Try again.', 500) }
+  },
+}
+
+/** How the app's own program gets to what it may use. Only that one is bound to this. */
+export const Keeper = {
+  fetch(request, env) {
+    const headers = new Headers({ 'x-from-app': '1' }), page = env.PAGE.get(env.PAGE.idFromName('page'))
+    return page.fetch(new Request(request.url, { method: 'POST', headers, body: request.body, ...(request.body ? { duplex: 'half' } : {}) }))
+  },
+}
+
+// ---- What is kept, and what each may do with it.
+
+const PIECE = 1_500_000 // a row holds 2 MB
+const STATES = new Set(['new', 'waiting', 'working', 'asking', 'done', 'failed', 'closed'])
+const restOf = (ms) => ({ visitor: 'new', owner: 'waiting', agent: 'done' })[ms.at(-1)?.from ?? 'visitor']
+const line = (v, max) => (typeof v === 'string' ? v : '').slice(0, max)
+// Nothing that moves other words around or can't be seen.
+const clean = (v) => (typeof v === 'string' ? v : '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ' ').trim()
+const partOf = (p) => (p && typeof p === 'object' && typeof p.where === 'string' && p.where ? { where: line(p.where, 1000), words: line(p.words, 300) } : null)
+const nameOf = (email) => email.split('@')[0].split('+')[0].split(/[._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ') || email
+const when = (v) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; if (Number.isNaN(t)) throw new Refusal(400, 'not a time'); return new Date(Math.min(t, Date.now())).toISOString() }
+const seqOf = (v) => { if (!Number.isSafeInteger(v) || v < 1) throw new Refusal(400, 'not a number to go by'); return v }
+
+export class Page {
+  constructor(state, env) {
+    this.store = state.storage
+    this.here = new Map() // email → when it last asked, while this is awake
+    for (const q of [
+      'CREATE TABLE IF NOT EXISTS facts (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS pieces (k TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (k, n))',
+      'CREATE TABLE IF NOT EXISTS said (cursor INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, talk TEXT NOT NULL, part TEXT, email TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL, showing INTEGER NOT NULL)',
+      'CREATE TABLE IF NOT EXISTS opened (email TEXT PRIMARY KEY, at TEXT NOT NULL)',
+    ]) this.sql(q)
+    /** seq, version, name, at, access, people, owner, files, read (the last seq whose values these are) */
+    this.now = this.fact('now')
+    this.talks = this.fact('talks') ?? []
+    this.app = new App(this, env ?? {})
+  }
+  sql(q, ...with_) { return this.store.sql.exec(q, ...with_).toArray() }
+  fact(k) { const r = this.sql('SELECT v FROM facts WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null }
+  setFact(k, v) { this.sql('INSERT OR REPLACE INTO facts (k, v) VALUES (?, ?)', k, JSON.stringify(v)) }
+  keep(k, data) {
+    this.sql('DELETE FROM pieces WHERE k = ?', k)
+    for (let i = 0, n = 0; i < data.length || n === 0; i += PIECE, n++) this.sql('INSERT INTO pieces (k, n, data) VALUES (?, ?, ?)', k, n, data.slice(i, i + PIECE))
+  }
+  kept(k) { const r = this.sql('SELECT data FROM pieces WHERE k = ? ORDER BY n', k); return r.length ? new Blob(r.map((x) => x.data)) : null }
+
+  async fetch(request) {
+    try {
+      const u = new URL(request.url), what = `${request.method} ${u.pathname}`
+      if (request.headers.get('x-from-app') === '1') return await this.fromApp(request, u)
+      if (request.headers.get('x-from-mac') === '1') return await this.mac(what, request, u)
+      return await this.visit(what, request, u, request.headers.get('x-from-person'))
+    } catch (e) {
+      if (e instanceof Refusal) return json({ error: e.message, ...e.more }, e.status)
+      throw e
+    }
+  }
+
+  async fromApp(request, u) {
+    try {
+      const [, what = '', method = ''] = u.pathname.split('/').map(decodeURIComponent), args = JSON.parse(await textOf(request, 16 * MB))
+      return json({ value: await this.app.door(what, method, Array.isArray(args) ? args : []) })
+    } catch (e) { return json({ error: String(e?.message ?? e), code: e?.code ?? 'failed' }, 400) }
+  }
+
+  // ---- The Mac
+
+  /** Called again right before writing: another push may have come in while this one was read. */
+  newer(seq) { if (seq <= (this.now?.seq ?? 0)) throw new Refusal(409, 'something newer is here', { seq: this.now?.seq ?? 0 }) }
+  has() { if (!this.now) throw new Refusal(409, 'there is no page yet', { seq: 0 }) }
+  async mac(what, request, u) {
+    if (what === 'GET /_capcomd/news') return this.news(u)
+    if (what === 'GET /_capcomd/data') return json(this.app.dump(u.searchParams.get('after')))
+    const b = await objectOf(request, MAC.get(what))
+    if (what === 'PUT /_capcomd/page') return this.push(b)
+    if (/ \/_capcomd\/(data|door|answer)$/.test(what)) try { return json(await this.app.mac(what, what.endsWith('answer') ? { ...b, name: this.askedBy(b.id) } : b)) } catch (e) { return json({ error: String(e?.message ?? e), code: e?.code ?? 'failed' }, 400) }
+    if (what === 'PATCH /_capcomd/values') {
+      const seq = seqOf(b.seq), at = when(b.at)
+      if (!b.views || typeof b.views !== 'object' || typeof b.html !== 'string' || !b.html) throw new Refusal(400, 'values need views and html')
+      const html = bytes(b.html), views = bytes(JSON.stringify(b.views))
+      this.has(); this.newer(seq)
+      const now = { ...this.now, seq, at }
+      this.store.transactionSync(() => { this.keep('html', html); this.keep('views', views); this.setFact('now', now) })
+      this.now = now
+      return json({ ok: true })
+    }
+    if (what === 'POST /_capcomd/beat') {
+      const at = when(b.at)
+      this.has()
+      if (at > this.now.at) { const now = { ...this.now, at }; this.setFact('now', now); this.now = now }
+      return json({ ok: true })
+    }
+    if (!Array.isArray(b.talks) || b.talks.length > 1000) throw new Refusal(400, 'talks must be a list')
+    const talks = b.talks.filter((t) => t && typeof t.id === 'string' && STATES.has(t.state) && Array.isArray(t.messages)).map((t) => ({
+      id: line(t.id, 80), part: partOf(t.part), state: t.state,
+      messages: t.messages.slice(-100).map((m) => ({ from: m.from === 'owner' || m.from === 'agent' ? m.from : 'visitor', name: line(m.name, 80), ...(typeof m.email === 'string' ? { email: m.email.toLowerCase() } : {}), text: line(m.text, 4000), at: line(m.at, 40) })),
+      agent: t.agent ? { name: line(t.agent.name, 80), face: /^data:image\/png;base64,[A-Za-z0-9+/=]{1,90000}$/.test(t.agent.face ?? '') ? t.agent.face : null } : null,
+      ask: t.ask && Array.isArray(t.ask.answers) ? { answers: t.ask.answers.filter((a) => typeof a === 'string').slice(0, 5).map((a) => line(a, 200)), to: typeof t.ask.to?.email === 'string' ? { email: t.ask.to.email.toLowerCase(), name: line(t.ask.to.name, 80) } : null } : null,
+      closedBy: line(t.closedBy, 80) || null,
+    }))
+    this.store.transactionSync(() => {
+      this.setFact('talks', talks)
+      // What it had read when it wrote these is in them now.
+      this.sql('UPDATE said SET showing = 0 WHERE showing = 1 AND cursor <= ?', this.fact('told') ?? 0)
+    })
+    this.talks = talks
+    return json({ ok: true })
+  }
+  async push(b) {
+    const seq = seqOf(b.seq), at = when(b.at)
+    this.newer(seq)
+    if (b.access !== 'people' && b.access !== 'anyone') throw new Refusal(400, 'access is people or anyone')
+    if (!Array.isArray(b.people) || b.people.length > 1000 || b.people.some((p) => typeof p !== 'string')) throw new Refusal(400, 'people must be a list of emails')
+    if (typeof b.html !== 'string' || !b.html || !Number.isSafeInteger(b.version) || !b.views || typeof b.views !== 'object' || !Array.isArray(b.files) || b.files.length > 2000) throw new Refusal(400, 'a page needs html, version, views and files')
+    const files = {}, fresh = new Map(), missing = []
+    for (const f of b.files) {
+      if (typeof f?.path !== 'string' || !/^\/assets\/[^?#\\\u0000-\u001f]+$/.test(f.path) || f.path.length > 500 || f.path.split('/').some((p, i) => i && (!p || p === '.' || p === '..')) || !/^[0-9a-f]{64}$/.test(f.sha256 ?? '')) throw new Refusal(400, 'a file needs a path under /assets/ and its sha256')
+      files[f.path] = { type: /^[\w.+-]+\/[\w.+-]+(; ?charset=[\w-]+)?$/.test(f.type ?? '') ? f.type : 'application/octet-stream', sha: f.sha256 }
+      if (typeof f.data === 'string') {
+        let data
+        try { data = from64(f.data) } catch { throw new Refusal(400, `${f.path} isn't base64`) }
+        if ((await hash(data)) !== f.sha256) throw new Refusal(400, `${f.path} isn't what its sha256 says`)
+        fresh.set(f.sha256, data)
+      }
+    }
+    // An app that runs here has newer ones of its own: only who may open it, or what they may do, is new.
+    const own = b.app && this.now?.version === b.version && this.app.on ? this.now : null
+    const html = bytes(b.html), views = bytes(JSON.stringify(b.views))
+    const has = (sha) => fresh.has(sha) || this.sql('SELECT 1 AS yes FROM pieces WHERE k = ? AND n = 0', `file:${sha}`).length > 0
+    for (const [path, f] of Object.entries(files)) if (!has(f.sha)) missing.push(path)
+    this.newer(seq)
+    if (missing.length) return json({ missing })
+    const now = { seq, version: b.version, name: line(b.name, 200), at: own ? own.at : at, access: b.access, people: [...new Set(b.people.map((p) => p.trim().toLowerCase()))], owner: line(b.owner, 80) || 'the owner', files }
+    this.store.transactionSync(() => {
+      if (!own) { this.keep('html', html); this.keep('views', views) }
+      for (const [sha, data] of fresh) this.keep(`file:${sha}`, data)
+      const used = new Set(Object.values(files).map((f) => `file:${f.sha}`))
+      for (const { k } of this.sql("SELECT DISTINCT k FROM pieces WHERE k LIKE 'file:%'")) if (!used.has(k)) this.sql('DELETE FROM pieces WHERE k = ?', k)
+      this.setFact('now', now)
+      this.app.setTo(b.app ?? null)
+    })
+    this.now = now
+    return json({ ok: true })
+  }
+  askedBy(id) { const r = this.sql('SELECT email FROM asked WHERE id = ?', String(id))[0]; return r ? nameOf(r.email) : '' }
+  news(u) {
+    const after = Number(u.searchParams.get('after') ?? 0)
+    if (!Number.isSafeInteger(after) || after < 0) throw new Refusal(400, 'after is a number')
+    const rows = this.sql('SELECT * FROM said WHERE cursor > ? ORDER BY cursor LIMIT 500', after), cursor = rows.at(-1)?.cursor ?? after
+    if (cursor > (this.fact('told') ?? 0)) this.setFact('told', cursor)
+    // A day of them stays, to know how much somebody wrote.
+    if (after) this.sql('DELETE FROM said WHERE cursor <= ? AND showing = 0 AND at < ?', after, new Date(Date.now() - 86_400_000).toISOString())
+    const named = this.now?.access === 'people' ? new Set(this.now.people) : new Set()
+    return json({
+      cursor,
+      said: rows.filter((r) => r.kind === 'said').map((r) => ({ cursor: r.cursor, talk: r.talk, part: r.part ? JSON.parse(r.part) : null, email: r.email, name: nameOf(r.email), text: r.text, at: r.at })),
+      closed: rows.filter((r) => r.kind === 'closed').map((r) => ({ cursor: r.cursor, talk: r.talk, name: nameOf(r.email) })),
+      opened: rows.filter((r) => r.kind === 'opened').map((r) => ({ cursor: r.cursor, talk: r.talk })),
+      picked: rows.filter((r) => r.kind === 'picked').map((r) => ({ cursor: r.cursor, talk: r.talk, email: r.email, name: nameOf(r.email), text: r.text, at: r.at })),
+      people: this.sql('SELECT email, at FROM opened').filter((p) => named.has(p.email)).map((p) => ({ email: p.email, openedAt: p.at, here: Date.now() - (this.here.get(p.email) ?? 0) < 30_000 })),
+      opens: this.fact('opens') ?? 0,
+      ...this.app.news(),
+    })
+  }
+
+  // ---- Visitors
+
+  /** Null: not for them. Whoever it lets in without a name can only look. */
+  who(person) {
+    if (!this.now) return null
+    if (this.now.access === 'anyone') return { email: null }
+    if (this.now.access !== 'people' || !person) return null
+    const email = decodeURIComponent(person)
+    return this.now.people.includes(email) ? { email } : null
+  }
+  async visit(what, request, u, person) {
+    const me = this.who(person), own = u.pathname.startsWith('/_capcomd/')
+    if (!me) return own ? json({ error: NO }, 403) : refused()
+    const get = request.method === 'GET' || request.method === 'HEAD'
+    if (get && u.pathname === '/') return this.page(me, request)
+    if (get && u.pathname.startsWith('/assets/')) return this.asset(request, u.pathname)
+    if (what === 'GET /_capcomd/live') return this.live(me, request, u)
+    // Anything that writes comes from this page, not from another site in the same browser.
+    if (request.method === 'POST' && request.headers.get('origin') !== u.origin) return words('not found', 404)
+    if (request.method === 'POST' && u.pathname.startsWith('/_serverFn/')) return this.call(request)
+    if (request.method === 'POST' && u.pathname.startsWith('/actions/')) return this.act(me, request, u)
+    if (what === 'POST /_capcomd/say') return this.say(me, request)
+    if (what === 'POST /_capcomd/close' || what === 'POST /_capcomd/open' || what === 'POST /_capcomd/pick') return this.move(me, request, what.slice(15))
+    return words('not found', 404)
+  }
+  async act(me, request, u) {
+    const name = /^\/actions\/([A-Za-z_$][\w$]*)$/.exec(u.pathname)?.[1]
+    if (!this.app.on) return json({ error: OWNER_ONLY, code: 'refused' }, 403)
+    if (!name) return words('not found', 404)
+    if (!me.email) return json({ error: 'This page is only for looking.', code: 'refused' }, 403)
+    if (!(request.headers.get('content-type') ?? '').startsWith('application/json')) throw new Refusal(400, 'not what was expected')
+    const b = await objectOf(request, MB)
+    if (!this.who(encodeURIComponent(me.email))) throw new Refusal(403, NO)
+    const r = await this.app.press(me, nameOf(me.email), name, b.input, partOf(b.part))
+    return json(r.says, r.status)
+  }
+  async page(me, request) {
+    await this.app.look()
+    const { now } = this, html = await this.kept('html').text()
+    if (request.method === 'GET') {
+      if (me.email) this.sql('INSERT OR REPLACE INTO opened (email, at) VALUES (?, ?)', me.email, new Date().toISOString())
+      this.saw(me)
+      // Loaded again by itself for a new version: not somebody opening it.
+      if (!/(^|;\s*)capcomd_again=1/.test(request.headers.get('cookie') ?? '')) this.setFact('opens', (this.fact('opens') ?? 0) + 1)
+    }
+    const about = JSON.stringify({ seq: now.seq, version: now.version, at: now.at, now: new Date().toISOString(), owner: now.access === 'people' ? now.owner : '', me: me.email ? nameOf(me.email) : null }).replace(/</g, '\\u003c')
+    const script = `<script>${visitor.replace('__ABOUT__', () => about)}</script>`
+    // Before anything of the page's own. It takes itself out of the document, so the page finds what it was drawn as.
+    const at = /<head(\s[^>]*)?>/i.exec(html) ?? /<html(\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html), cut = at ? at.index + at[0].length : 0
+    return reply(request.method === 'HEAD' ? null : html.slice(0, cut) + script + html.slice(cut), 200, { 'content-type': 'text/html; charset=utf-8' })
+  }
+  asset(request, path) {
+    let name = path
+    try { name = decodeURIComponent(path) } catch { /* as it came */ }
+    const f = Object.hasOwn(this.now.files, path) ? this.now.files[path] : Object.hasOwn(this.now.files, name) ? this.now.files[name] : null
+    if (!f) return words('not found', 404)
+    // Kept by the browser, but asked about each time: somebody taken off doesn't get it again.
+    const etag = `"${f.sha.slice(0, 32)}"`, headers = { 'content-type': f.type, etag, 'cache-control': 'private, no-cache' }
+    if ((request.headers.get('if-none-match') ?? '').includes(etag)) return reply(null, 304, headers)
+    const data = this.kept(`file:${f.sha}`)
+    return data ? reply(request.method === 'HEAD' ? null : data.stream(), 200, headers) : words('not found', 404)
+  }
+  /** The page asking its own server: it gets what the Mac sent, or no. The words of a no reach the page as its error. */
+  async call(request) {
+    const asks = await textOf(request, 64 * 1024).catch(() => '')
+    if (!/"s":"@views"/.test(asks)) return words(OWNER_ONLY, 403)
+    await this.app.look()
+    return reply(`{"result":${await this.kept('views').text()}}`, 200, { 'content-type': 'application/json' })
+  }
+
+  saw(me) { if (me.email) this.here.set(me.email, Date.now()) }
+  /** Every talk, with what was written here that the Mac hasn't put in yet. Everybody the page is for sees them all, by name: nobody gets another's address. */
+  seen(email) {
+    const talks = new Map(this.talks.map((t) => [t.id, { ...t, messages: [...t.messages] }]))
+    for (const r of this.sql('SELECT * FROM said WHERE showing = 1 ORDER BY cursor')) {
+      let t = talks.get(r.talk)
+      const says = { from: 'visitor', name: nameOf(r.email), email: r.email, text: r.text, at: r.at }
+      if (r.kind === 'said') {
+        if (!t) talks.set(r.talk, (t = { id: r.talk, part: r.part ? JSON.parse(r.part) : null, messages: [], agent: null, ask: null, closedBy: null }))
+        t.messages.push(says)
+        if (t.state !== 'working' && t.state !== 'asking') { t.state = 'new'; t.closedBy = null }
+      } else if (!t) continue
+      else if (r.kind === 'closed') { if (t.state !== 'working' && t.state !== 'asking') { t.state = 'closed'; t.closedBy = nameOf(r.email) } }
+      else if (r.kind === 'opened') { if (t.state === 'closed') { t.state = restOf(t.messages); t.closedBy = null } }
+      else if (r.kind === 'picked' && t.state === 'asking') { t.messages.push(says); t.state = 'working'; t.ask = null }
+    }
+    return [...talks.values()].map((t) => ({ ...t, ask: t.ask ? { answers: t.ask.to?.email === email ? t.ask.answers : [], who: t.ask.to?.email === email ? null : t.ask.to?.name ?? this.now.owner } : null, messages: t.messages.map((m) => ({ from: m.from, name: m.name, text: m.text, at: m.at, ...(m.from === 'visitor' && m.email === email ? { mine: true } : {}) })) }))
+  }
+  async live(me, request, u) {
+    this.saw(me)
+    await this.app.look()
+    const { now } = this, says = { seq: now.seq, version: now.version, at: now.at, talks: me.email ? this.seen(me.email) : [], ...(me.email && this.app.is ? { wishes: this.app.wishes(me.email) } : {}) }
+    const etag = `"${(await hash(bytes(JSON.stringify(says)))).slice(0, 24)}"`
+    // Cloudflare marks it W/ when it makes the answer smaller.
+    if ((request.headers.get('if-none-match') ?? '').replace(/^W\//, '') === etag) return reply(null, 304, { etag })
+    const views = u.searchParams.get('seq') === String(now.seq) ? '' : `,"views":${await this.kept('views').text()}`
+    return reply(`${JSON.stringify({ ...says, now: new Date().toISOString() }).slice(0, -1)}${views}}`, 200, { 'content-type': 'application/json', etag })
+  }
+  async written(me, request) {
+    if (!me.email) throw new Refusal(403, 'This page is only for looking.')
+    if (!(request.headers.get('content-type') ?? '').startsWith('application/json')) throw new Refusal(400, 'not what was expected')
+    const b = await objectOf(request, 16 * 1024)
+    // They may have been taken off while it came in.
+    if (!this.who(encodeURIComponent(me.email))) throw new Refusal(403, NO)
+    const wrote = (ms) => this.sql('SELECT COUNT(*) AS n FROM said WHERE email = ? AND at > ?', me.email, new Date(Date.now() - ms).toISOString())[0].n
+    if (wrote(60_000) >= 12 || wrote(86_400_000) >= 200) throw new Refusal(429, 'That’s a lot at once. Try again in a bit.')
+    if (this.sql('SELECT COUNT(*) AS n FROM said')[0].n >= 5000) throw new Refusal(429, `${this.now.owner} has a lot to read. Try again later.`)
+    return b
+  }
+  put(kind, talk, part, me, text) { this.sql('INSERT INTO said (kind, talk, part, email, text, at, showing) VALUES (?, ?, ?, ?, ?, ?, 1)', kind, talk, part ? JSON.stringify(part) : null, me.email, text, new Date().toISOString()) }
+  async say(me, request) {
+    const b = await this.written(me, request), text = clean(b.text)
+    if (!text) throw new Refusal(400, 'Write something first.')
+    if (text.length > 2000) throw new Refusal(413, 'That’s too long. Say it in fewer words.')
+    // One conversation for each part: what is written about it while one is open belongs there.
+    const all = this.seen(me.email), part = partOf(b.part), had = b.talk == null ? all.find((t) => t.state !== 'closed' && (t.part?.where ?? '') === (part?.where ?? '')) : all.find((t) => t.id === b.talk)
+    if (b.talk != null && !had) throw new Refusal(404, 'That isn’t there any more.')
+    this.put('said', had?.id ?? `tlk-${crypto.randomUUID()}`, had ? had.part : part, me, text)
+    return json({ talks: this.seen(me.email) })
+  }
+  /** Done, open again, or one of the agent's answers, by whom it was passed on to. */
+  async move(me, request, how) {
+    const b = await this.written(me, request), t = this.seen(me.email).find((t) => t.id === b.talk)
+    if (!t) throw new Refusal(404, 'That isn’t there any more.')
+    if (how === 'close') { if (!['working', 'asking', 'closed'].includes(t.state)) this.put('closed', t.id, null, me, '') }
+    else if (how === 'open') { if (t.state === 'closed') this.put('opened', t.id, null, me, '') }
+    else if (t.state !== 'asking' || !t.ask?.answers.includes(b.answer)) throw new Refusal(409, 'That’s answered already.')
+    else this.put('picked', t.id, null, me, b.answer)
+    return json({ talks: this.seen(me.email) })
+  }
+}

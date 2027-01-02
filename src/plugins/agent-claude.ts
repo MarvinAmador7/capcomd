@@ -38,6 +38,8 @@ export function claudeCostUsd(u: ClaudeUsage): number {
 
 /** What this provider keeps on the run's state between lines. */
 type ClaudeState = AgentRunState & {
+  /** What its process had already spent when this attempt took it over (src/agents/warm.ts). */
+  costBase?: number;
   /** Per message id, the usage claude reported so far (each content block repeats its message's usage). */
   usage?: Record<string, ClaudeUsage>;
   /** The latest rejected rate_limit_event's reset (ms epoch), used if a usage-limit stop follows. */
@@ -55,6 +57,22 @@ export const ORCHESTRATE_DISALLOWED: readonly string[] = [
   // writes the log or diff to a file.
   "Bash(git fetch *--upload-pack*)", "Bash(git grep *-O*)", "Bash(git grep *--open-files-in-pager*)", "Bash(git * --output*)",
 ];
+
+/** Claude Code's own messages reach every Claude session on the machine: on This Mac, the user's. Agents of a run write to
+ *  each other with capcomd. */
+const SESSION_TOOLS = ["SendMessage", "ListAgents"];
+/** The tools Claude Code asks before using. */
+const ASKED = ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "WebFetch", "WebSearch"];
+/** What an allow-list leaves out. On This Mac the user's own Claude settings are read too, and one that allows `Edit`
+ *  there would add it to the list: an allow-list only adds, so what it doesn't name is denied by name. Not the shell of
+ *  an agent that has `capcomd`: that is a Bash rule too, and a bare `Bash` deny would take it along. */
+const unlisted = (allowed: string[]): string[] => {
+  const names = new Set(allowed.map((r) => r.trim().replace(/\(.*$/s, "")));
+  const edits = ["Edit", "MultiEdit", "Write", "NotebookEdit"].some((t) => names.has(t));
+  return ASKED.filter((t) => !names.has(t) && !(edits && /Edit|Write/.test(t)));
+};
+const denied = (ctx: { onHost?: boolean; cfg: { allowedTools?: string[]; disallowedTools?: string[] } }): string[] =>
+  [...new Set([...(ctx.cfg.disallowedTools ?? []), ...(ctx.onHost && ctx.cfg.allowedTools ? unlisted(ctx.cfg.allowedTools) : []), ...(ctx.onHost ? SESSION_TOOLS : [])])];
 
 const DESCRIPTION = {
   name: "claude", label: "Claude Code", bin: "claude", npmPackage: "@anthropic-ai/claude-code", pinnedVersion: CLAUDE_CODE_VERSION,
@@ -115,14 +133,16 @@ export const claude: AgentProvider = {
   baseEnv: () => ({ CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1", CI: "1", IS_SANDBOX: "1" }),
   command: (ctx, q) =>
     `${q(ctx.bin)} -p ${ctx.stdinPrompt ? "--input-format stream-json" : `"$(cat ${q(ctx.promptFile)})"`} --output-format stream-json --verbose` +
+    // On This Mac its words are shown as it writes them (packages/agent-thread, src/agents/live-items.ts).
+    (ctx.onHost && ctx.stdinPrompt ? " --include-partial-messages" : "") +
     (ctx.cfg.maxTurns ? ` --max-turns ${ctx.cfg.maxTurns}` : "") +
     (ctx.cfg.maxBudgetUsd ? ` --max-budget-usd ${ctx.cfg.maxBudgetUsd}` : "") +
-    // No allowlist: every tool, with no permission prompts (nobody is there to answer them headless). On This Mac
-    // (ADR-028) never a bypass: its own permission mode and sandbox settings, and a prompt nobody can answer is refused
+    // No allowlist: every tool, with no permission prompts (nobody is there to answer them headless). On This Mac too,
+    // unless the user chose the agent's sandbox there (cfg.host, ADR-028 §4): then its own permission mode and sandbox settings, and a prompt nobody can answer is refused
     // (--permission-prompts none) instead of waiting on the stream's host.
     (ctx.cfg.host ? ` --permission-mode ${q(ctx.cfg.host.permissionMode)} --permission-prompts none${ctx.cfg.host.settings ? ` --settings ${q(ctx.cfg.host.settings)}` : ""}` : "") +
-    (ctx.cfg.allowedTools ? ` --allowedTools ${q(ctx.cfg.allowedTools.join(","))}` : ctx.cfg.host ? "" : " --permission-mode bypassPermissions") +
-    (ctx.cfg.disallowedTools?.length ? ` --disallowedTools ${q(ctx.cfg.disallowedTools.join(","))}` : "") +
+    (ctx.cfg.allowedTools ? `${ctx.onHost && !ctx.cfg.host ? " --permission-prompts none" : ""} --allowedTools ${q(ctx.cfg.allowedTools.join(","))}` : ctx.cfg.host ? "" : " --permission-mode bypassPermissions") +
+    (denied(ctx).length ? ` --disallowedTools ${q(denied(ctx).join(","))}` : "") +
     (ctx.cfg.model ? ` --model ${q(ctx.cfg.model)}` : "") +
     (ctx.cfg.effort ? ` --effort ${q(ctx.cfg.effort)}` : "") +
     (ctx.systemFile ? ` --system-prompt "$(cat ${q(ctx.systemFile)})"` : "") +
@@ -187,7 +207,8 @@ export const claude: AgentProvider = {
     if (ev.type === "result") {
       if (typeof raw.result === "string") { ev.text = raw.result.slice(0, 500); state.resultText = raw.result; }
       state.done = true;
-      state.costUsd = Number(raw.total_cost_usd ?? 0);
+      // The CLI's total is its process's: one that stayed from an earlier attempt already counted that attempt's.
+      state.costUsd = Math.max(0, Number(raw.total_cost_usd ?? 0) - (state.costBase ?? 0));
       state.turns = Number(raw.num_turns ?? 0);
       // Tokens processed, cache reads/writes included (they are input the model consumed).
       const u = raw.usage ?? {};

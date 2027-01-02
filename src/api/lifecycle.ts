@@ -160,7 +160,7 @@ export function lifecycleEvents(runId: string, evs: RawEvent[], projectId: strin
 				continue;
 			}
 			if (t === "AGENT_ASKED") also("approval.requested", { approvalId, kind: "question", question: String(d.question ?? ""), requestedBy: { agentId: e.agentId, runId },
-				subject: questionSubject({ questionId: String(d.questionId), to: d.to ?? null, recommend: String(d.recommend ?? ""), options: Array.isArray(d.options) ? d.options : [], why: d.why ?? null, holds: d.holds ?? null }), expiresAt: null, cause: "approval_needed" });
+				subject: questionSubject({ questionId: String(d.questionId), to: d.to ?? null, recommend: String(d.recommend ?? ""), options: Array.isArray(d.options) ? d.options : [], why: d.why ?? null, holds: d.holds ?? null, ...(Array.isArray(d.leads) ? { leads: d.leads } : {}), ...(Array.isArray(d.questions) ? { questions: d.questions } : {}), ...(Array.isArray(d.files) ? { files: d.files } : {}) }), expiresAt: null, cause: "approval_needed" });
 			else if (t === "AGENT_ANSWERED") also("approval.decided", { approvalId, status: "answered", decidedBy: { clientId: String(d.by), principal: String(d.by) }, decidedAt: new Date(e.at).toISOString(),
 				reason: typeof d.note === "string" ? d.note : null, answer: String(d.answer ?? ""), recommended: d.recommended === true, cause: "answered" });
 			else if (t === "AGENT_QUESTION_WITHDRAWN") also("approval.decided", { approvalId, status: "withdrawn", decidedBy: null, decidedAt: new Date(e.at).toISOString(), reason: null, cause: "withdrawn" });

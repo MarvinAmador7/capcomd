@@ -15,6 +15,9 @@ export interface CapcomdConfig {
   /** Who the boxd key was made for (the app's Connect boxd, src/providers/boxd-account.ts): the account, the org it is
    *  fenced to and the key's name in boxd (what `boxd auth keys rm` takes). Never the key. Absent for a key given by hand. */
   boxdAccount?: { user?: string; org?: string; keyName?: string };
+  /** A project that is only a folder (project config; src/folders/store.ts): which copy is its, what happens to finished
+   *  work, and the files that look like secrets its agents may have anyway. */
+  folder?: { id: string; results: "straight" | "ask"; allow?: string[] };
   /** Defaults for `run new` when its flags are absent (project config). */
   run?: { checks?: Record<string, string>; reviewer?: string; target?: string };
   /**
@@ -163,7 +166,7 @@ export const APPLIED_TO_PROCESS = new Map<string, string>();
  * Fill `env` with the persisted defaults (never overriding what's set). The boxd key comes from the OS
  * keychain when the user config says so and BOXD_API_KEY isn't already set.
  */
-export function applyConfig(env: Source = process.env, cwd = process.cwd(), keychain: () => string | null = defaultKeychain): Applied {
+export function applyConfig(env: Source = process.env, cwd = process.cwd(), keychain: () => string | null = () => defaultKeychain(env)): Applied {
   const userPath = userConfigPath(env);
   const user = readConfig(userPath);
   const projectPath = projectConfigPath(cwd, env);
@@ -196,6 +199,6 @@ export function driverPolicy(cwd = process.cwd(), env: Source = process.env): No
   return { ...(readConfig(userConfigPath(env)).driver ?? {}), ...(readConfig(projectConfigPath(cwd, env)).driver ?? {}) };
 }
 
-function defaultKeychain(): string | null {
-  try { return (require("./keychain") as typeof import("./keychain")).keychainGet(); } catch { return null; }
+function defaultKeychain(env: Source): string | null {
+  try { const k = require("./keychain") as typeof import("./keychain"); return k.keychainGet(undefined, undefined, k.keychainAccount(env)); } catch { return null; }
 }

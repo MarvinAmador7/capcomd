@@ -301,6 +301,19 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "null"
       ]
     },
+    "avatarParts": {
+      "description": "Capability profiles.avatar.parts. The parts chosen for that face (Agent.avatarParts); null when none are. Absent from older daemons",
+      "type": [
+        "object",
+        "null"
+      ],
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "budget": {},
     "limits": {},
     "agent": {
@@ -1215,6 +1228,83 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
       ],
       "additionalProperties": {}
     },
+    "files": {
+      "description": "Capability files: the files sent with it",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^fil-[0-9a-f]{32}$"
+          },
+          "name": {
+            "type": "string",
+            "x-untrusted": true,
+            "description": "Its name, as the user has it"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Its size; 0 for a folder"
+          },
+          "width": {
+            "description": "A picture's width in pixels, so a client can leave room for it",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "height": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "folder": {
+            "description": "Set for a folder on the daemon's machine: how many files it holds (10,000 at most are counted). An agent on This Mac reads it where it is; another gets a copy",
+            "type": "object",
+            "properties": {
+              "files": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "files"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mediaType",
+          "bytes"
+        ]
+      }
+    },
+    "tagged": {
+      "description": "Capability agents.messages.tag: whom of the team the user wrote it to; `to` only reads of it later",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentId",
+          "name"
+        ]
+      }
+    },
     "skills": {
       "description": "Names of the skills sent with the message (POST …/messages `skills`, `capcomd send --skill`); the agent got each one's SKILL.md with it. Empty when none; absent on events from before skill attach",
       "type": "array",
@@ -1922,6 +2012,28 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
         "null"
       ]
     },
+    "provider": {
+      "description": "Capability agents.messages.provider. The agent that takes the thread over; absent: the same one",
+      "type": "string",
+      "enum": [
+        "claude",
+        "codex",
+        "fx"
+      ]
+    },
+    "previousProvider": {
+      "description": "With provider: the one that had it",
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "claude",
+        "codex",
+        "fx",
+        null
+      ]
+    },
     "previous": {
       "type": "object",
       "properties": {
@@ -2071,7 +2183,47 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
     "recommend": {
       "type": "string",
       "x-untrusted": true,
-      "description": "Agent-written text: render as plain text. The answer it recommends (options[0])"
+      "description": "Agent-written text: render as plain text. The answer it recommends (options[0]). Empty: it recommends none (its own tool asked, and doesn't say)"
+    },
+    "questions": {
+      "description": "Agent-written text: several questions asked at once, each with its own answers; `question` then says them all, numbered. Absent for one",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "x-untrusted": true,
+            "description": "Agent-written text: render as plain text, never markdown, links or actions"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "x-untrusted": true,
+                  "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                },
+                "leads": {
+                  "type": "string",
+                  "x-untrusted": true,
+                  "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                }
+              },
+              "required": [
+                "label"
+              ]
+            }
+          }
+        },
+        "required": [
+          "question",
+          "options"
+        ]
+      },
+      "x-untrusted": true
     },
     "options": {
       "type": "array",
@@ -2082,6 +2234,40 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
       },
       "description": "Agent-written text: render as plain text. The answers it offers, the recommended one first",
       "x-untrusted": true
+    },
+    "leads": {
+      "description": "Agent-written text: where each option leads, in the order of options; null where it didn't say. Absent: it said none",
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true,
+        "description": "Agent-written text: render as plain text, never markdown, links or actions"
+      },
+      "x-untrusted": true
+    },
+    "files": {
+      "description": "The parts of files it decided from: the path (with its lines) and the attachment that holds the text",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "x-untrusted": true,
+            "description": "Agent-written text: render as plain text, never markdown, links or actions"
+          },
+          "attachment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "attachment"
+        ]
+      }
     },
     "why": {
       "description": "Agent-written text: render as plain text, never markdown, links or actions",
@@ -3126,6 +3312,11 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
               },
               "recommended": {
                 "type": "boolean"
+              },
+              "leads": {
+                "description": "Where this answer leads, in a few words; absent when the asker didn't say",
+                "type": "string",
+                "x-untrusted": true
               }
             },
             "required": [
@@ -3135,9 +3326,48 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
           }
         },
         "recommend": {
-          "description": "question: the answer it recommends (options[0])",
+          "description": "question: the answer it recommends (options[0]); absent when it recommends none",
           "type": "string",
           "x-untrusted": true
+        },
+        "questions": {
+          "description": "Several questions asked at once, in order, each with its own answers (none: it wants the user's words); the question then says them all, numbered, and `options` is empty. One answer answers them all: number it the same way. Absent for one question",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string",
+                "x-untrusted": true,
+                "description": "Agent-written text: render as plain text, never markdown, links or actions"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                    },
+                    "leads": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "question",
+              "options"
+            ]
+          }
         },
         "why": {
           "description": "Agent-written text: render as plain text, never markdown, links or actions",
@@ -3161,6 +3391,35 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
             "string",
             "null"
           ]
+        },
+        "sources": {
+          "description": "question: the parts of files it decided from; absent when it named none",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "x-untrusted": true,
+                "description": "The file's path, with its lines (`src/payments.ts:40-60`)"
+              },
+              "attachment": {
+                "type": "string",
+                "description": "att-…: its text, at GET /v1/runs/{runId}/attachments/{id}/content"
+              }
+            },
+            "required": [
+              "name",
+              "attachment"
+            ]
+          }
+        },
+        "waiting": {
+          "description": "question: the agents held up until it is answered, as capcomd sees it (they wait on the asker, or on one that does). Absent: none known. Read it from the approvals list: approval.requested never has it",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "passedBy": {
           "description": "question: the agents that passed it up because they couldn't decide, in order",
@@ -3509,6 +3768,19 @@ Payloads are open: clients must ignore unknown fields (§6.2, new fields don't b
                     "string",
                     "null"
                   ]
+                },
+                "avatarParts": {
+                  "description": "Capability profiles.avatar.parts. The parts of that face chosen by hand (`identity.avatar.parts`); the rest come from the seed. Set them with PUT /v1/profiles/{name} (field identity.avatar.parts, a JSON object as text). null: none chosen. Older daemons don't send it",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -5741,6 +6013,11 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
           "type": "string",
           "description": "new, idle, running or unknown; failed or cancelled when the run ended without its agents ending it (a failed start, Stop on a run with no agent running: `run.ended`); starting in the runs.create response, before the run's process has registered it"
         },
+        "reason": {
+          "description": "Why the run ended by itself (state failed or cancelled, `run.ended`), e.g. the goal branch couldn't be pushed. Absent otherwise. Older daemons don't send it",
+          "type": "string",
+          "x-untrusted": true
+        },
         "goal": {
           "type": [
             "string",
@@ -5748,6 +6025,71 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
           ],
           "x-untrusted": true,
           "description": "Agent-written text: render as plain text, never markdown, links or actions"
+        },
+        "files": {
+          "description": "Capability files: the files given with the goal",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^fil-[0-9a-f]{32}$"
+              },
+              "name": {
+                "type": "string",
+                "x-untrusted": true,
+                "description": "Its name, as the user has it"
+              },
+              "mediaType": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Its size; 0 for a folder"
+              },
+              "width": {
+                "description": "A picture's width in pixels, so a client can leave room for it",
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "height": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "folder": {
+                "description": "Set for a folder on the daemon's machine: how many files it holds (10,000 at most are counted). An agent on This Mac reads it where it is; another gets a copy",
+                "type": "object",
+                "properties": {
+                  "files": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "files"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "mediaType",
+              "bytes"
+            ]
+          }
+        },
+        "skills": {
+          "description": "Capability skills.project: the skills picked for the goal",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "title": {
           "description": "Agent-written text: render as plain text, never markdown, links or actions",
@@ -6039,6 +6381,32 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               "null"
             ]
           },
+          "avatarParts": {
+            "description": "Capability profiles.avatar.parts. The parts its profile chose for that face when it was spawned (`identity.avatar.parts`: slot to part id of packages/bot-avatar's catalog); draw the rest, and any part you don't know, from the seed. null: none chosen. Older daemons don't send it",
+            "type": [
+              "object",
+              "null"
+            ],
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "direct": {
+            "description": "Capability agents.messages.tag: the user brought it into the thread by writing to it. Without a commit in `result` it only talked with them, and there is no work of its to show",
+            "type": "boolean",
+            "const": true
+          },
+          "why": {
+            "description": "Agent-written text: render as plain text, never markdown, links or actions",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -6234,6 +6602,13 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
             ],
             "additionalProperties": {},
             "description": "Full text stored by the daemon; fetch it with attachments.get"
+          },
+          "brief": {
+            "description": "Capability agents.brief. `task` as formatted text (the blocks a thread item's `data` has), for an agent another agent briefed; left out for a run's own first agent and for a task over 16 KB",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema0"
+            }
           },
           "result": {
             "type": [
@@ -6508,7 +6883,46 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
               "recommend": {
                 "type": "string",
                 "x-untrusted": true,
-                "description": "The answer it recommends (options[0])"
+                "description": "The answer it recommends (options[0]). Empty: it recommends none (its own tool asked, and doesn't say)"
+              },
+              "questions": {
+                "description": "Several questions asked at once, in order, each with its own answers (none: it wants the user's words); the question then says them all, numbered, and `options` is empty. One answer answers them all: number it the same way. Absent for one question",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "question": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "x-untrusted": true,
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                          },
+                          "leads": {
+                            "type": "string",
+                            "x-untrusted": true,
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                          }
+                        },
+                        "required": [
+                          "label"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "question",
+                    "options"
+                  ]
+                }
               },
               "options": {
                 "type": "array",
@@ -6541,6 +6955,39 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                   "string",
                   "null"
                 ]
+              },
+              "leads": {
+                "description": "Where each of `options` leads, in its order; null where it didn't say",
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "x-untrusted": true,
+                  "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                }
+              },
+              "files": {
+                "description": "The parts of files it decided from",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                    },
+                    "attachment": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "attachment"
+                  ]
+                }
               },
               "at": {
                 "type": "string",
@@ -6609,7 +7056,567 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
   "required": [
     "agents"
   ],
-  "additionalProperties": {}
+  "additionalProperties": {},
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "paragraph"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema1"
+              }
+            }
+          },
+          "required": [
+            "t",
+            "children"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "heading"
+            },
+            "level": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "const": 1
+                },
+                {
+                  "type": "number",
+                  "const": 2
+                },
+                {
+                  "type": "number",
+                  "const": 3
+                }
+              ],
+              "description": "Deeper markdown headings are 3"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema1"
+              }
+            }
+          },
+          "required": [
+            "t",
+            "level",
+            "children"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "list"
+            },
+            "ordered": {
+              "type": "boolean"
+            },
+            "start": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "checked": {
+                    "description": "Task list item: done or not; null for a plain item",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "blocks": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/__schema0"
+                    }
+                  }
+                },
+                "required": [
+                  "checked",
+                  "blocks"
+                ]
+              }
+            }
+          },
+          "required": [
+            "t",
+            "ordered",
+            "start",
+            "items"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "code"
+            },
+            "lang": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-untrusted": true,
+              "description": "Agent-written text: the fence's info word. Plain text: never markdown, HTML, or a link to follow"
+            },
+            "text": {
+              "type": "string",
+              "x-untrusted": true,
+              "description": "Agent-written text: code, newlines kept. Plain text: never markdown, HTML, or a link to follow"
+            },
+            "truncatedLines": {
+              "description": "Lines dropped from the end",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "t",
+            "lang",
+            "text",
+            "truncatedLines"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "table"
+            },
+            "align": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "left",
+                  "center",
+                  "right",
+                  null
+                ]
+              }
+            },
+            "header": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/__schema1"
+                }
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/__schema1"
+                  }
+                }
+              }
+            },
+            "truncatedRows": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "truncatedCols": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "t",
+            "align",
+            "header",
+            "rows",
+            "truncatedRows",
+            "truncatedCols"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "quote"
+            },
+            "blocks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema0"
+              }
+            }
+          },
+          "required": [
+            "t",
+            "blocks"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "rule"
+            }
+          },
+          "required": [
+            "t"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "media"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "image",
+                "video",
+                "audio",
+                "file"
+              ]
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "attachment"
+                    },
+                    "id": {
+                      "type": "string",
+                      "description": "att-…: GET /v1/runs/{runId}/attachments/{id}/content"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "id"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "workspace"
+                    },
+                    "path": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: file in the agent's workspace, relative and normalized: GET /v1/runs/{runId}/agents/{agentId}/workspace?path=. Plain text: never markdown, HTML, or a link to follow"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "path"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "inline"
+                    },
+                    "attachmentId": {
+                      "type": "string",
+                      "description": "att-…: an image a tool returned, stored by the daemon (png, jpeg, gif, webp only)"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "attachmentId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "remote"
+                    },
+                    "url": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: http(s) URL, credentials removed. The daemon never fetches it; load it only on an explicit click. Plain text: never markdown, HTML, or a link to follow"
+                    },
+                    "host": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: the URL's host. Plain text: never markdown, HTML, or a link to follow"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "url",
+                    "host"
+                  ]
+                }
+              ]
+            },
+            "alt": {
+              "type": "string",
+              "x-untrusted": true,
+              "description": "Agent-written text: alt text. Plain text: never markdown, HTML, or a link to follow"
+            },
+            "mime": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "width": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "height": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "t",
+            "kind",
+            "source",
+            "alt",
+            "mime",
+            "bytes",
+            "width",
+            "height"
+          ],
+          "description": "Remote media never loads by itself; attachment, inline and workspace media load through the daemon only"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "open"
+            },
+            "text": {
+              "type": "string",
+              "x-untrusted": true,
+              "description": "Agent-written text: the trailing block still being written. Plain text: never markdown, HTML, or a link to follow"
+            }
+          },
+          "required": [
+            "t",
+            "text"
+          ],
+          "description": "Reserved for token streaming: the last block of an open say/thinking item, as plain text. Not emitted yet"
+        }
+      ]
+    },
+    "__schema1": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string",
+              "x-untrusted": true,
+              "description": "Agent-written text: text run. Plain text: never markdown, HTML, or a link to follow"
+            }
+          },
+          "required": [
+            "t",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "code"
+            },
+            "text": {
+              "type": "string",
+              "x-untrusted": true,
+              "description": "Agent-written text: inline code. Plain text: never markdown, HTML, or a link to follow"
+            }
+          },
+          "required": [
+            "t",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "enum": [
+                "strong",
+                "em",
+                "strike"
+              ]
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema1"
+              }
+            }
+          },
+          "required": [
+            "t",
+            "children"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "link"
+            },
+            "text": {
+              "type": "string",
+              "x-untrusted": true,
+              "description": "Agent-written text: the link's text. Plain text: never markdown, HTML, or a link to follow"
+            },
+            "href": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-untrusted": true,
+              "description": "Agent-written text: where it points, for display (credentials removed); null for target none. Plain text: never markdown, HTML, or a link to follow"
+            },
+            "target": {
+              "type": "string",
+              "enum": [
+                "web",
+                "artifact",
+                "file",
+                "agent",
+                "run",
+                "none"
+              ],
+              "description": "Classified by the daemon. web: http(s) only; artifact: an attachment the daemon holds (id); file: a path in the agent's workspace (path); agent / run: a capcomd id (id); none: anything else (javascript:, data:, mailto:, custom schemes, paths outside the workspace): show `text` as plain text"
+            },
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-untrusted": true,
+              "description": "Agent-written text: web: the URL's host, show it next to the text. Plain text: never markdown, HTML, or a link to follow"
+            },
+            "id": {
+              "description": "artifact: attachment id (att-…); agent: agt-…; run: run-…",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-untrusted": true,
+              "description": "Agent-written text: file: relative to the workspace root, '/'-separated, normalized (never ..). Plain text: never markdown, HTML, or a link to follow"
+            },
+            "mismatch": {
+              "type": "boolean",
+              "description": "The text looks like a URL or host other than where the link goes: show the real destination (host, or the full URL)"
+            }
+          },
+          "required": [
+            "t",
+            "text",
+            "href",
+            "target",
+            "host",
+            "id",
+            "path",
+            "mismatch"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "break"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "description": "Hard line break"
+        }
+      ]
+    }
+  }
 }
 ```
 
@@ -6811,6 +7818,11 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                     },
                     "recommended": {
                       "type": "boolean"
+                    },
+                    "leads": {
+                      "description": "Where this answer leads, in a few words; absent when the asker didn't say",
+                      "type": "string",
+                      "x-untrusted": true
                     }
                   },
                   "required": [
@@ -6820,9 +7832,48 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                 }
               },
               "recommend": {
-                "description": "question: the answer it recommends (options[0])",
+                "description": "question: the answer it recommends (options[0]); absent when it recommends none",
                 "type": "string",
                 "x-untrusted": true
+              },
+              "questions": {
+                "description": "Several questions asked at once, in order, each with its own answers (none: it wants the user's words); the question then says them all, numbered, and `options` is empty. One answer answers them all: number it the same way. Absent for one question",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "question": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "x-untrusted": true,
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                          },
+                          "leads": {
+                            "type": "string",
+                            "x-untrusted": true,
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions"
+                          }
+                        },
+                        "required": [
+                          "label"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "question",
+                    "options"
+                  ]
+                }
               },
               "why": {
                 "description": "Agent-written text: render as plain text, never markdown, links or actions",
@@ -6846,6 +7897,35 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                   "string",
                   "null"
                 ]
+              },
+              "sources": {
+                "description": "question: the parts of files it decided from; absent when it named none",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "x-untrusted": true,
+                      "description": "The file's path, with its lines (`src/payments.ts:40-60`)"
+                    },
+                    "attachment": {
+                      "type": "string",
+                      "description": "att-…: its text, at GET /v1/runs/{runId}/attachments/{id}/content"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "attachment"
+                  ]
+                }
+              },
+              "waiting": {
+                "description": "question: the agents held up until it is answered, as capcomd sees it (they wait on the asker, or on one that does). Absent: none known. Read it from the approvals list: approval.requested never has it",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "passedBy": {
                 "description": "question: the agents that passed it up because they couldn't decide, in order",
@@ -7194,6 +8274,19 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
                           "string",
                           "null"
                         ]
+                      },
+                      "avatarParts": {
+                        "description": "Capability profiles.avatar.parts. The parts of that face chosen by hand (`identity.avatar.parts`); the rest come from the seed. Set them with PUT /v1/profiles/{name} (field identity.avatar.parts, a JSON object as text). null: none chosen. Older daemons don't send it",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": "string"
+                        }
                       }
                     },
                     "required": [
@@ -7598,6 +8691,90 @@ Timestamps (ts, decidedAt, expiresAt): RFC 3339 UTC with exactly 3 millisecond d
             ],
             "additionalProperties": {},
             "description": "Full text stored by the daemon; fetch it with attachments.get"
+          },
+          "files": {
+            "description": "Capability files: the files sent with it (GET /v1/files/{fileId}/content)",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^fil-[0-9a-f]{32}$"
+                },
+                "name": {
+                  "type": "string",
+                  "x-untrusted": true,
+                  "description": "Its name, as the user has it"
+                },
+                "mediaType": {
+                  "type": "string"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "Its size; 0 for a folder"
+                },
+                "width": {
+                  "description": "A picture's width in pixels, so a client can leave room for it",
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "folder": {
+                  "description": "Set for a folder on the daemon's machine: how many files it holds (10,000 at most are counted). An agent on This Mac reads it where it is; another gets a copy",
+                  "type": "object",
+                  "properties": {
+                    "files": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "files"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "mediaType",
+                "bytes"
+              ]
+            }
+          },
+          "skills": {
+            "description": "Capability skills.project: the skills picked for it, by name",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tagged": {
+            "description": "Capability agents.messages.tag: whom of the team the user wrote it to, instead of `to`, who only reads of it later",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "agentId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "agentId",
+                "name"
+              ]
+            }
           },
           "internal": {
             "description": "Capability agents.ask (ADR-026 §7 bookkeeping): a message capcomd wrote to carry what a thread item of kind question already shows (a question delivered to the agent it is asked of, an answer worded by capcomd for its asker). The agent reads it as any other; a client leaves it out of the thread unless it shows bookkeeping. Absent: not bookkeeping",

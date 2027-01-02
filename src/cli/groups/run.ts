@@ -88,11 +88,11 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     const d = await (await import("../../config/sandbox")).defaultPlace({ cwd: process.cwd() });
     if (d) { process.env.CAPCOMD_SANDBOX = d.name; delete process.env.RELAY_SANDBOX; }
   }
-  // --planner-provider claude|codex: who drives the run, i.e. the planner agent's provider (src/agents/run-driver.ts).
+  // --planner-provider claude|codex|fx: who drives the run, i.e. the planner agent's provider (src/agents/run-driver.ts).
   const driver = values["planner-provider"] as string | undefined;
   if (driver !== undefined) {
     if (values.recipe || values.legacy) usage("--planner-provider runs a planner agent; don't combine it with --recipe/--legacy");
-    if (driver !== "claude" && driver !== "codex") usage(`--planner-provider must be claude or codex (got ${driver})`);
+    if (driver !== "claude" && driver !== "codex" && driver !== "fx") usage(`--planner-provider must be claude, codex or fx (got ${driver})`);
   }
   // --planner-effort LEVEL: the planner's reasoning effort (one of its provider's levels; checked with the profile).
   const effort = values["planner-effort"] as string | undefined;
@@ -101,6 +101,9 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
   const plannerModel = values["planner-model"] as string | undefined;
   if (plannerModel !== undefined && (values.recipe || values.legacy)) usage("--planner-model sets a planner agent's model; don't combine it with --recipe/--legacy");
   if (plannerModel !== undefined && !plannerModel.trim()) usage("--planner-model needs a model id");
+  // --fork RUN[/AGENT]: the planner starts with that conversation (src/primitives/fork.ts).
+  const forkFrom = values.fork !== undefined ? (await import("../../primitives/fork")).parseFork(String(values.fork)) : null;
+  if (forkFrom && (values.recipe || values.legacy || values.profile || values.agent)) usage("--fork starts a planner agent; don't combine it with --recipe/--legacy/--profile");
   const realVms = (await import("../../providers/registry")).realSandbox();
   // --profile NAME without a planner and without --recipe/--legacy (or CAPCOMD_RUN_PATH): a run of one agent of that
   // profile (src/recipes/single-agent.ts), which is what POST /v1/runs `profile` (the desktop's Team launcher) asks for.
@@ -113,7 +116,7 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     if (values.recipe || values.legacy) usage("--planner runs a planner agent; don't combine it with --recipe/--legacy");
     planner = PA.plannerProfile(values.planner as string);
     if (!planner) throw PA.noPlannerError(values.planner as string);
-  } else if (driver !== undefined || effort !== undefined || plannerModel !== undefined || (!single && !values.recipe && !values.legacy && !process.env.CAPCOMD_RUN_PATH && realVms)) {
+  } else if (forkFrom || driver !== undefined || effort !== undefined || plannerModel !== undefined || (!single && !values.recipe && !values.legacy && !process.env.CAPCOMD_RUN_PATH && realVms)) {
     planner = PA.plannerProfile();
     if (!planner) throw PA.noPlannerError();
   }
@@ -131,11 +134,30 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
         `Install ${m.program} where the checks find it (e.g. /usr/local/bin), name another command for the check (run.checks in .capcomd/config.json), or run elsewhere (--sandbox docker).`);
     }
   }
+  // --file PATH (or the id POST /v1/files gave): files that go to the agent with the goal, kept outside the repository.
+  const files = await (await import("../files-arg")).filesArg(values.file as string[] | undefined);
+  if (files.length && !planner && !single) usage("--file needs a planner or --profile run");
+  // --skill NAME: skills that go to the agent with the goal, as `capcomd send --skill` sends them with a message.
+  const skillNames = (values.skill as string[] | undefined) ?? [];
+  if (skillNames.length && !planner && !single) usage("--skill needs a planner or --profile run");
+  const S = await import("../../agents/skills"), { projectDirOf } = await import("../../config/projects");
+  const picked = await S.resolveSkills(skillNames, { read: (n) => S.readSkill(n, projectDirOf(process.cwd()) ?? process.cwd()), listedBy: "`capcomd skills`" });
+  if ("error" in picked) usage(picked.error);
+  // --tag NAME: the goal is written to these of the project's team, who answer it; the planner stays free.
+  const tag = [...new Set((values.tag as string[] | undefined) ?? [])];
+  if (tag.length) {
+    if (!planner) usage("--tag needs a planner run: --profile NAME alone runs that one agent");
+    const P = await import("../../profiles");
+    for (const name of tag) {
+      if (name === planner) usage(`${name} leads this run: leave out --tag to write to them`);
+      try { if (!P.resolveAgent(name).spec) throw new Error(`no profile ${name}`); } catch (e) { throw new RelayError("config", (e as Error).message, "Tag a profile of this project (capcomd profiles)."); }
+    }
+  }
   // The planner agent's ref: its profile, with the provider swapped when --planner-provider names another.
   let plannerRef = planner;
   if (planner && (driver || effort || plannerModel)) {
     const RD = await import("../../agents/run-driver");
-    const p = (driver as "claude" | "codex" | undefined) ?? RD.profileProvider(planner);
+    const p = (driver as "claude" | "codex" | "fx" | undefined) ?? RD.profileProvider(planner);
     const d = RD.plannerDriver(p, planner, process.env, effort, undefined, plannerModel);
     if (!d.ok && (d.code === "effort" || d.code === "model")) usage(d.reason);
     if (!d.ok) throw new RelayError("config", `${p} can't drive this run: ${d.reason}`, `Log in with \`capcomd auth login ${p}\` (or set its API key), or leave out --planner-provider to use the planner profile's own provider.`);
@@ -190,6 +212,17 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
   if (values.detach && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runId)) usage("Invalid detached run ID.");
   let targetBranch = values["target-branch"] as string | undefined;
   await assertEngine();
+  const fork = forkFrom ? await (await import("../../primitives/fork")).readFork(forkFrom) : null;
+  if (fork?.repo) {
+    const remote = (await import("../../merge/config")).loadMergeConfig()?.remote;
+    if (remote && !(await import("../../agents/workspace")).sameRepo(fork.repo, remote)) throw new RelayError("usage", `run ${forkFrom!.runId} is of another repository (${fork.repo})`, "Fork it from its own project.", { code: "fork" });
+  }
+  // A project that is only a folder: agents get it as it is now (src/folders/store.ts). The background process of a
+  // detached run starts from what its launcher just took.
+  if (process.env.CAPCOMD_RUN_BRANCH_CHECKED !== runId) {
+    try { await (await import("../../folders/store")).refreshFolder((await import("../../merge/config")).loadMergeConfig()?.remote); }
+    catch (e) { throw new RelayError("config", (e as Error).message, "Open the project's folder again."); }
+  }
   // A planner run gets a goal branch (unless --no-goal-branch): cut from the base the user picked (--base; with a goal
   // branch, --target-branch names the base too), else the project's target, else origin's default branch. Decided
   // here, before the run detaches, so a base nobody can determine is refused now (never a made-up "main").
@@ -212,8 +245,21 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     const pv: any = (await (await import("../../core/relay")).existingActor("scope", [runId]).then((x) => x?.kvGet({ k: GOAL_KV }) ?? null).catch(() => null))?.value;
     const prior = typeof pv?.branch === "string" && typeof pv?.base === "string" ? { branch: pv.branch as string, base: pv.base as string } : undefined;
     // The project's forge says which branches exist (its service, else the remote itself: plugin API §7.4).
-    const r = await G.resolveGoalBranch({
-      goal: rawGoal, base: (values.base as string | undefined) ?? targetBranch ?? prior?.base ?? null, goalBranch: (values["goal-branch"] as string | undefined) ?? prior?.branch ?? null,
+    // The background process of a detached run: its launcher just asked the remote, and creating the branch checks again.
+    const asked = process.env.CAPCOMD_RUN_BRANCH_CHECKED === runId && values["goal-branch"] !== undefined && values.base !== undefined;
+    delete process.env.CAPCOMD_RUN_BRANCH_CHECKED;
+    // From the daemon: the branches it listed for the composer a moment ago (src/api/create-run.ts).
+    const listing = (() => { try { return JSON.parse(process.env.CAPCOMD_RUN_BRANCHES ?? "null"); } catch { return null; } })();
+    delete process.env.CAPCOMD_RUN_BRANCHES;
+    // A fork starts where the other conversation's work is: the first of its branches the remote still has.
+    let forkBase: string | null = null;
+    if (fork && !asked && values.base === undefined && targetBranch === undefined && cfg?.remote) {
+      const has = async (l: { branches: string[] } | null) => fork.bases.find((b) => l?.branches.includes(b)) ?? null;
+      forkBase = await has(listing);
+      if (forkBase !== (fork.bases[0] ?? null)) forkBase = await has(await G.listBranches({ remote: cfg.remote, merge: cfg, cwd: process.cwd() }));
+    }
+    const r = asked ? { goalBranch: values["goal-branch"] as string, base: values.base as string } : await G.resolveGoalBranch({ listing, runId,
+      goal: rawGoal, base: (values.base as string | undefined) ?? targetBranch ?? prior?.base ?? forkBase, goalBranch: (values["goal-branch"] as string | undefined) ?? prior?.branch ?? null,
       projectTarget: d.target ?? envVar("MERGE_TARGET") ?? null, remote: cfg?.remote ?? null, merge: cfg, cwd: process.cwd(), reuse: prior?.branch ?? (values["goal-branch"] as string | undefined) ?? null,
     });
     goalBranch = { branch: r.goalBranch, base: r.base };
@@ -232,10 +278,10 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
       ? ["--goal-file", (await import("../commands/goal-input")).pinGoal(dir, runId, goal)]
       : ["--", goal];
     const goalArgs = goalBranch ? ["--goal-branch", goalBranch.branch, "--base", goalBranch.base] : values["no-goal-branch"] ? ["--no-goal-branch"] : [];
-    const [cmd, ...args] = (await import("../../utils/self")).selfArgv("run", "--json", "--literal-goal", "--run-id", runId, ...(targetBranch ? ["--target-branch", targetBranch] : []), ...goalArgs, ...(planner ? ["--planner", planner] : values.recipe ? ["--recipe"] : values.legacy ? ["--legacy"] : []), ...(single ? singleArgs(values) : []), ...(driver ? ["--planner-provider", driver] : []), ...(effort ? ["--planner-effort", effort] : []), ...(plannerModel ? ["--planner-model", plannerModel] : []), ...(runSandbox ? ["--sandbox", runSandbox] : []), ...(pluginConfig ? (await import("../../plugins/run-config")).pluginConfigFlags(pluginConfig) : []), ...goalInput);
+    const [cmd, ...args] = (await import("../../utils/self")).selfArgv("run", "--json", "--literal-goal", "--run-id", runId, ...files.map((f) => `--file=${f.id}`), ...skillNames.map((x) => `--skill=${x}`), ...(targetBranch ? ["--target-branch", targetBranch] : []), ...goalArgs, ...(planner ? ["--planner", planner] : values.recipe ? ["--recipe"] : values.legacy ? ["--legacy"] : []), ...(single ? singleArgs(values) : []), ...(driver ? ["--planner-provider", driver] : []), ...(effort ? ["--planner-effort", effort] : []), ...(plannerModel ? ["--planner-model", plannerModel] : []), ...(forkFrom ? ["--fork", String(values.fork)] : []), ...tag.flatMap((x) => ["--tag", x]), ...(runSandbox ? ["--sandbox", runSandbox] : []), ...(pluginConfig ? (await import("../../plugins/run-config")).pluginConfigFlags(pluginConfig) : []), ...goalInput);
     const fd = openSync(log, "a", 0o600);
     const child = (() => {
-      try { return spawn(cmd!, args, { detached: true, stdio: ["ignore", fd, fd], env: process.env }); }
+      try { return spawn(cmd!, args, { detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, ...(goalBranch ? { CAPCOMD_RUN_BRANCH_CHECKED: runId } : {}) } }); }
       finally { closeSync(fd); }
     })();
     await new Promise<void>((resolve, reject) => {
@@ -262,9 +308,9 @@ async function runCommand({ positionals, values, json }: Cmd): Promise<number> {
     else console.log(human);
   };
   const result = planner
-    ? await PA.runWithPlanner({ goal, runId, targetBranch, emit, profile: plannerRef!, ...(driver ? { driver } : {}), ...(runSandbox ? { sandbox: runSandbox } : {}), ...(goalBranch ? { goalBranch } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
+    ? await PA.runWithPlanner({ goal, runId, targetBranch, emit, ...(files.length ? { files } : {}), ...(picked.skills.length ? { skills: picked.skills } : {}), profile: plannerRef!, ...(fork ? { fork: fork.text } : {}), ...(tag.length ? { tag } : {}), ...(driver ? { driver } : {}), ...(runSandbox ? { sandbox: runSandbox } : {}), ...(goalBranch ? { goalBranch } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
     : single
-    ? await (await import("../../recipes/single-agent")).runWithAgent({ goal, runId, targetBranch, emit, profile: agentRef!, report: !!values.report, ...(runSandbox ? { sandbox: runSandbox } : {}), ...(goalBranch ? { goalBranch } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
+    ? await (await import("../../recipes/single-agent")).runWithAgent({ goal, runId, targetBranch, emit, ...(files.length ? { files } : {}), ...(picked.skills.length ? { skills: picked.skills } : {}), profile: agentRef!, report: !!values.report, ...(runSandbox ? { sandbox: runSandbox } : {}), ...(goalBranch ? { goalBranch } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
     : runPath === "recipe"
     ? await recipe!.recipe({ goal, runId, targetBranch, emit, ...(runSandbox ? { sandbox: runSandbox } : {}), ...(pluginConfig ? { pluginConfig } : {}) })
     : await recipe!.legacy({ goal, runId, targetBranch, emit });

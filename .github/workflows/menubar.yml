@@ -56,8 +56,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: echo "BUN_BIN=$(which bun)" >> "$GITHUB_ENV"
       # The client's tests and the mock's contract check run on main, on a manual run, and on a PR that changes the
-      # client (its mock included), the contract or this workflow. Otherwise the app's build compiles the client anyway
-      # and the app's tests drive it against the mock.
+      # client (its mock included), the contract or this workflow. The Rune app has its own transport.
       - name: Did the client or the contract change?
         id: changes
         env:
@@ -84,8 +83,7 @@ jobs:
         with:
           path: |
             apps/menubar/client/.build
-            apps/menubar/app/.build
-          key: menubar-swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('apps/menubar/app/Package.resolved', 'apps/menubar/client/Package.resolved') }}
+          key: menubar-swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('apps/menubar/client/Package.resolved') }}
           restore-keys: |
             menubar-swift-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-
       - name: Client tests
@@ -99,17 +97,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ajv"
           (cd "$RUNNER_TEMP/ajv" && echo '{}' > package.json && bun add ajv@8.20.0 ajv-formats@3.0.1)
           AJV_DIR="$RUNNER_TEMP/ajv" bun apps/menubar/client/mock/validate.ts
-      - name: App build and tests (includes SwiftUI views)
-        # A cold build (no cache, or a new runner image) of the app and its tests takes ~16 min since the window joined the app.
-        # --parallel: every test in its own process, across the runner's cores.
-        timeout-minutes: 25
-        working-directory: apps/menubar/app
-        run: swift build --build-tests && swift test --skip-build --parallel
+      - name: Test and package the Rune desktop
+        run: |
+          rustup toolchain install 1.101.0 --profile minimal
+          export RUSTUP_TOOLCHAIN=1.101.0
+          cargo test --manifest-path apps/menubar/rune/Cargo.toml --locked
+          apps/menubar/scripts/build-app.sh --debug
       - name: Save the Swift build cache (main only)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             apps/menubar/client/.build
-            apps/menubar/app/.build
           key: ${{ steps.cache.outputs.cache-primary-key }}

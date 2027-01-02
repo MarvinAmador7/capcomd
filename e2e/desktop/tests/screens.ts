@@ -1,30 +1,21 @@
 // Helpers for two screens that need more than `openConnected`: the project setup card and the model menu.
-import { execFileSync } from 'node:child_process';
-import { dirname } from 'node:path';
-import { appWindow, GOAL_FIELD, openConnected, projects, TEST_DOMAIN, type AppFixture, type DesktopFixture, type Screen } from './support.ts';
+import { appWindow, GOAL_FIELD, openConnected, type AppFixture, type DesktopFixture, type Screen } from './support.ts';
 
 // ── the setup card ──────────────────────────────────────────────────────────────────────────
 
-/**
- * Choose a fixture project through the macOS Open panel, as a user does: the "+" menu's Choose Project Folder… opens it, a row
- * is picked, "Use This Project" ends it. The panel is the TEST COPY's own window (testid `open-panel`; the app is not
- * sandboxed), so everything stays scoped to it. Two things make it reachable without the panel's Cmd+Shift+G sheet (which does
- * not open under logical input): the panel starts in the fixtures' folder because the copy's `NSNavLastRootDirectory` is set
- * to it before launch, and its rows and buttons are in the accessibility tree.
- */
+/** Choose a registered fixture on the Project folder page (Settings). The composer's own menu and picker are in rune.e2e.ts. */
 export async function chooseFolderInPanel(screen: Screen, desktop: DesktopFixture, name: 'plain' | 'apple' | 'unset', review = false): Promise<void> {
   const win = appWindow(screen);
-  await win.getByRole('button', 'Add a project folder').tap();
-  await desktop.waitForWindow(() => win.getByRole('menuitem', review ? /Set Up with Options/ : /Choose Project Folder/).tap());
-  const panel = screen.getByTestId('open-panel');
-  await panel.getByRole('treeitem', /Folder$/).first().waitFor();
-  await panel.getByRole('cell', name).tap();
-  await panel.getByRole('button', /^Use This Project$/).tap();
+  await desktop.keyboard.press('Meta+,');
+  await screen.getByTestId('settings-page-general').tap();
+  await screen.getByTestId('choose').tap();
+  await win.getByRole('button', 'Browse for a project folder…').waitFor();
+  await win.getByRole('button', review ? 'Review setup options' : 'Use suggested settings').tap();
+  await win.getByRole('button', name).tap();
 }
 
 /** The ordinary picker applies defaults. Set Up with Options opens the review card instead. */
 export async function pickUnset(app: AppFixture, screen: Screen, desktop: DesktopFixture, review = false): Promise<void> {
-  execFileSync('defaults', ['write', TEST_DOMAIN, 'NSNavLastRootDirectory', dirname(projects.unset)]);
   await openConnected(app, screen);
   await chooseFolderInPanel(screen, desktop, 'unset', review);
 }
@@ -45,7 +36,7 @@ export async function openAccounts(app: AppFixture, screen: Screen, desktop: Des
   await openConnected(app, screen);
   await desktop.waitForWindow(() => appWindow(screen).getByRole('button', 'Settings').tap());
   await screen.getByTestId('settings-page-accounts').tap();
-  await screen.getByTestId('accounts-places-claude').waitFor();
+  await screen.getByTestId('login-claude-docker').waitFor();
 }
 
 // ── the model menu ──────────────────────────────────────────────────────────────────────────

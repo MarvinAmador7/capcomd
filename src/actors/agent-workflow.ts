@@ -343,7 +343,8 @@ const looks = new Map<string, number>();
 async function poll(c: any, p: StartAgent, n: number): Promise<Poll> {
   looks.set(c.actorId, (looks.get(c.actorId) ?? 0) + 1);
   const a = await (await scopeOf(p.runId)).getAgent({ agentId: p.agentId });
-  if (!a || TERMINAL_AGENT.has(a.status)) return { state: "ended" };
+  // (Its next attempt has begun, in a worker of its own: this one is over.)
+  if (!a || TERMINAL_AGENT.has(a.status) || a.epoch !== p.epoch) return { state: "ended" };
   await c.db.execute(ATTEMPTS_SQL);
   const row: any = (await c.db.execute("SELECT * FROM agent_attempts WHERE attempt = ?", n))[0];
   if (!row) return { state: "lost" };
@@ -404,7 +405,7 @@ async function lifecycleOf(ctx: any, p: StartAgent): Promise<void> {
   // Claim it, then the checks the driver made before making a VM. A paused (quota) agent sleeps to its reset.
   const prep = await step("prepare", async () => {
     const o = await ops();
-    try { return await o.prepareDrive(p.runId, p.agentId, driver, WF_LEASE_MS); } catch (e) {
+    try { return await o.prepareDrive(p.runId, p.agentId, driver, WF_LEASE_MS, p.epoch); } catch (e) {
       const err = await classify(e);
       if (err.final) return { kind: "fail", error: err };
       throw e;
@@ -436,7 +437,7 @@ async function lifecycleOf(ctx: any, p: StartAgent): Promise<void> {
         const r = await lstep("ensure-machine", async () => {
           try {
             // (Re)claim: a recorded failure releases the lease.
-            const claim: any = await (await scopeOf(p.runId)).claimDriver({ agentId: p.agentId, driver, ttlMs: WF_LEASE_MS });
+            const claim: any = await (await scopeOf(p.runId)).claimDriver({ agentId: p.agentId, driver, ttlMs: WF_LEASE_MS, epoch: p.epoch });
             if (!claim.ok) return { kind: "ended" };
             return await (await ops()).ensureMachine(p.runId, p.agentId, p.epoch, n);
           } catch (e) {

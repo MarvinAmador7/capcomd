@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, s
 import { tmpdir, userInfo } from "os";
 import { join } from "path";
 import { applyConfig, projectConfigPath, readConfig, runDefaults, userConfigPath, writeConfig } from "../../src/config/store";
-import { keychainGet, keychainKind, keychainSet, type Runner } from "../../src/config/keychain";
+import { keychainAccount, keychainDelete, keychainGet, keychainKind, keychainSet, type Runner } from "../../src/config/keychain";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "capcomd-cfg-"));
 
@@ -91,6 +91,28 @@ describe("keychain", () => {
     expect(keychainGet(r, "macos")).toBe("bxd_secret_value");
     expect(calls.every((c) => !c.args.join(" ").includes("bxd_secret_value"))).toBe(true);
     expect(calls.find((c) => c.args[0] === "-i")!.input).toContain('-w "bxd_secret_value"');
+  });
+  test("each home has its own item: a second capcomd never replaces or removes the first one's key", () => {
+    const main = keychainAccount({}, "/Users/ana"), same = keychainAccount({ CAPCOMD_HOME: "/Users/ana/.capcomd" }, "/Users/ana");
+    const other = keychainAccount({ CAPCOMD_HOME: "/tmp/second" }, "/Users/ana");
+    expect([keychainAccount({ CAPCOMD_HOME: undefined }), same]).toEqual(["capcomd", "capcomd"]);
+    expect(main === "capcomd" || main.startsWith("capcomd-")).toBe(true);
+    expect(other).toMatch(/^capcomd-[0-9a-f]{12}$/);
+    const later = join(mkdtempSync(join(tmpdir(), "capcomd-kc-")), "made", "later"), was = keychainAccount({ CAPCOMD_HOME: later });
+    mkdirSync(later, { recursive: true });
+    expect(keychainAccount({ CAPCOMD_HOME: later })).toBe(was);
+    const items = new Map([["capcomd", "bxd_first"]]);
+    const r: Runner = (_c, args, input) => {
+      const at = /-a (\S+)/.exec([...args, input ?? ""].join(" "))![1]!;
+      if (args[0] === "-i") items.set(at, /-w "(.*)"/.exec(input!)![1]!);
+      if (args[0] === "delete-generic-password") items.delete(at);
+      return args[0] === "find-generic-password" ? { code: items.has(at) ? 0 : 44, stdout: items.get(at) ?? "" } : { code: 0, stdout: "" };
+    };
+    expect(keychainGet(r, "macos", other)).toBe("bxd_first"); // saved before homes had their own
+    keychainSet("bxd_second", r, "macos", other);
+    expect([keychainGet(r, "macos", other), keychainGet(r, "macos", "capcomd")]).toEqual(["bxd_second", "bxd_first"]);
+    keychainDelete(r, "macos", other);
+    expect([...items]).toEqual([["capcomd", "bxd_first"]]);
   });
   test("Linux: secret-tool with the value on stdin; no keychain → none", () => {
     let stored = "";

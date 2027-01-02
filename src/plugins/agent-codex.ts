@@ -1,6 +1,7 @@
 // Built-in plugin agent-codex (docs/spec/plugin-api.md §7.3, §17.1): Codex as the `codex` agent seam. What was
 // src/agents/adapters.ts codexAdapter and the codex rows of the PROVIDER_* tables; the kernel's runner reads it through
 // the seam (src/plugins/agents.ts).
+import { CODEX_ASK, codexQuestions } from "../../packages/agent-thread/src/ask";
 import { definePlugin } from "../../packages/plugin/src/context";
 import type { AgentEvent, AgentProvider, AgentRunState, AgentSession } from "../../packages/plugin/src/seams";
 import { agentManifest, classifyAgentError, ORCHESTRATE_DENIED_COMMANDS, parseJson, toolCall } from "./agent-common";
@@ -33,7 +34,9 @@ export function codexResetAt(message: string, now = Date.now()): number | undefi
 
 /** codex's own field on the run's state: the event that set `error`. An "error" event's is cleared by a later
  *  turn.completed (the CLI retried and recovered); a "turn.failed" is final. */
-type CodexRunState = AgentRunState & { errorFrom?: "error" | "turn.failed" };
+type CodexRunState = AgentRunState & { errorFrom?: "error" | "turn.failed";
+  /** Its last message: the questions it asks come as one, right before the call. */
+  lastSaid?: string };
 
 const CODEX_TOOL_ITEMS =new Set(["command_execution", "file_change", "mcp_tool_call", "web_search"]);
 
@@ -61,6 +64,14 @@ export function codexDenyRules(denyCommands: readonly string[]): string {
   return denyCommands.map((c) => `prefix_rule(pattern = ${JSON.stringify(c.split(/\s+/))}, decision = "forbidden", justification = ${JSON.stringify(why)})`).join("\n") + "\n";
 }
 const CODEX_RULES = '"${CODEX_HOME:-$HOME/.codex}/rules"';
+/** On This Mac those rules must not bind the user's own Codex: this one runs in a folder of links to theirs (its login,
+ *  settings and sessions are the same files), with its own `rules` beside their rules. */
+const ownCodexHome = (own: string, q: (s: string) => string): string => {
+  const o = q(own), user = '"${CODEX_HOME:-$HOME/.codex}"';
+  return `mkdir -p ${user}/sessions && rm -rf ${o} && mkdir -p ${o}/rules && ` +
+    `for f in ${user}/* ${user}/.[!.]*; do [ "\${f##*/}" = rules ] || [ ! -e "$f" ] || ln -s "$f" ${o}/; done; ` +
+    `for f in ${user}/rules/*.rules; do [ ! -e "$f" ] || ln -s "$f" ${o}/rules/; done; export CODEX_HOME=${o}; `;
+};
 
 /** `rollout-2026-11-19T10-13-00-<id>.jsonl` → `2026/11/19`, the folder codex keeps it in; else today's (UTC). */
 export function codexRolloutDay(file: string, now = Date.now()): string {
@@ -106,7 +117,7 @@ export const codex: AgentProvider = {
   baseEnv: () => ({ CI: "1", NO_COLOR: "1", TZ: "UTC" }),
   command: (ctx, q) =>
     // §16.1: the denied commands as codex's own rules, written where codex reads user rules before it starts.
-    (ctx.cfg.denyCommands?.length ? `mkdir -p ${CODEX_RULES} && printf '%s' ${q(codexDenyRules(ctx.cfg.denyCommands))} > ${CODEX_RULES}/capcomd-orchestrate.rules && ` : "") +
+    (ctx.cfg.denyCommands?.length ? `${ctx.onHost ? ownCodexHome(`${ctx.dir}/codex-home`, q) : ""}mkdir -p ${CODEX_RULES} && printf '%s' ${q(codexDenyRules(ctx.cfg.denyCommands))} > ${CODEX_RULES}/capcomd-orchestrate.rules && ` : "") +
     // allow_login_shell=false: codex runs its commands as `bash -c`, not `bash -lc`, whose /etc/profile (Debian's, in the
     // Docker env image) resets PATH, so the agent's own tools (node, bun, capcomd) were "command not found".
     // Not --ephemeral (ADR-026 §2): its session file is what a woken agent continues from.
@@ -134,6 +145,11 @@ export const codex: AgentProvider = {
     const item = raw.item;
     if (item && typeof item === "object") {
       ev.subtype = String(item.type ?? "");
+      const said = state as CodexRunState;
+      if (item.type === "tool_call" && item.tool === CODEX_ASK) {
+        const questions = codexQuestions(said.lastSaid ?? "");
+        if (type === "item.completed" && questions.length) ev.ask = { id: String(item.id ?? state.events), questions };
+      } else if (item.type === "agent_message" && type === "item.completed") said.lastSaid = String(item.text ?? "");
       if (type === "item.completed" && CODEX_TOOL_ITEMS.has(item.type)) {
         state.turns++;
         ev.tool = item.type === "command_execution" ? `Bash(${String(item.command ?? "").slice(0, 80)})` : String(item.type);

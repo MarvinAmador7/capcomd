@@ -153,6 +153,18 @@ describe("POST /v1/projects/git-init", () => {
 });
 
 describe("GET /v1/projects/publish-options", () => {
+	test("a folder opened as a project: looked at without writing in it, then published", async () => {
+		const w = world({ identity: true });
+		const d = folder({ "index.html": "x\n", ".gitignore": "dist/\n", "dist/a.js": "1\n" });
+		expect((await w.req("POST", "/v1/projects/folder", { path: d })).status).toBe(200);
+		const o = await w.options(d);
+		expect(o.body).toMatchObject({ root: d, hasCommits: false, branch: "main", blocked: [] });
+		expect(existsSync(join(d, ".git"))).toBe(false);
+		expect(o.body.files).toBe(8);   // with .capcomd: its settings and roles
+		const r = await w.publish({ path: d });
+		expect(r.body).toMatchObject({ github: "marvin/my-app" });
+		expect(sh(["git", "ls-files"], d).split("\n")).not.toContain("dist/a.js");
+	});
 	test("accounts (the gh user, then orgs), a name, the first commit's files and the likely secrets among them", async () => {
 		const w = world();
 		const d = local({

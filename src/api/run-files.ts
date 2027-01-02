@@ -76,10 +76,46 @@ export function parseDiff(numstat: string, nameStatus: string): FileStat[] {
 	return out;
 }
 
+/** One line of a file's change. `n`: its number in the new file, or in the old one for a removed line; null for a gap ("@"). */
+export type PatchLine = { op: "+" | "-" | " " | "@"; text: string; n: number | null };
+export type FilePatch = { path: string; oldPath: string | null; binary: boolean; lines: PatchLine[]; truncated: boolean };
+export const PATCH_LINES_MAX = 3000;
+const PATCH_TEXT_MAX = 2000;
+
+/** A line as it is sent: cut at the limit, never through the middle of an emoji. */
+const cut = (s: string) => s.slice(0, PATCH_TEXT_MAX).replace(/[\uD800-\uDBFF]$/, "");
+
+/** The unified diff of one file as lines. Everything before the first hunk is git's own header. */
+export function parsePatch(patch: string, max = PATCH_LINES_MAX): { binary: boolean; lines: PatchLine[]; truncated: boolean } {
+	const lines: PatchLine[] = [];
+	let old = 0, now = 0, inside = false, binary = false;
+	const all = patch.split("\n");
+	if (all.at(-1) === "") all.pop();
+	for (const l of all) {
+		const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/.exec(l);
+		if (h) {
+			if (lines.length >= max) return { binary, lines, truncated: true };
+			old = Number(h[1]); now = Number(h[2]);
+			// A change at the very top has nothing above it to skip.
+			if (inside || now > 1 || old > 1) lines.push({ op: "@", text: cut(h[3]!), n: null });
+			inside = true;
+			continue;
+		}
+		if (!inside) { if (/^Binary files /.test(l)) binary = true; continue; }
+		if (l.startsWith("\\")) continue; // "\ No newline at end of file"
+		if (lines.length >= max) return { binary, lines, truncated: true };
+		const op = l[0] === "+" || l[0] === "-" ? l[0] : " ";
+		lines.push({ op, text: cut(l.slice(1)).replace(/\r$/, ""), n: op === "-" ? old : now });
+		if (op !== "+") old++;
+		if (op !== "-") now++;
+	}
+	return { binary, lines, truncated: false };
+}
+
 type Diff = { base: string; files: FileStat[] } | { error: string };
 /** FilesMirror.compare: a goal branch against its base. Commit subjects are agent-written. */
 export type BranchCompare =
-	| { baseSha: string; headSha: string; mergeBase: string; ahead: number; behind: number; commits: Array<{ sha: string; subject: string; at: string | null }>; files: FileStat[] }
+	| { baseSha: string; headSha: string; mergeBase: string; ahead: number; behind: number; commits: Array<{ sha: string; subject: string; at: string | null }>; files: FileStat[]; conflicts: string[] }
 	| { error: string };
 
 /**
@@ -155,7 +191,48 @@ export class FilesMirror {
 			const args = ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "-z"];
 			const [num, names] = await Promise.all([git.run([...args, "--numstat", mb, headSha]), git.run([...args, "--name-status", mb, headSha])]);
 			if (num.code !== 0 || names.code !== 0) return { error: "git diff failed" };
-			return { baseSha, headSha, mergeBase: mb, ahead, behind, commits, files: parseDiff(num.stdout, names.stdout) };
+			// Would it merge into the base as it is now? Tried in the object store only. A git without `merge-tree --write-tree` says nothing.
+			let conflicts: string[] = [];
+			if (behind > 0) {
+				const m = await git.run(["-c", "core.quotepath=off", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", baseSha, headSha]);
+				if (m.code === 1) conflicts = [...new Set(m.stdout.split("\0").slice(1).filter(Boolean))];
+			}
+			return { baseSha, headSha, mergeBase: mb, ahead, behind, commits, files: parseDiff(num.stdout, names.stdout), conflicts };
+		});
+	}
+
+	/**
+	 * What a goal branch changes in one file, from where it left the base to its tip. `head`: the commit the client is
+	 * showing (compare's `headSha`), so the lines agree with the counts beside them; read from the mirror when it has it.
+	 */
+	patch(base: string, branch: string, path: string, head?: string): Promise<FilePatch | { error: "not_found" | "unavailable"; message: string }> {
+		return this.serial(async () => {
+			const no = (error: "not_found" | "unavailable", message: string) => ({ error, message });
+			if (!SAFE_NAME.test(base) || !SAFE_NAME.test(branch) || (head !== undefined && !SHA.test(head))) return no("not_found", "not a branch or commit");
+			let git: Git;
+			try { git = await this.git(); } catch { return no("unavailable", "could not open a local mirror of the run's repository"); }
+			const ref = (b: string) => `refs/remotes/origin/${b}`;
+			const has = async (sha: string) => (await git.run(["cat-file", "-e", `${sha}^{commit}`])).code === 0;
+			if (!head || !(await has(head)) || !(await git.revParse(ref(base)))) {
+				const f = await this.fetchIn(git, [`+refs/heads/${base}:${ref(base)}`, `+refs/heads/${branch}:${ref(branch)}`]);
+				if (f.code !== 0) return no("unavailable", f.timedOut ? "fetching from the remote timed out" : `${branch} could not be read from the remote`);
+			}
+			const tip = await git.revParse(ref(branch));
+			const sha = head && (await has(head)) ? head : tip;
+			// Only the goal branch's own history: any other commit the mirror holds isn't this run's to show.
+			if (!sha || !tip || (sha !== tip && (await git.run(["merge-base", "--is-ancestor", sha, tip])).code !== 0)) return no("not_found", `that commit is not on ${branch}`);
+			const from = (await git.run(["merge-base", ref(base), sha])).stdout.trim();
+			if (!from) return no("unavailable", `${branch} and ${base} have no common history`);
+			const args = ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
+			const names = await git.run([...args, "-z", "--numstat", from, sha]), kinds = await git.run([...args, "-z", "--name-status", from, sha]);
+			if (names.code !== 0 || kinds.code !== 0) return no("unavailable", "git diff failed");
+			const file = parseDiff(names.stdout, kinds.stdout).find((f) => f.path === path);
+			if (!file) return no("not_found", `${branch} doesn't change ${path}`);
+			const specs = [...(file.oldPath ? [file.oldPath] : []), path].map((p) => `:(literal)${p}`);
+			const d = await git.run([...args, "-U3", from, sha, "--", ...specs]);
+			if (d.code !== 0) return no("unavailable", "git diff failed");
+			const p = parsePatch(d.stdout);
+			return { path, oldPath: file.oldPath, ...p, binary: p.binary || (file.added === null && file.removed === null) };
 		});
 	}
 

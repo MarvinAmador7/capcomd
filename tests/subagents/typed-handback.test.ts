@@ -54,6 +54,8 @@ test("a typed hand-back: refused until it fits, then recorded; the parent's awai
   const typed = w.script("typed-worker", `
 r=$(capcomd result --handback '{"status": "finished", "outcome": "", "changed": ["src/parse.ts"], "notes": "x"}'); echo "bad rc=$? $r"
 r=$(capcomd result --handback '{oops'); echo "notjson rc=$? $r"
+D=$(mktemp -d); printf '\\211PNG\\r\\n\\032\\nnot really' > "$D/shot one.png"; r=$(capcomd evidence add "$D/shot one.png" --summary "The parser page"); echo "shot rc=$? $r"
+r=$(capcomd evidence add /nope.png --summary "x" 2>&1); echo "noshot rc=$? $r"
 capcomd result --handback '${JSON.stringify(HANDBACK)}' >/dev/null && echo "typed ok"`);
   const prose = w.script("prose-worker", `capcomd result --summary "Done: wrote the docs.
 - Changed: \\\`docs/a.md\\\`." >/dev/null`);
@@ -80,6 +82,12 @@ capcomd result --summary done >/dev/null`);
   expect(bad.error.hint).toContain(`--handback '{"status": "done"`);
   expect(logs).toMatch(/notjson rc=2 .*the hand-back isn't JSON: nothing was recorded/);
   expect(logs).toContain("typed ok");
+  // A picture it attached: an exhibit that names it, typed by its bytes. An unreadable file attaches nothing.
+  expect(logs).toMatch(/shot rc=0 /);
+  expect(logs).toMatch(/noshot rc=2 .*can't read \/nope.png/);
+  const shots = (await get(`/v1/runs/${run}/evidence`)).records;
+  expect(shots).toHaveLength(1);
+  expect(shots[0]).toMatchObject({ origin: "agent", agentId: ids.a, outcome: "not_run", summary: "The parser page", artifacts: [{ name: "shot-one.png", mediaType: "image/png" }] });
 
   // The child's record: the typed fields as sent, and its prose form as the summary.
   const agents = await agentsOf(run);

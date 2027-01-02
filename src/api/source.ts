@@ -1,13 +1,17 @@
 // Where the harness.v1 server reads from. The server only speaks this interface: the Rivet-backed source reads the
 // scope actors (src/primitives/ops.ts); tests use memorySource so tests/api stays fast and engine-free.
+import type { SentFile } from "../files/store";
+import type { AskedPart } from "../../packages/agent-thread/src/ask";
 import { HARNESS_MODELS } from "../config/models";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { BoardPage } from "./contract";
-import type { Agent, AgentStatus, Attachment, BrainProposal, BrainProposalOutcome, BrainProposals, BrainProposalsSent, Decision, Environment, GoalPullRequestResult, GoalView, Login, Message, ProfileWork, Profiles, Project, Run, RunOptions, ServiceStatus, Skill, Span, ThreadItem, TranscriptItem } from "./contract";
+import type { Agent, AgentStatus, Attachment, BrainProposal, BrainProposalOutcome, BrainProposals, BrainProposalsSent, Decision, Environment, Feed, FolderActionResult, GoalPullRequestResult, GoalView, Login, Message, ProfileWork, Profiles, Project, Run, RunOptions, ServiceStatus, Skill, Span, ThreadItem, TranscriptItem } from "./contract";
 import type { Principal } from "../../packages/plugin/src/shapes";
-import type { WorkspaceFile } from "./run-files";
+import type { QuestionFile } from "../actors/questions";
+import type { FilePatch, WorkspaceFile } from "./run-files";
 import type { PersonaLookup, PersonaUpdate, ProfileLookup, ProfileUpdate } from "./profiles";
+import { feed, type FeedRow } from "./feed";
 import { profileWork, workResult, type WorkRow } from "./profile-work";
 import { dottedType, isoTs, type HarnessEvent } from "./envelope";
 import { describeEvent } from "./describe";
@@ -20,6 +24,7 @@ import { sandboxSurface, type ActionOutcome, type MachineOwner, type RecordedMac
 import type { VmInfo } from "../providers/sandbox";
 import { memorySettingsStore, type SettingsStore } from "../providers/settings";
 import { inspectProject, knownProjects, projectBranches, type KnownProject, setUpProject, type BranchLister, type ProjectBranchesQuery, type ProjectBranchesResult, type ProjectDeps, type ProjectInspection, type ProjectSetupInput, type SetupOutcome } from "./projects";
+import { openFolder, type FolderOutcome } from "./folder-projects";
 import { initGit, publishOptions, publishProject, type GitInitOutcome, type OptionsOutcome, type PublishInput, type PublishOutcome } from "./project-git";
 import { applyTitle, normalizeTitle, shownTitle, type TitleState } from "../primitives/agent-title";
 import { servedProposal, type StoredProposal } from "../actors/questions";
@@ -31,13 +36,17 @@ export type PendingApproval = { approvalId: string; kind: "merge" | "question" |
 type O<T extends z.ZodType> = z.infer<T>;
 
 /** runs.create input after validation (goal trimmed). */
-export type CreateRunInput = { goal: string; repo?: string; profile?: string; targetBranch?: string; driver?: "claude" | "codex"; effort?: string; sandbox?: ListedProvider;
+export type CreateRunInput = { goal: string; /** Capability files: given with the goal. */ files?: SentFile[]; /** Skills picked for the goal, by name or id. */ skills?: string[]; repo?: string; profile?: string; targetBranch?: string; driver?: "claude" | "codex" | "fx"; effort?: string; sandbox?: ListedProvider;
 	/** Capability runs.options.models: the planner's model, one of its driver's `models`. */
 	model?: string;
 	/** Capability runs.planner: the profile that plans the run (`capcomd run --planner`), one of run-options' `planners`. */
 	planner?: string;
 	/** Capability runs.goal_branch: the base the goal branch is cut from, and its name (false: no goal branch). */
 	base?: string; goalBranch?: string | false;
+	/** Capability runs.fork: the conversation its planner starts with (`capcomd run --fork`). */
+	fork?: { runId: string; agentId?: string };
+	/** Whom of the team the goal is written to (`capcomd run --tag`). */
+	tag?: string[];
 	/** Capability plugins.config: the run's per-run plugin settings, already checked (src/plugins/run-config.ts). */
 	plugins?: Record<string, Record<string, unknown>> };
 /** A run that can't be started as asked (bad repo, no repository, refused by `capcomd run`): 422 with this message,
@@ -72,6 +81,8 @@ export type ArchiveOutcome = { ok: true; changed: boolean } | { ok: false; statu
 export interface HarnessSource {
 	version: string;
 	runs(): Promise<O<typeof Run>[]>;
+	/** One run, without reading the others. */
+	run?(runId: string): Promise<O<typeof Run> | null>;
 	projects(): Promise<O<typeof Project>[]>;
 	board(runId: string, since: number, next?: "decision"): Promise<O<typeof BoardPage> | null>;
 	agents(runId: string): Promise<O<typeof Agent>[] | null>;
@@ -101,7 +112,8 @@ export interface HarnessSource {
 	/** A file of an agent's latest work (path already normalized); null when the run or agent is unknown. */
 	workspaceFile(runId: string, agentId: string, path: string): Promise<WorkspaceFile | null>;
 	trace(runId: string): Promise<O<typeof Span>[]>;
-	skills(): Promise<O<typeof Skill>[]>;
+	/** GET /v1/skills: with a project's folder, everything an agent there can use. */
+	skills(repo?: string): Promise<O<typeof Skill>[]>;
 	/**
 	 * GET /v1/run-options: drivers and sandboxes a new run may use, and whether each is available now; with `repo`, for a
 	 * run of that project (throws CreateRunError, a 422, when it isn't one).
@@ -114,6 +126,8 @@ export interface HarnessSource {
 	profile(name: string, repo?: string): Promise<ProfileLookup>;
 	/** PUT /v1/profiles/{name}: change it in its own file; the event to record when something changed. */
 	updateProfile(name: string, repo: string | undefined, body: { values: Record<string, string | null>; rev: string }): Promise<ProfileUpdate>;
+	/** GET /v1/feed (capability feed): what every thread is doing or came back with. */
+	feed(): Promise<O<typeof Feed>>;
 	/** GET /v1/profiles/{name}/work (capability profiles.work): its newest agents, with `repo` in that project's runs
 	 *  only (throws CreateRunError, a 422, when it isn't a project). */
 	profileWork(name: string, repo: string | undefined, limit: number): Promise<O<typeof ProfileWork>>;
@@ -121,6 +135,16 @@ export interface HarnessSource {
 	persona(name: string, repo?: string): Promise<PersonaLookup>;
 	/** PUT /v1/profiles/{name}/persona: write it in the profile's own directory; the event to record when it changed. */
 	updatePersona(name: string, repo: string | undefined, body: { text: string; rev: string }): Promise<PersonaUpdate>;
+	/** Capability profiles.soul (src/api/souls.ts); `by`: the person's client. */
+	souls: {
+		get(name: string, repo?: string): ReturnType<typeof import("./souls").soulFor>;
+		update(name: string, repo: string | undefined, body: { text: string; rev: string }, by: string): ReturnType<typeof import("./souls").updateSoulFor>;
+		approve(name: string, repo: string | undefined, body: { rev: string }, by: string): ReturnType<typeof import("./souls").approveSoulFor>;
+		reads(name: string, repo?: string): ReturnType<typeof import("./souls").readsFor>;
+		plan(repo?: string): ReturnType<typeof import("./souls").soulMoveFor>;
+		move(repo: string | undefined, body: { rev: string }, by: string): ReturnType<typeof import("./souls").moveSoulsFor>;
+		agent(runId: string, agentId: string, repo?: string): Promise<O<typeof import("./contract").AgentSoul> | null>;
+	};
 	/** GET /v1/logins: claude then codex, each in docker then boxd; with `provider`, that AI's only (fx's only so).
 	 *  Local state only; never a credential. */
 	logins(provider?: O<typeof Login>["provider"]): Promise<O<typeof Login>[]>;
@@ -154,7 +178,7 @@ export interface HarnessSource {
 	/** The run's repository and target branch (GET /v1/runs/{runId}/files); null when the run has none. */
 	repo(runId: string): Promise<RunRepo | null>;
 	/** One skill's SKILL.md by name (what `skills` lists); null when there is none. */
-	skill(name: string): Promise<AttachedSkill | null>;
+	skill(name: string, at?: { runId?: string; repo?: string }): Promise<AttachedSkill | null>;
 	/**
 	 * Pause, resume or cancel the run's agents (`by`: client:<id>), or with `agentId` that agent and its descendants.
 	 * `noop` explains why nothing changed (→ 409 conflict).
@@ -163,7 +187,9 @@ export interface HarnessSource {
 	/** Send `to` a message from the operator, with skills to read with it; idempotent by `key`. ADR-026 §1: an idle agent
 	 *  continues with it (`continued`); `turn` (capability agents.messages.model) is the model/effort of its next turn.
 	 *  Throws SendRefused when the run is archived (409 archived) or the scope refuses the change (422 invalid). */
-	send(runId: string, to: string, body: string, key: string, skills?: AttachedSkill[], turn?: { model: string | null; effort: string | null }): Promise<{ seq: number; note: string | null; continued?: boolean }>;
+	/** The user wrote to people of the team in the run's planner's thread (capability agents.messages.tag). */
+	writeTo?(runId: string, tag: string[], body: string, key: string, skills?: AttachedSkill[], files?: SentFile[]): Promise<{ seq: number }>;
+	send(runId: string, to: string, body: string, key: string, skills?: AttachedSkill[], turn?: { provider?: string | null; model: string | null; effort: string | null }, files?: SentFile[]): Promise<{ seq: number; note: string | null; continued?: boolean }>;
 	/** Capability runs.archive: archive the run (read-only until restored; refused while an agent works) or restore it. */
 	archive(runId: string, by: string): Promise<ArchiveOutcome>;
 	restore(runId: string, by: string): Promise<ArchiveOutcome>;
@@ -175,6 +201,8 @@ export interface HarnessSource {
 	setUpProject(input: ProjectSetupInput): Promise<SetupOutcome>;
 	/** POST /v1/projects/git-init (capability projects.git): `git init -b main` in a folder that isn't a checkout. */
 	initGit(path: string): Promise<GitInitOutcome>;
+	/** POST /v1/projects/folder (capability projects.folder): open a folder as a project, or make a new one by name. */
+	openFolder(input: { path?: string; name?: string; parent?: string; budgetUsd?: number; allow?: string[] }): Promise<FolderOutcome>;
 	/** GET /v1/projects/publish-options: accounts, a name and the first commit's files for a checkout without origin. */
 	publishOptions(path: string): Promise<OptionsOutcome>;
 	/** POST /v1/projects/publish, the body's shape already checked: the first commit if needed, then `gh repo create … --push`. */
@@ -183,10 +211,14 @@ export interface HarnessSource {
 	projectBranches(q: ProjectBranchesQuery): Promise<ProjectBranchesResult>;
 	/** GET /v1/runs/{runId}/goal: null for an unknown run or one without a goal branch (404). */
 	goal(runId: string): Promise<O<typeof GoalView> | null>;
+	/** GET /v1/runs/{runId}/goal/patch: null for an unknown run or one without a goal branch (404). */
+	goalPatch(runId: string, path: string, head?: string): Promise<FilePatch | { error: "not_found" | "unavailable"; message: string } | null>;
 	/** POST /v1/runs/{runId}/pull-request (`by`: client:<id>; `stopped`: the person agreed to open one for a stopped run). */
 	openPullRequest(runId: string, by: string, o?: { stopped?: boolean }): Promise<GoalOutcome<O<typeof GoalPullRequestResult>>>;
 	/** POST /v1/runs/{runId}/keep-branch (`by`: client:<id>). */
 	keepBranch(runId: string, by: string): Promise<GoalOutcome<{ runId: string; branch: string; base: string; kept: true; changed: boolean }>>;
+	/** POST /v1/runs/{runId}/folder (`by`: client:<id>). */
+	folderAction(runId: string, o: { action: "add" | "undo"; keepBoth?: boolean; by: string }): Promise<GoalOutcome<O<typeof FolderActionResult>>>;
 	/** GET /v1/runs/{runId}/brain-proposals (capability context.brain_proposals): null for an unknown run (404). */
 	brainProposals(runId: string): Promise<O<typeof BrainProposals> | null>;
 	/** POST …/brain-proposals/send: those not sent yet (one consolidator's with `agentId`), as `by` (the caller: groundray's
@@ -218,7 +250,7 @@ export function envelopes(runId: string, evs: RawEvent[], projectId: string | nu
 export function messagesOf(evs: RawEvent[]): O<typeof Message>[] {
 	return evs.filter((e) => e.type === "MESSAGE_SENT" || e.type === "message.sent").map((e) => ({
 		seq: Number(e.data.seq), from: e.agentId ?? "operator", to: typeof e.data.to === "string" ? e.data.to : JSON.stringify(e.data.to), at: isoTs(e.at),
-		text: (e.data.text as string | null) ?? null, attachment: (e.data.attachment as any) ?? null, ...(e.data.internal === true ? { internal: true as const } : {}),
+		text: (e.data.text as string | null) ?? null, attachment: (e.data.attachment as any) ?? null, ...(e.data.internal === true ? { internal: true as const } : {}), ...(Array.isArray(e.data.files) ? { files: e.data.files as SentFile[] } : {}), ...(Array.isArray(e.data.skills) && e.data.skills.length ? { skills: e.data.skills as string[] } : {}), ...(Array.isArray(e.data.tagged) ? { tagged: e.data.tagged as { agentId: string; name: string }[] } : {}),
 	}));
 }
 
@@ -266,14 +298,14 @@ export function proposalSubject(q: { questionId: string; why: string | null; hol
  * A question as an approval of kind question (ADR-026 §4): the question is the asker's words; `subject` carries the
  * card: the options with the recommended one first, the reason for it, what waits on it, and who it is asked of.
  */
-export function questionApproval(runId: string, q: { questionId: string; agentId: string; to: string | null; question: string; recommend: string; options: string[]; why: string | null; holds: string | null; askedAt: number; passed?: string[] }): PendingApproval {
+export function questionApproval(runId: string, q: { questionId: string; agentId: string; to: string | null; question: string; recommend: string; options: string[]; why: string | null; holds: string | null; askedAt: number; passed?: string[]; leads?: Array<string | null>; files?: QuestionFile[]; questions?: AskedPart[] }, waiting: string[] = []): PendingApproval {
 	return {
 		approvalId: approvalIdFor(runId, q.questionId), kind: "question", status: "pending", question: q.question,
-		requestedBy: { agentId: q.agentId, runId }, subject: questionSubject(q), expiresAt: null, requestedAt: new Date(q.askedAt).toISOString(),
+		requestedBy: { agentId: q.agentId, runId }, subject: { ...questionSubject(q), ...(waiting.length ? { waiting } : {}) }, expiresAt: null, requestedAt: new Date(q.askedAt).toISOString(),
 	};
 }
-export function questionSubject(q: { questionId: string; to: string | null; recommend: string; options: string[]; why: string | null; holds: string | null; passed?: string[] }): Record<string, unknown> {
-	return { questionId: q.questionId, options: q.options.map((label, i) => ({ label, recommended: i === 0 })), recommend: q.recommend, why: q.why, holds: q.holds, to: q.to, ...(q.passed?.length ? { passedBy: q.passed } : {}) };
+export function questionSubject(q: { questionId: string; to: string | null; recommend: string; options: string[]; why: string | null; holds: string | null; passed?: string[]; leads?: Array<string | null>; files?: QuestionFile[]; questions?: AskedPart[] }): Record<string, unknown> {
+	return { questionId: q.questionId, options: q.options.map((label, i) => ({ label, recommended: i === 0 && !!q.recommend, ...(q.leads?.[i] ? { leads: q.leads[i] } : {}) })), ...(q.questions?.length ? { questions: q.questions } : {}), ...(q.files?.length ? { sources: q.files } : {}), ...(q.recommend ? { recommend: q.recommend } : {}), why: q.why, holds: q.holds, to: q.to, ...(q.passed?.length ? { passedBy: q.passed } : {}) };
 }
 export function parseApprovalId(id: string): { runId: string; opId: string } | null {
 	const m = /^apr-([0-9a-f]+)$/.exec(id);
@@ -336,7 +368,7 @@ export function memorySource(seed: Partial<{
 	eventListeners(runId?: string): number;
 	decided: Array<{ approvalId: string; approve: boolean; by: string }>; created: CreateRunInput[];
 	/** Messages as the agent would get them (skills with their content). */
-	delivered: Array<{ runId: string; to: string; seq: number; body: string; skills: AttachedSkill[]; turn?: { model: string | null; effort: string | null } }>;
+	delivered: Array<{ runId: string; to: string; seq: number; body: string; skills: AttachedSkill[]; turn?: { provider?: string | null; model: string | null; effort: string | null } }>;
 	/** Machines deleted at a provider (an orphan's Delete), in order. */
 	destroyed: Array<{ sandbox: string; vmId: string }>;
 	/** Brain proposals sent (POST …/brain-proposals/send), in order: each a draft in the brain as `actor`. */
@@ -359,7 +391,7 @@ export function memorySource(seed: Partial<{
 	const decided: Array<{ approvalId: string; approve: boolean; by: string }> = [];
 	const created: CreateRunInput[] = [];
 	const sent = new Map<string, number>(); // message idempotency key → seq
-	const delivered: Array<{ runId: string; to: string; seq: number; body: string; skills: AttachedSkill[]; turn?: { model: string | null; effort: string | null } }> = [];
+	const delivered: Array<{ runId: string; to: string; seq: number; body: string; skills: AttachedSkill[]; turn?: { provider?: string | null; model: string | null; effort: string | null } }> = [];
 	// Capability runs.archive (archived runs), and each continued agent's attempt (ADR-026 §1).
 	const archived = new Set<string>();
 	const epochs = new Map<string, number>();
@@ -475,13 +507,13 @@ export function memorySource(seed: Partial<{
 			});
 			return brainSendOutcome(runId, actor, out);
 		},
-		send: async (runId, to, body, key, skills = [], turn) => {
+		send: async (runId, to, body, key, skills = [], turn, files) => {
 			const prior = sent.get(key);
 			if (prior !== undefined) return { seq: prior, note: null };
 			if (archived.has(runId)) throw new SendRefused(409, "archived", `run ${runId} is archived · restore to continue`);
 			const seq = messagesOf(events[runId] ?? []).reduce((m, x) => Math.max(m, x.seq), 0) + 1;
-			push(runId, { at: Date.now(), type: "MESSAGE_SENT", agentId: "operator", data: { to, seq, bytes: Buffer.byteLength(body), text: body, attachment: null, skills: skills.map((x) => x.name) } });
-			delivered.push({ runId, to, seq, body, skills, ...(turn ? { turn } : {}) });
+			push(runId, { at: Date.now(), type: "MESSAGE_SENT", agentId: "operator", data: { to, seq, bytes: Buffer.byteLength(body), text: body, attachment: null, skills: skills.map((x) => x.name), ...(files?.length ? { files } : {}) } });
+			delivered.push({ runId, to, seq, body, skills, ...(turn ? { turn } : {}), ...(files?.length ? { files } : {}) });
 			sent.set(key, seq);
 			// ADR-026 §1, as the scope does it: an idle agent continues with the message as its next turn.
 			const a = (seed.agents?.[runId] ?? []).find((x) => x.id === to);
@@ -549,6 +581,10 @@ export function memorySource(seed: Partial<{
 		profiles: async () => seed.profiles ?? { file: "/nonexistent/.capcomd/agents.json", layers: [], default: null, profiles: [], warnings: [], error: null },
 		profile: async (name) => ({ ok: false, status: 404, code: "not_found", message: `profile "${name}" not found` }),
 		updateProfile: async (name) => ({ ok: false, status: 404, code: "not_found", message: `profile "${name}" not found` }),
+		feed: async () => feed(runs.map((r) => r.id), async (runId) => (seed.agents?.[runId] ?? []).map((a): FeedRow => {
+			const at = Date.parse(a.updatedAt ?? "") || 0;
+			return { agentId: a.id, parent: a.parent ?? null, profile: a.profile ?? null, avatarSeed: a.avatarSeed ?? null, avatarParts: a.avatarParts ?? null, status: a.status, titleState: null, taskHead: a.task ?? "", notice: null, waiting: false, asked: !!a.asked, result: (a.result ?? null) as any, createdAt: Date.parse(a.createdAt ?? "") || at, updatedAt: at, endedAt: null };
+		})),
 		// Capability profiles.work over the seeded runs (`repo`: the run's repo) and agents, as the scopes answer it.
 		profileWork: async (name, repo, limit) => profileWork(name, runs.filter((r) => repo === undefined || r.repo === repo).map((r) => ({ runId: r.id, repo: r.repo })), async (runId, profile, n) =>
 			(seed.agents?.[runId] ?? []).filter((a) => a.profile === profile).map((a): WorkRow => {
@@ -557,6 +593,7 @@ export function memorySource(seed: Partial<{
 			}).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, n), limit),
 		persona: async (name) => ({ ok: false, status: 404, code: "not_found", message: `profile "${name}" not found` }),
 		updatePersona: async (name) => ({ ok: false, status: 404, code: "not_found", message: `profile "${name}" not found` }),
+		souls: { ...soulsFrom(), agent: async () => null },
 		logins: loginsOf,
 		...surface,
 		environments: async () => seed.environments ?? ENV_PROVIDERS.map((sandbox) => ({ sandbox, status: "missing" as const, name: null, versions: {}, builtAt: null, command: `capcomd env build --sandbox ${sandbox}` })),
@@ -571,7 +608,7 @@ export function memorySource(seed: Partial<{
 		createRun: async (input) => {
 			created.push(input);
 			const repo = input.repo ?? "/default-repo";
-			const run = { id: `run-mem-${created.length}`, projectId: projectIdOf(repo), label: input.goal, state: "starting", goal: input.goal, ...runTitle({ label: input.goal, goal: input.goal }), repo, createdAt: isoTs(Date.now()) };
+			const run = { id: `run-mem-${created.length}`, projectId: projectIdOf(repo), label: input.goal, state: "starting", goal: input.goal, ...runTitle({ label: input.goal, goal: input.goal, skills: input.skills }), repo, createdAt: isoTs(Date.now()) };
 			runs.push(run);
 			return run;
 		},
@@ -580,10 +617,13 @@ export function memorySource(seed: Partial<{
 		knownProjects: async () => knownProjects(projectDeps),
 		setUpProject: (input) => setUpProject(input, projectDeps),
 		initGit: (path) => initGit(path, projectDeps),
+		openFolder: (input) => openFolder(input, projectDeps, (p) => inspectProject(p, projectDeps)),
 		publishOptions: (path) => publishOptions(path, projectDeps),
 		publishProject: (input) => publishProject(input, projectDeps),
 		projectBranches: (q) => projectBranches(q, { ...projectDeps, listBranches: seed.listBranches ?? (async (o) => ({ ...(o.local?.() ?? { defaultBranch: null, branches: [] }), source: "local" as const, note: "memory source: local refs only" })) }),
 		goal: async (runId) => goals[runId] ?? null,
+		goalPatch: async () => null,
+		folderAction: async (runId) => goalRefusal(goals[runId], runId) ?? { ok: false, status: 409, code: "conflict", message: "this project isn't a folder" },
 		openPullRequest: async (runId, by, o) => {
 			const g = goals[runId];
 			const no = goalRefusal(g, runId);
@@ -628,3 +668,13 @@ export function memorySource(seed: Partial<{
 	};
 }
 export type { Decision };
+
+/** Capability profiles.soul over the files of this machine. */
+export const soulsFrom = (): Omit<HarnessSource["souls"], "agent"> => ({
+	get: async (name, repo) => (await import("./souls")).soulFor(name, repo),
+	update: async (name, repo, body, by) => (await import("./souls")).updateSoulFor(name, repo, body, by),
+	approve: async (name, repo, body, by) => (await import("./souls")).approveSoulFor(name, repo, body, by),
+	reads: async (name, repo) => (await import("./souls")).readsFor(name, repo),
+	plan: async (repo) => (await import("./souls")).soulMoveFor(repo),
+	move: async (repo, body, by) => (await import("./souls")).moveSoulsFor(repo, body, by),
+});

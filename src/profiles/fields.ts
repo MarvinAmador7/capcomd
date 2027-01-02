@@ -4,8 +4,10 @@
 // value is a string in one encoding both ways (a list is a JSON array). Labels, help and `display` are written here,
 // except for the free text a profile's file holds (`description`, `identity.title`, a value outside the catalog). No
 // prompt text is ever served: a prompt row says only whether it is set.
+import { catalog, findSkill } from "../agents/skill-catalog";
 import { REDACTED, Redactor, SECRET_KEY, withoutUrlCredentials } from "../agents/redact";
 import { agentSeams } from "../plugins/agents";
+import { facePartsProblem } from "./face";
 import { defaultModel, defaultModelNote, profileValues } from "./describe";
 import type { ResolvedProfile } from "./load";
 import { providerEfforts } from "./v1";
@@ -53,13 +55,15 @@ export interface ProfileFieldSpec {
 const minutes = (ms: number) => (ms % 60_000 === 0 ? `${ms / 60_000} min` : ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`);
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** The row of a profile's bot face (capability profiles.avatar): `identity.avatar.seed`, written as the `identity.avatar` block. */
-export const AVATAR_SEED = "identity.avatar.seed";
+/** The rows of a profile's bot face (capability profiles.avatar), written together as the `identity.avatar` block: the
+ *  seed it is drawn from, and the parts chosen for it by hand. */
+export const AVATAR_SEED = "identity.avatar.seed", AVATAR_PARTS = "identity.avatar.parts";
 
 /** The rows, in the order a details screen shows them. */
 export const PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
   { id: "identity.title", type: "text", label: "Title", help: "What the app calls it; its name when unset", unset: "Its name", untrusted: true },
   { id: "identity.avatar.seed", type: "text", label: "Bot", help: "Any text: its agents' bot face is drawn from it, so they all look the same; unset: each agent's own", unset: "Each agent's own", untrusted: true },
+  { id: "identity.avatar.parts", type: "text", label: "Bot parts", help: "The parts chosen for its face, as a JSON object ({\"eyes\":\"happy\"}); any it doesn't name are drawn from the seed", unset: "Drawn from the seed", untrusted: true },
   { id: "description", type: "text", label: "Description", help: "What it is for, in your words: a planner reads it when it picks a profile", unset: "None", untrusted: true },
   { id: "tags", type: "list", label: "Tags", help: "Lowercase words a planner matches on (review, security)", unset: "None" },
   { id: "extends", type: "info", label: "Extends", help: "The profile it is laid over; change it in its file", unset: "Nothing" },
@@ -75,8 +79,8 @@ export const PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
     noChoices: "Doesn't apply: fx always runs with full access" },
   { id: "harness.effort", type: "choice", label: "Effort", unset: "The agent's default", choices: (p) => providerEfforts(p.spec.provider).map((e) => ({ value: e, label: capital(e) })) },
   { id: "tools.mode", type: "choice", label: "Works by", help: "Orchestrating needs it to be allowed to spawn agents", unset: "Executing", choices: () => [{ value: "execute", label: "Executing: edits and runs code" }, { value: "orchestrate", label: "Orchestrating: sees everything, runs nothing" }] },
-  { id: "tools.allowed", type: "list", label: "Allowed tools", help: "The agent CLI's tools it may use (Read, \"Bash(git diff:*)\"); unset: the CLI's own", unset: "The agent's own" },
-  { id: "tools.disallowed", type: "list", label: "Denied tools", unset: "None" },
+  { id: "tools.allowed", type: "list", label: "Allowed tools", help: "The agent CLI's tools it may use (Read, \"Bash(git diff:*)\", Web*); * or unset: every tool", unset: "The agent's own" },
+  { id: "tools.disallowed", type: "list", label: "Denied tools", help: "Taken away even when allowed (Edit, Web*)", unset: "None" },
   { id: "prompt.system", type: "info", label: "System prompt", help: "Replaces the agent's system prompt; change it in the profile's file", unset: "The agent's own", prompt: true },
   { id: "prompt.append", type: "info", label: "Added to the prompt", help: "Change it in the profile's file", unset: "Nothing", prompt: true },
   { id: "limits.maxTurns", type: "number", label: "Turns", unit: "turns", unset: "No limit" },
@@ -90,6 +94,7 @@ export const PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
   { id: "lifecycle.checkpointEveryMs", type: "number", label: "Saves its work every", unit: "ms", help: "In milliseconds", unset: "10 min" },
   { id: "permissions.report", type: "toggle", label: "May answer with a report", help: "Spawned with report: read-only, its result is its final message", unset: "Yes" },
   { id: "children.allowSpawn", type: "toggle", label: "May spawn agents", unset: "No" },
+  { id: "skills", type: "list", label: "Always uses", help: "Skills it starts every task with: ids from `capcomd skills`", unset: "None" },
   { id: "children.allowedChildProfiles", type: "list", label: "Profiles it may spawn", unset: "None" },
   { id: "children.maxChildren", type: "number", label: "Agents at once", unit: "count", unset: "No limit" },
   { id: "children.maxDepth", type: "number", label: "Levels below it", unit: "count", unset: "No limit" },
@@ -102,7 +107,7 @@ export const PROFILE_FIELDS: readonly ProfileFieldSpec[] = [
 const BY_ID = new Map(PROFILE_FIELDS.map((f) => [f.id, f]));
 /** Lists of named things a row outside the catalog shows by their names only. */
 const BY_NAME = new Set(["tools.mcp", "context.providers"]);
-/** Said by the profile's summary row, not as a field; `identity.avatar` is the identity.avatar.seed row. */
+/** Said by the profile's summary row, not as a field; `identity.avatar` is its seed's and its parts' rows. */
 const NOT_A_ROW = new Set(["name", "version", "default", "identity.avatar"]);
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -118,6 +123,7 @@ const setByKey = (id: string) => id.split(".").slice(0, 2).join(".");
 /** A value as a row shows it. */
 function displayOf(f: ProfileFieldSpec, v: unknown, choices: ProfileField["choices"], unset: string): string {
   if (v === undefined || v === null) return unset;
+  if (f.id === AVATAR_PARTS) return "Chosen part by part";
   if (f.prompt) return `Set (${String(v).length} characters)`;
   if (f.type === "toggle") return v ? "Yes" : "No";
   if (f.type === "choice") return choices.find((c) => c.value === v)?.label ?? String(v);
@@ -138,6 +144,7 @@ function displayOf(f: ProfileFieldSpec, v: unknown, choices: ProfileField["choic
 /** A value in the rows' encoding (PUT's): null for unset and for a prompt. */
 function encode(f: ProfileFieldSpec, v: unknown): string | null {
   if (v === undefined || v === null || f.prompt) return null;
+  if (f.id === "skills") return JSON.stringify((v as unknown[]).map(skillId));
   if (f.type === "list") return JSON.stringify(v);
   return typeof v === "string" ? v : JSON.stringify(v);
 }
@@ -218,7 +225,7 @@ export function profileFields(p: ResolvedProfile): ProfileField[] {
 
 /**
  * One row's value in PUT's encoding as the value a profile's file holds (`key`: the path it is written at), or why it
- * can't be: a number, a toggle "true"/"false", a list as a JSON array of strings, the avatar's seed as its block. A
+ * can't be: a number, a toggle "true"/"false", a list as a JSON array of strings, a face's parts as a JSON object. A
  * choice is taken as written (its choices depend on the profile: the caller checks them, or the profile's resolution).
  */
 export function decodeFieldValue(f: ProfileFieldSpec, raw: string): { key: string; value: unknown } | { message: string } {
@@ -240,13 +247,40 @@ export function decodeFieldValue(f: ProfileFieldSpec, raw: string): { key: strin
       return { key: id, value: v };
     }
     default:
-      // The avatar block is `{ seed }` (ADR-024 §2.2): the row sets or removes it whole.
-      if (id === AVATAR_SEED) {
-        if (!raw.trim()) return { message: `${id}: must not be blank (null removes it)` };
-        return { key: "identity.avatar", value: { seed: raw } };
+      if (id === AVATAR_SEED && !raw.trim()) return { message: `${id}: must not be blank (null removes it)` };
+      if (id === AVATAR_PARTS) {
+        let v: unknown;
+        try { v = JSON.parse(raw); } catch { v = undefined; }
+        const problem = facePartsProblem(v);
+        return problem ? { message: `${id}: ${problem}` } : { key: id, value: v };
       }
       return { key: id, value: raw };
   }
+}
+
+/** An edit with its face's rows as the one block a file holds, over the block it has now. A new seed is a new face: the
+ *  parts chosen for the old one go, unless the edit names them too. */
+export function withAvatar(edit: Record<string, unknown>, now?: unknown): Record<string, unknown> {
+  const { [AVATAR_SEED]: seed, [AVATAR_PARTS]: parts, ...rest } = edit;
+  if (seed === undefined && parts === undefined) return edit;
+  const block: Record<string, unknown> = isMap(now) ? { ...now } : {};
+  if (seed !== undefined) { delete block.parts; if (seed === null) delete block.seed; else block.seed = seed; }
+  if (parts !== undefined) { if (parts === null) delete block.parts; else block.parts = parts; }
+  return { ...rest, "identity.avatar": Object.keys(block).length ? block : null };
+}
+
+/** A `skills` entry by the id a person picks it by: its name, or `user/<name>` where the project has another. */
+const skillId = (e: unknown): string => (isMap(e) ? `${e.source === "user" ? "user/" : ""}${String(e.name)}` : String(e));
+/** The ids of a PUT as a profile's file names them. One already there stays as it is written (its own package's, a
+ *  pinned hash); one there is no skill for is left to the profile's own check, which says so. */
+function skillEntries(p: ResolvedProfile, ids: string[]): unknown[] {
+  const now = Array.isArray(p.manifest.skills) ? p.manifest.skills as unknown[] : [], list = catalog(p.project ?? null);
+  return [...new Set(ids)].map((id) => {
+    const have = now.find((e) => skillId(e) === id);
+    if (have) return have;
+    const name = id.replace(/^user\//, ""), s = findSkill(list, id) ?? list.find((x) => x.name === name && x.source === "user");
+    return { name, source: s?.source ?? "user" };
+  });
 }
 
 /** A catalog row by its id (PROFILE_FIELDS), or undefined. */
@@ -268,8 +302,7 @@ export function editOf(p: ResolvedProfile, values: Record<string, string | null>
     if (f.type === "choice" && !r.choices.some((c) => c.value === raw)) return { field: id, message: `${id}: must be one of ${r.choices.map((c) => c.value).join(", ") || "its choices"}` };
     const v = decodeFieldValue(f, raw);
     if ("message" in v) return { field: id, message: v.message };
-    edit[v.key] = v.value;
+    edit[v.key] = id === "skills" ? skillEntries(p, v.value as string[]) : v.value;
   }
-  if (Object.hasOwn(edit, AVATAR_SEED)) { edit["identity.avatar"] = edit[AVATAR_SEED]; delete edit[AVATAR_SEED]; }
-  return { edit };
+  return { edit: withAvatar(edit, get(p.manifest, "identity.avatar")) };
 }

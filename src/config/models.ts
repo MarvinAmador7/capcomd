@@ -25,6 +25,8 @@ export const HARNESS_MODELS: Record<Driver, readonly HarnessModel[]> = {
 		{ id: "claude-sonnet-5-5", name: "Sonnet 5.5", note: "Balanced" },
 		{ id: "claude-haiku-5-5", name: "Haiku 5.5", note: "Fastest" },
 	],
+	// fx runs any model its provider has: its default here, and the ones the project's profiles name.
+	fx: [],
 	codex: [
 		// Unverified: the id follows the approved prototype's "GPT-5.6"; check it against `codex -m` before relying on it.
 		{ id: "gpt-5.6", name: "GPT-5.6", note: "Codex" },
@@ -45,6 +47,13 @@ export function harnessModels(provider: Provider, source: Env = process.env): Ha
 		out.push({ id: spec.model, name: spec.model, note: `From the ${name} profile` });
 	}
 	return out;
+}
+
+/** What a thread says when its agent changes: the names a menu shows, not ids. "Now on Sonnet 5.5 · high effort". */
+export function modelNote(change: { model?: string | null; effort?: string | null; swap?: { provider: string } | null }): string {
+	const name = change.model && (Object.values(HARNESS_MODELS).flat().find((m) => m.id === change.model)?.name ?? change.model);
+	const label = change.swap && (agentSeam(change.swap.provider)?.describe().label ?? change.swap.provider);
+	return `Now on ${[[label, name].filter(Boolean).join(" "), change.effort && `${change.effort} effort`].filter(Boolean).join(" · ")}`;
 }
 
 /** Why `model` can't run the planner on `provider` here, or null when it's one the harness offers. */

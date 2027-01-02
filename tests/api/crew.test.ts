@@ -18,7 +18,7 @@ import { projectRuns, workOutcome, workResult } from "../../src/api/profile-work
 import { harnessApp } from "../../src/api/server";
 import { CreateRunError, memorySource } from "../../src/api/source";
 import { harnessState } from "../../src/api/state";
-import { readProfiles, resolveAgent, trustProfile } from "../../src/profiles";
+import { proposalEdit, readProfiles, resolveAgent, trustProfile } from "../../src/profiles";
 import spec from "../../openapi/capcomd.json";
 
 const dir = mkdtempSync(join(tmpdir(), "harness-crew-"));
@@ -289,6 +289,31 @@ describe("one face per profile (capability profiles.avatar)", () => {
 		// An agents.json entry can't hold it.
 		const old = (await w.req("GET", `/v1/profiles/old${w.q}`)).body.fields.find((f: any) => f.id === "identity.avatar.seed");
 		expect(old.editable).toBe(false);
+	});
+});
+
+describe("a face built part by part (capability profiles.avatar.parts)", () => {
+	test("PUT sets the parts beside the seed; a new seed takes them away; rows, spawns and proposals carry them; a wrong one is refused", async () => {
+		const w = world({ "P/lead.yaml": "name: lead\nidentity: { avatar: { seed: captain } }\nharness: { provider: claude, auth: subscription }\n", "P/helper.yaml": "name: helper\nextends: lead\n" }, {});
+		const PARTS = "identity.avatar.parts", SEED = "identity.avatar.seed";
+		const put = async (values: Record<string, string | null>, name = "lead") => w.req("PUT", `/v1/profiles/${name}${w.q}`, { body: { values, rev: (await w.req("GET", `/v1/profiles/${name}${w.q}`)).body.rev } });
+		const look = { palette: "steel", eyes: "happy", accessory: "cap", antenna: "none" };
+		const r = await put({ [PARTS]: JSON.stringify(look) });
+		expect(r.status).toBe(200);
+		expect(r.body.profile).toMatchObject({ avatarSeed: "captain", avatarParts: look });
+		expect(r.body.changes).toEqual([{ path: PARTS, from: null, to: JSON.stringify(look) }]);
+		expect(r.body.fields.find((f: any) => f.id === PARTS)).toMatchObject({ value: JSON.stringify(look), display: "Chosen part by part", editable: true });
+		expect(resolveAgent("lead", w.sourceEnv)).toMatchObject({ avatarSeed: "captain", avatarParts: look });
+		expect(resolveAgent("helper", w.sourceEnv).avatarParts).toBeUndefined();
+		const list = (await w.req("GET", `/v1/profiles${w.q}`)).body;
+		expect(Profiles.parse(list)).toEqual(list);
+		// Parts without a seed are a face too.
+		expect((await put({ [PARTS]: '{"eyes":"wide"}' }, "helper")).body.profile).toMatchObject({ avatarSeed: null, avatarParts: { eyes: "wide" } });
+		expect((await put({ [SEED]: "other" })).body.profile).toMatchObject({ avatarSeed: "other", avatarParts: null });
+		expect((await put({ [SEED]: "both", [PARTS]: '{"head":"dome"}' })).body.profile).toMatchObject({ avatarSeed: "both", avatarParts: { head: "dome" } });
+		expect((await put({ [PARTS]: null })).body.profile).toMatchObject({ avatarSeed: "both", avatarParts: null });
+		for (const bad of ["happy", "[]", "{}", '{"wings":"big"}', '{"eyes":"Happy Eyes"}', '{"eyes":3}']) expect((await put({ [PARTS]: bad })).body).toMatchObject({ code: "invalid", field: PARTS });
+		expect(proposalEdit({ extends: null, values: { [SEED]: "mira", [PARTS]: '{"eyes":"wide"}' } })).toEqual({ "identity.avatar": { seed: "mira", parts: { eyes: "wide" } } });
 	});
 });
 

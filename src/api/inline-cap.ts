@@ -31,3 +31,14 @@ export function inlineOrAttach(text: string, mediaType = "text/plain; charset=ut
 	if (textBytes(text) <= INLINE_TEXT_MAX_BYTES) return { text, attachment: null };
 	return { text: null, attachment: attach(text, mediaType), body: text };
 }
+
+/** Capability files: a file (or folder) the user gave an agent. */
+export const SentFile = z.object({
+	id: z.string().regex(/^fil-[0-9a-f]{32}$/),
+	name: z.string().meta({ "x-untrusted": true }).describe("Its name, as the user has it"),
+	mediaType: z.string(),
+	bytes: z.number().int().nonnegative().describe("Its size; 0 for a folder"),
+	width: z.number().int().positive().optional().describe("A picture's width in pixels, so a client can leave room for it"),
+	height: z.number().int().positive().optional(),
+	folder: z.object({ files: z.number().int().nonnegative() }).optional().describe("Set for a folder on the daemon's machine: how many files it holds (10,000 at most are counted). An agent on This Mac reads it where it is; another gets a copy"),
+});

@@ -68,13 +68,13 @@ export interface StoredSettings { idleLifetime?: number; agentMemory?: number; p
 export type StoredSettingId = keyof StoredSettings;
 const VALID: Record<StoredSettingId, (v: unknown) => number | string | null> = { idleLifetime: (v) => validLifetime(v), agentMemory: validMemoryMb, parkedRetention: validRetention, agentPermissions: validPermissions, localMode: validLocalMode };
 
-/** ADR-028 §4: how agents on This Mac run by default, unless a profile says otherwise: in their CLI's own sandbox
- *  (`agent`, the default) or with full access (`full`: as the user, no sandbox). CAPCOMD_HOST_AGENT_PERMISSIONS wins
+/** ADR-028 §4: how agents on This Mac run by default, unless a profile says otherwise: with full access
+ *  (`full`, the default: as the user, no sandbox, nothing refused) or in their CLI's own sandbox (`agent`). CAPCOMD_HOST_AGENT_PERMISSIONS wins
  *  over the user config (`sandboxes.host.agentPermissions`); a profile's own setting wins over both, and
  *  CAPCOMD_CODEX_SANDBOX over everything. */
 export type AgentPermissions = "agent" | "full";
 export const HOST_PERMISSIONS_ENV = "CAPCOMD_HOST_AGENT_PERMISSIONS";
-export const HOST_PERMISSIONS_DEFAULT: AgentPermissions = "agent";
+export const HOST_PERMISSIONS_DEFAULT: AgentPermissions = "full";
 export function validPermissions(v: unknown): AgentPermissions | null {
 	const s = typeof v === "string" ? v.trim() : v;
 	return s === "agent" || s === "full" ? s : null;
@@ -103,7 +103,7 @@ export function currentLocalMode(o: { env?: Env; store?: SettingsStore } = {}): 
 	return { value: LOCAL_MODE_DEFAULT, source: "default" };
 }
 export interface HostPermissions { value: AgentPermissions; source: SettingSource }
-/** This Mac's default agent permissions now: the environment, else the user config, else the agent's sandbox. */
+/** This Mac's default agent permissions now: the environment, else the user config, else full access. */
 export function currentAgentPermissions(name = "host", o: { env?: Env; store?: SettingsStore } = {}): HostPermissions {
 	const env = o.env ?? process.env;
 	const fromEnv = validPermissions(env[HOST_PERMISSIONS_ENV]);

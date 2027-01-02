@@ -8,10 +8,11 @@
 // git runs as a child process (never blocking the daemon), in the daemon's environment, and so does the forge's tool
 // (CAPCOMD_GH_CLI names the gh binary; tests use a fake one that pushes to a local bare repository).
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { userConfigPath } from "../config/store";
+import { secretReason } from "./secrets";
 import { inspectProject, isHome, tilde, type ProjectDeps, type ProjectInspection, type ProblemCode } from "./projects";
 
 type Env = Record<string, string | undefined>;
@@ -21,6 +22,7 @@ export const MAX_FIRST_COMMIT_FILES = 2000;
 /** How long the forge may take to create the repository and push to it. */
 const PUBLISH_TIMEOUT_MS = 180_000;
 
+export { secretReason };
 export interface PublishAccount { login: string; kind: "user" | "org" }
 export interface BlockedFile { path: string; reason: string }
 export interface PublishOptions {
@@ -83,29 +85,6 @@ export function repoNameFor(folder: string): string {
 	return REPO_NAME.test(n) ? n : "project";
 }
 
-// ---- likely secrets ----
-/**
- * Why a file looks like it holds a secret (and must not go into a first commit), or null. Deliberately simple, by name:
- * `.env` and `.env.*` (but `.env.example`, `.env.sample`, `.env.template`), private keys (`*.pem`, `*.key`, `*.p12`,
- * `*.pfx`, `id_rsa`/`id_dsa`/`id_ecdsa`/`id_ed25519` without `.pub`), `.netrc`, `.git-credentials`, and an `.npmrc` that
- * holds an auth token (the only one read).
- */
-export function secretReason(rel: string, root: string): string | null {
-	const b = basename(rel);
-	if (b === ".env" || (b.startsWith(".env.") && ![".env.example", ".env.sample", ".env.template"].includes(b))) return "an environment file, which usually holds secrets";
-	if (/^id_(rsa|dsa|ecdsa|ed25519)(?!.*\.pub$)/.test(b)) return "an SSH private key";
-	if (/\.(pem|key)$/i.test(b)) return "a private key or certificate";
-	if (/\.(p12|pfx)$/i.test(b)) return "a certificate bundle with its private key";
-	if (b === ".netrc" || b === ".git-credentials") return "saved login credentials";
-	if (b === ".npmrc") {
-		try {
-			const f = join(root, rel);
-			if (statSync(f).size <= 256 << 10 && /_auth(Token)?\s*=/.test(readFileSync(f, "utf8"))) return "an npm config with an auth token";
-		} catch { /* unreadable: not read */ }
-	}
-	return null;
-}
-
 // ---- git facts ----
 const hasCommits = async (root: string, env: Env) => (await git(["rev-parse", "--verify", "-q", "HEAD"], root, env)).code === 0;
 const currentBranch = async (root: string, env: Env) => (await git(["symbolic-ref", "--short", "-q", "HEAD"], root, env)).out.trim() || "main";
@@ -138,13 +117,13 @@ export async function initGit(path: string, deps: ProjectDeps): Promise<GitInitO
 	const p = i.problems[0];
 	if (i.root) return { ok: false, status: 409, code: "conflict", message: `${tilde(resolve(path), env)} is already in a git checkout (${tilde(i.root, env)}). Look at the folder again.` };
 	if (!p) return bad(`${tilde(resolve(path), env)} can't be made a git checkout.`, "path");
-	if (p.code !== "not_git") return bad(p.message, "path", p.code);
 	const dir = real(path);
 	const shown = tilde(dir, env);
 	// Never a repository around the home folder (/, /Users) or inside capcomd's own state.
 	const home = real(env.HOME ?? homedir());
 	if (dir === "/" || within(home, dir)) return bad(`${shown} holds your home folder, so capcomd won't start a repository there. Choose your project's own folder.`, "path", "home");
 	if (within(dir, real(dirname(userConfigPath(env)))) || isHome(dir, env)) return bad(`${shown} is where capcomd keeps its own settings. Choose your project's own folder.`, "path", "home");
+	if (p.code !== "not_git") return bad(p.message, "path", p.code);
 	const r = await git(["init", "-q", "-b", "main"], dir, env);
 	if (r.code !== 0) return bad(`git couldn't start a repository in ${shown}: ${firstLine(r.err) || `exit ${r.code}`}.`, "path");
 	const after = await inspectProject(path, deps);
@@ -154,9 +133,10 @@ export async function initGit(path: string, deps: ProjectDeps): Promise<GitInitO
 }
 
 // ---- GET /v1/projects/publish-options and POST /v1/projects/publish ----
-/** Only a checkout without origin can be published. */
+/** Only a checkout without origin can be published, or a folder opened as a project (its repository starts then). */
 function gate(i: ProjectInspection, path: string, env: Env): Refusal | null {
 	const p = i.problems[0];
+	if (i.root && !p && i.folder?.opened) return null;
 	if (!i.root) return bad(p?.message ?? `${tilde(resolve(path), env)} isn't a git checkout.`, "path", p?.code);
 	if (p && p.code !== "no_origin") {
 		if (p.code === "not_github") return { ok: false, status: 409, code: "conflict", message: `${tilde(i.root, env)} already has an origin (${i.repo}), so there's nothing to publish.` };
@@ -176,15 +156,27 @@ export async function publishOptions(path: string, deps: ProjectDeps): Promise<O
 	const root = i.root!;
 	const ghReady = await deps.ghReady().catch(() => false);
 	const accounts = ghReady ? await publishAccounts(env).catch(() => []) : [];
-	const committed = await hasCommits(root, env);
-	const files = await publishedFiles(root, env, committed);
+	const bare = !existsSync(join(root, ".git"));
+	const committed = !bare && await hasCommits(root, env);
+	const files = bare ? await folderFiles(root, env) : await publishedFiles(root, env, committed);
 	return {
 		ok: true,
 		options: {
-			path, root, ghReady, accounts, suggestedName: repoNameFor(basename(root)), hasCommits: committed, branch: await currentBranch(root, env),
+			path, root, ghReady, accounts, suggestedName: repoNameFor(basename(root)), hasCommits: committed, branch: bare ? "main" : await currentBranch(root, env),
 			files: files.length, blocked: blockedIn(files, root).slice(0, 50),
 		},
 	};
+}
+
+/** What a folder without a repository would publish, its .gitignore honored: read through a repository kept elsewhere,
+ *  so that looking writes nothing in the user's folder. */
+async function folderFiles(root: string, env: Env): Promise<string[]> {
+	const aside = mkdtempSync(join(tmpdir(), "capcomd-look-"));
+	try {
+		const r = await git(["init", "-q", "--bare", aside], aside, env);
+		if (r.code !== 0) throw new Error(`git couldn't look at ${root}: ${firstLine(r.err)}`);
+		return await publishedFiles(root, { ...env, GIT_DIR: aside, GIT_WORK_TREE: root }, false);
+	} finally { rmSync(aside, { recursive: true, force: true }); }
 }
 
 const publishing = new Set<string>();
@@ -211,10 +203,11 @@ async function publish(input: PublishInput, i: ProjectInspection, root: string, 
 	const accounts = await publishAccounts(env).catch(() => [] as PublishAccount[]);
 	if (accounts.length && !accounts.some((a) => a.login.toLowerCase() === input.owner.toLowerCase()))
 		return bad(`The GitHub CLI isn't logged in as ${input.owner} or a member of it: choose ${accounts.map((a) => a.login).join(", ")}.`, "owner");
-	const committed = await hasCommits(root, env);
+	const bare = !existsSync(join(root, ".git"));
+	const committed = !bare && await hasCommits(root, env);
 	let files: number | null = null;
 	if (!committed) {
-		const list = await publishedFiles(root, env, false);
+		const list = bare ? await folderFiles(root, env) : await publishedFiles(root, env, false);
 		const blocked = blockedIn(list, root);
 		if (blocked.length) {
 			const names = blocked.slice(0, 5).map((b) => b.path).join(", ") + (blocked.length > 5 ? ` and ${blocked.length - 5} more` : "");
@@ -225,6 +218,10 @@ async function publish(input: PublishInput, i: ProjectInspection, root: string, 
 		if (!list.length) return bad(`${at} has no files to commit yet. Add your project's files, then publish.`, "files");
 		if (!(await hasIdentity(root, env)))
 			return bad("git doesn't know who you are, so it can't make the first commit. Set your name and email (`git config --global user.name \"Your Name\"` and `git config --global user.email you@example.com` in Terminal), then publish again.", "identity");
+		if (bare) {
+			const init = await git(["init", "-q", "-b", "main"], root, env);
+			if (init.code !== 0) return bad(`git couldn't start a repository in ${at}: ${firstLine(init.err) || `exit ${init.code}`}.`, "path");
+		}
 		const add = await git(["add", "-A"], root, env, 120_000);
 		if (add.code !== 0) return bad(`git couldn't add ${at}'s files: ${firstLine(add.err) || `exit ${add.code}`}.`, "files");
 		const commit = await git(["commit", "-q", "-m", "Initial commit"], root, env, 120_000);

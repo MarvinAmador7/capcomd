@@ -4,7 +4,9 @@
 // the agent-fx provider's `parse` reads. Dependency-free, like supervisor.mjs; the provider's `command` writes it next
 // to the run. Config (JSON file, argv[2]):
 //   { bin, cwd, prompt, stdin?, mcpConfig?, mcpServers?, model?, defaultModels?, effort?, provider?, permission, logFile?,
-//     addDirs?, maxSteps?, quotaAfterMs? }
+//     addDirs?, maxSteps?, quotaAfterMs?, ownHome? }
+// `ownHome` (This Mac): fx's folder for this agent. The user's ~/.fx is read (which model and provider they use) and
+// never written, nor are their shell profiles.
 // No `provider` (a plan login): the fx provider the login signed in to, CAPCOMD_FX_PROVIDER, else the AI Gateway's.
 // No `model`: `defaultModels[<that fx provider>]` when it names one ({gateway: <id>}), else fx's own default.
 // `permission` is {mode: "full-access"} (the sandbox is the boundary) or {mode: "ask", rules} (an orchestrate agent:
@@ -16,7 +18,7 @@
 // Lines it prints: init, session, update (an ACP session/update, verbatim but for coalesced text), message (an agent
 // message or thought, whole), permission, steer, notice, quota, error, result.
 import { spawn } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 
 const cfg = JSON.parse(readFileSync(process.argv[2], "utf8"));
@@ -35,12 +37,21 @@ const FLUSH_MS = 5_000;
 // (`providers`, `models`) besides capcomd's keys: anything else already there could loosen its rules (a `workspaces`
 // entry for the checkout outranks the top-level `permission`) or approve the repository's own MCP servers.
 const ORCHESTRATE_KEEP = new Set(["providers", "models"]);
+/** What an agent on This Mac takes from the user's own settings: which model answers, nothing that acts. */
+const OWN_HOME_KEEP = new Set(["provider", "providers", "model", "models", "effort"]);
+const userHome = process.env.FX_HOME || join(process.env.HOME || "/root", ".fx");
+const fxHome = cfg.ownHome || userHome;
+let userProvider = null, userModel = false;
 function settings() {
-  const dir = process.env.FX_HOME || join(process.env.HOME || "/root", ".fx"), file = join(dir, "settings.json");
+  const dir = fxHome, file = join(dir, "settings.json");
   let s = {};
-  try { s = JSON.parse(readFileSync(file, "utf8")); } catch {}
+  try { s = JSON.parse(readFileSync(join(userHome, "settings.json"), "utf8")); } catch {}
   if (!s || typeof s !== "object" || Array.isArray(s)) s = {};
-  if (cfg.permission?.mode === "ask") s = Object.fromEntries(Object.entries(s).filter(([k]) => ORCHESTRATE_KEEP.has(k)));
+  if (cfg.ownHome) {
+    s = Object.fromEntries(Object.entries(s).filter(([k]) => OWN_HOME_KEEP.has(k)));
+    if (typeof s.provider === "string") userProvider = s.provider;
+    userModel = !!(s.model || s.models?.[userProvider ?? "gateway"]);
+  } else if (cfg.permission?.mode === "ask") s = Object.fromEntries(Object.entries(s).filter(([k]) => ORCHESTRATE_KEEP.has(k)));
   // No upgrades, and no model calls beyond the agent's own (a title, keeping a cache warm).
   Object.assign(s, { auto_upgrade: false, session_titles: false, cache_warming: false, prompt_history: { enabled: false } });
   if (cfg.permission?.mode === "ask") s.permission = cfg.permission.rules ?? { "*": "ask" };
@@ -49,6 +60,8 @@ function settings() {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(s, null, 2), { mode: 0o600 });
   renameSync(tmp, file);
+  // A login fx keeps in a file (its refreshed token must reach the user's own fx too): the same file.
+  if (cfg.ownHome) for (const f of ["auth.json", "grok-auth.json", "codex-auth.json"]) if (existsSync(join(userHome, f)) && !existsSync(join(dir, f))) try { symlinkSync(join(userHome, f), join(dir, f)); } catch {}
 }
 
 // fx runs the agent's commands in a snapshot of a login shell, whose /etc/profile (Debian's, in the env image) sets PATH
@@ -96,15 +109,23 @@ function mcpServers() {
   return list;
 }
 
+/** As loginPath, for zsh and in fx's own folder: the user's files are read first, then the agent's PATH put back. */
+function ownShell() {
+  const from = process.env.ZDOTDIR || process.env.HOME || "/root";
+  for (const f of [".zshenv", ".zprofile", ".zshrc"])
+    try { writeFileSync(join(fxHome, f), `[ -f "$CAPCOMD_ZDOTDIR/${f}" ] && . "$CAPCOMD_ZDOTDIR/${f}"\n[ -n "$CAPCOMD_PATH" ] && export PATH="$CAPCOMD_PATH"\n`); } catch {}
+  return { ZDOTDIR: fxHome, CAPCOMD_ZDOTDIR: from, FX_HOME: fxHome };
+}
+
 settings();
-loginPath();
-const env = { ...process.env, CAPCOMD_PATH: process.env.PATH ?? "", FX_AUTO_UPGRADE: "0", FX_NO_OPEN_BROWSER: "1", NO_COLOR: "1", FX_PERMISSION_MODE: cfg.permission?.mode === "ask" ? "ask" : "full-access", FX_PROVIDER: cfg.provider || process.env.CAPCOMD_FX_PROVIDER || "gateway" };
+if (!cfg.ownHome) loginPath();
+const env = { ...process.env, ...(cfg.ownHome ? ownShell() : {}), CAPCOMD_PATH: process.env.PATH ?? "", FX_AUTO_UPGRADE: "0", FX_NO_OPEN_BROWSER: "1", NO_COLOR: "1", FX_PERMISSION_MODE: cfg.permission?.mode === "ask" ? "ask" : "full-access", FX_PROVIDER: cfg.provider || process.env.CAPCOMD_FX_PROVIDER || userProvider || "gateway" };
 // An API key is the credential: a Vercel OIDC token would outrank it.
 if (env.AI_GATEWAY_API_KEY) delete env.VERCEL_OIDC_TOKEN;
 if (cfg.effort) env.FX_EFFORT = String(cfg.effort);
 if (Number(cfg.maxSteps) > 0) env.FX_MAX_AGENT_STEPS = String(cfg.maxSteps);
-// The agent's model, else capcomd's default for the fx provider it runs on (none: fx's own).
-const model = cfg.model || cfg.defaultModels?.[env.FX_PROVIDER];
+// The agent's model, else the one the user chose in their own fx (This Mac), else capcomd's default for the fx provider it runs on (none: fx's own).
+const model = cfg.model || (userModel ? null : cfg.defaultModels?.[env.FX_PROVIDER]);
 // Directories outside the checkout it reads (the context bundles), when they are there.
 const args = [...(cfg.addDirs ?? []).filter((d) => existsSync(String(d))).flatMap((d) => ["--add-dir", String(d)]), "acp", ...(model ? ["--model", String(model)] : []), ...(cfg.logFile ? ["--log-file", String(cfg.logFile)] : [])];
 // In the bridge's own process group: the runner stopping the agent's group stops fx too, even if it kills the bridge
@@ -158,6 +179,7 @@ function onUpdate(u) {
     return;
   }
   if (kind === "tool_call_update") progressAt.delete(u.toolCallId);
+  if (kind === "tool_call" && u.name === "ask_user_question") questions.set(u.toolCallId, u.rawInput ?? {});
   out({ type: "update", update: u });
   const r = u?._meta?.fx?.modelResponseRecovery;
   if (kind === "session_info_update" && r !== undefined) onRecovery(r);
@@ -183,6 +205,8 @@ function hitQuota() {
 // Requests from fx: a permission it leaves to a person is refused (an orchestrate agent's rules allowed what it may do;
 // an execute agent runs with full access and gets none); anything else it may ask (an MCP server wanting input) isn't
 // supported. Every one is answered: fx would wait for an answer.
+const questions = new Map(); // ask_user_question call id → its input
+let asked = false; // the turn ended on a question
 function onRequest(m) {
   if (m.method === "session/request_permission") {
     const tc = m.params?.toolCall ?? {};
@@ -190,6 +214,19 @@ function onRequest(m) {
     send({ id: m.id, result: { outcome: { outcome: "selected", optionId: reject } } });
     out({ type: "permission", toolCallId: tc.toolCallId ?? null, name: tc.name ?? null, kind: tc.kind ?? null, title: tc.title ?? null, rawInput: tc.rawInput ?? null, decision: "rejected",
       reason: cfg.permission?.mode === "ask" ? "capcomd orchestrate mode: this agent sees everything and runs nothing that changes or runs code" : "capcomd answers no permission request" });
+    return;
+  }
+  // fx asks the user (its ask_user_question): capcomd asks for it, and the answer comes as the next message. The turn
+  // ends here, before fx is told anything it would read as the user's answer.
+  if (m.method === "elicitation/create") {
+    const id = m.params?.toolCallId, input = questions.get(id);
+    if (!input || !turn) { send({ id: m.id, result: { action: "decline" } }); return; }
+    questions.delete(id);
+    flush();
+    asked = true;
+    out({ type: "ask", toolCallId: id, input });
+    send({ method: "session/cancel", params: { sessionId } });
+    send({ id: m.id, result: { action: "cancel" } });
     return;
   }
   send({ id: m.id, error: { code: -32601, message: `capcomd doesn't support ${m.method}` } });
@@ -252,14 +289,15 @@ if (cfg.stdin) {
 async function runTurn(text) {
   turn = { started: Date.now() };
   recovery.since = 0;
+  asked = false;
   const r = await call("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
   // A steering prompt is answered when the turn that took it ends: after this one.
   while (steers.size) await Promise.all([...steers]);
   flush();
-  const stopReason = r.error ? "error" : String(r.result?.stopReason ?? "unknown");
-  if (r.error) out({ type: "error", where: "prompt", code: r.error.code ?? null, message: String(r.error.message ?? "") });
+  const stopReason = asked && !quota ? "end_turn" : r.error ? "error" : String(r.result?.stopReason ?? "unknown");
+  if (r.error && !asked) out({ type: "error", where: "prompt", code: r.error.code ?? null, message: String(r.error.message ?? "") });
   lastStop = stopReason;
-  failed = !!r.error || (stopReason !== "end_turn" && stopReason !== "cancelled") || (stopReason === "cancelled" && !quota);
+  failed = (!!r.error && !asked) || (stopReason !== "end_turn" && stopReason !== "cancelled") || (stopReason === "cancelled" && !quota);
   out({ type: "result", stopReason, usage: r.result?.usage ?? {}, lastText: lastMessage, ...(quota ? { quota: quota.message } : {}) });
   lastMessage = "";
   turn = null;
@@ -310,7 +348,7 @@ fxExit.then((x) => {
   process.exit(turn || !sessionId ? 2 : failed ? 1 : 0);
 });
 
-const init = await call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { notices: {} } } });
+const init = await call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, session: { notices: {} }, elicitation: { form: {} } } });
 if (init.error) { out({ type: "error", where: "initialize", code: init.error.code ?? null, message: String(init.error.message ?? "") }); await finish(2); }
 steering = init.result?.agentCapabilities?._meta?.fx?.steering === true;
 out({ type: "init", agent: init.result?.agentInfo ?? null, protocolVersion: init.result?.protocolVersion ?? null, steering });

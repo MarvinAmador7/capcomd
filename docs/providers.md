@@ -20,15 +20,18 @@ DerivedData and simulator sets. Checks run in a fresh clone. **The process runs 
 A worktree separates Git changes and still shares your account, files and credentials.
 
 Sign in to the CLIs on your Mac. Use `CAPCOMD_HOST_PATH` if the daemon cannot find them.
-The agent’s own sandbox is the default. Codex normally uses `workspace-write` and a profile
-can narrow it to `read-only`. Claude Code normally uses `acceptEdits` with sandboxing enabled.
-These settings can restrict dependency downloads and simulator access.
+**Full access is the default: agents run as you, with no sandbox, and nothing waits for an approval.**
+Codex runs with `danger-full-access` and Claude Code with `bypassPermissions`. This gives the agent
+your account’s access to the computer, its files and the network. Limit an agent in its
+profile: `tools.disallowed` takes tools away, and `tools.allowed` leaves only those it names. Both take patterns:
+`Web*`, `Bash(git *)`, `mcp__docs__*`; `*` in `tools.allowed` is every tool. A planner
+that orchestrates still doesn’t edit files or run code.
 
-If a build fails, inspect the denied operation and the effective profile before changing access.
-For trusted work, Settings → This Mac → Agent permissions sets the default. The profile’s
-`hostSandbox` (`agent` or `full`) overrides that choice. Full access runs Codex with
-`danger-full-access` and Claude Code with `bypassPermissions`. This gives the agent your
-account’s access to the computer.
+To confine agents, choose **Limited** in Settings → This Mac, or set the
+profile’s `hostSandbox: agent`, which wins over Settings. Codex then uses `workspace-write` (a profile
+can narrow it to `read-only`) and Claude Code uses `acceptEdits` in its sandbox. That refuses web tools,
+sites, dependency downloads and simulator access nobody allowed. Use Docker or a cloud machine for work
+you don’t trust with your account.
 
 When debugging overrides, check `CAPCOMD_CODEX_SANDBOX` first, then the profile’s
 `hostSandbox`, then `CAPCOMD_HOST_AGENT_PERMISSIONS` or Settings. Inspect

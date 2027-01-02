@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APPROVAL_FILES_MAX, RunFiles } from "../../src/api/contract";
 import { addClient, loadClients } from "../../src/api/clients";
-import { approvalDiff, FilesMirror, parseDiff, runFiles, summarizeDiff, useMirror, workTips } from "../../src/api/run-files";
+import { approvalDiff, FilesMirror, parseDiff, parsePatch, runFiles, summarizeDiff, useMirror, workTips } from "../../src/api/run-files";
 import { harnessApp } from "../../src/api/server";
 import { memorySource, type RawEvent } from "../../src/api/source";
 import { harnessState } from "../../src/api/state";
@@ -239,6 +239,45 @@ describe("a remote that never answers", () => {
 		expect(c.body.sources[0]!.error).toBe("fetching from the remote timed out");
 		await Bun.sleep(200);
 		expect(stuck(`sleep ${sleep}`)).toBe("");
+	});
+});
+
+describe("a goal branch's change to one file", () => {
+	const mirror = new FilesMirror(remote, join(root, "mirror-patch"));
+	const of = (path: string, head?: string) => mirror.patch("main", "capcomd/run-1/a1", path, head);
+	test("lines with their numbers, from where the branch left the base", async () => {
+		const p = await of("a.txt", a1);
+		expect(p).toMatchObject({ path: "a.txt", oldPath: null, binary: false, truncated: false });
+		expect("lines" in p && p.lines.map((l) => [l.op, l.text, l.n])).toEqual([
+			[" ", "l0", 1], [" ", "l1", 2], ["-", "l2", 3], ["+", "x", 3], ["+", "y", 4], [" ", "l3", 5], [" ", "l4", 6],
+		]);
+		expect(await of("new.ts")).toMatchObject({ lines: [{ op: "+", text: "export const n = 1;", n: 1 }] });
+	});
+	test("a renamed file and a binary one have no lines", async () => {
+		expect(await of("renamed.txt")).toMatchObject({ oldPath: "old.txt", binary: false, lines: [] });
+		expect(await of("logo.bin")).toMatchObject({ binary: true, lines: [] });
+	});
+	test("nothing outside the branch's own change can be read", async () => {
+		// other.txt is on main only; a3 is another branch's commit the mirror may hold; a path is never a pattern.
+		expect(await of("other.txt")).toMatchObject({ error: "not_found" });
+		expect(await of("*.txt")).toMatchObject({ error: "not_found" });
+		await mirror.patch("main", "capcomd/run-1/a3", "c.txt");
+		expect(await of("c.txt", a3)).toMatchObject({ error: "not_found" });
+		expect(await mirror.patch("main", "--upload-pack=evil", "a.txt")).toMatchObject({ error: "not_found" });
+		expect(await mirror.patch("main", "gone", "a.txt")).toMatchObject({ error: "unavailable" });
+	});
+	test("the comparison names the files that would conflict with the base as it is now", async () => {
+		git(work, "checkout", "-q", "-b", "clash", base);
+		write(work, "a.txt", lines(5).replace("l2", "theirs")); write(work, "fine.txt", "ok\n");
+		git(work, "add", "-A"); git(work, "commit", "-q", "-m", "clash"); git(work, "push", "-q", "origin", "clash");
+		expect(await mirror.compare("clash", "capcomd/run-1/a1")).toMatchObject({ behind: 1, conflicts: ["a.txt"] });
+		expect(await mirror.compare("main", "capcomd/run-1/a1")).toMatchObject({ conflicts: [] });
+	});
+	test("gaps between parts, a removed line that looks like a header, and a limit", () => {
+		const d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1 @@\n a\n--- old\n@@ -9,1 +8,2 @@ fn main()\n b\r\n+c\n\\ No newline at end of file\n";
+		const p = parsePatch(d);
+		expect(p.lines.map((l) => [l.op, l.text, l.n])).toEqual([[" ", "a", 1], ["-", "-- old", 2], ["@", "fn main()", null], [" ", "b", 8], ["+", "c", 9]]);
+		expect(parsePatch(d, 2)).toMatchObject({ truncated: true, lines: [{ text: "a" }, { text: "-- old" }] });
 	});
 });
 

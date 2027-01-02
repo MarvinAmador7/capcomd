@@ -1,14 +1,15 @@
 // The persistent test bundle: ONE copy of the built .app, made once by `up`, with its own bundle id (its own
 // UserDefaults, and never in the way of the maintainer's single-instance app) and an ad hoc signature. After that a new
-// build is HOT-SWAPPED into it (`swap`): only the executable (and SwiftPM resource bundles) change, then it is signed
+// build is HOT-SWAPPED into it (`swap`): only the executable changes, then it is signed
 // again. The maintainer's installed app is only ever read, and only when E2E_APP names it.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { realHome, sh } from "./sh.ts";
+import { TEST_BUNDLE_ID } from "./paths.ts";
 import { TOKEN_ARG } from "./token.ts";
 
-export const TEST_BUNDLE_ID = "dev.capcomd.app.e2e";
+export { TEST_BUNDLE_ID };
 const PLIST_BUDDY = "/usr/libexec/PlistBuddy";
 
 const infoPlist = (app: string) => join(app, "Contents", "Info.plist");
@@ -33,7 +34,7 @@ export function supportsTokenPath(exe: string): boolean {
   return readFileSync(exe).includes(Buffer.from(TOKEN_ARG, "utf8"));
 }
 
-/** What `up` and `swap` leave in the bundle; `fingerprint` identifies the installed build (see `fingerprint`). */
+/** What `up` and `swap` leave in the bundle; `fingerprint` identifies the installed build. */
 interface Marker { source: string; fingerprint: string; version: string }
 /** Beside the bundle, not in it: a file in a signed bundle would be unsealed content. */
 const markerPath = (bundle: string) => join(dirname(bundle), "marker.json");
@@ -65,7 +66,7 @@ export function makeBundle(bundle: string, source: string): Marker {
   const set = sh(PLIST_BUDDY, ["-c", `Set :CFBundleIdentifier ${TEST_BUNDLE_ID}`, infoPlist(bundle)]);
   if (set.code !== 0) throw new Error(`could not set the bundle id: ${set.err}`);
   sign(bundle);
-  const m: Marker = { source, fingerprint: fingerprint(exe, []), version: plist(source, "CFBundleShortVersionString").out };
+  const m: Marker = { source, fingerprint: sha256(exe), version: plist(source, "CFBundleShortVersionString").out };
   writeFileSync(markerPath(bundle), JSON.stringify(m));
   return m;
 }
@@ -73,15 +74,14 @@ export function makeBundle(bundle: string, source: string): Marker {
 /** Throw unless the bundle's executable knows the token-file override (a build without it would read the Keychain). */
 export function assertTokenCapable(bundle: string): void {
   if (!supportsTokenPath(executableOf(bundle))) {
-    throw new Error(`the test bundle's executable does not know -${TOKEN_ARG} (PR #329): it would read the Keychain and may prompt the maintainer. Pass a build WITH #329 as E2E_EXE (a SwiftPM debug executable: apps/menubar/app/.build/debug/CapcomdApp).`);
+    throw new Error(`the test bundle's executable does not know -${TOKEN_ARG} (PR #329): it would read the Keychain and may prompt the maintainer. Pass a build WITH #329 as E2E_EXE (a Cargo debug executable: apps/menubar/rune/target/debug/CapcomdApp).`);
   }
 }
 
 export interface SwapResult { changed: boolean; ms: number; detail: string }
 
 /**
- * Hot-swap a new build into the persistent bundle: `from` is a built executable (SwiftPM's `.build/debug/CapcomdApp`; its
- * sibling `*.bundle` resource bundles go to Contents/Resources, as build-app.sh puts them) or a whole .app (its Contents are
+ * Hot-swap a new build into the persistent bundle: `from` is a built executable (Cargo's `target/debug/CapcomdApp`) or a whole .app (its Contents are
  * synced over). Unchanged executable: nothing happens (milliseconds). Seconds otherwise: one file copy and a signature.
  */
 export function swapBundle(bundle: string, from: string): SwapResult {
@@ -91,8 +91,7 @@ export function swapBundle(bundle: string, from: string): SwapResult {
   const newExe = isApp ? executableOf(from) : from;
   if (!existsSync(newExe) || !statSync(newExe).isFile()) throw new Error(`${newExe} is not a file`);
   if (!supportsTokenPath(newExe)) throw new Error(`${newExe} does not know -${TOKEN_ARG} (PR #329): it would read the Keychain. Build from a branch with #329.`);
-  const resources = isApp ? [] : siblingBundles(dirname(newExe));
-  const print = fingerprint(newExe, resources);
+  const print = sha256(newExe);
   const marker = readMarker(bundle);
   if (marker?.fingerprint === print && !isApp) return { changed: false, ms: Date.now() - t0, detail: "build unchanged" };
   if (isApp) {
@@ -104,35 +103,10 @@ export function swapBundle(bundle: string, from: string): SwapResult {
     const dest = executableOf(bundle);
     const cp = sh("cp", [newExe, dest]);
     if (cp.code !== 0) throw new Error(`could not copy the executable: ${cp.err}`);
-    for (const b of resources) {
-      const r = sh("rsync", ["-a", "--delete", `${b}/`, `${join(bundle, "Contents", "Resources", basename(b))}/`]);
-      if (r.code !== 0) throw new Error(`could not copy ${b}: ${r.err}`);
-    }
   }
   sign(bundle);
   writeFileSync(markerPath(bundle), JSON.stringify({ source: from, fingerprint: print, version: marker?.version ?? "" } satisfies Marker));
-  return { changed: true, ms: Date.now() - t0, detail: isApp ? "synced the .app" : `executable${resources.length ? ` and ${resources.length} resource bundle(s)` : ""}` };
-}
-
-/** What identifies a build: the executable's hash and the size and mtime of every file in its resource bundles. */
-export function fingerprint(exe: string, resourceBundles: string[]): string {
-  const h = createHash("sha256").update(sha256(exe));
-  const walk = (dir: string) => {
-    for (const n of readdirSync(dir).sort()) {
-      const p = join(dir, n);
-      const st = statSync(p);
-      if (st.isDirectory()) walk(p); else h.update(`${p}:${st.size}:${st.mtimeMs}\n`);
-    }
-  };
-  for (const b of resourceBundles) walk(b);
-  return h.digest("hex");
-}
-
-/** SwiftPM resource bundles next to a built executable (test targets' bundles are skipped, as build-app.sh does). */
-export function siblingBundles(dir: string): string[] {
-  try {
-    return readdirSync(dir).filter((n) => n.endsWith(".bundle") && !n.endsWith("Tests.bundle")).map((n) => join(dir, n));
-  } catch { return []; }
+  return { changed: true, ms: Date.now() - t0, detail: isApp ? "synced the .app" : "executable" };
 }
 
 // ── the copy's own state ─────────────────────────────────────────────────────────────────────

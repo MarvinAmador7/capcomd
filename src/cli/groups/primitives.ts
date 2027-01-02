@@ -22,6 +22,7 @@ async function spawnCommand({ positionals, values, json }: Cmd): Promise<number>
     const raw = String(values.contract);
     try { contract = JSON.parse(raw.trim().startsWith("{") ? raw : readFileSync(raw, "utf8")); } catch (e) { usage(`bad --contract (JSON or a JSON file): ${(e as Error).message}`); }
   }
+  if (values.owns !== undefined) contract = { ...(contract ?? {}), owns: values.owns };
   let budget: Record<string, number> | undefined;
   try { if (values.budget !== undefined) budget = (await import("../../primitives/policy")).parseBudget(values.budget); } catch (e) { usage(`--budget: ${(e as Error).message}`); }
   // Its profile.resolved and agent.spawning fire here, where the daemon's plugins aren't (plugin API §6.1).
@@ -164,11 +165,14 @@ async function sendCommand({ positionals, values, json }: Cmd): Promise<number> 
   const body = positionals.slice(3).join(" ") || usage("message text required");
   // --skill NAME (repeatable): the agent gets that skill's SKILL.md with the message (`capcomd skills` lists them).
   const names = (values.skill as string[] | undefined) ?? [];
-  const sk = names.length ? await (await import("../../agents/skills")).resolveSkills(names, { listedBy: "`capcomd skills`" }) : { skills: [] };
+  const sk = names.length ? await (await import("../../agents/skills")).resolveSkills(names, { read: async (n) => (await import("../../agents/skills")).readSkill(n, (await (await import("../../mcp/projects")).runProject(runId))?.path), listedBy: "`capcomd skills`" }) : { skills: [] };
   if ("error" in sk) usage(sk.error);
+  // --file PATH (repeatable): files that go to the agent with the message, kept outside the repository.
+  const files = await (await import("../files-arg")).filesArg(values.file as string[] | undefined);
+  // --provider (capability agents.messages.provider): the agent that takes the thread over with this message.
   // --model / --effort (capability agents.messages.model): what its next turns run with.
-  const { note, ...r } = await (await import("../../primitives/ops")).sendToAgent(runId, { to, from: (values.from as string | undefined) ?? "operator", body, ...(values.key ? { key: String(values.key) } : {}), ...(sk.skills.length ? { skills: sk.skills } : {}),
-    ...(values.model ? { model: String(values.model) } : {}), ...(values.effort ? { effort: String(values.effort) } : {}) });
+  const { note, ...r } = await (await import("../../primitives/ops")).sendToAgent(runId, { to, from: (values.from as string | undefined) ?? "operator", body, ...(values.key ? { key: String(values.key) } : {}), ...(sk.skills.length ? { skills: sk.skills } : {}), ...(files.length ? { files } : {}),
+    ...(values.provider ? { provider: String(values.provider) } : {}), ...(values.model ? { model: String(values.model) } : {}), ...(values.effort ? { effort: String(values.effort) } : {}) });
   if (json) out({ runId, to, ...r, ...(note ? { note } : {}) }); else console.log(`sent #${r.seq} to ${to}${note ? ` (${note})` : ""}`);
   return EXIT.ok;
 }
@@ -232,10 +236,10 @@ async function grantCommand({ positionals, values, json }: Cmd): Promise<number>
 
 /** `capcomd skills` */
 async function skillsCommand({ json }: Cmd): Promise<number> {
-  // The skills `capcomd send --skill` (and the harness API's `skills`) can attach: bundled ones and ~/.claude/skills.
-  const list = await (await import("../../agents/skills")).listSkills();
+  // What `run --skill` and `send --skill` can attach here: this project's, the user's, their plugins' and capcomd's.
+  const list = await (await import("../../agents/skills")).listSkills((await import("../../config/projects")).projectDirOf(process.cwd()) ?? process.cwd());
   if (json) out({ skills: list });
-  else console.log(list.length ? list.map((s) => `${s.name}  (${s.source})${s.description ? `  ${s.description}` : ""}`).join("\n") : "no skills");
+  else console.log(list.length ? list.map((s) => `${s.id}  (${s.plugin ? `${s.plugin} plugin` : s.source}${s.off ? ", off here" : ""})${s.description ? `  ${s.description}` : ""}`).join("\n") : "no skills");
   return EXIT.ok;
 }
 

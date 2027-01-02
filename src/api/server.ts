@@ -2,12 +2,24 @@
 // contract (src/api/contract.ts) served by OpenAPIHandler; the SSE stream and the write routes (decision, runs.create,
 // run controls, messages) are native Hono routes because they need SSE framing, Last-Event-ID and Idempotency-Key.
 // Every non-2xx body is ApiError {code, message}.
+import { list as listArtifacts } from "../artifacts/store";
+import { decideKey, keyAsks } from "../artifacts/keys";
+import * as Share from "../share/service";
+import { HostError } from "../share/types";
+import { again as againChange, answer as answerChange, changes as changesOf, start as startChange, stop as stopChange, stopAll as stopChanges } from "../artifacts/quick";
+import { address as artifactAddress, all as allArtifacts, decide as decideAsk, deleted as deletedArtifacts, drop as dropArtifact, restore as restoreArtifact, update as updateArtifact } from "../artifacts/service";
+import { begin as beginSignIn, cancel as stopSigningIn, forget as forgetConnection, view as connectionView } from "../connections/client";
+import { KINDS, read as readConnections } from "../connections/store";
+import { ArtifactAskedBody, ArtifactRulesBody, ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactShareBody, ArtifactShareUpdateBody, ArtifactTalkBody, ShareAskBody, ShareHostBody, ArtifactPatch, ConnectionAskBody, ConnectionBody, VaultAskBody, VaultKeyBody, VaultKeyPatch } from "./contract";
+import * as K from "../vault/keys";
+import { read as readVault, VaultError } from "../vault/store";
+import { type SentFile, FILE_ID, FILE_MAX_BYTES, FileRefused, filePath, putFile, putPath, resolveFiles } from "../files/store";
 import { createHash } from "node:crypto";
 import { Hono, type Context } from "hono";
 import { implement, ORPCError } from "@orpc/server";
 import { OpenAPIHandler } from "@orpc/openapi/fetch";
 import type { z } from "zod";
-import { BoxdConnectBody, BoxdDisconnectBody, BoxdKeyBody, BrainProposalsSendBody, CAPABILITY_NAMES, contract, CreateRunBody, EVIDENCE_EXHIBIT_MAX_BYTES, EVIDENCE_PAGE_DEFAULT, ExhibitBody, type EventsPage, type EventsQuery, FRONT_WAIT_DEFAULT_MS, FrontDecisionBody, FrontMergeBody, FrontVerifyBody, type PluginDetail, type Plugins, MESSAGE_BODY_MAX_BYTES, ProfilePersonaBody, ProfileWriteBody, ProjectGitInitBody, ProjectPublishBody, ProjectSetupBody, PullRequestBody, StreamFrames, THREAD_PAGE_MAX, TRANSCRIPT_PAGE_MAX } from "./contract";
+import { ProfileSoulBody, SoulRevBody, BoxdConnectBody, BoxdDisconnectBody, BoxdKeyBody, BrainProposalsSendBody, CAPABILITY_NAMES, contract, CreateRunBody, EVIDENCE_EXHIBIT_MAX_BYTES, EVIDENCE_PAGE_DEFAULT, ExhibitBody, FolderActionBody, type EventsPage, type EventsQuery, FRONT_WAIT_DEFAULT_MS, FrontDecisionBody, FrontMergeBody, FrontVerifyBody, type PluginDetail, type Plugins, MESSAGE_BODY_MAX_BYTES, ProfilePersonaBody, ProfileWriteBody, ProjectFolderBody, ProjectGitInitBody, ProjectPublishBody, ProjectSetupBody, PullRequestBody, StreamFrames, THREAD_PAGE_MAX, TRANSCRIPT_PAGE_MAX } from "./contract";
 import { resolveSkills } from "../agents/skills";
 import { listSchemas } from "../schemas";
 import { mediaOfPath, sniffImage, workspacePath } from "../../packages/agent-thread/src/index";
@@ -29,6 +41,7 @@ import { currentRecovery } from "../utils/recovery";
 import { parseSettingsPatch } from "./sandboxes";
 import { daemonBoxdConnect, type BoxdConnect } from "./boxd-connect";
 import { runFiles } from "./run-files";
+import { onLiveItems } from "../agents/live-items";
 import { isListedProvider, PROVIDER_LABEL } from "../providers/registry";
 import { resourceActionEvent, resourceDeletedEvent } from "../providers/machine-audit";
 import { toRelayError, type ErrorCode } from "../core/errors";
@@ -51,8 +64,9 @@ export function servedType(bytes: Uint8Array, hint: string | null): { type: stri
 }
 const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict", 422: "invalid", 503: "unavailable" };
 /** POST routes that need the configure scope (projects.setup, projects.git). */
-const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish"]);
+const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish", "/v1/projects/folder", "/v1/files/local"]);
 /** POST …/brain-proposals/send (capability context.brain_proposals): the configure scope too (drafts in the caller's name). */
+const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?|\/share(\/update|\/rules)?|\/asked\/[^/]+|\/talks\/[^/]+)?|share-asks\/[^/]+|artifact-key-asks\/[^/]+|share-hosts\/[^/]+|connections\/[^/]+|connection-asks\/[^/]+|vault\/(keys(\/[^/]+)?|asks\/[^/]+))$/;
 const BRAIN_SEND = /^\/v1\/runs\/[^/]+\/brain-proposals\/send$/;
 /** Connect boxd (capability sandboxes.connect): every route, GET too, needs the configure scope. */
 const BOXD_CONNECT = /^\/v1\/sandboxes\/boxd\/(connect(\/cancel)?|key)$/;
@@ -60,7 +74,7 @@ const err = (c: Context, status: 401 | 403 | 404 | 409 | 413 | 422 | 503 | 504, 
 
 /** agent.activity_changed: at most one frame per agent per this many ms (ACTIVITY_DOC). */
 export const ACTIVITY_MS = 1000;
-/** agent.thread_item_changed: the thread is polled at most this often, latest rev per item (at most four frames per item per second). */
+/** agent.thread_item_changed: stored items are looked for this often, and when one is written here (src/agents/live-items.ts). */
 export const THREAD_MS = 250;
 /** A query flag set: `true` or `1`. */
 const asked = (v: string | undefined) => v === "true" || v === "1";
@@ -191,6 +205,7 @@ export function harnessApp(o: ServerOptions) {
 	const clients = o.clients ?? (() => loadClients());
 	const heartbeatMs = o.heartbeatMs ?? HEARTBEAT_MS;
 	const pollMs = o.pollMs ?? 500;
+	const oneRun = async (runId: string) => (src.run ? await src.run(runId) : (await src.runs()).find((r) => r.id === runId)) ?? null;
 	// events.wait's look interval while its scope pushes appends: only a fallback. A server given its own pollMs (tests)
 	// keeps that one.
 	const waitFallbackMs = o.waitFallbackMs ?? o.pollMs ?? WAIT_FALLBACK_MS;
@@ -213,6 +228,16 @@ export function harnessApp(o: ServerOptions) {
 	const deletionChecked = new Set<string>();
 
 	const os = implement(contract).$context<{ client: AuthedClient }>();
+	/** A profile read's answer, or its refusal as the client's error. */
+	const answered = async <T>(ask: () => Promise<{ ok: true; body: T } | import("./profiles").ProfileRefusal>): Promise<T> => {
+		let r: Awaited<ReturnType<typeof ask>>;
+		try { r = await ask(); } catch (e) {
+			if (e instanceof CreateRunError) throw new ORPCError("UNPROCESSABLE_CONTENT", { message: e.message });
+			throw e;
+		}
+		if (r.ok) return r.body;
+		throw new ORPCError(r.status === 404 ? "NOT_FOUND" : "UNPROCESSABLE_CONTENT", { message: r.message });
+	};
 	const nf = (what: string) => new ORPCError("NOT_FOUND", { message: `${what} not found` });
 	/**
 	 * GET /v1/events/wait (capability events.wait; src/api/events-wait.ts has the rules). Each
@@ -297,14 +322,19 @@ export function harnessApp(o: ServerOptions) {
 			// Served natively below (Idempotency-Key, the configure scope): this handler is never reached.
 			setup: os.projects.setup.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			// Served natively below (refusals carry `field` and `problem`; the POSTs take an Idempotency-Key): never reached.
+			folder: os.projects.folder.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			gitInit: os.projects.gitInit.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			publishOptions: os.projects.publishOptions.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			publish: os.projects.publish.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			branches: os.projects.branches.handler(({ input }) => src.projectBranches(input)),
 		},
+		artifacts: {list: os.artifacts.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), open: os.artifacts.open.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.artifacts.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), restore: os.artifacts.restore.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), change: os.artifacts.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.artifacts.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), stop: os.artifacts.stop.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), share: os.artifacts.share.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), sendShare: os.artifacts.sendShare.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), unshare: os.artifacts.unshare.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), talk: os.artifacts.talk.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answerShare: os.artifacts.answerShare.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answerKey: os.artifacts.answerKey.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), connectHost: os.artifacts.connectHost.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), disconnectHost: os.artifacts.disconnectHost.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.artifacts.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
+		connections: { change: os.connections.change.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.connections.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.connections.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), },
+		vault: { list: os.vault.list.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), add: os.vault.add.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), update: os.vault.update.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), remove: os.vault.remove.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }), answer: os.vault.answer.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }) },
+		feed: os.feed.handler(async () => src.feed()),
 		runs: {
 			list: os.runs.list.handler(() => src.runs()),
-			get: os.runs.get.handler(async ({ input }) => (await src.runs()).find((r) => r.id === input.runId) ?? (() => { throw nf(input.runId); })()),
+			get: os.runs.get.handler(async ({ input }) => (await oneRun(input.runId)) ?? (() => { throw nf(input.runId); })()),
 			board: os.runs.board.handler(async ({ input }) => {
 				const page = await src.board(input.runId, input.since ?? 0, input.next).catch((error) => {
 					const { code } = toRelayError(error);
@@ -329,8 +359,15 @@ export function harnessApp(o: ServerOptions) {
 				return runFiles({ runId: input.runId, events, repo, ...(input.agentId ? { agentId: input.agentId } : {}), ...(input.limit ? { limit: input.limit } : {}) });
 			}),
 			goal: os.runs.goal.handler(async ({ input }) => (await src.goal(input.runId)) ?? (() => { throw nf(`goal branch of ${input.runId}`); })()),
+			goalPatch: os.runs.goalPatch.handler(async ({ input }) => {
+				const p = await src.goalPatch(input.runId, input.path, input.head);
+				if (!p) throw nf(`goal branch of ${input.runId}`);
+				if (!("error" in p)) return p;
+				throw p.error === "not_found" ? new ORPCError("NOT_FOUND", { message: p.message }) : new ORPCError("CONFLICT", { message: p.message });
+			}),
 			// Served natively below (Idempotency-Key, the steer scope): never reached.
 			pullRequest: os.runs.pullRequest.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+			folder: os.runs.folder.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			keepBranch: os.runs.keepBranch.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			brainProposals: os.runs.brainProposals.handler(async ({ input }) => (await src.brainProposals(input.runId)) ?? (() => { throw nf(`run ${input.runId}`); })()),
 			// Served natively below (Idempotency-Key, the configure scope): never reached.
@@ -361,6 +398,7 @@ export function harnessApp(o: ServerOptions) {
 			}),
 			// Capability agents.thread_tail: the newest items by position, about THREAD_PAGE_MAX_BYTES of them at most (always
 			// at least one). The cursor is read first: a write after it comes back by GET …/thread?after=cursor.
+			soul: os.agents.soul.handler(async ({ input }) => (await src.souls.agent(input.runId, input.agentId, input.repo)) ?? (() => { throw nf(input.agentId); })()),
 			threadTail: os.agents.threadTail.handler(async ({ input }) => {
 				const limit = Math.min(input.limit ?? 100, THREAD_PAGE_MAX);
 				const cursor = await src.threadHead(input.runId);
@@ -441,8 +479,28 @@ export function harnessApp(o: ServerOptions) {
 				throw new ORPCError(r.status === 404 ? "NOT_FOUND" : "UNPROCESSABLE_CONTENT", { message: r.message });
 			}),
 			updatePersona: os.profiles.updatePersona.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+			// Capability profiles.soul; the writes are served natively below.
+			soul: os.profiles.soul.handler(({ input }) => answered(() => src.souls.get(input.name, input.repo))),
+			reads: os.profiles.reads.handler(({ input }) => answered(() => src.souls.reads(input.name, input.repo))),
+			updateSoul: os.profiles.updateSoul.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+			approveSoul: os.profiles.approveSoul.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 		},
-		skills: { list: os.skills.list.handler(() => src.skills()) },
+		profileSouls: {
+			plan: os.profileSouls.plan.handler(({ input }) => answered(() => src.souls.plan(input.repo))),
+			move: os.profileSouls.move.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+		},
+		skills: {
+			list: os.skills.list.handler(({ input }) => src.skills(input?.repo)),
+			read: os.skills.read.handler(async ({ input }) => {
+				const r = await (await import("./skills")).skillFor(input);
+				if (!r) throw new ORPCError("NOT_FOUND", { message: `there is no skill ${input.id}${input.file ? ` with a file ${input.file}` : ""} here` });
+				return r;
+			}),
+			set: os.skills.set.handler(async ({ input }) => {
+				if (!(await import("../agents/skill-catalog")).setSkillOff(input.body.repo, input.body.id, input.body.off)) throw new ORPCError("NOT_FOUND", { message: `there is no skill ${input.body.id} to turn off here` });
+				return { ok: true as const };
+			}),
+		},
 		schemas: { list: os.schemas.list.handler(() => ({ schemas: listSchemas().map((s) => ({ id: s.id, name: s.name, version: s.version, description: s.description, schema: s.schema as unknown as Record<string, unknown> })) })) },
 		// ?sandbox= (capability sandboxes): one place's rows; a name that isn't a listed place is 404.
 		logins: { list: os.logins.list.handler(async ({ input }) => {
@@ -480,6 +538,12 @@ export function harnessApp(o: ServerOptions) {
 			storagePut: os.plugins.storagePut.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 			storageDelete: os.plugins.storageDelete.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
 		},
+		// Served natively below (capability files: the bytes themselves): never reached.
+		files: {
+			add: os.files.add.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+			addLocal: os.files.addLocal.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+			content: os.files.content.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
+		},
 		// Served natively below (capability ops.front_door: the front doors' own tokens, a bounded wait): never reached.
 		frontDoor: {
 			verify: os.frontDoor.verify.handler(() => { throw new ORPCError("NOT_FOUND", { message: "served natively" }); }),
@@ -511,7 +575,7 @@ export function harnessApp(o: ServerOptions) {
 		// (plugins), PUT /v1/profiles/{name} changes a profile (profiles.edit), and POST …/brain-proposals/send writes
 		// drafts in a company's brain in the caller's name (context.brain_proposals): the configure scope, which steering
 		// a run doesn't give.
-		const configures = c.req.method === "PATCH" || (c.req.method === "POST" && (CONFIGURE_POSTS.has(c.req.path) || PLUGIN_CONTROL.test(c.req.path) || BRAIN_SEND.test(c.req.path))) || (c.req.method !== "GET" && c.req.path.startsWith("/v1/profiles/"));
+		const configures = c.req.method === "PATCH" || (c.req.method !== "GET" && ARTIFACT_WRITES.test(c.req.path)) || (c.req.method === "POST" && (CONFIGURE_POSTS.has(c.req.path) || PLUGIN_CONTROL.test(c.req.path) || BRAIN_SEND.test(c.req.path))) || (c.req.method !== "GET" && (c.req.path.startsWith("/v1/profiles/") || c.req.path === "/v1/profile-souls"));
 		const need: ClientScope = BOXD_CONNECT.test(c.req.path) ? "configure" : c.req.method === "GET" ? "read" : configures ? "configure" : c.req.path.startsWith("/v1/approvals/") || (c.req.method === "POST" && FRONT_DECISION.test(c.req.path)) ? "approve" : "steer";
 		if (!cl.scopes.includes(need)) return err(c, 403, "forbidden", `token lacks the ${need} scope`);
 		return next();
@@ -601,13 +665,14 @@ export function harnessApp(o: ServerOptions) {
 		const parsed = CreateRunBody.safeParse(await c.req.json().catch(() => undefined));
 		if (!parsed.success) {
 			const i = parsed.error.issues[0];
-			return err(c, 422, "invalid", i?.path.length ? `${i.path.join(".")}: ${i.message}` : "body must be a JSON object {goal, repo?, profile?, planner?, targetBranch?, driver?, effort?, model?, sandbox?, base?, goalBranch?, plugins?}", i?.path.length ? { field: String(i.path[0]) } : {});
+			return err(c, 422, "invalid", i?.path.length ? `${i.path.join(".")}: ${i.message}` : "body must be a JSON object {goal, repo?, profile?, planner?, targetBranch?, driver?, effort?, model?, sandbox?, base?, goalBranch?, plugins?, fork?}", i?.path.length ? { field: String(i.path[0]) } : {});
 		}
 		const p = parsed.data;
 		if (p.profile !== undefined && p.driver !== undefined) return err(c, 422, "invalid", "profile and driver can't be combined: driver runs the project's planner agent, which picks its own workers; send one of them");
 		if (p.profile !== undefined && p.effort !== undefined) return err(c, 422, "invalid", "profile and effort can't be combined: effort is the planner agent's (the driver's), and profile runs one agent of that profile, with no planner");
 		if (p.profile !== undefined && p.model !== undefined) return err(c, 422, "invalid", "profile and model can't be combined: model is the planner agent's (the driver's), and profile runs one agent of that profile, with no planner");
 		if (p.profile !== undefined && p.planner !== undefined) return err(c, 422, "invalid", "profile and planner can't be combined: planner runs a planner agent, which picks its own workers, and profile runs one agent of that profile, with no planner; send one of them", { field: "planner" });
+		if (p.profile !== undefined && p.fork !== undefined) return err(c, 422, "invalid", "profile and fork can't be combined: a fork starts a planner with the other conversation, and profile runs one agent with no planner", { field: "fork" });
 		// GET /v1/run-options for this run (the body's project, when it names one), read once when something needs it.
 		let options: Awaited<ReturnType<typeof src.runOptions>> | undefined;
 		if (p.planner !== undefined || p.effort !== undefined || p.model !== undefined || p.sandbox !== undefined) {
@@ -649,13 +714,23 @@ export function harnessApp(o: ServerOptions) {
 			}
 		}
 		const input: CreateRunInput = { goal: p.goal.trim(), ...(plugins ? { plugins } : {}), ...(p.repo !== undefined ? { repo: p.repo } : {}), ...(p.profile !== undefined ? { profile: p.profile } : {}), ...(p.targetBranch !== undefined ? { targetBranch: p.targetBranch } : {}), ...(p.driver !== undefined ? { driver: p.driver } : {}), ...(p.effort !== undefined ? { effort: p.effort } : {}), ...(p.model !== undefined ? { model: p.model } : {}), ...(p.sandbox !== undefined ? { sandbox: p.sandbox as NonNullable<CreateRunInput["sandbox"]> } : {}),
-			...(p.base !== undefined ? { base: p.base } : {}), ...(p.goalBranch !== undefined ? { goalBranch: p.goalBranch } : {}), ...(p.planner !== undefined ? { planner: p.planner } : {}) };
+			...(p.base !== undefined ? { base: p.base } : {}), ...(p.goalBranch !== undefined ? { goalBranch: p.goalBranch } : {}), ...(p.planner !== undefined ? { planner: p.planner } : {}), ...(p.fork !== undefined ? { fork: p.fork } : {}), ...(p.tag?.length ? { tag: p.tag } : {}) };
+		if (p.files?.length) {
+			const f = resolveFiles(p.files);
+			if ("error" in f) return err(c, 422, "invalid", f.error, { field: "files" });
+			input.files = f.files;
+		}
+		if (p.skills?.length) {
+			const s = await resolveSkills(p.skills, { read: (n) => src.skill(n, p.repo ? { repo: p.repo } : {}) });
+			if ("error" in s) return err(c, 422, "invalid", s.error, { field: "skills" });
+			input.skills = [...new Set(p.skills)];
+		}
 		const kid = `${c.get("client").clientId}\u0000runs.create\u0000${key}`;
 		// driver and sandbox are part of the body (another value: idempotency_conflict); a request without them hashes as
 		// before they existed, so a retry across the upgrade still replays.
 		const hash = JSON.stringify(["runs.create", input.goal, input.repo ?? null, input.profile ?? null, input.targetBranch ?? null, ...(input.driver || input.sandbox || input.effort ? [input.driver ?? null, input.sandbox ?? null, ...(input.effort ? [input.effort] : [])] : []),
 			...(input.base !== undefined || input.goalBranch !== undefined ? [{ base: input.base ?? null, goalBranch: input.goalBranch ?? null }] : []),
-			...(input.model !== undefined ? [{ model: input.model }] : []), ...(input.plugins ? [{ plugins: input.plugins }] : []), ...(input.planner !== undefined ? [{ planner: input.planner }] : [])]);
+			...(input.model !== undefined ? [{ model: input.model }] : []), ...(input.plugins ? [{ plugins: input.plugins }] : []), ...(input.files ? [{ files: input.files.map((f) => f.id) }] : []), ...(input.skills ? [{ skills: input.skills }] : []), ...(input.planner !== undefined ? [{ planner: input.planner }] : []), ...(input.fork ? [{ fork: [input.fork.runId, input.fork.agentId ?? null] }] : []), ...(input.tag ? [{ tag: input.tag }] : [])]);
 		const conflict = () => err(c, 409, "idempotency_conflict", "Idempotency-Key reused with a different body");
 		const replay = (r: Outcome) => c.json(r.body, r.status as 201, r.status === 201 ? { "idempotent-replayed": "true" } : {});
 		const prior = state.key(kid);
@@ -686,6 +761,28 @@ export function harnessApp(o: ServerOptions) {
 		// ArrayBuffer-backed view; these bytes always are one.
 		return new Response(bytes as Uint8Array<ArrayBuffer>, { headers: { "content-type": t.type, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "content-disposition": t.inline ? "inline" : "attachment", "cache-control": "private, no-store" } });
 	};
+	// Capability files: what the user gives an agent with a message or a goal (src/files/store.ts).
+	const kept = async (c: Context, put: () => Promise<SentFile>) => {
+		try { return c.json(await put(), 201); } catch (e) {
+			if (!(e instanceof FileRefused)) throw e;
+			return err(c, e.code === "too_large" ? 413 : e.code === "not_found" ? 404 : 422, e.code === "not_found" ? "not_found" : "invalid", e.message);
+		}
+	};
+	app.post("/v1/files", async (c) => {
+		const name = c.req.query("name");
+		if (!name || name.length > 1024) return err(c, 422, "invalid", "name (the file's name) is required", { field: "name" });
+		if (Number(c.req.header("content-length") ?? 0) > FILE_MAX_BYTES) return err(c, 413, "invalid", `${name} is over ${FILE_MAX_BYTES / 1024 / 1024} MB`);
+		return kept(c, () => putFile(name, (c.req.raw.body ?? new Response("").body!) as unknown as AsyncIterable<Uint8Array>));
+	});
+	app.post("/v1/files/local", async (c) => {
+		const b = await c.req.json().catch(() => null) as { path?: unknown } | null;
+		if (typeof b?.path !== "string" || !b.path) return err(c, 422, "invalid", "body must be {path}", { field: "path" });
+		return kept(c, () => putPath(b.path as string));
+	});
+	app.get("/v1/files/:fileId/content", async (c) => {
+		const f = filePath(c.req.param("fileId"));
+		return f && !f.folder ? raw(new Uint8Array(await Bun.file(f.path).arrayBuffer()), f.mediaType) : err(c, 404, "not_found", `${c.req.param("fileId").slice(0, 64)} not found`);
+	});
 	app.get("/v1/runs/:runId/attachments/:attachmentId/content", async (c) => {
 		const id = c.req.param("attachmentId");
 		if (!/^att-[0-9a-f]+$/.test(id)) return err(c, 422, "invalid", "attachmentId is att-<hex>");
@@ -788,7 +885,7 @@ export function harnessApp(o: ServerOptions) {
 	}
 
 	// Agent controls (capability agent.pause): the agent and its descendants, through the same paths as `capcomd pause|resume <runId> <agt>`.
-	for (const action of ["pause", "resume"] as const) {
+	for (const action of ["pause", "resume", "cancel"] as const) {
 		app.post(`/v1/runs/:runId/agents/:agentId/${action}`, (c) => {
 			const runId = c.req.param("runId"), agentId = c.req.param("agentId");
 			return idempotent(c, [`agents.${action}`, runId, agentId], async (client) => {
@@ -822,34 +919,47 @@ export function harnessApp(o: ServerOptions) {
 
 	app.post("/v1/runs/:runId/agents/:agentId/messages", async (c) => {
 		const runId = c.req.param("runId"), agentId = c.req.param("agentId");
-		const raw = await c.req.json().catch(() => null) as { body?: unknown; skills?: unknown; model?: unknown; effort?: unknown } | null;
-		if (!raw || typeof raw.body !== "string" || !raw.body.length) return err(c, 422, "invalid", "body must be {body: non-empty string, skills?: [name], model?: string, effort?: string}");
-		for (const f of ["model", "effort"] as const) if (raw[f] !== undefined && raw[f] !== null && (typeof raw[f] !== "string" || !(raw[f] as string).length || (raw[f] as string).length > 100)) return err(c, 422, "invalid", `${f} must be a non-empty string`, { field: f });
-		const turn = { model: (raw.model as string | null | undefined) ?? null, effort: (raw.effort as string | null | undefined) ?? null };
+		const raw = await c.req.json().catch(() => null) as { body?: unknown; skills?: unknown; provider?: unknown; model?: unknown; effort?: unknown; tag?: unknown; files?: unknown } | null;
+		const fileIds = (raw?.files ?? []) as string[];
+		if (!Array.isArray(fileIds) || fileIds.some((x) => typeof x !== "string" || !FILE_ID.test(x))) return err(c, 422, "invalid", "files must be a list of ids from POST /v1/files", { field: "files" });
+		if (!raw || typeof raw.body !== "string" || (!raw.body.length && !fileIds.length)) return err(c, 422, "invalid", "body must be {body: non-empty string, skills?: [name], provider?: string, model?: string, effort?: string}");
+		for (const f of ["provider", "model", "effort"] as const) if (raw[f] !== undefined && raw[f] !== null && (typeof raw[f] !== "string" || !(raw[f] as string).length || (raw[f] as string).length > 100)) return err(c, 422, "invalid", `${f} must be a non-empty string`, { field: f });
+		const turn = { ...(raw.provider ? { provider: raw.provider as string } : {}), model: (raw.model as string | null | undefined) ?? null, effort: (raw.effort as string | null | undefined) ?? null };
+		const changes = !!(turn.provider || turn.model || turn.effort);
 		if (Buffer.byteLength(raw.body) > MESSAGE_BODY_MAX_BYTES) return err(c, 422, "invalid", `body is over ${MESSAGE_BODY_MAX_BYTES} bytes`);
 		if (raw.skills !== undefined && (!Array.isArray(raw.skills) || raw.skills.some((x) => typeof x !== "string" || !x))) return err(c, 422, "invalid", "skills must be a list of skill names from GET /v1/skills");
 		const body = raw.body;
 		const names = (raw.skills ?? []) as string[];
+		const tag = (raw.tag ?? []) as string[];
+		if (!Array.isArray(tag) || tag.length > 8 || tag.some((x) => typeof x !== "string" || !x)) return err(c, 422, "invalid", "tag must be a list of at most 8 profile names", { field: "tag" });
+		if (tag.length && changes) return err(c, 422, "invalid", "tag can't be combined with provider, model or effort: those are the thread's own agent's", { field: "tag" });
 		// Skills are part of the request: the same key with other skills is idempotency_conflict, like another body. A
 		// request without skills hashes as before skill attach, so a retry across the upgrade still replays.
 		// A model or effort is part of the request too (a request without them hashes as before).
-		return idempotent(c, ["agents.send", runId, agentId, body, ...(names.length ? [names] : []), ...(turn.model || turn.effort ? [turn] : [])], async (client, key) => {
+		return idempotent(c, ["agents.send", runId, agentId, body, ...(names.length ? [names] : []), ...(changes ? [turn] : []), ...(tag.length ? [{ tag }] : []), ...(fileIds.length ? [{ files: fileIds }] : [])], async (client, key) => {
 			const agents = await src.agents(runId);
 			if (agents === null) return gone(`run ${runId}`);
 			const a = agents.find((x) => x.id === agentId);
 			if (!a) return gone(`agent ${agentId}`);
 			// ADR-026 §1: every agent of a run that isn't archived takes messages; an idle one continues with it as its next
 			// turn. Capability agents.messages.model: a model and effort its provider's harness offers (GET /v1/run-options).
-			if (turn.model || turn.effort) {
+			if (changes) {
 				const bad = await turnProblem(a, turn);
 				if (bad) return { status: 422, body: { code: "invalid", message: bad.message, field: bad.field } };
 			}
 			// Read here (not before the key check), so a replay still answers after a skill is removed.
-			const sk = await resolveSkills(names, { read: (n) => src.skill(n) });
+			const sk = await resolveSkills(names, { read: (n) => src.skill(n, { runId }) });
 			if ("error" in sk) return { status: 422, body: { code: "invalid", message: sk.error } };
+			const files = resolveFiles(fileIds);
+			if ("error" in files) return { status: 422, body: { code: "invalid", message: files.error, field: "files" } };
 			// The scope's own message key: a retry after a daemon restart (or after the 24h key window) still sends once.
 			try {
-				const r = await src.send(runId, agentId, body, `harness:${client.clientId}:${key}`, sk.skills, turn.model || turn.effort ? turn : undefined);
+				if (tag.length) {
+					if (!src.writeTo || a.parent) return { status: 422, body: { code: "invalid", message: `${agentId} isn't the thread's planner: write to it without tag`, field: "tag" } };
+					const r = await src.writeTo(runId, tag, body, `harness:${client.clientId}:${key}`, sk.skills, files.files);
+					return { status: 200, body: { runId, to: agentId, from: "operator", seq: r.seq, note: null } };
+				}
+				const r = await src.send(runId, agentId, body, `harness:${client.clientId}:${key}`, sk.skills, changes ? turn : undefined, files.files);
 				return { status: 200, body: { runId, to: agentId, from: "operator", seq: r.seq, note: r.note, ...(r.continued ? { continued: true } : {}) } };
 			} catch (e) {
 				if (e instanceof SendRefused) return { status: e.status, body: { code: e.code, message: e.message, ...(e.field ? { field: e.field } : {}) } };
@@ -860,8 +970,11 @@ export function harnessApp(o: ServerOptions) {
 
 	/** Capability agents.messages.model: a model and effort the agent's provider's harness offers (GET /v1/run-options
 	 *  drivers[].models / efforts), or why not (the field it is about). */
-	const turnProblem = async (a: { id: string; provider: string | null }, turn: { model: string | null; effort: string | null }): Promise<{ message: string; field: string } | null> => {
-		const driver = a.provider ? (await src.runOptions().catch(() => null))?.drivers.find((d) => d.provider === a.provider) : null;
+	const turnProblem = async (a: { id: string; provider: string | null }, turn: { provider?: string; model: string | null; effort: string | null }): Promise<{ message: string; field: string } | null> => {
+		const drivers = a.provider ? (await src.runOptions().catch(() => null))?.drivers ?? [] : [];
+		const provider = turn.provider ?? a.provider;
+		const driver = drivers.find((d) => d.provider === provider);
+		if (!driver && turn.provider) return { message: a.provider ? `provider ${JSON.stringify(turn.provider)} isn't an agent here: use one of ${drivers.map((d) => d.provider).join(", ")}` : `${a.id} can't be handed to another agent (it isn't a Claude, Codex or fx agent)`, field: "provider" };
 		if (!driver) return { message: `${a.id} has no model or effort a message can change (${a.provider ? `no ${a.provider} harness here` : "it isn't a Claude, Codex or fx agent"})`, field: turn.model ? "model" : "effort" };
 		if (turn.model && !driver.models.some((m) => m.id === turn.model)) return { message: `model ${JSON.stringify(turn.model)} isn't a ${driver.label} model capcomd offers: use one of ${driver.models.map((m) => m.id).join(", ")}`, field: "model" };
 		if (turn.effort && !driver.efforts.includes(turn.effort)) return { message: `effort ${JSON.stringify(turn.effort)} isn't one ${driver.label} offers: use one of ${driver.efforts.join(", ")}`, field: "effort" };
@@ -935,6 +1048,18 @@ export function harnessApp(o: ServerOptions) {
 		const runId = c.req.param("runId");
 		return idempotent(c, ["runs.keepBranch", runId], async (client) => {
 			const r = await src.keepBranch(runId, `client:${client.clientId}`);
+			return r.ok ? { status: 200, body: r.body } : { status: r.status, body: { code: r.code, message: r.message } };
+		});
+	});
+
+	// Capability projects.folder: a run's work into the user's folder, or out again.
+	app.post("/v1/runs/:runId/folder", async (c) => {
+		const runId = c.req.param("runId");
+		const parsed = FolderActionBody.safeParse(await c.req.json().catch(() => undefined));
+		if (!parsed.success) return err(c, 422, "invalid", "the body must be {\"action\": \"add\" or \"undo\"}", { field: "action" });
+		const b = parsed.data;
+		return idempotent(c, ["runs.folder", runId, b.action, b.keepBoth === true], async (client) => {
+			const r = await src.folderAction(runId, { ...b, by: `client:${client.clientId}` });
 			return r.ok ? { status: 200, body: r.body } : { status: r.status, body: { code: r.code, message: r.message } };
 		});
 	});
@@ -1070,6 +1195,30 @@ export function harnessApp(o: ServerOptions) {
 		});
 	});
 
+	// Capability profiles.soul (the configure scope, checked above): write a soul, approve the words its files have, move
+	// a project's prompts into souls. Idempotency-Key rules as the persona's; each change is audited without its text.
+	type SoulAnswer = { ok: true; body: object; event?: import("./profiles").PersonaEvent | null } | import("./profiles").ProfileRefusal;
+	const soulRoute = async <B extends { rev: string }>(c: Context, body: z.ZodType<B>, shape: string, act: (repo: string | undefined, b: B, by: string) => Promise<SoulAnswer>) => {
+		const repo = c.req.query("repo");
+		if (repo !== undefined && !repo.startsWith("/")) return err(c, 422, "invalid", "repo: repo must be an absolute path", { field: "repo" });
+		const p = await bodyOf(c, body, shape);
+		if (!p.body) return p.refused!;
+		const b = p.body;
+		return idempotent(c, ["profiles.soul", c.req.method, c.req.path, repo ?? null, createHash("sha256").update(JSON.stringify(b)).digest("hex")], async (client) => {
+			let r: SoulAnswer;
+			try { r = await act(repo, b, `client:${client.clientId}`); } catch (e) {
+				if (e instanceof CreateRunError) return { status: 422, body: { code: "invalid", message: e.message } };
+				throw e;
+			}
+			if (!r.ok) { const { ok: _, status, ...no } = r; return { status, body: no }; }
+			if (r.event) state.recordDaemonEvent({ type: "profile.changed", entity: r.event.entity, text: r.event.text, data: { ...r.event.data, clientId: client.clientId } });
+			return { status: 200, body: r.body };
+		});
+	};
+	app.put("/v1/profiles/:name/soul", (c) => soulRoute(c, ProfileSoulBody, "{text, rev}", (repo, b, by) => src.souls.update(c.req.param("name"), repo, b, by)));
+	app.post("/v1/profiles/:name/soul/approve", (c) => soulRoute(c, SoulRevBody, "{rev}", (repo, b, by) => src.souls.approve(c.req.param("name"), repo, b, by)));
+	app.post("/v1/profile-souls", (c) => soulRoute(c, SoulRevBody, "{rev}", (repo, b, by) => src.souls.move(repo, b, by)));
+
 	// POST /v1/sandboxes/{name}/resources/{id}/actions/{action} (capability sandboxes.actions; the steer scope, as
 	// cancelling a run). Today only delete. The write-route Idempotency-Key rules (a replay answers the first 200 and
 	// acts once). No body, no parameters: the machine and the action are the whole request. Each action that changed
@@ -1122,6 +1271,119 @@ export function harnessApp(o: ServerOptions) {
 		const field = typeof i?.path[0] === "string" ? i.path[0] : undefined;
 		return { refused: err(c, 422, "invalid", i?.path.length ? `${i.path.join(".")}: ${i.message}` : `body must be a JSON object ${shape}`, field ? { field } : {}) };
 	};
+	// Capability artifacts. Everything that changes one or a connection needs the configure scope (checked above).
+	const connections = () => Object.keys(KINDS).map((id) => { const { signinUrl: _, ...v } = connectionView(id); return v; });
+	app.get("/v1/artifacts", async (c) => {
+		const repo = c.req.query("repo"), runId = c.req.query("runId");
+		const list = listArtifacts(), artifacts = allArtifacts(process.env, list).filter((a) => !repo || a.project === repo);
+		const here = new Set(artifacts.map((a) => a.id)), mine = (a: { project: string; runId: string }) => (!repo || a.project === repo) && (!runId || a.runId === runId);
+		return c.json({
+			artifacts, changes: artifacts.flatMap((a) => changesOf(a.id).map((x) => ({ artifactId: a.id, ...x }))), deleted: deletedArtifacts(process.env, list).filter((a) => !repo || a.project === repo),
+			asks: readConnections().asks.filter((a) => (!repo || a.project === repo) && (!runId || a.runId === runId)), connections: connections(),
+			shares: Share.shares().filter((s) => here.has((s as { artifactId: string }).artifactId)), talks: Share.talks().filter((s) => here.has((s as { artifactId: string }).artifactId)), hosts: await Share.hosts(),
+			shareAsks: Share.asks().filter(mine), keyAsks: keyAsks().filter(mine),
+		});
+	});
+	app.post("/v1/artifacts/:id/open", async (c) => {
+		const raw = await c.req.text(), p = ArtifactOpenBody.safeParse(raw.trim() ? (() => { try { return JSON.parse(raw); } catch { return null; } })() : {});
+		if (!p.success) return err(c, 422, "invalid", "the body must be {\"version\": 2, \"seen\": true}, or none");
+		try {
+			const url = await artifactAddress(c.req.param("id"), p.data.version, { seen: p.data.seen, brief: p.data.brief });
+			return url ? c.json({ url }) : err(c, 404, "not_found", "no such artifact");
+		} catch (e) { return err(c, 503, "unavailable", String((e as Error).message).slice(0, 1000)); }
+	});
+	app.patch("/v1/artifacts/:id", async (c) => {
+		const p = await bodyOf(c, ArtifactPatch, "{version}, {off} or {clear}");
+		if (!p.body) return p.refused!;
+		const r = updateArtifact(c.req.param("id"), p.body);
+		return r === null ? err(c, 404, "not_found", "no such artifact") : typeof r === "string" ? err(c, 422, "invalid", r) : c.json(r);
+	});
+	app.post("/v1/artifacts/:id/restore", async (c) => { const a = await restoreArtifact(c.req.param("id")); return a ? c.json(a) : err(c, 404, "not_found", "no such artifact, or its 30 days are over"); });
+	app.post("/v1/artifacts/:id/changes", async (c) => {
+		const id = c.req.param("id"), p = await bodyOf(c, ArtifactChangeBody, "{part, want, after}");
+		if (!p.body) return p.refused!;
+		const { hand } = await import("../artifacts/op"), r = startChange(id, p.body, hand);
+		return r ? c.json({ artifactId: id, ...r }) : err(c, 404, "not_found", "no such artifact");
+	});
+	app.post("/v1/artifacts/:id/changes/:change", async (c) => {
+		const id = c.req.param("id"), p = await bodyOf(c, ArtifactAnswerBody, "{answer} or {again: true}");
+		if (!p.body) return p.refused!;
+		const { hand } = await import("../artifacts/op"), r = "again" in p.body ? againChange(id, c.req.param("change"), hand) : answerChange(id, c.req.param("change"), p.body.answer, hand);
+		return r ? c.json({ artifactId: id, ...r }) : err(c, 404, "not_found", "no such change");
+	});
+	app.delete("/v1/artifacts/:id/changes/:change", async (c) => c.json({ stopped: stopChange(c.req.param("id"), c.req.param("change")) }));
+	app.delete("/v1/artifacts/:id", async (c) => (stopChanges(c.req.param("id")), c.json({ deleted: await dropArtifact(c.req.param("id")) })));
+	// Sharing one (src/share).
+	const sharing = async (c: Context, fn: () => unknown) => {
+		try { const r = await fn(); return r === null ? err(c, 404, "not_found", "no such thing") : c.json(r as object); } catch (e) {
+			if (e instanceof Share.ShareError) return err(c, e.code === "not_found" ? 404 : e.code === "invalid" ? 422 : 409, e.code, e.message);
+			if (e instanceof HostError) return err(c, e.code === "key" ? 422 : 503, e.code === "key" ? "invalid" : "unavailable", e.message, e.code === "key" ? { field: "key" } : {});
+			throw e;
+		}
+	};
+	const telling_ = async () => (await import("../artifacts/op")).tell;
+	app.put("/v1/artifacts/:id/share", async (c) => { const p = await bodyOf(c, ArtifactShareBody, "{access, people, updates}"); return p.body ? sharing(c, () => Share.share(c.req.param("id"), p.body)) : p.refused!; });
+	app.post("/v1/artifacts/:id/share/update", async (c) => { const p = await bodyOf(c, ArtifactShareUpdateBody, "{show, held}"); return p.body ? sharing(c, () => Share.send(c.req.param("id"), p.body)) : p.refused!; });
+	app.put("/v1/artifacts/:id/share/rules", async (c) => { const p = await bodyOf(c, ArtifactRulesBody, "{rules}"); return p.body ? sharing(c, async () => Share.limit(c.req.param("id"), p.body.rules)) : p.refused!; });
+	app.post("/v1/artifacts/:id/asked/:asked", async (c) => { const p = await bodyOf(c, ArtifactAskedBody, "{allow, always}"); return p.body ? sharing(c, () => Share.answerAsked(c.req.param("id"), c.req.param("asked"), p.body)) : p.refused!; });
+	app.delete("/v1/artifacts/:id/share", (c) => sharing(c, async () => ({ stopped: await Share.stop(c.req.param("id")) })));
+	app.post("/v1/artifacts/:id/talks/:talk", async (c) => { const p = await bodyOf(c, ArtifactTalkBody, "{reply}, {ask: true} or {close: true}, each with seen"); return p.body ? sharing(c, () => Share.talk(c.req.param("id"), c.req.param("talk"), p.body)) : p.refused!; });
+	app.post("/v1/share-asks/:id", async (c) => { const p = await bodyOf(c, ShareAskBody, "{allow}"); return p.body ? sharing(c, async () => Share.decide(c.req.param("id"), p.body.allow, await telling_())) : p.refused!; });
+	app.post("/v1/artifact-key-asks/:id", async (c) => { const p = await bodyOf(c, ShareAskBody, "{allow}"); return p.body ? sharing(c, async () => decideKey(c.req.param("id"), p.body.allow, await telling_())) : p.refused!; });
+	app.post("/v1/share-hosts/cloudflare", async (c) => { const p = await bodyOf(c, ShareHostBody, "{key} or {check: true}"); return p.body ? sharing(c, () => Share.host(p.body)) : p.refused!; });
+	app.delete("/v1/share-hosts/cloudflare", (c) => sharing(c, () => Share.unhost()));
+	app.post("/v1/connections/:id", async (c) => {
+		const id = c.req.param("id");
+		if (!Object.hasOwn(KINDS, id)) return err(c, 404, "not_found", `no connection "${id}"`);
+		const p = await bodyOf(c, ConnectionBody, "{action, url}");
+		if (!p.body) return p.refused!;
+		if (p.body.action === "cancel") { stopSigningIn(id); return c.json(connectionView(id)); }
+		const r = await beginSignIn(id, { url: p.body.url });
+		return "invalid" in r ? err(c, 422, "invalid", r.invalid, { field: "url" }) : c.json(r);
+	});
+	app.delete("/v1/connections/:id", async (c) => {
+		const id = c.req.param("id");
+		if (!Object.hasOwn(KINDS, id)) return err(c, 404, "not_found", `no connection "${id}"`);
+		forgetConnection(id);
+		return c.json(connectionView(id));
+	});
+	app.post("/v1/connection-asks/:id", async (c) => {
+		const id = c.req.param("id"), p = await bodyOf(c, ConnectionAskBody, "{allow, url}");
+		if (!p.body) return p.refused!;
+		const r = await decideAsk(id, p.body.allow, { url: p.body.url, tell: (await import("../artifacts/op")).tell });
+		if ("missing" in r) return err(c, 404, "not_found", "no such request");
+		return "invalid" in r ? err(c, 422, "invalid", r.invalid, { field: "url" }) : c.json(connectionView(readConnections().asks.find((a) => a.id === id)!.connection));
+	});
+	// Capability vault. A value comes in here and never goes out: every answer is K.view.
+	const vault = () => { const f = readVault(); return { keys: f.keys.map(K.view), asks: f.asks }; };
+	const vaulted = async (c: Context, fn: () => unknown) => {
+		try { const r = await fn(); return r === null ? err(c, 404, "not_found", "no such key") : c.json(r as object); } catch (e) {
+			if (e instanceof VaultError) return err(c, 422, "invalid", [e.message, e.hint].filter(Boolean).join(" "));
+			throw e;
+		}
+	};
+	// A project is what its threads carry: its repository's address, or its folder when it has none. Clients may send the folder.
+	const homes = async <T extends { projects?: string[] | null }>(b: T): Promise<T> => {
+		if (!b.projects) return b;
+		const { launchContext } = await import("./create-run");
+		return { ...b, projects: [...new Set(b.projects.map((p) => { try { return p.startsWith("/") && !p.endsWith(".git") ? launchContext(p).repo || p : p; } catch { return p; } }))] };
+	};
+	const telling = async () => (await import("../artifacts/op")).tell;
+	app.get("/v1/vault", (c) => vaulted(c, vault));
+	app.post("/v1/vault/keys", async (c) => {
+		const p = await bodyOf(c, VaultKeyBody, "{name, value, sites, projects}");
+		return p.body ? vaulted(c, async () => { const k = K.add(await homes(p.body!)); await K.settle(k.id, true, await telling()); return K.view(k); }) : p.refused!;
+	});
+	app.patch("/v1/vault/keys/:id", async (c) => {
+		const p = await bodyOf(c, VaultKeyPatch, "{value}, {sites}, {projects} or {readable}");
+		return p.body ? vaulted(c, async () => { const k = K.update(c.req.param("id"), await homes(p.body!)); if (k) await K.settle(k.id, p.body!.value !== undefined, await telling()); return k && K.view(k); }) : p.refused!;
+	});
+	app.delete("/v1/vault/keys/:id", (c) => vaulted(c, () => ({ removed: K.forget(c.req.param("id")) })));
+	app.post("/v1/vault/asks/:id", async (c) => {
+		const p = await bodyOf(c, VaultAskBody, "{allow, value}");
+		if (!p.body) return p.refused!;
+		return vaulted(c, async () => { const r = await K.decide(c.req.param("id"), { ...p.body!, tell: await telling() }); return "missing" in r ? null : vault(); });
+	});
 	const refusal = (r: { status: number; code: string; message: string; field?: string; problem?: string }): Outcome =>
 		({ status: r.status, body: { code: r.code, message: r.message, ...(r.field ? { field: r.field } : {}), ...(r.problem ? { problem: r.problem } : {}) } });
 	app.post("/v1/projects/git-init", async (c) => {
@@ -1133,6 +1395,21 @@ export function harnessApp(o: ServerOptions) {
 			if (!r.ok) return refusal(r);
 			state.recordDaemonEvent({ type: "project.git_initialized", entity: r.event.entity, text: r.event.text, data: { ...r.event.data, clientId: client.clientId } });
 			return { status: 200, body: r.inspection };
+		});
+	});
+	app.post("/v1/projects/folder", async (c) => {
+		const p = await bodyOf(c, ProjectFolderBody, "{path} or {name}");
+		if (!p.body) return p.refused!;
+		const b = p.body;
+		return idempotent(c, ["projects.folder", b.path ?? null, b.name ?? null, ...(b.allow ? [b.allow] : [])], async (client) => {
+			const r = await src.openFolder(b);
+			if (!r.ok) return refusal(r);
+			const { root, name, values } = r.project;
+			if (r.changed) state.recordDaemonEvent({
+				type: "project.configured", entity: `project:${name}`, text: `Opened the folder ${name} as a project.`,
+				data: { path: root, name, mode: "direct", target: "main", check: values.check, agents: r.agents, budgetUsd: null, clientId: client.clientId },
+			});
+			return { status: 200, body: { project: r.project, created: r.created, changed: r.changed, secrets: r.secrets } };
 		});
 	});
 	app.get("/v1/projects/publish-options", async (c) => {
@@ -1268,8 +1545,8 @@ export function harnessApp(o: ServerOptions) {
 		const lastRaw = c.req.header("last-event-id");
 		const last = lastRaw && /^\d+$/.test(lastRaw) ? Number(lastRaw) : null;
 		const enc = new TextEncoder();
-		let timer: ReturnType<typeof setInterval> | undefined, hb: ReturnType<typeof setInterval> | undefined, threadTimer: ReturnType<typeof setInterval> | undefined, closed = false;
-		const stop = () => { closed = true; clearInterval(timer); clearInterval(hb); clearInterval(threadTimer); };
+		let timer: ReturnType<typeof setInterval> | undefined, hb: ReturnType<typeof setInterval> | undefined, threadTimer: ReturnType<typeof setInterval> | undefined, offLive: (() => void) | undefined, closed = false;
+		const stop = () => { closed = true; clearInterval(timer); clearInterval(hb); clearInterval(threadTimer); offLive?.(); };
 		const stream = new ReadableStream<Uint8Array>({
 			start: async (ctl) => {
 				// Every write goes through push: a controller that is already closed (the client went away and the runtime closed the
@@ -1352,23 +1629,47 @@ export function harnessApp(o: ServerOptions) {
 					if (!wantThread || closed) return;
 					let tcur = await src.threadHead(runId).catch(() => 0), tbusy = false;
 					if (closed) return;
-					threadTimer = setInterval(async () => {
-						if (tbusy || closed) return;
+					// The last stored row of each item still being written: a live change (src/agents/live-items.ts) is that row
+					// with its new content, so it keeps its place in the thread.
+					type Row = Awaited<ReturnType<HarnessSource["threadAfter"]>>[number];
+					const open = new Map<string, Row>();
+					const early = new Map<string, Partial<Row> & { rev: number }>();
+					const sendItem = (it: Row) => {
+						const now = Date.now();
+						send("agent.thread_item_changed", {
+							v: 1, id: `evt_${runId}_thread_${it.id}_${it.rev}_${++threadN}`, scope: runId, seq: durable, entity: it.agentId, entitySeq: 0, type: "agent.thread_item_changed", typeVersion: 1,
+							durability: "ephemeral", ts: isoTs(now), epochMs: now, projectId: null, runId, agentId: it.agentId, text: `Thread: ${it.kind} ${it.status === "open" ? "started" : "updated"}.`,
+							data: { agentId: it.agentId, item: it },
+						});
+					};
+					let again = false;
+					const look = async (): Promise<void> => {
+						if (closed) return;
+						if (tbusy) { again = true; return; }
 						tbusy = true;
 						try {
-							const latest = new Map<string, Awaited<ReturnType<HarnessSource["threadAfter"]>>[number]>();
+							const latest = new Map<string, Row>();
 							for (const it of await src.threadAfter(runId, tcur, 500)) { latest.set(it.id, it); tcur = Math.max(tcur, it.seq); }
 							for (const it of latest.values()) {
 								if (it.internal && !wantInternal) continue;
-								const now = Date.now();
-								send("agent.thread_item_changed", {
-									v: 1, id: `evt_${runId}_thread_${it.id}_${it.rev}_${++threadN}`, scope: runId, seq: durable, entity: it.agentId, entitySeq: 0, type: "agent.thread_item_changed", typeVersion: 1,
-									durability: "ephemeral", ts: isoTs(now), epochMs: now, projectId: null, runId, agentId: it.agentId, text: `Thread: ${it.kind} ${it.status === "open" ? "started" : "updated"}.`,
-									data: { agentId: it.agentId, item: it },
-								});
+								if (it.status === "open") open.set(it.id, it); else open.delete(it.id);
+								const ahead = early.get(it.id);
+								early.delete(it.id);
+								sendItem(ahead && it.status === "open" && ahead.rev > it.rev ? { ...it, ...ahead } : it);
 							}
 						} catch { /* next tick */ } finally { tbusy = false; }
-					}, threadMs);
+						if (again) { again = false; await look(); }
+					};
+					threadTimer = setInterval(look, threadMs);
+					// A client that connects while a reply is being written: its row was stored before `tcur`.
+					for (const it of await src.threadAfter(runId, Math.max(0, tcur - 200), 200).catch(() => [])) if (it.status === "open" && !open.has(it.id)) open.set(it.id, it);
+					if (closed) return;
+					offLive = onLiveItems(runId, (change) => {
+						if (!change) { void look(); return; }
+						const { item } = change, row = open.get(item.id);
+						const now = { rev: item.rev, status: item.status, text: item.text, blocks: item.blocks, truncated: item.truncated } as Partial<Row> & { rev: number };
+						if (row) { if (!row.internal || wantInternal) sendItem({ ...row, ...now }); } else early.set(item.id, now);
+					});
 				};
 				const sendActivity = async (seq: number) => {
 					durable = Math.max(durable, seq);
@@ -1393,7 +1694,7 @@ export function harnessApp(o: ServerOptions) {
 					if (last !== null && last <= head) cursor = last;
 					else {
 						if (last !== null) frame("stream.reset", { snapshotSeq: head, reason: "compacted" });
-						const run = (await src.runs()).find((r) => r.id === runId) ?? null;
+						const run = await oneRun(runId);
 						if (run) frame("snapshot.run", { run });
 						const agents = (await src.agents(runId)) ?? [];
 						frame("snapshot.agents", { agents });
@@ -1425,7 +1726,7 @@ export function harnessApp(o: ServerOptions) {
 				} else {
 					// Fresh connect, or a cursor this daemon never issued (store reset): snapshot, then live from snapshotSeq+1.
 					if (last !== null) frame("stream.reset", { snapshotSeq: head, reason: "compacted" });
-					const run = (await src.runs()).find((r) => r.id === runId) ?? null;
+					const run = await oneRun(runId);
 					if (run) frame("snapshot.run", { run });
 					const agents = (await src.agents(runId)) ?? [];
 					frame("snapshot.agents", { agents });

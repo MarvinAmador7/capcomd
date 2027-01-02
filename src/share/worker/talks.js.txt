@@ -1,0 +1,419 @@
+// The conversations on a page, as both sides draw them: visitors (visitor.js.txt) and the person in the app
+// (apps/menubar/rune/web/src/lib.rs puts this before work.js). At rest a conversation is a few faces at the corner of its
+// part; pressed, it is one card under the part, never over it. Everything said is set as text, never as markup.
+const conversations = (o) => {
+  'use strict'
+  const doc = document, { root } = o, make = (tag) => doc.createElement(tag)
+  const put = (tag, cls, into, text) => { const e = make(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; into?.append(e); return e }
+  const EASE = 'cubic-bezier(.2,.8,.2,1)', css = make('style')
+  css.textContent = `
+    .cv, .cv * { box-sizing: border-box }
+    .cv { ${o.dark ? '--bg:#2b2b2d;--ink:#f2f2f5;--sub:#a9a9b0;--line:rgba(255,255,255,.09);--soft:rgba(255,255,255,.08);--hover:rgba(255,255,255,.14);--main:#f4f4f6;--on:#1d1d1f;--edge:0 0 0 .5px rgba(255,255,255,.2);--deep:0 18px 48px rgba(20,28,50,.36);--a:#a5a5a9;--b:#f4f4f6' : '--bg:#fff;--ink:#14213d;--sub:#5d6880;--line:rgba(20,33,61,.08);--soft:#f1f3f7;--hover:#e6e9f0;--main:#14213d;--on:#fff;--edge:0 0 0 1px rgba(20,33,61,.1);--deep:0 18px 48px rgba(20,28,50,.2);--a:#5d6880;--b:#b9c0cf'};
+      position: fixed; pointer-events: auto; font: 450 14px/20px Inter, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; letter-spacing: normal; text-align: left; color: var(--ink); background: var(--bg); box-shadow: var(--edge), var(--deep); -webkit-user-select: none; user-select: none; cursor: default }
+    .cv button, .cv input { all: unset; box-sizing: border-box; -webkit-tap-highlight-color: transparent }
+    .cv button { cursor: ${o.dark ? 'default' : 'pointer'}; touch-action: manipulation }
+    .cv button:focus-visible, .cv-pin:focus-visible { box-shadow: 0 0 0 2px #6b8cff }
+    .cv svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+    .cv-ring { position: fixed; border-radius: 14px; box-shadow: 0 0 0 2px rgba(138,91,181,.75); transition: box-shadow .2s, background .3s }
+    .cv-ring.work { background: var(--veil, rgba(255,255,255,.3)) }
+    .cv-pin { z-index: 1; height: 32px; border-radius: 16px 16px 16px 5px; padding: 0 4px; display: flex; align-items: center; max-width: min(340px, calc(100vw - 16px)); animation: cvpin .24s ${EASE} }
+    .cv-pin.was { animation: none }
+    .cv-pin:focus { outline: none }
+    .cv-pin.new { box-shadow: 0 0 0 2px #8a5bb5, var(--deep) }
+    .cv-pin .cv-say { font-size: 13.5px; font-weight: 500; padding: 0 9px 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    .cv-pin .n { font-size: 12.5px; font-weight: 600; color: var(--sub); padding: 0 7px 0 6px }
+    .cv-f { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-content: center; font: 600 11px/1 Inter, -apple-system, system-ui, sans-serif; color: #fff }
+    .cv-pin .cv-f { width: 24px; height: 24px }
+    .cv-pin .cv-f + .cv-f { margin-left: -9px; box-shadow: 0 0 0 2px var(--bg) }
+    .cv-f.bot { border-radius: 0; background: none; image-rendering: pixelated; object-fit: contain }
+    .cv-pin .cv-f.bot + .cv-f, .cv-pin .cv-f + .cv-f.bot { margin-left: 2px; box-shadow: none }
+    .cv-f.small { width: 16px; height: 16px; font-size: 8px }
+    .bob { animation: cvbob 1.5s ease-in-out infinite }
+    .shim { background: linear-gradient(90deg, var(--a) 40%, var(--b) 50%, var(--a) 60%) 0 0/240% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: cvshim 1.5s linear infinite }
+    .cv-card { z-index: 3; width: min(340px, calc(100vw - 24px)); border-radius: 16px; display: flex; flex-direction: column; overflow: hidden; transform-origin: 100% 0; animation: cvopen .26s ${EASE} }
+    .cv-card.up { transform-origin: 100% 100% }
+    .cv-card.was { animation: none }
+    .cv-card:focus { outline: none }
+    .cv-head { flex: none; height: 38px; padding: 0 6px 0 14px; display: flex; align-items: center; gap: 2px; border-bottom: 1px solid var(--line) }
+    .cv-head .t { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 500; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px }
+    .cv-head .ok { color: #2f9e62; display: inline-block; vertical-align: -2px; margin-right: 6px }
+    .cv .done { height: 26px; border-radius: 8px; padding: 0 10px; margin-right: 2px; display: flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 550; background: var(--soft) }
+    .cv .done svg { margin-left: -3px }
+    .cv .done.main, .cv .b.main { background: var(--main); color: var(--on) }
+    .cv .x { width: 26px; height: 26px; border-radius: 8px; display: grid; place-content: center; color: var(--sub) }
+    .cv-body { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: 2px }
+    .cv-m { display: flex; gap: 10px; padding: 9px 14px 0 }
+    .cv-m.in, .cv-slot.in { animation: cvsay .28s ${EASE} }
+    .cv-m > div { flex: 1; min-width: 0 }
+    .cv-m .h { display: flex; align-items: baseline; gap: 7px; height: 18px; white-space: nowrap }
+    .cv-m .h b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis }
+    .cv-m .h span { flex: none; font-size: 12px; color: var(--sub) }
+    .cv-m p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; cursor: text }
+    .cv .more { margin: 8px 14px 0 27px; padding: 0 9px 0 22px; height: 24px; border-left: 1px solid var(--line); font-size: 13px; line-height: 24px; color: var(--sub) }
+    .cv-slot { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px 0 }
+    .cv-slot > .room { flex: none; width: 26px }
+    .cv-slot .gap { flex: 1 }
+    .cv-slot .quiet { font-size: 13.5px; color: var(--sub) }
+    .cv-slot .dim { opacity: .55 }
+    .cv-slot .all { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px }
+    .cv .b { min-height: 28px; border-radius: 9px; padding: 4px 12px; font-size: 13px; font-weight: 550; background: var(--soft); transition: background .15s, transform .12s }
+    .cv .pick { min-height: 34px; border-radius: 10px; padding: 7px 12px; font-size: 13.5px; font-weight: 500; background: var(--soft); overflow-wrap: anywhere; transition: background .15s, transform .12s }
+    .cv .pick.use { display: flex; align-items: center; gap: 8px; background: var(--main); color: var(--on) }
+    .cv-pin.wish { height: 26px; border-radius: 13px; padding: 0 2px; box-shadow: var(--edge) }
+    .cv-pin.wish .cv-f { width: 20px; height: 20px; font-size: 9.5px; margin-left: 1px }
+    .cv-pin.wish span:last-child { flex: none; font-size: 12.5px; line-height: 18px; font-weight: 500; padding: 0 9px 0 7px; white-space: nowrap }
+    .cv-pin.wish span:only-child { padding: 0 9px }
+    .cv-wish { display: flex; gap: 10px; padding: 14px 8px 0 14px }
+    .cv-wish > div { flex: 1; min-width: 0; padding-top: 2px }
+    .cv-wish b { display: block; font-size: 14px; line-height: 20px; font-weight: 550; overflow-wrap: anywhere }
+    .cv-wish p { margin: 1px 0 0; font-size: 13px; line-height: 18px; color: var(--sub) }
+    .cv-wish ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 20px; overflow-wrap: anywhere }
+    .cv-wish li.quiet { color: var(--sub) }
+    .cv-wish p.bad { color: ${o.dark ? '#e6b45c' : '#a5502f'} }
+    .cv-acts { display: flex; gap: 8px; padding: 12px 14px 0 50px }
+    .cv-acts .b { min-width: 46px; text-align: center }
+    .cv-more { display: flex; gap: 14px; padding: 10px 14px 0 50px }
+    .cv-more button { font-size: 13px; line-height: 20px; color: var(--sub) }
+    .cv-more button:hover { color: var(--ink) }
+    .cv-end.wish { height: 14px }
+    .cv .b:active, .cv .pick:active, .cv .go:active, .cv .done:active { transform: scale(.97) }
+    @media (hover: hover) { .cv .b:hover, .cv .pick:hover, .cv .done:hover, .cv .x:hover, .cv .row:hover { background: var(--hover) } .cv .b.main:hover, .cv .done.main:hover { background: var(--main); opacity: .88 } .cv .pick.use:hover { background: var(--main); opacity: .88 } .cv .more:hover { color: var(--ink) } }
+    .cv-field { flex: none; margin: 12px 10px 10px; height: 38px; border-radius: 12px; background: var(--soft); display: flex; align-items: center; gap: 8px; padding: 0 5px 0 12px }
+    .cv-field input { flex: 1; min-width: 0; height: 30px; font-size: 14px; line-height: 20px; cursor: text; -webkit-user-select: text; user-select: text }
+    .cv-field input::placeholder { color: var(--sub); opacity: 1 }
+    .cv .go { flex: none; width: 28px; height: 28px; border-radius: 14px; display: grid; place-content: center; background: var(--main); color: var(--on); transition: opacity .15s, transform .12s }
+    .cv .go:disabled { opacity: .3 }
+    .cv-oops { flex: none; margin: 10px 14px -2px; font-size: 13px; line-height: 18px; color: ${o.dark ? '#f0b27a' : '#a3401f'} }
+    .cv-oops:empty { display: none }
+    .cv-end { flex: none; height: 14px }
+    .cv-list { padding: 4px 6px 6px; overflow: hidden auto; overscroll-behavior: contain; max-height: min(460px, calc(100vh - 24px)); display: block }
+    .cv-list .l { padding: 10px 10px 3px; font-size: 12px; font-weight: 500; color: var(--sub) }
+    .cv .row { width: 100%; padding: 8px 10px; border-radius: 10px; display: flex; gap: 10px; align-items: center }
+    .cv .row > span:nth-child(2) { flex: 1; min-width: 0 }
+    .cv .row span span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    .cv .row span span + span { font-size: 12.5px; line-height: 17px; color: var(--sub) }
+    .cv .row svg { flex: none; color: #2f9e62 }
+    .cv-chat { z-index: 1; right: 16px; bottom: 16px; width: 40px; height: 40px; border-radius: 20px }
+    .cv-chat button { width: 40px; height: 40px; border-radius: 20px; display: grid; place-content: center }
+    .cv-chat i { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; border-radius: 9px; padding: 0 5px; font: 600 11px/18px Inter, -apple-system, system-ui, sans-serif; text-align: center; color: #fff; background: #8a5bb5 }
+    @keyframes cvpin { from { transform: translateY(5px) scale(.97); opacity: 0 } }
+    @keyframes cvopen { from { transform: scale(.94); opacity: 0 } }
+    @keyframes cvsheet { from { transform: translateY(40px); opacity: 0 } }
+    @keyframes cvsay { from { transform: translateY(6px); opacity: 0 } }
+    @keyframes cvbob { 50% { transform: translateY(-2px) } }
+    @keyframes cvshim { from { background-position: 120% 0 } to { background-position: -20% 0 } }
+    @media (pointer: coarse) { .cv-field { height: 44px } .cv-field input { font-size: 16px } .cv .go { width: 34px; height: 34px; border-radius: 17px } .cv .done, .cv .x { height: 32px; min-width: 32px } .cv-head { height: 46px } .cv .pick { min-height: 42px } .cv .b { min-height: 36px } }
+    @media (max-width: 520px) { .cv-card { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); animation-name: cvsheet } }
+    @media (prefers-reduced-motion: reduce) { .cv, .cv * { animation: none !important; transition: none !important } .shim { color: var(--sub); background: none } }
+    @media print { .cv, .cv-ring { display: none !important } }`
+  root.append(css)
+  const ICON = { check: 'M3.8 8.4 6.7 11.2 12.2 5.2', close: 'M4.5 4.5l7 7M11.5 4.5l-7 7', up: 'M8 12.5v-9M4.2 7.3 8 3.5l3.8 3.8', chat: 'M3 4.8A1.8 1.8 0 0 1 4.8 3h6.4A1.8 1.8 0 0 1 13 4.8v4.4a1.8 1.8 0 0 1-1.8 1.8H7.5L4.8 13.2V11A1.8 1.8 0 0 1 3 9.2z' }
+  const icon = (name, size = 14) => {
+    const ns = 'http://www.w3.org/2000/svg', s = doc.createElementNS(ns, 'svg'), p = doc.createElementNS(ns, 'path')
+    for (const [k, v] of [['width', size], ['height', size], ['viewBox', '0 0 16 16'], ['aria-hidden', 'true']]) s.setAttribute(k, v)
+    p.setAttribute('d', ICON[name]); s.append(p); return s
+  }
+  // Only a person's press, on something that hasn't just moved under it nor is covered by what the page draws.
+  const press = (into, cls, text, f) => { const b = put('button', cls, into, text); b.type = 'button'; b.addEventListener('click', (e) => { if (e.isTrusted && (!o.sure || o.sure()) && Date.now() - jumped > 400) f(b) }); return b }
+
+  let talks = [], pins = new Map(), card = null, list = null, jumped = 0, sending = false, first = true
+  const drafts = new Map(), seen = new Map(Object.entries(o.seen?.() ?? {}))
+  // Something waits for a yes: on the row it was pressed on, whatever is said about that row.
+  const kOf = (t) => (t.wish ? 'wish ' + t.id : keyOf(t.part)), told = () => talks.filter((t) => !t.wish), put_by = new Set()
+  const bare = (s) => (s ?? '').replace(/\s+/g, '').slice(0, 24)
+  const spot = (t) => {
+    const { part } = t, el = part && o.find(part)
+    if (!t.wish || !part || (el && bare(el.innerText || el.textContent) === bare(part.words))) return el
+    // The list moved since: it goes with its row, never on another one.
+    const tag = /([a-z][\w-]*)(?::nth-of-type\(\d+\))?$/.exec(part.where)?.[1]
+    return (tag && bare(part.words) && [...doc.querySelectorAll(tag)].slice(0, 2000).find((x) => bare(x.innerText || x.textContent) === bare(part.words))) || null
+  }
+  const keyOf = (part) => part?.where ?? '', isOpen = (t) => t.state !== 'closed', last = (t) => t.messages.at(-1)
+  const heard = put('div', 'cv-heard', root); heard.style.cssText = 'position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'; heard.setAttribute('role', 'status')
+  const TONES = ['#8a5bb5', '#3f7d6b', '#4a6fb5', '#a0527a', '#7a6a3a', '#5b62b0']
+  const toneOf = (m) => m.tone ?? (m.from === 'owner' ? '#b9623a' : TONES[[...m.name].reduce((a, c) => (a * 31 + c.codePointAt(0)) >>> 0, 7) % TONES.length])
+  const face = (m, t, cls = '') => {
+    const png = m.from === 'agent' && t.face
+    if (png && o.bot) { const f = o.bot(t.face); f.className = 'cv-f bot' + cls; f.setAttribute('aria-hidden', 'true'); return f }
+    const f = put(png ? 'img' : 'span', 'cv-f' + (png ? ' bot' : '') + cls)
+    if (png) { f.src = png; f.alt = '' } else { f.textContent = (m.name || '?').trim().charAt(0).toUpperCase(); f.style.background = m.from === 'agent' ? '#4b5563' : toneOf(m) }
+    f.setAttribute('aria-hidden', 'true'); return f
+  }
+  const bot = (t) => ({ from: 'agent', name: t.agent || 'Agent' })
+  const when = (at) => {
+    const d = new Date(at), mins = (Date.now() - d) / 60_000, days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86_400_000)
+    if (Number.isNaN(mins)) return 'now'
+    if (mins < 1) return 'now'
+    if (mins < 60) return `${Math.floor(mins)} min`
+    if (days < 1) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    return days < 2 ? 'Yesterday' : days < 7 ? d.toLocaleDateString('en-US', { weekday: 'long' }) : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  }
+  const short = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s)
+  const title = (part) => (part ? short(part.words || 'This part', 60) : 'This page')
+  /** It has something this reader hasn't read, or waits for them. */
+  const isNew = (t) => t.unread ?? (isOpen(t) && t.state !== 'working' && !!last(t) && !last(t).me && ((seen.get(t.id) ?? 0) < t.messages.length))
+  const read = (t) => { if ((seen.get(t.id) ?? 0) !== t.messages.length) { seen.set(t.id, t.messages.length); o.read?.(Object.fromEntries([...seen].slice(-300))) } }
+
+  // ---- At rest: the faces at its part's corner, with the new words for a moment.
+  const pin = (k, t, was) => {
+    const peek = was ? was.peek : 0
+    const arrived = !first && isNew(t) && (!was || was.n < t.messages.length || was.t.id !== t.id), until = arrived ? Date.now() + 4200 : peek
+    was?.el.remove(); was?.ring?.remove()
+    const fresh = isNew(t), el = put('div', 'cv cv-pin' + (was ? ' was' : '') + (t.wish ? ' wish' : fresh ? ' new' : ''))
+    const ring = t.wish ? null : fresh || t.state === 'working' ? put('div', 'cv-ring' + (t.state === 'working' ? ' work' : '')) : null
+    if (ring) root.insertBefore(ring, heard)
+    root.append(el)
+    el.tabIndex = 0; el.setAttribute('role', 'button')
+    const words = t.wish ? t.wish.pin : t.state === 'working' ? `${t.agent || 'Somebody'} is on it` : fresh && until > Date.now() ? last(t).text.replace(/\s+/g, ' ') : ''
+    if (t.wish) { if (o.ask) el.append(face(last(t), t)); put('span', '', el, words) }
+    else if (t.state === 'working') { el.append(face(bot(t), t, ' bob')); put('span', 'cv-say shim', el, words) }
+    else if (words) { el.append(face(last(t), t)); put('span', 'cv-say', el, words) }
+    else {
+      const by = []
+      for (const m of [...t.messages].reverse()) if (by.length < 3 && !by.some((x) => x.from === m.from && x.name === m.name) && (!m.me || t.messages.every((x) => x.me))) by.push(m)
+      for (const m of by.reverse()) el.append(face(m, t))
+      if (t.messages.length > 3) put('span', 'n', el, String(t.messages.length))
+    }
+    el.setAttribute('aria-label', t.wish ? `${t.wish.title}. ${words}` : `${title(t.part)}: ${words || `${last(t)?.name}: ${last(t)?.text}`}. Open the conversation`)
+    const go = (e) => { if (e.isTrusted && (!o.sure || o.sure())) show(t) }
+    el.addEventListener('click', go)
+    const g = { k, t, el, ring, n: t.messages.length, peek: until, is: JSON.stringify([t, fresh]) }
+    pins.set(k, g)
+    if (until > Date.now()) setTimeout(() => { if (pins.get(k) === g && g.el.isConnected) { pin(k, t, { ...g, peek: 0 }); o.follow() } }, until - Date.now() + 20)
+    if (arrived || (was && was.t.state !== t.state)) heard.textContent = words || `${last(t)?.name}: ${last(t)?.text}`
+  }
+  const drop = (g) => { g.el.remove(); g.ring?.remove(); pins.delete(g.k) }
+
+  // ---- Open: one card.
+  const actions = (t) => {
+    const slot = make('div'), c = 'cv-slot'
+    slot.className = c
+    const agent = t.agent || o.agent || 'the agent'
+    if (t.state === 'working') { slot.append(face(bot(t), t, ' bob')); put('span', 'shim', slot, `${agent} is on it`); if (o.ask) { put('span', 'gap', slot); press(slot, 'b', 'Stop', () => act('stop', t)) } return slot }
+    if (t.state === 'asking') {
+      put('span', 'room', slot)
+      if (t.ask?.who || (!t.ask?.answers.length && !t.ask?.use)) { if (!t.ask?.who) return null; put('span', 'quiet', slot, `Waiting for ${t.ask.who}`); return slot }
+      const all = put('div', 'all', slot)
+      // What they wrote instead goes to the agent when the person says so.
+      if (t.ask.use) { const b = press(all, 'pick use', undefined, () => act('use', t)); b.append(face({ from: 'visitor', ...t.ask.use }, t, ' small')); put('span', '', b, `Use ${t.ask.use.name}’s answer`) }
+      for (const a of t.ask.answers) press(all, 'pick', a, () => act('pick', t, a))
+      if (t.ask.also && !t.ask.use) put('span', 'quiet', all, `${t.ask.also} can answer too`)
+      return slot
+    }
+    if (!isOpen(t)) {
+      if (!o.was || !t.changed) return null
+      put('span', 'room', slot); press(slot, 'b', t.old ? 'See it now' : 'See how it was', () => o.was(t, !t.old)); return slot
+    }
+    if (!o.ask || !t.messages.length || t.state === 'done') return null
+    slot.append(face({ ...bot(t), name: agent }, { ...t, face: t.face || o.face }, ' dim'))
+    press(slot, 'b' + (t.state === 'waiting' ? '' : ' main'), t.state === 'failed' ? 'Try again' : `Ask ${agent} to do this`, () => act('ask', t)); return slot
+  }
+  const act = (how, t, a) => { if (card) { card.oops.textContent = ''; if (!matchMedia('(pointer: coarse)').matches) card.box.focus({ preventScroll: true }) } Promise.resolve(o.move(how, t, a)).catch((e) => { if (card) { card.oops.textContent = e.message; o.follow() } }) }
+  const place = (t) => (!t ? o.first : t.state === 'asking' && t.ask?.answers.length && !t.ask.who ? (o.ask ? 'Or say it your way' : `Or write to ${o.owner}`) : t.state === 'failed' && o.ask ? `Say it another way` : 'Reply')
+  // A question with a yes and a no, where its row is.
+  const fillWish = () => {
+    const { t } = card, w = t.wish
+    card.head.style.display = card.field.style.display = 'none'; card.end.className = 'cv-end wish'; card.body.replaceChildren()
+    const top = put('div', 'cv-wish', card.body), d = put('div', '', top)
+    d.before(face(last(t), t)); put('b', '', d, w.title); put('p', w.bad ? 'bad' : '', d, w.bad || w.about)
+    // All that one press would allow.
+    if (w.all?.length > 1) { const ul = put('ul', '', d); for (const s of w.all.slice(0, 5)) put('li', '', ul, s); if (w.all.length > 5) put('li', 'quiet', ul, `and ${w.all.length - 5} more`) }
+    const x = press(top, 'x', undefined, () => { put_by.add(t.id); shut(true) }); x.append(icon('close')); x.setAttribute('aria-label', 'Close')
+    if (o.ask) {
+      const acts = put('div', 'cv-acts', card.body), go = (how) => () => { for (const b of card?.body.querySelectorAll('.cv-acts button, .cv-more button') ?? []) b.disabled = true; o.move(how, t) }
+      if (w.busy) put('span', 'shim', acts, 'One moment')
+      else {
+        press(acts, 'b main', 'Yes', go('yes')); press(acts, 'b', 'No', go('no'))
+        const more = put('div', 'cv-more', card.body)
+        if (w.many > 1) press(more, '', `Yes to all ${w.many}`, go('all'))
+        press(more, '', 'Yes, and stop asking', go('always'))
+      }
+    }
+    card.el.setAttribute('aria-label', w.title); card.drawn = 1; card.state = t.state; card.is = JSON.stringify(t)
+  }
+  const fill = () => {
+    if (card.t?.wish) return fillWish()
+    const { t, part } = card, had = card.drawn
+    card.head.replaceChildren(); card.slot?.remove(); card.slot = null
+    card.head.style.display = t ? '' : 'none'
+    const low = card.body.scrollHeight - card.body.scrollTop - card.body.clientHeight < 30
+    if (t) {
+      const name = put('span', 't', card.head)
+      if (isOpen(t)) name.textContent = title(part); else { const i = icon('check'); i.classList.add('ok'); name.append(i, `Done${t.closedBy ? ` by ${t.closedBy}` : ''}, ${when(t.at ?? last(t)?.at) === 'now' ? 'just now' : when(t.at ?? last(t)?.at)}`) }
+      if (!isOpen(t)) press(card.head, 'done', 'Open again', () => act('open', t))
+      else if (t.messages.length && !['working', 'asking'].includes(t.state)) { const b = press(card.head, 'done' + (t.state === 'done' ? ' main' : ''), undefined, () => { act('close', t); shut(true) }); b.append(icon('check'), 'Done') }
+      const x = press(card.head, 'x', undefined, () => shut(true)); x.append(icon('close')); x.setAttribute('aria-label', 'Close')
+    }
+    card.body.replaceChildren()
+    const ms = t?.messages ?? [], fold = ms.length > 8 && !card.whole
+    ms.forEach((m, i) => {
+      if (fold && i > 0 && i < ms.length - 4) { if (i === 1) press(card.body, 'more', `${ms.length - 5} more`, () => { card.whole = true; fill(); o.follow() }); return }
+      const r = put('div', 'cv-m' + (had !== null && i >= had ? ' in' : ''), card.body)
+      r.append(face(m, t)); const d = put('div', '', r), h = put('div', 'h', d)
+      put('b', '', h, m.me ? 'You' : m.name); put('span', '', h, when(m.at)); put('p', '', d, m.text)
+    })
+    if (t) { const s = actions(t); if (s) { if (card.state !== undefined && card.state !== t.state) s.classList.add('in'); card.body.append(s); card.slot = s } }
+    const closed = !!t && !isOpen(t)
+    card.field.style.display = closed ? 'none' : ''; card.end.style.display = closed ? '' : 'none'
+    card.box.placeholder = place(t); card.box.setAttribute('aria-label', place(t))
+    card.el.setAttribute('aria-label', part ? `About “${short(part.words, 80)}”` : 'About this page')
+    if (had === null || low || ms.length > had) card.body.scrollTop = card.body.scrollHeight
+    if (had !== null && ms.length > had && !last(t).me) heard.textContent = `${last(t).name}: ${last(t).text}`
+    card.drawn = ms.length; card.state = t?.state; card.is = JSON.stringify(t)
+    if (t) read(t)
+  }
+  const show = (t, part = t?.part ?? null, text, focus = true) => {
+    shut(); hide()
+    const el = put('div', 'cv cv-card'), head = put('div', 'cv-head', el), body = put('div', 'cv-body', el), oops = put('div', 'cv-oops', el, ''), field = put('div', 'cv-field', el), box = put('input', '', field), end = put('div', 'cv-end', el)
+    el.setAttribute('role', 'dialog'); el.tabIndex = -1; oops.setAttribute('role', 'alert'); box.type = 'text'; box.maxLength = 2000; box.autocomplete = 'off'
+    const go = press(field, 'go', undefined, () => send()); go.append(icon('up')); go.setAttribute('aria-label', 'Send')
+    card = { el, head, body, oops, field, box, go, end, t, part, k: t?.id ?? 'new ' + keyOf(part), slot: null, drawn: null, whole: false }
+    box.value = text ?? drafts.get(card.k) ?? ''; go.disabled = !box.value.trim()
+    fill(); root.append(el)
+    const at = t?.wish ? spot(t) : part && o.find(part), r = at?.getBoundingClientRect()
+    if (r && (r.bottom < 40 || r.top > innerHeight - 40)) at.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    draw(); if (!t?.wish) o.opened?.(t?.id ?? null, part); o.mount(); o.follow(700)
+    if (focus && !(t && matchMedia('(pointer: coarse)').matches)) (t && !isOpen(t) ? el : box).focus({ preventScroll: true })
+  }
+  const shut = (focus) => {
+    if (!card) return
+    const { el, k, part, box, t } = card
+    if (t?.wish) { put_by.add(t.id); el.remove(); card = null; draw(); if (focus) pins.get(kOf(t))?.el.focus({ preventScroll: true }); return }
+    if (box.value.trim()) drafts.set(k, box.value); else drafts.delete(k)
+    el.remove(); card = null; o.opened?.(null, null); draw()
+    if (focus) pins.get(keyOf(part))?.el.focus({ preventScroll: true })
+  }
+  const send = async () => {
+    const c = card, text = c?.box.value.trim()
+    if (!text || sending) return
+    sending = c.go.disabled = c.box.readOnly = true; c.oops.textContent = ''
+    try {
+      // What is typed under a question of the agent's is the answer, for whom it is to answer.
+      const answers = o.ask && c.t?.state === 'asking'
+      if (answers) await o.move('pick', c.t, text); else await o.say(c.t, c.part, text)
+      c.box.value = ''; drafts.delete(c.k); o.typed?.(c.t, c.part, '')
+    } catch (e) { c.oops.textContent = e.message; c.go.disabled = false } finally { sending = c.box.readOnly = false; if (card === c) c.box.focus({ preventScroll: true }); o.follow() }
+  }
+
+  // ---- All of them: what is open, then what is done and what came of it.
+  const hide = (focus) => { if (list) { list.remove(); list = null; o.listed?.(false); if (focus) chat?.firstChild.focus({ preventScroll: true }) } }
+  const lists = () => {
+    const was = list, y = was?.scrollTop
+    was?.remove()
+    list = put('div', 'cv cv-card cv-list' + (was ? ' was' : ''), root); list.tabIndex = -1; list.setAttribute('role', 'dialog'); list.setAttribute('aria-label', 'Conversations on this page')
+    for (const [name, of] of [['Open', told().filter(isOpen)], ['Done', told().filter((t) => !isOpen(t))]]) {
+      if (!of.length) continue
+      put('div', 'l', list, name)
+      for (const t of of.sort((a, b) => (b.at ?? last(b)?.at ?? '').localeCompare(a.at ?? last(a)?.at ?? ''))) {
+        const row = press(list, 'row', undefined, () => show(t)), m = t.messages[0], by = t.messages.findLast((x) => x.from === 'agent')
+        row.append(face(m, t)); const d = put('span', '', row)
+        put('span', '', d, m.text.replace(/\s+/g, ' '))
+        const came = isOpen(t) ? (t.state === 'working' ? `${t.agent} is on it` : `${t.messages.length} ${t.messages.length === 1 ? 'message' : 'messages'}`) : t.changed || (by && t.changed === undefined) ? `${by?.name ?? 'Somebody'}: ${by?.text ?? 'changed it'}` : `${t.messages.length} ${t.messages.length === 1 ? 'message' : 'messages'}`
+        put('span', '', d, `${short(title(t.part), 24)} · ${came} · ${when(t.at ?? last(t)?.at)}`)
+        if (!isOpen(t)) row.append(icon('check', 15))
+      }
+    }
+    if (!told().length) put('div', 'l', list, 'Nobody has written here yet')
+    if (was) list.scrollTop = y; else list.focus({ preventScroll: true })
+    list.dataset.is = JSON.stringify(talks)
+  }
+  const toggle = (on = !list) => { if (!on) return hide(true); if (list) return; shut(); lists(); o.listed?.(true); o.mount(); o.follow() }
+  let chat = null
+  const bubble = () => {
+    if (!o.bubble) return
+    if (!told().length) { chat?.remove(); chat = null; return }
+    if (!chat) { chat = put('div', 'cv cv-chat', root); const b = press(chat, '', undefined, () => toggle()); b.append(icon('chat', 18)) }
+    chat.querySelector('i')?.remove()
+    const n = told().filter(isOpen).length
+    if (n) put('i', '', chat, String(n))
+    chat.firstChild.setAttribute('aria-label', `Conversations on this page${n ? `, ${n} open` : ''}`)
+  }
+
+  const draw = () => {
+    const by = new Map()
+    for (const t of talks) if (isOpen(t) && t.messages.length && (!by.has(kOf(t)) || (last(t).at > last(by.get(kOf(t))).at))) by.set(kOf(t), t)
+    if (card) by.delete(card.t ? kOf(card.t) : keyOf(card.part))
+    for (const g of [...pins.values()]) if (!by.has(g.k)) drop(g)
+    for (const [k, t] of by) { const was = pins.get(k); if (was?.is !== JSON.stringify([t, isNew(t)])) { const held = was && root.activeElement === was.el; pin(k, t, was); if (held) pins.get(k).el.focus({ preventScroll: true }) } }
+    bubble()
+  }
+  const set = (all) => {
+    talks = all
+    if (first) for (const t of talks) if (!seen.has(t.id) && o.calm) seen.set(t.id, t.messages.length)
+    if (card) {
+      // What was just begun here is this one from now on.
+      const t = card.t ? talks.find((x) => x.id === card.t.id) : talks.find((x) => !x.wish && isOpen(x) && keyOf(x.part) === keyOf(card.part) && x.messages.some((m) => m.me))
+      if (card.t && !t) shut()
+      else if (t && card.is !== JSON.stringify(t)) { card.t = t; if (card.k !== t.id) { drafts.delete(card.k); card.k = t.id; o.opened?.(t.id, t.part) } fill() }
+    }
+    if (list && list.dataset.is !== JSON.stringify(talks)) lists()
+    // One that just came is asked at once, when its row is in sight and nothing else is being done.
+    if (o.ask && !card && !list && !o.held?.()) {
+      const t = talks.find((t) => { if (!t.wish || t.wish.busy || put_by.has(t.id)) return false; const r = spot(t)?.getBoundingClientRect(); return r && r.width && r.top > 0 && r.bottom < innerHeight })
+      if (t) { show(t, t.part, undefined, false); jumped = Date.now(); heard.textContent = `${t.wish.title} ${t.wish.about}` }
+    }
+    draw(); first = false
+    if (talks.length || card) o.mount()
+    o.follow()
+  }
+  /** Where everything goes. `end`: the window's height that is free. */
+  const lay = (end = innerHeight) => {
+    const taken = [], rectOf = (x) => { const r = (x.t ? spot(x.t) : x.part && o.find(x.part))?.getBoundingClientRect(); return r && r.width ? r : null }
+    let loose = 0
+    for (const g of pins.values()) {
+      const r = rectOf(g), w = g.el.offsetWidth, h = g.el.offsetHeight
+      if (g.ring) { g.ring.style.display = r ? '' : 'none'; if (r) Object.assign(g.ring.style, { left: r.left - 6 + 'px', top: r.top - 6 + 'px', width: r.width + 12 + 'px', height: r.height + 12 + 'px' }) }
+      // Above the corner, clear of what the part says.
+      let x = r ? Math.min(Math.max(8, r.right + 12 - w), innerWidth - w - 8) : innerWidth - w - 12, y = r ? r.top - h - 2 : 12 + (h + 6) * loose++
+      if (r && y < 8 && r.bottom > 50) y = 8
+      // In its own row, never between two: beside it where there is room, else low in its right end.
+      if (r && g.t.wish) { const out = innerWidth - r.right > w + 16; x = out ? r.right + 8 : Math.max(8, r.right - w - 4); y = out || r.height < 52 ? r.top + (r.height - h) / 2 : r.bottom - h - 5 }
+      for (let t; (t = taken.find((t) => x < t.x + t.w + 4 && t.x < x + w + 4 && Math.abs(t.y - y) < h + 4));) y = t.y + h + 4
+      taken.push({ x, y, w })
+      g.el.style.left = x + 'px'; g.el.style.top = y + 'px'
+    }
+    if (chat) chat.style.bottom = innerHeight - end + 16 + 'px'
+    const sheet = innerWidth <= 520
+    if (card) {
+      const { el } = card, r = rectOf(card), top = card.body.scrollTop, low = card.body.scrollHeight - top - card.body.clientHeight < 30
+      el.style.maxHeight = sheet ? '75vh' : ''
+      const below = r ? end - r.bottom - 26 : 0, above = r ? r.top - 26 : 0, most = Math.min(520, end - 24)
+      const need = Math.min(el.offsetHeight + card.body.scrollHeight - card.body.clientHeight, most)
+      // It keeps the side it opened on, while there is room for it there.
+      if (card.up === undefined || (card.up ? above : below) < 200) card.up = !!r && below < need && above > below
+      const up = card.up
+      if (!sheet) el.style.maxHeight = Math.max(200, Math.min(most, r ? Math.max(up ? above : below, 200) : most)) + 'px'
+      const w = el.offsetWidth, h = el.offsetHeight
+      // Measured at its full height, it forgot how far it was scrolled. The newest stays in sight when there is less room.
+      card.body.scrollTop = low ? card.body.scrollHeight : top
+      const x = r ? Math.min(Math.max(12, r.width > w ? r.right + 6 - w : r.left - 6), innerWidth - w - 12) : innerWidth - w - 16
+      const y = r ? (up ? Math.max(12, r.top - 14 - h) : Math.min(Math.max(12, r.bottom + 14), Math.max(12, end - h - 12))) : o.bubble ? end - h - 66 : 12
+      el.classList.toggle('up', up)
+      // In the app a page could move its part under a press that was meant for something else.
+      // Measured from where it last stood still, so slowly counts too.
+      if (o.sure && (card.x === undefined || Math.hypot(x - card.x, y - card.y) > 1)) { jumped = Date.now(); card.x = x; card.y = y }
+      if (!sheet) { el.style.left = x + 'px'; el.style.top = y + 'px' }
+    }
+    if (list && !sheet) { list.style.left = innerWidth - list.offsetWidth - 16 + 'px'; list.style.top = (o.bubble ? Math.max(12, end - list.offsetHeight - 66) : 10) + 'px' }
+    return card ? rectOf(card) : null
+  }
+  /** What is typed here, heard by the window before the page. True when it was for this. */
+  const typed = () => { if (!card) return; card.go.disabled = sending || !card.box.value.trim(); card.oops.textContent = ''; o.typed?.(card.t, card.part, card.box.value) }
+  const keyed = (e) => {
+    const el = root.activeElement
+    if (e.key === 'Enter' && card && el === card.box) { e.preventDefault(); if (!o.sure || o.sure()) send(); return true }
+    const g = [...pins.values()].find((g) => g.el === el)
+    if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!o.sure || o.sure()) show(g.t); return true }
+    if (e.key === 'Escape' && (card || list)) { e.preventDefault(); if (list) hide(true); else if (!sending) shut(true); return true }
+    return false
+  }
+  return {
+    set, lay, typed, keyed, toggle, shut, hide,
+    /** Write about a part: in the conversation it has, or a new one. */
+    write: (part, text) => { const t = talks.find((x) => !x.wish && isOpen(x) && keyOf(x.part) === keyOf(part)); show(t ?? null, t?.part ?? part, text) },
+    open: (id, text, focus) => { const t = talks.find((x) => x.id === id); if (t) show(t, t.part, text, focus); return !!t },
+    get at() { return card ? { id: card.t?.id ?? null, part: card.part, text: card.box.value } : null },
+    get any() { return !!card || !!list || pins.size > 0 || !!chat },
+    get busy() { return sending || !!card?.box.value.trim() },
+  }
+}

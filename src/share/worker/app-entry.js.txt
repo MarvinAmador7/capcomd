@@ -1,0 +1,9 @@
+import './capcomd-shim.js'
+import { env } from 'cloudflare:workers'
+import app from './server.js'
+// It says which version it is: the page that asks may have moved on already.
+export default { async fetch(request) {
+  const r = await app.fetch(request), headers = new Headers(r.headers)
+  headers.set('x-version', env.VERSION)
+  return new Response(r.body, { status: r.status, headers })
+} }

@@ -69,4 +69,10 @@ describe("Run.title on the API", () => {
 		const run = await src.createRun({ goal: "please fix the flaky login test" });
 		expect(run).toMatchObject({ title: "Fix the flaky login test", titleSource: "goal" });
 	});
+
+	test("a picked skill is a word in the name, and a path stays a path", () => {
+		const goal = "/pay-rules for /tmp/limes";
+		expect(runTitle({ label: goal, goal, skills: ["pay-rules"] }).title).toBe("pay-rules for /tmp/limes");
+		expect(runTitle({ label: goal, goal }).title).toBe(goal);
+	});
 });

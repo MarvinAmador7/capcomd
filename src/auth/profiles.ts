@@ -28,6 +28,8 @@ export interface AuthProfile {
   carriedAt?: string;
   verifiedAt?: string;
   verified?: boolean;
+  /** Another capcomd made it on this account and this one uses it: logging out here only forgets it here. */
+  shared?: true;
 }
 export type AuthLedger = Partial<Record<ProfileAgent, AuthProfile>>;
 

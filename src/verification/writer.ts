@@ -11,12 +11,14 @@ export interface WriterContext {
 	vfyId: string | null;
 	/** `kind` decides the record's origin and is not stored. `exhibit`: something an agent added (origin `agent`). */
 	verifier: { name: string; version: string; kind: VerifierKind | "exhibit" };
+	/** The agent that adds an exhibit, from its token. */
+	agentId?: string;
 	subject: Evidence["subject"];
 	environment: Evidence["environment"];
 	/** The clock (ms); a record's `startedAt` is the time it is written less its `durationMs`. */
 	now?: () => number;
 }
-export type EvidenceDraft = Omit<Evidence, "evidenceId" | "seal" | "runId" | "vfyId" | "verifier" | "origin" | "subject" | "environment" | "startedAt">;
+export type EvidenceDraft = Omit<Evidence, "evidenceId" | "seal" | "runId" | "vfyId" | "verifier" | "origin" | "agentId" | "subject" | "environment" | "startedAt">;
 export interface KernelEvidenceWriter {
 	/** Stores an artifact. Refused (`verification_full`, `run_full`) once the verification's or the run's artifacts reach their bound. */
 	artifact(name: string, data: Uint8Array | string, mediaType: string): Promise<ArtifactRef>;
@@ -62,7 +64,7 @@ export function evidenceWriter(store: EvidenceStore, ctx: WriterContext): Kernel
 		async record(e) {
 			const startedAt = new Date((ctx.now?.() ?? Date.now()) - (Number.isFinite(e.durationMs) ? e.durationMs : 0)).toISOString();
 			const fingerprint = e.fingerprint ?? (e.recipe ? fingerprintOf({ subject: ctx.subject, recipe: e.recipe, verifier, environment: ctx.environment }) : null);
-			const stored = store.putRecord({ ...e, fingerprint, runId: ctx.runId, vfyId: ctx.vfyId, verifier, origin, subject: ctx.subject, environment: ctx.environment, startedAt });
+			const stored = store.putRecord({ ...e, fingerprint, runId: ctx.runId, vfyId: ctx.vfyId, verifier, origin, ...(ctx.agentId ? { agentId: ctx.agentId } : {}), subject: ctx.subject, environment: ctx.environment, startedAt });
 			for (const a of stored.artifacts) pending.delete(a.digest);
 			return stored.evidenceId;
 		},

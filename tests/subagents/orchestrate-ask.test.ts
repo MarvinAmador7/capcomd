@@ -145,6 +145,18 @@ test("the old rule stands: an orchestrate agent that asked, was answered and spa
   expect(await runStates(run)).toContain("run.failed");
 }, 180_000);
 
+test("the run's planner that only replied to the user is not failed: it talked, and their next message continues it", async () => {
+  const run = await newRun();
+  // The key makes it the run's planner (plannerOf), who the user talks to.
+  const planner = (await cj(["spawn", run, "--profile", "planner", "--task", "[nochange] hi", "--key", "planner"])).j?.agentId as string;
+  const first = await awaitOne(run, planner);
+  expect(first).toMatchObject({ status: "done", result: { talked: true } });
+  expect(first.result.errorKind).toBeUndefined();
+  expect((await events(run)).filter((e) => e.type === "AGENT_FAILED")).toEqual([]);
+  await cj(["send", run, planner, "[nochange] and how are you?", "--key", "more"]);
+  expect(await until(run, planner, (x) => x.epoch === 2 && ["done", "failed"].includes(x.status))).toMatchObject({ status: "done", result: { talked: true } });
+}, 180_000);
+
 test("a worker that asks is unchanged; an orchestrate agent that never asked and spawned nothing still fails", async () => {
   const run = await newRun();
   const worker = (await cj(["spawn", run, "--profile", "worker", "--task", "[ask] ship the limiter", "--key", "w"])).j?.agentId as string;

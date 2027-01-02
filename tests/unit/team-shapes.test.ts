@@ -4,9 +4,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { LEAD_DESCRIPTION, PLANNER_DESCRIPTION, planProject, testTools, writeProject } from "../../src/config/project-setup";
+import { LEAD_DESCRIPTION, PLANNER_DESCRIPTION, planProject, writeProject } from "../../src/config/project-setup";
 import { setupProfiles } from "../helpers/setup-profiles";
-import { abilityText, leadText, readProfiles, validateFile, widenings, type AgentsFile } from "../../src/profiles";
+import { abilityText, allowedList, namedTools, readOnlyTools, leadText, readProfiles, validateFile, widenings, type AgentsFile } from "../../src/profiles";
 import { applyGrant, childLimits, rootLimits } from "../../src/primitives/policy";
 import { placeCapacity, teamShapeHint } from "../../src/providers/capacity";
 import { INSTRUCTIONS } from "../../src/mcp/server";
@@ -50,26 +50,24 @@ describe("the profiles setup writes", () => {
     expect(set.default).toBeUndefined();
   });
 
-  test("the reviewer may run the check's commands and the package manager's test runner", () => {
-    const bun = mkdtempSync(join(tmpdir(), "capcomd-ts-"));
-    writeFileSync(join(bun, "bun.lock"), "");
-    expect(testTools("bun run test", bun)).toEqual(["Bash(bun run:*)", "Bash(bun test:*)"]);
-    expect(testTools("CI=1 bun run typecheck && bun test", bun)).toEqual(["Bash(bun run:*)", "Bash(bun test:*)"]);
-    const pnpm = mkdtempSync(join(tmpdir(), "capcomd-ts-"));
-    writeFileSync(join(pnpm, "pnpm-lock.yaml"), "");
-    expect(testTools("pnpm run check", pnpm)).toEqual(["Bash(pnpm run:*)", "Bash(pnpm test:*)"]);
-    const npm = mkdtempSync(join(tmpdir(), "capcomd-ts-"));
-    writeFileSync(join(npm, "package.json"), "{}");
-    expect(testTools("npm test", npm)).toEqual(["Bash(npm test:*)", "Bash(npm run:*)"]);
-    // A new repository: no lockfile yet, the check's own package manager.
-    const empty = mkdtempSync(join(tmpdir(), "capcomd-ts-"));
-    expect(testTools("bun test", empty)).toEqual(["Bash(bun test:*)", "Bash(bun run:*)"]);
-    expect(testTools("", empty)).toEqual([]);
-    writeFileSync(join(empty, "Cargo.toml"), "");
-    expect(testTools("make check", empty)).toEqual(["Bash(make check:*)", "Bash(cargo test:*)"]);
-    const rev = setupProfiles(answers(bun)).specs.reviewer as any;
-    expect(rev.allowedTools).toEqual(expect.arrayContaining(["Read", "Bash(git diff:*)", "Bash(bun run:*)", "Bash(bun test:*)"]));
-    expect(rev.allowedTools.some((t: string) => /^(Edit|Write)/.test(t))).toBe(false);
+  test("the reviewer starts with every tool but the edit ones", () => {
+    const rev = setupProfiles(answers(mkdtempSync(join(tmpdir(), "capcomd-ts-")))).specs.reviewer as any;
+    expect(rev.allowedTools).toBeUndefined();
+    expect(rev.disallowedTools).toEqual(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+    expect(abilityText(rev)).toContain("read-only");
+  });
+
+  test("patterns in tool lists: * is every tool, a name's pattern the tools it names; a narrower list isn't a widening", () => {
+    expect(allowedList(["Read", "*"])).toBeUndefined();
+    expect(allowedList(["Web*", "Read", "Bash(git *)", "mcp__docs__*"])).toEqual(["WebFetch", "WebSearch", "Read", "Bash(git *)", "mcp__docs__*"]);
+    expect(allowedList(["Nope*"])).toEqual(["Nope*"]);
+    expect(namedTools(["*Edit"])).toEqual(["Edit", "MultiEdit", "NotebookEdit"]);
+    expect([readOnlyTools(["*"]), readOnlyTools(["Ba*"]), readOnlyTools(["Web*", "Read"])]).toEqual([false, false, true]);
+    const w = (a: string[] | undefined, b: string[] | undefined) => widenings({ provider: "claude", allowedTools: a } as never, { provider: "claude", allowedTools: b } as never);
+    expect(w(["*"], ["Read"])).toEqual([]);
+    expect(w(["Web*"], ["WebFetch"])).toEqual([]);
+    expect(w(["WebFetch"], ["Web*"])).toHaveLength(1);
+    expect(w(["Read"], ["*"])).toHaveLength(1);
   });
 
   test("what each profile can do, in plain words", () => {

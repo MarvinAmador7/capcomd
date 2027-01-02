@@ -134,6 +134,7 @@ export async function pinPolicy(runId: string, policy: Policy, from: Omit<Pinned
 
 /** The policy run `runId` was started with; the built-in default for a run that pinned none (one from before the pin). */
 export async function runPolicy(runId: string): Promise<Policy> {
+	await (await import("../primitives/run-setup")).runSetupDone(runId);
 	const pin = await pinned(runId);
 	return pin ? Policy.parse(pin.policy) : DEFAULT_POLICY;
 }

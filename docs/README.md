@@ -11,6 +11,7 @@ Start with the [installation and demo](../README.md#quickstart). If you already 
 | Choose a place, check permissions or sign in | [Execution environments](providers.md) · [boxd](boxd.md) |
 | Configure a team, skills, delegation limits or memory | [Agent profiles](agents.md) |
 | Work on several branches on one machine | [Worktrees](worktrees.md) |
+| Let agents use a key without seeing it | [The vault](vault.md) |
 | Choose a worker, flat team or feature leads | [Team patterns](patterns.md) |
 | Coordinate a run from another agent | [Driver guide](driver.md) · [MCP and CLI integration](integration-agents.md) |
 | Ask for an input, delegate review or repair one result | [Task contracts](task-contracts.md) |

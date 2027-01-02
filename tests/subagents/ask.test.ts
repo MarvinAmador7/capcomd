@@ -35,6 +35,7 @@ beforeAll(async () => {
   const agentsFile = join(dir, "agents.json");
   writeFileSync(agentsFile, JSON.stringify({ schema: "capcomd.agents/v1", agents: {
     lead: { provider: "claude", auth: "apikey", maxTurns: 40, children: { allowSpawn: true, maxDepth: 2, maxChildren: 2, allowedChildProfiles: ["lead", "worker"] } },
+    conductor: { provider: "claude", auth: "apikey", toolMode: "orchestrate", children: { allowSpawn: true, maxChildren: 3, maxDepth: 1, allowedChildProfiles: ["worker"] } },
     worker: { provider: "claude", auth: "apikey", maxTurns: 20 },
   } }));
   env = {
@@ -116,8 +117,11 @@ test("a root agent asks and stops: the question is the user's approval; a plain 
   const approvalId = approvalIdFor(run, asked.asked);
   const pending = await rivetSource().approvals(run);
   expect(pending).toEqual([expect.objectContaining({ approvalId, kind: "question", question: "Ship the limiter at 100 or 500 req/min?", requestedBy: { agentId: id, runId: run },
-    subject: expect.objectContaining({ questionId: asked.asked, to: null, why: "The docs set the free tier at 100.", holds: "write tests",
-      options: [{ label: "100 req/min", recommended: true }, { label: "500 req/min", recommended: false }] }) })]);
+    subject: expect.objectContaining({ questionId: asked.asked, to: null, why: "The docs set the free tier at 100.", holds: "write tests", sources: [{ name: "../limits.txt:2", attachment: expect.stringMatching(/^att-/) }],
+      options: [{ label: "100 req/min", recommended: true, leads: "Matches the docs" }, { label: "500 req/min", recommended: false }] }) })]);
+  // The lines it decided from are kept, and only those.
+  const source = await api(`/v1/runs/${run}/attachments/${(pending[0]!.subject as any).sources[0].attachment}/content`);
+  expect([source.status, await source.text()]).toEqual([200, "limit: 100"]);
   const shown = (await rivetSource().agents(run))!.find((x: any) => x.id === id) as any;
   expect(shown.asked).toMatchObject({ questionId: asked.asked, approvalId, to: null, recommend: "100 req/min" });
   const lc = lifecycleEvents(run, await events(run) as any);
@@ -215,12 +219,27 @@ const tree = async (run: string) => {
 };
 const ASK = { question: "Which limit?", recommend: "100 req/min", options: ["500 req/min", "100 req/min"], why: "the docs", holds: "tests" };
 
+test("the vault: a worker asks and lists; a command with a key is only for who may run commands", async () => {
+  const run = await newRun();
+  const { W } = await tree(run);
+  const lead = (await (await O()).spawnAgent({ runId: run, task: "[steady] plan", key: "conductor", profile: "conductor", start: false })).agentId;
+  const asked = await rpc(run, W, "vault", { action: "ask", name: "Resend", sites: ["api.resend.com"], does: "Sends email", why: "to send the welcome emails" });
+  expect(asked).toMatchObject({ ok: true });
+  expect((await rpc(run, W, "vault", { action: "list" })).ok).toBe(true);
+  expect((await rpc(run, W, "vault", { action: "run", name: "resend" }, ["vault"])).error.message).toMatch(/may not run commands/);
+  expect((await rpc(run, lead, "vault", { action: "run", name: "resend" })).error.message).toMatch(/may not run commands/);
+  // Who may run commands gets as far as the key itself.
+  expect((await rpc(run, W, "vault", { action: "run", name: "resend" })).error.message).not.toMatch(/may not run commands/);
+}, 60_000);
+
 test("one open question per agent; what it may answer; a person's answer wins; a child's message isn't its parent's answer", async () => {
   const run = await newRun();
   const s = await scope(run);
   const { P, L, W } = await tree(run);
   // A question needs its recommendation; a worker's token has ask, not answer.
   expect((await rpc(run, W, "ask", { question: "Which?" })).error.message).toMatch(/recommend/);
+  // Whoever answers hasn't read its work: a question without what it found is refused.
+  expect((await rpc(run, W, "ask", { question: "Which?", recommend: "a" })).error.message).toMatch(/ask needs --why/);
   const asked = await rpc(run, W, "ask", ASK);
   expect(asked).toMatchObject({ ok: true, result: { to: L, state: "open" } });
   const qid = asked.result.asked;
@@ -247,7 +266,7 @@ test("one open question per agent; what it may answer; a person's answer wins; a
   expect((await rpc(run, L, "answer", { question: qid, answer: "100 req/min" })).error.code).toBe("conflict");
   expect((await s.getAgent({ agentId: W }))!.asked).toBeNull();
   // L asks P; a message from L's own child W to L is just a message, not its answer.
-  const lq = (await rpc(run, L, "ask", { question: "Merge now?", recommend: "yes" })).result.asked;
+  const lq = (await rpc(run, L, "ask", { question: "Merge now?", recommend: "yes", why: "Every check passed." })).result.asked;
   await s.sendMessage({ to: L, from: W, body: "done with my part" });
   expect((await s.getQuestion({ questionId: lq }))!.state).toBe("open");
   await s.sendMessage({ to: L, from: P, body: "yes, merge it" });
@@ -393,7 +412,7 @@ test("the thread is the record: a fresh client reads each question and what beca
   expect(atP).toMatchObject({ rev: 3, question: { state: "answered", answer: "100 req/min", by: "client:desk", replaces: P } });
   expect((await read(L))[0]).toMatchObject({ rev: 4, question: { state: "answered", by: "client:desk" } });
   // Passed all the way up to the user: the root's thread (P's, the one the user reads) has it, asked of nobody now.
-  const q2 = (await rpc(run, W, "ask", { question: "Second?", recommend: "a" })).result.asked;
+  const q2 = (await rpc(run, W, "ask", { question: "Second?", recommend: "a", why: "It is simpler." })).result.asked;
   expect(await rpc(run, L, "answer", { question: q2, up: true })).toMatchObject({ ok: true });
   expect(await rpc(run, P, "answer", { question: q2, up: true })).toMatchObject({ ok: true });
   const of = async (agent: string, q: string) => (await read(agent)).filter((i: any) => i.question.questionId === q);
@@ -402,7 +421,7 @@ test("the thread is the record: a fresh client reads each question and what beca
   await s.answerQuestion({ questionId: q2, by: "client:desk", recommended: true });
   expect(await of(P, q2)).toMatchObject([{ question: { state: "answered", by: "client:desk", answer: "a" } }]);
   // L asks P, then L is cancelled: its question reads as withdrawn, not gone, in its thread and in P's.
-  const lq = (await rpc(run, L, "ask", { question: "Merge now?", recommend: "yes" })).result.asked;
+  const lq = (await rpc(run, L, "ask", { question: "Merge now?", recommend: "yes", why: "Every check passed." })).result.asked;
   await (await O()).cancelAgents(run, L, "test");
   const [w] = await of(L, lq);
   expect(w).toMatchObject({ id: `itm-${L}-question-${lq}`, rev: 2, text: "Asked: Merge now? · withdrawn: its agent was cancelled",

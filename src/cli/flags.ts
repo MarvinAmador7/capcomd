@@ -48,6 +48,7 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   parent: { type: "string" },
   key: { type: "string" },
   contract: { type: "string" },
+  owns: { type: "string" },
   reason: { type: "string" },
   label: { type: "string" },
   goal: { type: "string" },
@@ -139,6 +140,10 @@ export const FLAGS: NonNullable<ParseArgsConfig["options"]> = {
   "planner-provider": { type: "string" },
   "planner-effort": { type: "string" },
   "planner-model": { type: "string" },
+  fork: { type: "string" },
+  tag: { type: "string", multiple: true },
+  // capcomd run --file PATH, capcomd send --file PATH (capability files)
+  file: { type: "string", multiple: true },
   after: { type: "string", multiple: true },
   skill: { type: "string", multiple: true },
   all: { type: "boolean" },

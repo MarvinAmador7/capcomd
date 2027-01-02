@@ -13,21 +13,17 @@ import { readTokenFile, removeTokenFile, writeTokenFile } from "./token.ts";
 export type Log = (s: string) => void;
 export const stderrLog: Log = (s) => console.error(`[e2e:desktop] ${s}`);
 
-/**
- * The .app SKELETON the test bundle is made from (Info.plist, icon, resources): E2E_APP, else the installed app. The
- * installed app is only READ (copied); it is never launched, and its own executable (beta.1: reads the Keychain) is not
- * used: see `defaultExecutable`.
- */
+/** Always copy a checkout build. */
 export function defaultApp(env: NodeJS.ProcessEnv = process.env): string {
-  return resolve(env.E2E_APP ?? "/Applications/capcomd.app");
+  return resolve(env.E2E_APP ?? join(APP_PKG, "..", "build", "capcomd.app"));
 }
 
 /**
- * The executable that goes into the bundle: E2E_EXE, else this checkout's SwiftPM debug build. It must be a build with
+ * The executable that goes into the bundle: E2E_EXE, else this checkout's Cargo debug build. It must be a build with
  * PR #329 (the `-capcomd.tokenPath` override): `up` and `swap` refuse one that is not.
  */
 export function defaultExecutable(env: NodeJS.ProcessEnv = process.env): string {
-  return resolve(env.E2E_EXE ?? join(APP_PKG, ".build", "debug", "CapcomdApp"));
+  return resolve(env.E2E_EXE ?? join(APP_PKG, "target", "debug", "CapcomdApp"));
 }
 
 /** Is the session up (daemon alive and answering)? */
@@ -54,7 +50,7 @@ export async function up(log: Log = stderrLog, dir = SESSION_DIR): Promise<State
     const appSource = defaultApp();
     if (!existsSync(appSource)) throw new Error(`no app skeleton at ${appSource}: set E2E_APP to a .app (its Info.plist and resources are used)`);
     const exe = defaultExecutable();
-    if (!existsSync(exe)) throw new Error(`no executable at ${exe}: set E2E_EXE to a SwiftPM debug build with PR #329 (apps/menubar/app/.build/debug/CapcomdApp)`);
+    if (!existsSync(exe)) throw new Error(`no executable at ${exe}: set E2E_EXE to a Cargo debug build with PR #329 (apps/menubar/rune/target/debug/CapcomdApp)`);
     mkdirSync(p.dir, { recursive: true, mode: 0o700 });
     let pid = 0;
     let clientId = "";
@@ -131,6 +127,7 @@ export async function reset(dir = SESSION_DIR, log: Log = stderrLog): Promise<vo
   const s = await isUp(dir);
   if (!s) throw new Error("no session: run `bun run e2e:desktop up` first");
   stopCopy(s.bundlePath);
+  rmSync(join(dir, "desktop.json"), { force: true });
   resetFixtures(dir);
   const token = readTokenFile(s.tokenPath);
   let runs = 0;

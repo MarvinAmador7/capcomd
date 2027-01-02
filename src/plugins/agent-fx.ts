@@ -2,6 +2,7 @@
 // the `fx` agent seam. fx runs as `fx acp`, its Agent Client Protocol server, behind a small bridge (fx-bridge.mjs, run
 // by node next to the agent) that speaks ACP to it and prints what happens as JSON lines: this provider's stream. The
 // streams in tests/agents/fixtures/fx were recorded from fx 0.0.16 itself (a scripted model server, no real model).
+import { fxQuestions } from "../../packages/agent-thread/src/ask";
 import { definePlugin } from "../../packages/plugin/src/context";
 import type { AgentEvent, AgentProvider, AgentRunState } from "../../packages/plugin/src/seams";
 import { agentManifest, classifyAgentError, ORCHESTRATE_DENIED_COMMANDS, ORCHESTRATE_READ_COMMANDS, ORCHESTRATE_READ_EXACT, parseJson, toolCall } from "./agent-common";
@@ -77,6 +78,7 @@ export function fxOrchestrateRules(denyCommands: readonly string[]): Record<stri
   for (const c of ["git fetch *--upload-pack*", "git grep *-O*", "git grep *--open-files-in-pager*", "git * --output*", "git *--output=*"]) bash[c] = "deny";
   return {
     "*": "ask",
+    ask_user_question: "allow",
     read: "allow", glob: "allow", grep: "allow", skill: "allow", read_tool_result: "allow", capability_search: "allow", mcp_select_tool: "allow",
     "mcp_capcomd_*": "allow",
     edit: "deny", subagent: "deny", install_skill: "deny",
@@ -147,7 +149,12 @@ export const fx: AgentProvider = {
       ...(ctx.cfg.model ? { model: ctx.cfg.model } : { defaultModels: { [FX_DEFAULT_MODEL_PROVIDER]: FX_DEFAULT_MODEL } }), ...(ctx.cfg.effort ? { effort: ctx.cfg.effort } : {}),
       // On a plan login, the fx provider it signed in to (the prelude's CAPCOMD_FX_PROVIDER); else the AI Gateway's.
       ...(ctx.cfg.credentialMode === "subscription" ? {} : { provider: "gateway" }),
-      permission: policy ? { mode: "ask", rules: fxOrchestrateRules(ctx.cfg.denyCommands!) } : { mode: "full-access" },
+      // On This Mac the user's own setting holds (cfg.host: agents keep to their own permissions): fx decides what is safe,
+      // and what it would ask about is refused.
+      permission: policy ? { mode: "ask", rules: fxOrchestrateRules(ctx.cfg.denyCommands!) } : { mode: ctx.onHost && ctx.cfg.host ? "auto" : "full-access" },
+      // The user's fx settings and shell profile are theirs: fx gets a folder of its own (its login is in the system's
+      // keychain, or linked).
+      ...(ctx.onHost ? { ownHome: `${ctx.dir}/fx-home` } : {}),
       logFile: `${ctx.dir}/fx-acp.log`,
       // The context bundles its brief cites (ADR-025 §6.2) are beside the checkout, outside fx's workspace.
       addDirs: [`${workdir}/context`],
@@ -176,6 +183,11 @@ export const fx: AgentProvider = {
         if (raw.role === "thought") { ev.type = "thinking"; break; }
         if (typeof raw.text === "string" && raw.text.trim()) ev.text = raw.text.slice(0, 500);
         break;
+      case "ask": {
+        const questions = fxQuestions(raw.input);
+        if (questions.length) ev.ask = { id: String(raw.toolCallId ?? state.events), questions };
+        break;
+      }
       case "notice":
         if (typeof raw.text === "string") ev.text = raw.text.slice(0, 500);
         break;

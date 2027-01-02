@@ -11,7 +11,7 @@
 // Every subcommand supports --json (schema "capcomd.cli/v1" envelope) so an orchestrator (e.g. Hermes)
 // can define and pick harness agent specs programmatically.
 import { existsSync } from "node:fs";
-import { addProfileFile, agentsEntryOf, migrateProfiles, profileLayers, AGENTS_JSON_SCHEMA, AGENTS_SCHEMA, AgentConfigError, agentsFilePath, editProfile, lifecyclePlugins, notApplied, onlyInProfileFile, parseSetPairs, PROFILE_JSON_SCHEMA, profileFacts, profileRows, profileValues, ProfileWriteError, readAgentsFile, projectPersonaTrust, projectSkillTrust, readProfiles, removeProfile, sharedSource, skillRows, trustProfile, untrustedPersona, untrustedSandbox, projectMachineTrust, validateSpec, writeAgentsFile, type AgentSpec, type AgentsFile, type AppliedFile, type ProfileEdit, type ProfileSet, type ResolvedProfile, type SeamCheck } from "../../profiles";
+import { approvePrompt, soulView, addProfileFile, agentsEntryOf, migrateProfiles, profileLayers, AGENTS_JSON_SCHEMA, AGENTS_SCHEMA, AgentConfigError, agentsFilePath, editProfile, lifecyclePlugins, notApplied, onlyInProfileFile, parseSetPairs, PROFILE_JSON_SCHEMA, profileFacts, profileRows, profileValues, ProfileWriteError, readAgentsFile, projectPersonaTrust, projectSkillTrust, readProfiles, removeProfile, sharedSource, skillRows, trustProfile, untrustedPersona, untrustedSandbox, projectMachineTrust, validateSpec, writeAgentsFile, type AgentSpec, type AgentsFile, type AppliedFile, type ProfileEdit, type ProfileSet, type ResolvedProfile, type SeamCheck } from "../../profiles";
 import { loadAgentConfig } from "../../agents/config";
 import { profileFor } from "../../auth/profiles";
 import { agentSeam, kindOf } from "../../plugins/agents";
@@ -429,7 +429,9 @@ async function trustCommand(args: string[], values: Record<string, any>, cmd: st
   const persona = projectPersonaTrust(r.persona), personaTodo = persona && persona.trust !== "trusted" ? persona : null;
   const machine = machineOf(r), machineTodo = machine.filter((m) => m.trust !== "trusted");
   const count = all.length + (persona ? 1 : 0) + machine.length;
-  if (!todo.length && !personaTodo && !machineTodo.length) {
+  // Prompt text approved before and changed since: its agents keep the approved words until this (src/profiles/soul.ts).
+  const promptTodo = !personaTodo && soulView(r).waiting;
+  if (!todo.length && !personaTodo && !machineTodo.length && !promptTodo) {
     if (values.json) ok({ trusted: { name, skills: all, ...(persona ? { persona } : {}), ...(machine.length ? { sandbox: machine } : {}), already: true } });
     else console.log(count ? `${name}'s project ${[all.length ? `skills (${all.map((s) => s.name).join(", ")})` : null, persona ? `persona (${persona.file})` : null, machine.length ? `sandbox (${machine.map((m) => visible(m.file)).join(", ")})` : null].filter(Boolean).join(" and ")} ${count > 1 ? "are" : "is"} trusted as ${count > 1 ? "they are" : "it is"}.` : `${name} has no skills, persona or sandbox from the project's profiles: nothing to trust.`);
     return 0;
@@ -443,6 +445,7 @@ async function trustCommand(args: string[], values: Record<string, any>, cmd: st
       console.log(`    file  ${visible(personaTodo.path)} (${Buffer.byteLength(text)} bytes)`);
       console.log(`    hash  ${personaTodo.hash}${personaTodo.trust === "changed" ? `  (you trusted ${personaTodo.trustedHash} before: it changed since)` : ""}`);
     }
+    if (promptTodo) console.log(`${name}: its prompt changed since you approved it. It would be:\n${(r.spec.appendSystemPrompt ?? "(none)").split("\n").map((l) => `  ${visible(l)}`).join("\n")}`);
     if (todo.length) console.log(`${name}: ${todo.length} project skill${todo.length > 1 ? "s" : ""} its agents would read as instructions:`);
     for (const s of todo) {
       const text = r.skills.find((x) => x.name === s.name)!.text;
@@ -462,7 +465,7 @@ async function trustCommand(args: string[], values: Record<string, any>, cmd: st
       }
     }
   }
-  const parts = [personaTodo ? "persona" : null, todo.length ? "skills" : null, machineTodo.length ? "sandbox" : null].filter(Boolean);
+  const parts = [personaTodo ? "persona" : null, promptTodo ? "prompt" : null, todo.length ? "skills" : null, machineTodo.length ? "sandbox" : null].filter(Boolean);
   const what = parts.join(" and "), one = parts.length === 1 && !todo.length && machineTodo.length <= 1;
   if (!values.yes) {
     const ask = (await import("../prompt")).prompter();
@@ -470,7 +473,8 @@ async function trustCommand(args: string[], values: Record<string, any>, cmd: st
     if (!(await ask.confirm(`Give ${name}'s agents ${one && personaTodo ? "this persona as it is" : one && machineTodo.length ? "this sandbox as its file sets it" : `these ${what} as they are`}?`, false))) { console.log("Not trusted."); return 1; }
   }
   const trusted = trustProfile(r.skills, r.persona, { machine: machine.length ? r.machineFiles : [] });
+  approvePrompt(r, "operator");
   if (values.json) { ok({ trusted: { name, skills: trusted.skills, ...(trusted.persona ? { persona: trusted.persona } : {}), ...(trusted.machine.length ? { sandbox: trusted.machine } : {}), already: false } }); return 0; }
-  console.log(`Trusted ${[...(personaTodo ? [`the persona ${personaTodo.file}`] : []), ...todo.map((s) => s.name), ...machineTodo.map((m) => `the sandbox in ${visible(m.file)}`)].join(", ")} for ${name}. A changed SKILL.md, persona or profile file needs trusting again.`);
+  console.log(`Trusted ${[...(personaTodo ? [`the persona ${personaTodo.file}`] : []), ...(promptTodo ? ["the prompt"] : []), ...todo.map((s) => s.name), ...machineTodo.map((m) => `the sandbox in ${visible(m.file)}`)].join(", ")} for ${name}. A changed SKILL.md, persona or profile file needs trusting again.`);
   return 0;
 }

@@ -16,6 +16,9 @@ import { isAppleProject } from "../config/apple-project";
 import { accountHome } from "../config/account-home";
 import { addProject, nameFor, readProjects, samePath } from "../config/projects";
 import { projectConfigPath, readConfig } from "../config/store";
+import { env as envVar } from "../utils/env";
+import { FOLDER_BRANCH } from "../folders/store";
+import { folderAround, folderFacts, folderListing, holdsHome, type FolderFacts } from "./folder-projects";
 import * as G from "../merge/goal";
 import { listBranches, type BranchListing } from "../merge/goal";
 
@@ -38,6 +41,8 @@ export interface ProjectInspection {
 	path: string; root: string | null; name: string | null; configured: boolean; values: ProjectValues | null;
 	repo: string | null; github: string | null; ghReady: boolean; defaultBranch: string | null; branches: string[]; suggestedCheck: string;
 	suggestedMode: "pr" | "direct"; suggestedAgents: SetupAgent[]; agents: ProjectAgent[]; budgetAsked: boolean; problems: ProjectProblem[];
+	/** Capability projects.folder: it can be opened (or is open) as only a folder. null when it can't, or needn't. */
+	folder: FolderFacts | null;
 }
 export interface ProjectSetupInput {
 	path: string; mode: "pr" | "direct"; target: string;
@@ -61,11 +66,22 @@ export interface ProjectDeps {
 	ghReady: () => Promise<boolean>;
 }
 
-export interface KnownProject { name: string; path: string; default: boolean; apple: boolean }
+export interface KnownProject { name: string; path: string; default: boolean; repo: string | null; apple: boolean; folder: boolean; missing: boolean; earlier: string[] }
 /** GET /v1/projects/known: capcomd's project list (capcomd's user config), as it is. */
 export function knownProjects(deps: Pick<ProjectDeps, "env">): KnownProject[] {
 	const p = readProjects(deps.env);
-	return p.list.map((x) => ({ name: x.name, path: x.path, default: x.name === p.default, apple: isAppleProject(x.path) }));
+	return p.list.map((x) => {
+		const repo = configuredRepo(x.path, deps.env);
+		return { name: x.name, path: x.path, default: x.name === p.default, repo, apple: isAppleProject(x.path), ...folderListing(x.path, repo, deps.env) };
+	});
+}
+
+/** The repository a checkout's runs use, from its own config; null when it names none (or can't be read). */
+function configuredRepo(path: string, env: Env): string | null {
+	try {
+		const config = projectConfigPath(path, env);
+		return (config && envVar("REPO", readConfig(config).env ?? {})) || null;
+	} catch { return null; }
 }
 
 export const tilde = (p: string, env: Env) => { const h = resolve(env.HOME ?? homedir()); return p === h ? "~" : p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p; };
@@ -97,7 +113,7 @@ export async function inspectProject(path: string, deps: ProjectDeps): Promise<P
 	const suggestedAgents = agents.filter((a) => a.loggedIn).map((a) => a.provider);
 	const base: ProjectInspection = {
 		path, root: null, name: null, configured: false, values: null, repo: null, github: null, ghReady: false, defaultBranch: null, branches: [],
-		suggestedCheck: "", suggestedMode: "direct", suggestedAgents: suggestedAgents.length ? suggestedAgents : ["claude"], agents, budgetAsked: false, problems: [],
+		suggestedCheck: "", suggestedMode: "direct", suggestedAgents: suggestedAgents.length ? suggestedAgents : ["claude"], agents, budgetAsked: false, problems: [], folder: null,
 	};
 	base.budgetAsked = asks(agents, base.suggestedAgents);
 	const dir = resolve(path);
@@ -105,8 +121,21 @@ export async function inspectProject(path: string, deps: ProjectDeps): Promise<P
 	const isDir = (() => { try { return existsSync(dir) && statSync(dir).isDirectory(); } catch { return false; } })();
 	if (!isDir) return { ...base, problems: [{ code: "not_found", message: `${shown} isn't a folder on this Mac. Choose your repository's folder.` }] };
 	if (isHome(dir, env)) return { ...base, problems: [{ code: "home", message: `${shown} is your home folder, where capcomd keeps its own settings. Choose your repository's folder.` }] };
+	const opened = folderAround(dir, env);
+	// Put on GitHub since: a checkout like any other, ready to be set up as one.
+	const hosted = opened && gitRoot(opened.dir) === opened.dir && githubRepoOf(httpsRemote(originUrl(opened.dir)));
+	if (opened && !hosted) {
+		const folder = await folderFacts(opened.dir, env), known = readProjects(env).list;
+		return { ...base, root: opened.dir, name: known.find((x) => samePath(x.path, opened.dir))?.name ?? nameFor(opened.dir, known), configured: folder.opened, values: projectValues(opened.dir, env),
+			repo: null, defaultBranch: FOLDER_BRANCH, branches: [FOLDER_BRANCH], suggestedCheck: suggestCheck(opened.dir) ?? "", folder };
+	}
 	const root = gitRoot(dir);
-	if (!root) return { ...base, problems: [{ code: "not_git", message: `${shown} isn't a git checkout. Choose your repository's folder, or clone it first.` }] };
+	const plain = async (at: string) => (holdsHome(at, env) ? null : await folderFacts(at, env).catch(() => null));
+	if (!root) {
+		const folder = await plain(dir);
+		if (holdsHome(dir, env)) return { ...base, problems: [{ code: "home", message: `${shown} holds your home folder or capcomd's own settings. Choose one folder inside it.` }] };
+		return { ...base, folder, problems: [{ code: "not_git", message: `${shown} isn't a git checkout. Choose your repository's folder, or clone it first.` }] };
+	}
 	const at = tilde(root, env);
 	const list = readProjects(env).list;
 	const out: ProjectInspection = { ...base, root, name: list.find((x) => samePath(x.path, root))?.name ?? nameFor(root, list) };
@@ -125,7 +154,7 @@ export async function inspectProject(path: string, deps: ProjectDeps): Promise<P
 		// The default branch only when git knows it (origin/HEAD): never a guessed "main". The app asks GET /v1/projects/branches.
 		...out, configured: values !== null, values, repo, github, ghReady, defaultBranch: head || null,
 		branches: head && !branches.includes(head) ? [head, ...branches] : branches, suggestedCheck: suggestCheck(root) ?? "",
-		suggestedMode: ghReady ? "pr" : "direct", problems,
+		suggestedMode: ghReady ? "pr" : "direct", problems, folder: problems.length ? await plain(root) : null,
 	};
 }
 
@@ -144,6 +173,11 @@ export type BranchLister = (o: Parameters<typeof listBranches>[0]) => Promise<Br
 export async function projectBranches(q: ProjectBranchesQuery, deps: ProjectDeps & { listBranches?: BranchLister }): Promise<ProjectBranchesResult> {
 	const dir = resolve(q.path);
 	const isDir = (() => { try { return existsSync(dir) && statSync(dir).isDirectory(); } catch { return false; } })();
+	// Only a folder: capcomd's copy of it has one branch, and nobody picks another.
+	if (isDir && folderAround(dir, deps.env)) return {
+		path: q.path, root: folderAround(dir, deps.env)!.dir, github: null, source: "local", note: null, defaultBranch: FOLDER_BRANCH, branches: [FOLDER_BRANCH], projectTarget: FOLDER_BRANCH,
+		suggestedBase: FOLDER_BRANCH, suggestedGoalBranch: null, goalBranchProblem: null, baseProblem: null,
+	};
 	const root = isDir ? gitRoot(dir) : null;
 	const origin = root ? originUrl(root) : "";
 	const github = origin ? githubRepoOf(httpsRemote(origin)) : null;
@@ -154,6 +188,7 @@ export async function projectBranches(q: ProjectBranchesQuery, deps: ProjectDeps
 	const listing: BranchListing = root
 		? await (deps.listBranches ?? listBranches)({ remote: origin || null, forge: env.CAPCOMD_MERGE_FORGE ?? env.RELAY_MERGE_FORGE ?? null, cwd: root, local: () => ({ defaultBranch: originHead(root) || null, branches: remoteBranches(root, 500) }) })
 		: { defaultBranch: null, branches: [], source: "local", note: `${tilde(dir, deps.env)} isn't a git checkout.` };
+	if (origin) G.rememberBranches(origin, listing);
 	const projectTarget = root ? projectValues(root, deps.env)?.target ?? null : null;
 	const suggestedBase = q.base ?? projectTarget ?? listing.defaultBranch;
 	const listed = listing.source !== "local" && listing.branches.length > 0;

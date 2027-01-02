@@ -110,6 +110,7 @@ export const ToolInfo = z.object({
 	isError: z.boolean(),
 	args: agentText("the call's input as JSON, at most 4 KB").nullable(),
 	output: agentText("the result's text, at most 16 KB (the end kept); null while open").nullable(),
+	skills: z.array(agentText("a skill's name")).optional().describe("The skills the call opened, whichever agent made it; absent when none"),
 	files: z.array(Link).describe("Files the call wrote or changed, as file links"),
 	diff: ToolDiff.nullable().describe("The call's change to one file, as a short line diff; null for calls that don't edit a file, and when the CLI's events don't carry the change's lines (Codex file_change reports paths only: see files)"),
 });
@@ -162,7 +163,9 @@ export const ThreadQuestion = z.object({
 	asker: z.string().describe("The agent that asked (agt-…). Not this thread's agent: the question reached this one (it was asked of it or passed up by it, it answered it, or it is the asker's root and the question is the user's)"),
 	state: z.enum(QUESTION_STATES).describe("open: waiting for its answer (the approval of kind question is pending); answered; withdrawn: its agent was cancelled before it was answered"),
 	question: agentText("the question"),
-	options: z.array(z.object({ label: agentText("an option"), recommended: z.boolean() })).describe("The recommended answer first, then the asker's other options"),
+	options: z.array(z.object({ label: agentText("an option"), recommended: z.boolean(), leads: agentText("where this answer leads").optional() })).describe("The recommended answer first, then the asker's other options"),
+	questions: z.array(z.object({ question: agentText("one of the questions"), options: z.array(z.object({ label: agentText("an answer"), leads: agentText("where this answer leads").optional() })) })).optional().describe("Several questions asked at once, in order, each with its own answers (none: it wants the user's words); `question` then says them all, numbered, and `options` is empty. Absent for one question"),
+	files: z.array(z.object({ name: agentText("the file's path, with its lines"), attachment: z.string().describe("att-…: its text") })).optional().describe("The lines of files the asker decided from; absent when it named none"),
 	why: agentText("the asker's reason for its recommendation").nullable(),
 	holds: agentText("what waits on the answer").nullable(),
 	to: z.string().nullable().describe("Who it is asked of now: an agent (its parent, or an ancestor it was passed up to); null: the user"),
@@ -201,6 +204,8 @@ export const ThreadItem = z.object({
 	child: z.object({
 		agentId: z.string(),
 		status: z.string(),
+		replyTo: z.string().optional().describe("Whom the child answers: `operator` (the user wrote to it directly), or the agent that gave it the task or wrote to it."),
+		say: z.string().optional().describe("What the child said in the thread, to whoever it concerns: one to three sentences, often opening with an `@Name`. Its report (the blocks, `handback`) is the detail behind it. Absent when it wrote none."),
 		verdict: z.object({
 			passed: z.boolean(), reasons: z.array(agentText("one of the reviewer's reasons")),
 			findings: z.array(Finding).optional().describe("Capability agents.handback_typed: the verdict as review-verdict@1 gave it, each reason with its severity, file and line when the reviewer said them (`reasons` are the same findings as lines)"),

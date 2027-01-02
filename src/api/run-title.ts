@@ -96,9 +96,11 @@ export interface TitleAgent { parent: string | null; task: string | null | undef
  * merged work names the run only when exactly one agent's work merged: with several, any one of them names only part
  * of it. `agents` in spawn order.
  */
-export function runTitle(r: { label: string | null; goal: string | null; agentTitle?: string | null; agents?: TitleAgent[] }): { title: string | null; titleSource: TitleSource | null } {
-	const goal = shortTitle(r.goal);
-	const label = shortTitle(r.label);
+export function runTitle(r: { label: string | null; goal: string | null; agentTitle?: string | null; agents?: TitleAgent[]; skills?: string[] | null }): { title: string | null; titleSource: TitleSource | null } {
+	// A picked skill is "/its-name" in the goal; a name says it as a word.
+	const said = (t: string | null) => t && (r.skills ?? []).reduce((s, n) => s.replaceAll(`/${n}`, n.split(/[/:]/).pop()!), t);
+	const goal = shortTitle(said(r.goal));
+	const label = shortTitle(said(r.label));
 	if (label && label !== goal) return { title: label, titleSource: "label" };
 	const named = shortTitle(r.agentTitle);
 	if (named) return { title: named, titleSource: "agent" };

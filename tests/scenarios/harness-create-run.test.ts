@@ -1,7 +1,7 @@
 // runs.create against a real engine: POST /v1/runs starts the run through `capcomd run --detach` (the CLI's own path),
 // and the run then shows on the daemon stream (run.created) and in GET /v1/runs like a run started from the CLI.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { addClient, loadClients } from "../../src/api/clients";
@@ -108,6 +108,29 @@ test("repo: the run starts in that project checkout, with its settings instead o
 	expect(recentRuns(50).filter((x) => x.runId === run.id).length).toBe(1);
 	const recorded = (await w.cj(["kv", "get", run.id, "_repo"])).j.value;
 	expect(recorded).toMatchObject({ CAPCOMD_REPO: w.repo.env.CAPCOMD_REPO, CAPCOMD_GITHUB_REPO: "acme/from-project" });
+}, 120_000);
+
+test("a run whose goal branch can't be pushed is listed as failed with the reason, not lost", async () => {
+	// The project's remote takes reads and refuses every push, as one this machine may not write to.
+	const dir = mkdtempSync(join(tmpdir(), "capcomd-createrun-nopush-"));
+	const bare = join(dir, "remote.git"), checkout = join(dir, "checkout");
+	expect(Bun.spawnSync(["git", "clone", "-q", "--bare", w.repo.bare, bare]).exitCode).toBe(0);
+	writeFileSync(join(bare, "hooks", "pre-receive"), "#!/bin/sh\necho 'pushes are refused here' >&2\nexit 1\n", { mode: 0o755 });
+	mkdirSync(join(checkout, ".capcomd"), { recursive: true });
+	writeFileSync(join(checkout, ".capcomd", "config.json"), JSON.stringify({ env: { ...w.repo.env, CAPCOMD_REPO: bare, CAPCOMD_MERGE_TARGET: "trunk" } }));
+	const r = await post({ goal: "Hi", repo: checkout, profile: "worker", base: "trunk", goalBranch: "feat/hi" }, `cr-nopush-${Date.now()}`);
+	const run = (await r.json()) as any;
+	if (r.status !== 201) console.log(run);
+	expect(r.status).toBe(201);
+	const read = async () => (await (await app.request(`/v1/runs/${run.id}`, { headers: auth() })).json()) as any;
+	let got = await read();
+	for (let i = 0; i < 150 && got.state !== "failed"; i++) { await sleep(200); got = await read(); }
+	expect(got).toMatchObject({ id: run.id, state: "failed", goal: "Hi" });
+	expect(got.reason).toContain("could not create feat/hi");
+	expect(got.reason).toContain("Check push access to the repository.");
+	const all = (await (await app.request("/v1/runs", { headers: auth() })).json()) as any[];
+	expect(all.filter((x) => x.id === run.id)).toHaveLength(1);
+	rmSync(dir, { recursive: true, force: true });
 }, 120_000);
 
 test("a run capcomd run refuses is a 422 with its reason", async () => {

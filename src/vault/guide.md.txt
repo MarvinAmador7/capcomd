@@ -1,0 +1,34 @@
+# Keys
+
+Services want a key (Resend, Stripe, Cloudflare). The person keeps theirs in capcomd. You use one by name and never see it.
+
+capcomd vault list
+  The keys this project may use, what each does, and the sites it may go to.
+
+capcomd vault call <name> <url> [--method POST] [--header "Name: value"]… [--data '<body>' | --data @file] [--auth HOW]
+  capcomd sends the request with the key added and gives you the answer: {status, headers, body}. Only https, only to the
+  key's own sites. A redirect isn't followed: its address is in headers.location.
+  --auth says where the key goes: bearer (the default: Authorization: Bearer), basic (the key as the user name, as Stripe
+  also takes), basic:<user> (the key as the password), header:<Name> (such as header:X-Api-Key), query:<name>.
+  A --data that starts with { or [ goes as JSON, any other as a form, unless you give a Content-Type.
+
+capcomd vault ask <name> --site <host> --does "<what it does>" --why "<what you need it for>"
+  Ask the person for a key you don't have, or to let one you have go to another site. They get a card to paste it in. Say
+  in one sentence what you'll do with it, then end your turn: their answer starts your next one. Name the service
+  (Resend) and the exact host its API is on (api.resend.com); --does is what it's for in a few words, without the service's
+  name ("Sends email"). Ask once.
+  --command: a command-line tool must read the key itself (wrangler, gh). The card warns them, so use it only then.
+  --again: the service refuses the key they gave (401). Only for a new value: ask for another site or --command apart.
+
+capcomd vault run <name> [--env NAME] -- <command> [args…]
+  Run one command with the key in an environment variable (NAME, or the key's name as in RESEND_API_KEY). Only for keys
+  asked for with --command. The key is taken out of what the command prints. Don't print it or write it to a file.
+
+capcomd vault save <name> --site <host> --does "<what it does>" < file
+  Keep a key you created for this project (a webhook's secret, a token). It is read from standard input: never put a key
+  in a command, a message or a file of the project. Then delete the file it was in.
+
+Never ask for a key in a message, and never write one in code, in a file or in your report. Code you write reads it from
+its environment, and you say which name it needs. If a person puts one in a message, don't repeat it: ask with
+`capcomd vault ask`, and tell them to replace the one they sent.
+If a key or a site is missing and nobody is there to answer, do the rest, ask, and say what is left.

@@ -243,6 +243,21 @@ function providerRates(source: Record<string, string | undefined>, opt: (name: s
  *  apply under these; CAPCOMD_HOST_CLAUDE_SETTINGS replaces them (JSON, or "none"). */
 export const HOST_CLAUDE_SETTINGS = { sandbox: { enabled: true, autoAllowBashIfSandboxed: true, network: { allowMachLookup: ["com.apple.CoreSimulator.*", "com.apple.CoreDevice.*", "com.apple.dt.*"] } } };
 
+/** Those default settings for one agent, whose own `capcomd` may also write its requests (`req`), clear the answers it
+ *  read (`res`) and note what it waits for (`wakes`) in `rpcDir`. Nothing else there: `bin` holds the program its MCP
+ *  server runs outside the sandbox. Settings the user chose are theirs, and stay as they are. */
+export function hostSettingsWithSpool(settings: string | null, rpcDir: string): string | null {
+  if (settings !== JSON.stringify(HOST_CLAUDE_SETTINGS)) return settings;
+  let dir = rpcDir;
+  // The sandbox compares real paths (/tmp is /private/tmp).
+  try { dir = (require("node:fs") as typeof import("node:fs")).realpathSync(rpcDir); } catch { /* not there yet */ }
+  return JSON.stringify({ sandbox: { ...HOST_CLAUDE_SETTINGS.sandbox, filesystem: { allowWrite: ["req", "res", "wakes"].map((d) => `${dir}/${d}`) } } });
+}
+
+/** Said to an agent whose permission mode refuses MCP tools nobody approved: its `capcomd` command does the same, and
+ *  its sandbox allows it. */
+export const HOST_CLI_ONLY = "In this session, use the `capcomd` command in your shell for everything capcomd does (`capcomd result --handback …`, `capcomd title`, and the rest). The capcomd MCP tools need an approval nobody can give here, so don't call them. Run each `capcomd` command on its own, not joined to others.";
+
 /** How Claude Code runs on This Mac: CAPCOMD_HOST_CLAUDE_PERMISSION_MODE (default acceptEdits: edits in its checkout
  *  without asking, other tools by the user's own rules) and CAPCOMD_HOST_CLAUDE_SETTINGS. */
 export function hostHarness(source: Record<string, string | undefined> = process.env): { permissionMode: string; settings: string | null } {
@@ -269,11 +284,11 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
   };
   const num = (name: string, d: number) => opt(name) ?? d;
   const kind = ra.kind;
-  // No restrictions by default: the VM is the isolation boundary. On This Mac (ADR-028) there is none: the CLI's own
-  // sandbox is the boundary, workspace-write unless the profile or CAPCOMD_CODEX_SANDBOX says otherwise.
+  // No restrictions by default: the VM is the isolation boundary. On This Mac (ADR-028) there is none either
+  // by default: agents run as the user, unless the user or the profile chose the CLI's own sandbox.
   const onHost = (envVar("SANDBOX", source) ?? "").toLowerCase() === "host";
   // On This Mac (ADR-028 §4), first that says: CAPCOMD_CODEX_SANDBOX, the profile's hostSandbox, the user's setting
-  // (Settings › This Mac › Agent permissions), the agent's sandbox. Full access is danger-full-access; the agent's
+  // (Settings › This Mac › Agent permissions), full access. Full access is danger-full-access; the agent's
   // sandbox is workspace-write, or read-only when the profile's own `sandbox` narrows it. VMs read only `sandbox`.
   const hostLevel = (): "agent" | "full" => spec?.hostSandbox === "agent" || spec?.hostSandbox === "full" ? spec.hostSandbox
     : (require("../providers/settings") as typeof import("../providers/settings")).currentAgentPermissions("host", { env: source }).value;
@@ -284,6 +299,8 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
   const planLogin = cred === "subscription" && isRealAgent(kind) ? (require("../auth/profiles") as typeof import("../auth/profiles")).profileFor(kind, source)?.login : undefined;
   // ADR-024 `tools.mcp`: pinned at spawn on its spec; a profile resolved by name has them on the resolution.
   const mcp = ra.runtime?.mcp ?? pinnedRuntime(spec).mcp;
+  const { allowedList, namedTools } = require("../profiles/v1") as typeof import("../profiles/v1");
+  const allowed = allowedList(envVar("AGENT_ALLOWED_TOOLS", source) !== undefined || spec?.allowedTools ? list(envVar("AGENT_ALLOWED_TOOLS", source), spec?.allowedTools ?? []) : undefined);
   const cfg: AgentConfig = {
     version: envVar("CLAUDE_CODE_VERSION", source) ?? CLAUDE_CODE_VERSION,
     codexVersion: envVar("CODEX_VERSION", source) ?? CODEX_VERSION,
@@ -298,8 +315,8 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
     noChangeAfterMs: opt("AGENT_NO_CHANGE_MS") ?? 0,
     checkpointEveryMs: num("AGENT_CHECKPOINT_MS", 10 * 60_000),
     pollMs: num("AGENT_POLL_MS", 2000),
-    ...(envVar("AGENT_ALLOWED_TOOLS", source) !== undefined || spec?.allowedTools ? { allowedTools: list(envVar("AGENT_ALLOWED_TOOLS", source), spec?.allowedTools ?? []) } : {}),
-    disallowedTools: list(envVar("AGENT_DISALLOWED_TOOLS", source), spec?.disallowedTools ?? []),
+    ...(allowed ? { allowedTools: allowed } : {}),
+    disallowedTools: namedTools(list(envVar("AGENT_DISALLOWED_TOOLS", source), spec?.disallowedTools ?? [])),
     model: agentModel(spec, source),
     effort: agentEffort(spec, source),
     profile: ra.name,
@@ -328,5 +345,9 @@ export function loadAgentConfig(source: Record<string, string | undefined> = pro
   // §16.1: the provider's policy on top of the profile's lists and the env's; nothing here widens it.
   const provider = agentSeam(spec.provider);
   if (!provider) throw new Error(`agent provider ${spec.provider} isn't active`);
-  return { ...orchestrateConfig(cfg, provider), toolMode: "orchestrate" };
+  const led: AgentConfig = { ...orchestrateConfig(cfg, provider), toolMode: "orchestrate" };
+  // Full access on This Mac: the policy's own allowlist would refuse the web and every command it doesn't name. What an
+  // orchestrating agent never does (edit, build, test) stays denied by name; a list the profile wrote still limits it.
+  if (onHost && !cfg.host && !cfg.allowedTools) delete led.allowedTools;
+  return led;
 }

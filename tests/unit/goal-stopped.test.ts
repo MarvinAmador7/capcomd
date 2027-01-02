@@ -1,6 +1,6 @@
 // A planner that ended its turn with work going, and one that ended with work not on the goal branch: how the goal reads.
 import { describe, expect, test } from "bun:test";
-import { UNSETTLED, goalStateOf, goalSummary, landedOnGoal, nothingLanded, stoppedReason } from "../../src/primitives/goal";
+import { UNSETTLED, goalStateOf, goalSummary, landedOnGoal, nothingLanded, onlyTalked, stoppedReason } from "../../src/primitives/goal";
 
 const g = (extra: Record<string, unknown> = {}) => ({ branch: "capcomd/add-x", base: "main", ready: null, decision: null, planner: "agt-p", ...extra }) as any;
 const agent = (status: string, extra: Record<string, unknown> = {}) => ({ agentId: "agt-p", parent: null, contract: null, status, ...extra }) as any;
@@ -34,6 +34,18 @@ describe("the goal of a planner that ended", () => {
 		// The planner finished (done, not held) with nothing landed: stopped, with that reason, and never an invitation to open one.
 		expect(goalSummary(g({ stopped: { at: 1, plannerId: "agt-p", reason } }), [agent("done")], false)).toMatchObject({ state: "stopped", readyAt: null, reason });
 		expect(reason).not.toMatch(/open a pull request into/);
+	});
+	test("a planner that only talked with the user stopped nothing: its goal is open until the run ends", () => {
+		expect(onlyTalked("agt-p", [agent("done")], [])).toBe(true);
+		expect(onlyTalked("agt-p", [agent("done"), agent("done", { agentId: "agt-w" })], [])).toBe(false);
+		expect(onlyTalked("agt-p", [agent("done")], [{}])).toBe(false);
+		// Someone the user wrote to by name answered: still a conversation, until they change something.
+		const nova = (result: object) => agent("done", { agentId: "agt-n", contract: { direct: true }, result });
+		expect(onlyTalked("agt-p", [agent("done"), nova({ summary: "Yes, here." })], [])).toBe(true);
+		expect(onlyTalked("agt-p", [agent("done"), nova({ commit: "abc" })], [])).toBe(false);
+		const talked = g({ stopped: { at: 1, plannerId: "agt-p", reason: "", talked: true } });
+		expect(goalSummary(talked, [agent("done")], false)).toMatchObject({ state: "working", reason: null });
+		expect(goalStateOf(talked, [agent("done")], true)).toBe("stopped");
 	});
 	test("a driver's run marked done with nothing landed is stopped, until an agent of it works again", () => {
 		const reason = nothingLanded("feat/y");

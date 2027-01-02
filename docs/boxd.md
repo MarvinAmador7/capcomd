@@ -61,6 +61,17 @@ What it runs, and what it won't:
 - **Never touched**: a `BOXD_API_KEY` in the environment the daemon started with (reported as `storedIn:
   "environment"`; Disconnect refuses with a reason), and a boxd machine's own credentials (`storedIn: "machine"`).
 
+## Two capcomds, one boxd account
+
+- **Key**: each `CAPCOMD_HOME` has its own keychain item (`src/config/keychain.ts` `keychainAccount`), so connecting or
+  disconnecting one never touches the other's. `~/.capcomd` keeps the item named `capcomd`. A home that saved its key
+  before this still reads that item until it saves its own.
+- **Agent logins**: these are saved under one name per account (the secret `CLAUDE_CODE_OAUTH_TOKEN`, the image
+  `capcomd-auth-<agent>-<env>`). `capcomd auth login` first tries the one that's there and uses it when it answers
+  (`shared` in `auths.json`). Logging out of a shared login forgets it here and leaves it on the account. The capcomd that
+  made a login does remove it when it logs out, and the others then log in again. `--force`
+  makes a new login, or deletes the shared one, for every capcomd on the account.
+
 ## Inside a boxd machine: no key needed
 
 An agent that runs capcomd from its own boxd machine (Hermes on boxd, say) needs no `BOXD_API_KEY`. A machine that

@@ -14,6 +14,7 @@ export * from "./describe";
 export * from "./fields";
 export * from "./write";
 export * from "./persona-edit";
+export * from "./soul";
 export * from "./migrate";
 export * from "./trust";
 export * from "./propose";

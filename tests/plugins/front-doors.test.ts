@@ -3,7 +3,7 @@
 // no plugin may take, and a plugin's own command and tool (tests/plugins/fixtures/front-echo, loaded with
 // CAPCOMD_TEST_PLUGINS) answer with the relay.v1 envelope and the caller's principal. The orchestration skill is an
 // agent.preparing patch (src/plugins/skill-orchestration.ts). The kernel's tools listed exactly as before: tests/mcp.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -209,6 +209,8 @@ describe("a plugin's tool answers with the envelope and the driver's principal (
 
 describe("skill-orchestration: the orchestration skill as an agent.preparing patch (§6.6.7, step 8)", () => {
   const was = { ...skillKernel };
+  // No engine here: nobody else on its team (tests/unit/team.test.ts has that part).
+  beforeEach(() => { skillKernel.team = async () => ""; skillKernel.folder = async () => undefined; });
   afterAll(() => Object.assign(skillKernel, was));
   const limits = { allowSpawn: true, maxDepth: 1, maxChildren: 3, maxTotalDescendants: 6, allowedChildProfiles: ["worker"], budgetShare: 0.5 };
   const record = (o: Record<string, unknown> = {}) => ({ agentId: "agt-test1", parent: null, limits, budget: { usd: 4 }, spec: { provider: "claude" }, ...o }) as never;

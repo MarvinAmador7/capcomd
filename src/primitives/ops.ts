@@ -1,3 +1,4 @@
+import { withFiles, type SentFile } from "../files/store";
 import { connectedCheck } from "../verification/check-connection";
 import { runPage } from "./run-index";
 import { activate, dispatchOp } from "./activation";
@@ -24,7 +25,7 @@ import { providerEfforts } from "../profiles/v1";
 import { noticeOf, treeView, rollups, subtree } from "../subagents/results";
 import { checkpointRef, stoppedAt } from "../agents/runner";
 import type { ScopeAgent } from "../actors/scope";
-import { skillBlock, type AttachedSkill } from "../agents/skills";
+import { skillBlock, SKILL_MAX_BYTES, SKILLS_PER_MESSAGE_MAX, withSkills, type AttachedSkill } from "../agents/skills";
 import { ORCHESTRATION_SKILL_NAME, pinnedSkills } from "../profiles/skills";
 import { pinnedPersona, type PersonaPin } from "../profiles/persona";
 import { untrustedProfileHint, untrustedProfileProblem, untrustedSandboxHint, untrustedSandboxProblem } from "../profiles/trust";
@@ -34,9 +35,9 @@ import { runScripted, ScriptFailed, withVmRpc } from "../subagents/driver";
 import { hasVmCapcomd } from "../subagents/skill";
 import { mayRunJobs } from "../subagents/token";
 import { killpoint } from "../utils/killpoint";
-import { captureDriveEnv, env } from "../utils/env";
+import { captureDriveEnv, env, withDriveEnv } from "../utils/env";
 import { parseReview, verdictSummary } from "./review";
-import { checkPayload, HANDBACK, REVIEW_VERDICT } from "../schemas";
+import { checkPayload, HANDBACK, REVIEW_VERDICT, REVIEW_VERDICT_2 } from "../schemas";
 import type { AgentPreparing, PreparePatch, ReviewReport } from "../../packages/plugin/src/hooks";
 import type { Principal } from "../../packages/plugin/src/shapes";
 import { agentSpanId, discardSpan, rootSpanIdForRun, withSpan } from "../utils/tracing-simple";
@@ -61,7 +62,11 @@ import { excerptOf, openStore, type Evidence, type EvidenceStore } from "../veri
 import { COMMAND_VERIFIER, commandVerifier } from "../verification/verifiers/command";
 import { judgeClaims, legacyJudge } from "../verification/verifiers/legacy-judge";
 import { allowedCheck, redGreenVerifier } from "../verification/verifiers/red-green";
+import { limited, parseOwns, scopeVerifier } from "../verification/verifiers/scope";
+import { testsKeptVerifier } from "../verification/verifiers/tests-kept";
 import { isInternalActorError } from "../utils/actor-errors";
+import { madeBy as madeArtifact } from "../artifacts/store";
+import { workedWithKey } from "../vault/store";
 export { startDriver };
 
 /** An agent's worker for one attempt: each resume (epoch) gets a fresh worker, so a new VM and a new push. */
@@ -114,6 +119,7 @@ export const TITLE_HINT = 'A title is 1 to 4 lowercase words naming what the age
  * MCP), user from the apps (PUT …/title; null clears it). `shown: false`: the user's title holds the tab, and this
  * one shows once they clear theirs.
  */
+const KEPT = "It keeps the name it has: people find the thread by it. Nothing to do.";
 export async function setAgentTitle(runId: string, agentId: string, title: string | null, o: { by: TitleBy; setBy: string; key?: string }) {
   await assertEngine();
   if (title !== null) {
@@ -123,7 +129,7 @@ export async function setAgentTitle(runId: string, agentId: string, title: strin
   }
   await getAgentOrThrow(runId, agentId);
   const r = await client().scope.getOrCreate([runId]).setTitle({ agentId, title, by: o.by, setBy: o.setBy, ...(o.key ? { key: o.key } : {}) }).catch(asRelay);
-  return { runId, ...r, ...(r.shown ? {} : { note: "The user renamed this agent: their title stays on its tab until they clear it; yours is kept and shows then." }) };
+  return { runId, ...r, ...(r.kept ? { note: KEPT } : r.shown ? {} : { note: "The user renamed this agent: their title stays on its tab until they clear it; yours is kept and shows then." }) };
 }
 
 /** The run's title from its planner (`capcomd title --run`): Run.title (titleSource agent) unless the run has a label of its own. */
@@ -132,7 +138,7 @@ export async function setRunTitle(runId: string, title: string, o: { setBy: stri
   const n = normalizeTitle(title);
   if (!n.ok) throw new RelayError("usage", n.error, TITLE_HINT);
   const r = await client().scope.getOrCreate([runId]).setRunTitle({ title: n.title, setBy: o.setBy, ...(o.key ? { key: o.key } : {}) }).catch(asRelay);
-  return { runId, ...r };
+  return { runId, ...r, ...(r.kept ? { note: KEPT } : {}) };
 }
 
 /** Operator-named checks (`run new --checks-set name=CMD`) live here; VMs can read `_` keys, never write them. */
@@ -209,7 +215,9 @@ async function ensureBranch(runId: string, branch: string, from: string, o: { go
   if (!made.ok) {
     // Someone else made it meanwhile: fine for a staging branch; a goal branch is checked again on the retry.
     const now = await R.remoteHeads(cfg, [branch]).catch(() => ({} as Record<string, string | null>));
-    if (!now[branch] || o.goal) throw new RelayError("conflict", `could not create ${branch}: ${made.detail}`, "Check push access to the repository.");
+    if (!now[branch] || o.goal) throw new RelayError("conflict", `could not create ${branch}: ${made.detail}`, /could not read (Username|Password)|terminal prompts disabled|Authentication failed|Permission denied \(publickey/i.test(made.detail ?? "")
+      ? "Git on this machine isn't signed in to the repository. Sign in (for GitHub: `gh auth login`, then `gh auth setup-git`) and start again."
+      : "Check push access to the repository.");
   }
   return { created: true, ms: Date.now() - t0 };
 }
@@ -274,7 +282,7 @@ async function namedCheckNames(runId: string): Promise<string[]> {
   return set ? Object.keys(set).filter((k) => typeof set[k] === "string") : [];
 }
 
-export interface RunNewOpts { budget: Budget; label?: string; goal?: string; key?: string; runId?: string; checks?: Record<string, string>; reviewer?: string; target?: string; targetFrom?: string;
+export interface RunNewOpts { budget: Budget; label?: string; goal?: string; /** Files the user gave with the goal (capability files). */ files?: SentFile[]; /** Names of the skills picked for it. */ skills?: string[]; key?: string; runId?: string; checks?: Record<string, string>; reviewer?: string; target?: string; targetFrom?: string;
   /** The run's own sandbox (`capcomd run --sandbox`): its agents and checks run there, not on the daemon's CAPCOMD_SANDBOX. */
   sandbox?: string;
   /** The run's goal branch (`--goal-branch G --base B`): cut from `base`, the run's target; reviewed work lands on it
@@ -284,7 +292,10 @@ export interface RunNewOpts { budget: Budget; label?: string; goal?: string; key
    *  in each plugin's run storage (src/plugins/run-config.ts). */
   pluginConfig?: Record<string, Record<string, unknown>>;
   /** Who asked, as run.creating says it (§6.6.3): a plugin's `ctx.runs.new` names itself; else the operator. */
-  principal?: Principal }
+  principal?: Principal;
+  /** On This Mac, return before the goal branch and the policy are in place, with `setup` still doing them (run-setup.ts):
+   *  only for a caller that stays until it settles and ends the run when it fails (runWithPlanner). */
+  background?: boolean }
 /** What a run's key is scoped by: the project's repository (its clone URL), else the project's directory (the nearest
  *  .capcomd/config.json, else the working directory). */
 export function projectIdentity(source: Record<string, string | undefined> = process.env, cwd = process.cwd()): string {
@@ -358,7 +369,7 @@ export async function runNew(o: RunNewOpts) {
   const pluginConfig = o.pluginConfig && Object.keys(o.pluginConfig).length ? await RC.checkRunPluginConfig(o.pluginConfig) : null;
   if (hooks.listening("run.creating")) o = await runCreating(runId, o);
   const ph = paramsHash({ budget: o.budget, label: o.label ?? null, ...(hasChecks ? { checks: o.checks } : {}), ...(o.reviewer ? { reviewer: o.reviewer } : {}), ...(o.target ? { target: o.target } : {}), ...(o.sandbox ? { sandbox: o.sandbox } : {}), ...(o.base ? { base: o.base } : {}) });
-  const res = await c.scope.getOrCreate([runId]).init({ runId, budget: o.budget, label: o.label, ...(o.goal ? { goal: o.goal } : {}), paramsHash: ph }).catch(asRelay);
+  const res = await c.scope.getOrCreate([runId]).init({ runId, budget: o.budget, label: o.label, ...(o.goal ? { goal: o.goal } : {}), ...(o.files?.length ? { files: o.files } : {}), ...(o.skills?.length ? { skills: o.skills } : {}), paramsHash: ph }).catch(asRelay);
   // The run carries its repository settings, so the engine (e.g. a background service) needn't have them.
   const { repoEnvOf, RUN_REPO_KV } = await import("../merge/run-config");
   const repoEnv = repoEnvOf(process.env);
@@ -405,11 +416,28 @@ export async function runNew(o: RunNewOpts) {
   await (await import("../context/project")).recordRunContext(runId, process.cwd()).catch(() => {});
   // Written on every (idempotent) call, so a crash between init and this put heals on retry.
   if (hasChecks) await (await import("./state")).kvWrite(runId, { k: CHECKS_KV, value: o.checks, writer: "operator" });
-  await (await import("../verification/policy")).pinRunPolicy(runId, o.base ?? o.targetFrom ?? o.target); // kv _policy, once: the base's .capcomd/verify.json
   if (o.reviewer) await (await import("./state")).kvWrite(runId, { k: REVIEWER_KV, value: { profile: o.reviewer }, writer: "operator" });
+  const pinPolicy = async () => (await import("../verification/policy")).pinRunPolicy(runId, o.base ?? o.targetFrom ?? o.target); // kv _policy, once: the base's .capcomd/verify.json
+  const RSU = await import("./run-setup");
+  // Set up in the background before: its goal branch is this run's own only once that finished.
+  const before = o.goalBranch ? await RSU.runSetup(runId) : null;
+  const own = o.goalBranch ? !!(await runGoal(runId)) && (!before || before.state === "ready") : false;
+  const local = o.background && o.goalBranch && o.base && !own && repoEnv.CAPCOMD_REPO ? await RSU.localStart(process.cwd(), o.base, repoEnv.CAPCOMD_REPO) : null;
+  if (local) {
+    const S = await import("./state");
+    const say = (state: "pending" | "ready" | "failed", error?: string) => S.kvWrite(runId, { k: RSU.SETUP_KV, value: { state, branch: o.goalBranch!, base: o.base!, ...local, ...(error ? { error } : {}) }, writer: "operator" });
+    await say("pending");
+    await S.kvWrite(runId, { k: GOAL_KV, value: { branch: o.goalBranch, base: o.base }, writer: "operator" });
+    await S.kvWrite(runId, { k: TARGET_KV, value: { branch: o.target }, writer: "operator" });
+    await finishCreating(runId, o, repoEnv.CAPCOMD_REPO ?? null);
+    const setup = Promise.all([pinPolicy(), ensureBranch(runId, o.goalBranch!, o.base!, { goal: true, own: false, reusable: () => goalBranchOwner(runId, o.goalBranch!) })])
+      .then(async () => { await say("ready"); }, async (e) => { await say("failed", failureText(e)).catch(() => {}); throw e; });
+    setup.catch(() => {}); // the caller awaits it (runWithPlanner)
+    return { runId, created: res.created, budget: res.budget, sandbox, goalBranch: o.goalBranch, base: o.base, setup };
+  }
+  await pinPolicy();
   if (o.target) {
     if (o.targetFrom) {
-      const own = o.goalBranch ? !!(await runGoal(runId)) : false;
       const b = await ensureBranch(runId, o.target, o.targetFrom, o.goalBranch ? { goal: true, own, reusable: () => goalBranchOwner(runId, o.goalBranch!) } : {});
       branchSetup = { branch: o.target, from: o.targetFrom, created: b.created, ...(b.reused ? { reused: true } : {}), ms: b.ms };
     }
@@ -422,15 +450,43 @@ export async function runNew(o: RunNewOpts) {
   // only, so a retry of a finished run changes nothing, and a retry that heals one whose first call failed partway (a
   // goal branch refused, a crash) finishes it: it is told as created then. The index's folder is made here, as `run new`
   // always made it: the daemon appends to another process's index only in a folder that exists (isRunsIndex).
-  {
-    const index = resolve(runsIndexPath());
-    try { mkdirSync(dirname(index), { recursive: true }); } catch { /* an index, not state */ }
-    const origin = { cwd: process.cwd(), repo: repoEnv.CAPCOMD_REPO ?? null, traceDir: (await import("../utils/tracing-simple")).traceDir(), ...(o.goalBranch ? { goalBranch: o.goalBranch } : {}), index };
-    await c.scope.getOrCreate([runId]).setOrigin({ origin }).catch(() => {});
-  }
-  // The run actor gives the scope a USD ledger, `capcomd status` and the run event log.
-  await c.run.getOrCreate([runId]).createRun({ runId, goal: o.label ?? "(primitives scope)", maxCost: o.budget.usd ?? 0 });
+  await finishCreating(runId, o, repoEnv.CAPCOMD_REPO ?? null);
   return { runId, created: res.created, budget: res.budget, sandbox, ...(branchSetup ? { branchSetup } : {}), ...(o.goalBranch ? { goalBranch: o.goalBranch, base: o.base } : {}) };
+}
+
+/** An error as a run's reason: what happened, then what to do. */
+export function failureText(e: unknown): string {
+  const said = (e as Error)?.message ?? String(e), hint = e instanceof RelayError ? e.hint : undefined;
+  return hint ? `${said}${/[.!?]$/.test(said) ? "" : "."} ${hint}` : said;
+}
+
+/** The last step of creating a run: its origin (which puts it in the run list) and its run actor. */
+async function finishCreating(runId: string, o: RunNewOpts, repo: string | null): Promise<void> {
+  const index = resolve(runsIndexPath());
+  try { mkdirSync(dirname(index), { recursive: true }); } catch { /* an index, not state */ }
+  const origin = { cwd: process.cwd(), repo, traceDir: (await import("../utils/tracing-simple")).traceDir(), ...(o.goalBranch ? { goalBranch: o.goalBranch } : {}), index };
+  await client().scope.getOrCreate([runId]).setOrigin({ origin }).catch(() => {});
+  // The run actor gives the scope a USD ledger, `capcomd status` and the run event log.
+  await client().run.getOrCreate([runId]).createRun({ runId, goal: o.label ?? "(primitives scope)", maxCost: o.budget.usd ?? 0 });
+}
+
+/**
+ * runNew for `capcomd run`, whose process may be in the background with nobody reading its error: a run that fails while
+ * it is created (its goal branch can't be pushed) is listed and ends failed with the reason, then the error is thrown as
+ * before. A run created earlier (a retry with its id) is left as it is.
+ */
+export async function runStart(o: RunNewOpts & { runId: string }) {
+  try { return await runNew(o); }
+  catch (e) {
+    await (async () => {
+      const s = await existingActor("scope", [o.runId]);
+      if (!s || !(await s.getScope({})) || (await s.getOrigin({}))) return;
+      const { repoEnvOf } = await import("../merge/run-config");
+      await finishCreating(o.runId, o, repoEnvOf(process.env).CAPCOMD_REPO ?? null).catch(() => {});
+      await endRun(o.runId, "failed", failureText(e));
+    })().catch(() => {});
+    throw e;
+  }
 }
 
 /** run.creating (plugin API §6.6.3): plugins may lower the budget, relabel the run or pick its sandbox, or refuse it.
@@ -493,12 +549,19 @@ export function recentRuns(limit = 20): RunRow[] {
 export interface SpawnOpts {
   runId: string; task: string; profile?: string; overrides?: Overrides; parent?: string; key?: string;
   contract?: Record<string, unknown>; budget?: Budget; operator?: boolean; start?: boolean;
+  /** Skills picked for its task: pinned on it beside its profile's own. */
+  skills?: AttachedSkill[];
+  /** Don't wait for the run's setup: `capcomd run`'s own planner, which starts from the checkout (run-setup.ts). */
+  whileSettingUp?: boolean;
   /** Pin one of the run's operator-named checks to this child (contract.check); its verify then uses it. */
   check?: string;
   /** verify's reviewer (host-side only; RPC spawns never set it): exempt from fan-out limits, see reviewSpawn. */
   review?: boolean;
   /** Report mode: read-only work; the agent's final message is its result and nothing is pushed (contract.report). */
   report?: boolean;
+  /** The user wrote to this profile by name (writeTo), or started the run with it alone: it answers them, whomever a
+   *  leader may bring in (contract.direct), so a reply that changes no file is a whole answer. */
+  direct?: boolean;
   /** ADR-017: children limits the parent grants this child (narrow-only; contract.children also accepted). */
   grant?: Grant;
   /** Start from this finished agent's work (contract.from): its branch, else its last checkpoint. */
@@ -605,10 +668,15 @@ export const childAgentIdFor = (runId: string, parent: string | undefined, key: 
 /** kv: the run's planner agent ({agentId}), written by `capcomd run` before it spawns the planner. Reserved. */
 export const PLANNER_KV = "_planner";
 
+/** The one agent of a run the user started with it alone (src/recipes/single-agent.ts). */
+const startedAlone = (a: ScopeAgent): boolean => !a.parent && (a.contract as { direct?: unknown } | null)?.direct === true;
+
 export async function spawnAgent(o: SpawnOpts) {
   // A plugin is held to the spawn checks as any caller (plugin API §8.4): its spawn is never the operator's.
   if (o.principal?.kind === "plugin" && o.operator) throw new RelayError("conflict", "a plugin's spawn is never the operator's", "Spawn without operator: a plugin is held to the same checks as any caller (plugin API §8.4).", { code: "forbidden" });
   await assertEngine();
+  // An agent starts from the run's goal branch: only the planner may start while that is still being made.
+  if (!o.whileSettingUp) await (await import("./run-setup")).runSetupDone(o.runId);
   // A title that would be refused refuses the spawn, before anything is recorded.
   let title: string | undefined;
   if (o.title !== undefined) {
@@ -617,9 +685,20 @@ export async function spawnAgent(o: SpawnOpts) {
     title = n.title;
   }
   if (o.report) o = { ...o, contract: { ...(o.contract ?? {}), report: true } };
+  if (o.contract?.direct !== undefined) throw new RelayError("usage", "contract.direct is set by the user's own message", "Write to someone of the team with `tag`.");
+  if (o.direct) o = { ...o, operator: true, contract: { ...(o.contract ?? {}), direct: true } };
   if (o.contract?.from !== undefined) throw new RelayError("usage", "contract.from is set by --continue", "Continue an agent's work with --continue <agentId>.");
   if (o.continueFrom) o = { ...o, contract: { ...(o.contract ?? {}), from: await continuation(o.runId, o.continueFrom, o.parent) } };
   if (o.contract?.report !== undefined && o.contract.report !== true) throw new RelayError("usage", "contract.report must be true", "Spawn a read-only reporting agent with --report.");
+  if (o.contract?.owns !== undefined) {
+    try { o = { ...o, contract: { ...o.contract, owns: parseOwns(o.contract.owns) } }; }
+    catch (e) { throw new RelayError("usage", (e as Error).message, "Name the files the child may change: --owns 'src/checkout/**,tests/checkout/**'."); }
+  }
+  if (o.contract?.why !== undefined) {
+    const why = typeof o.contract.why === "string" ? o.contract.why.replace(/\s+/g, " ").trim() : "";
+    if (!why || why.length > 200) throw new RelayError("usage", "why is one line of at most 200 characters", 'Say why this one of the team: --why "<why this person>".');
+    o = { ...o, contract: { ...o.contract, why } };
+  }
   const pin = o.check ?? o.contract?.check;
   if (pin !== undefined) {
     if (typeof pin !== "string") throw new RelayError("usage", "contract.check must be a check name", "Pin a check with --check NAME (one of the run's --checks-set names).");
@@ -672,25 +751,40 @@ export async function spawnAgent(o: SpawnOpts) {
   const consolidator = resolved.name === (await import("../context/consolidate")).CONSOLIDATOR_PROFILE;
   const model = isRealAgent(resolved.kind) ? agentModel(resolved.spec) ?? (consolidator && spec?.provider ? (await (await import("../context/consolidator")).strongestModel(o.runId, String(spec.provider)).catch(() => null)) ?? undefined : undefined) : undefined;
   const effort = isRealAgent(resolved.kind) ? agentEffort(resolved.spec) : undefined;
-  const ph = paramsHash({ parent: o.parent ?? null, ref, task: o.task, contract: o.contract ?? null, budget: requested, operator: !!o.operator, ...(hasGrant ? { grant } : {}), ...(o.review ? { review: true } : {}) });
+  const ph = paramsHash({ parent: o.parent ?? null, ref, task: o.task, contract: o.contract ?? null, budget: requested, operator: !!o.operator, ...(hasGrant ? { grant } : {}), ...(o.review ? { review: true } : {}), ...(o.skills?.length ? { skills: o.skills.map((k) => k.name) } : {}) });
   // Its profile's skills (ADR-024 §7 step 5), pinned by hash on its spec; their text is kept with the run, so whoever
   // prepares the agent (the daemon, a run's driver) gives it what was resolved here (agentPreparing). Its persona
   // (`identity.persona`) the same way.
-  const skills = resolved.skills ?? [], persona = resolved.persona;
+  const skills = [...resolved.skills ?? []], persona = resolved.persona, folders = new Map<string, string>();
+  for (const k of skills) if (k.dir) {
+    const { putPath, resolveFiles } = await import("../files/store"), { id } = await putPath(k.dir);
+    resolveFiles([id]); // kept from here on
+    folders.set(k.hash, id);
+  }
+  // Picked for this task: pinned the same way while there is room for them (capcomd's own skills need theirs), else read
+  // with the task. The task names them, so the agent knows they are for it.
+  const picked = (o.skills ?? []).filter((k) => !skills.some((s) => s.name === k.name));
+  const fit = skills.length + picked.length <= SKILLS_PER_MESSAGE_MAX - 3 && [...skills.map((s) => s.text), ...picked.map((k) => k.content)].reduce((n, x) => n + Buffer.byteLength(x), 0) <= SKILL_MAX_BYTES / 2;
+  if (fit) for (const k of picked) {
+    const hash = skillHash(k.content);
+    skills.push({ name: k.name, source: "user", hash, text: k.content, path: null });
+    if (k.folder) folders.set(hash, k.folder);
+  }
+  const task = !o.skills?.length ? o.task : fit ? `${o.task}\n\nUse ${o.skills.length === 1 ? "this skill" : "these skills"} for it, from your instructions: ${o.skills.map((k) => k.name).join(", ")}.` : withSkills(o.task, o.skills);
   const res = await client().scope.getOrCreate([o.runId]).spawn({
     runId: o.runId, agentId, key: o.key, paramsHash: ph, parent: o.parent ?? null,
     profile: resolved.name, ref: ref ?? resolved.name,
     // Its runtime blocks (ADR-024 §7 step 8: MCP servers, sandbox, environment, size, lifecycle; its CLI range) beside
     // the flat spec.
-    spec: { ...(spec ?? {}), kind: resolved.kind, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(skills.length ? { skills: skills.map(({ name, source, hash }) => ({ name, source, hash })) } : {}),
+    spec: { ...(spec ?? {}), kind: resolved.kind, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(skills.length ? { skills: skills.map(({ name, source, hash }) => ({ name, source, hash, ...(folders.has(hash) ? { folder: folders.get(hash)! } : {}) })) } : {}),
       ...(persona ? { persona: { source: persona.source, hash: persona.hash } satisfies PersonaPin } : {}), ...(resolved.runtime ?? {}) },
     ...(skills.length ? { skillTexts: skills.map((s) => s.text) } : {}),
     ...(persona ? { personaText: persona.text } : {}),
     // ADR-024 §2.4: the version of the profile it runs with and where it came from, beside the spec they pinned.
     profileVersion: resolved.profile?.version ?? null, profileSource: resolved.profile?.source ?? null,
     // Capability profiles.avatar: its profile's bot face, so every agent of it looks the same.
-    avatarSeed: resolved.avatarSeed ?? null,
-    task: o.task, contract: o.contract ?? null, ...(Object.keys(requested).length ? { budget: requested } : {}), operator: o.operator,
+    avatarSeed: resolved.avatarSeed ?? null, avatarParts: resolved.avatarParts ?? null,
+    task, contract: o.contract ?? null, ...(Object.keys(requested).length ? { budget: requested } : {}), operator: o.operator,
     ...(hasGrant ? { grant } : {}), ...(o.review ? { review: true } : {}),
     // ADR-022: how this shell (or the parent's driver) drives agents travels with the agent, for the engine to use.
     // The agents file the driver would have resolved its children's profiles from (this shell's, or the project's).
@@ -1035,7 +1129,7 @@ function declaredBlocker(result: Record<string, unknown>) {
 async function resultOf(runId: string, agentId: string): Promise<Record<string, unknown>> {
   const r = await client().scope.getOrCreate([runId]).kvGet({ k: `_result/${agentId}` }).catch(() => null);
   const v = r && !r.deleted ? (r.value as any) : null;
-  return v ? { summary: v.summary, artifacts: v.artifacts, ...(v.data !== undefined ? { data: v.data } : {}), ...(v.typed ? { typed: v.typed } : {}), ...(v.truncated ? { truncated: v.truncated } : {}) } : {};
+  return v ? { summary: v.summary, artifacts: v.artifacts, ...(v.say ? { say: v.say } : {}), ...(v.data !== undefined ? { data: v.data } : {}), ...(v.typed ? { typed: v.typed } : {}), ...(v.truncated ? { truncated: v.truncated } : {}) } : {};
 }
 
 /** "paused by the operator", naming the API client when one asked (client:<id>). */
@@ -1071,6 +1165,11 @@ async function preflightDrive(runId: string, agentId: string, s: any, a: ScopeAg
   return null;
 }
 
+/** The place the agent runs in, by name (null: not known here). */
+async function agentPlace(runId: string, a: ScopeAgent): Promise<string | null> {
+  try { return sandboxName(await (await import("../providers/run-sandbox")).agentSandboxEnv(runId, pinnedMachine(a.spec).sandbox ?? null)); } catch { return null; }
+}
+
 /** The agent's VM, provisioned (idempotent by its name) and assigned its task. True when it was cancelled meanwhile. */
 async function ensureWorker(runId: string, a: ScopeAgent, w: any, prepared: PreparedSpec = null): Promise<boolean> {
   const agentId = a.agentId, epoch = a.epoch, exec = execOf(a);
@@ -1081,7 +1180,10 @@ async function ensureWorker(runId: string, a: ScopeAgent, w: any, prepared: Prep
     const machine = pinnedMachine(a.spec);
     // ADR-026 §5 path 2: a message woke this idle agent, and its machine was parked when its turn ended: its worker
     // wakes that machine and uses it (by the key recorded when it was parked), else makes a fresh one (path 3).
-    const parked = a.continued?.epoch === epoch ? await (await import("../agents/continue")).parkedMachine(runId, agentId).catch(() => null) : null;
+    // Another agent's login may not be in that machine (its login image is per agent): a switched one takes a fresh one,
+    // but on This Mac, where every login is the user's own.
+    const switched = Number((a.spec as { switched?: { at?: unknown } } | null)?.switched?.at) === a.continued?.at;
+    const parked = a.continued?.epoch === epoch && (!switched || (await agentPlace(runId, a)) === "host") ? await (await import("../agents/continue")).parkedMachine(runId, agentId).catch(() => null) : null;
     await w.provisionWorker({ workerId: agentId, runId, epoch, ...(exec ? { agent: exec, ...(spec ? { agentSpec: spec as Record<string, unknown> } : {}) } : {}), ...(Object.keys(machine).length ? { machine } : {}), ...(parked ? { parked: { idemKey: parked.machineKey, vmId: parked.vmId, workerKey: parked.workerKey } } : {}) });
     wk = await w.getWorker({ workerId: agentId });
   }
@@ -1133,6 +1235,7 @@ export async function runAttempt(runId: string, a: ScopeAgent, w: any, push: (pa
   const vmRpc = exec && hasVmCapcomd(a) ? await vmRpcFor(runId, a, w, agentId, prepared) : null;
   const review = reviewOf(a);
   const report = (a.contract as any)?.report === true;
+  const direct = !review && !report && ((await import("../actors/scope")).answersOther(a) || startedAlone(a));
   // ADR-026 §1: a message woke this idle agent into this attempt. It continues on its branch, else (one that pushed
   // none: cancelled or failed early) from its last checkpoint.
   const continued = a.continued?.epoch === epoch;
@@ -1160,7 +1263,7 @@ export async function runAttempt(runId: string, a: ScopeAgent, w: any, push: (pa
   const named = shownTitle(a.titleState, a.task);
   const title = named.title && named.titleSource !== "derived" ? named.title : null;
   const machine = pinnedMachine(a.spec);
-  const doPush = () => push({ workerId: agentId, parentAgentId: a.parent ?? null, taskId: taskLabel, epoch, ...(continued ? { continued: true } : epoch > 1 ? { resumed: true } : {}), branch, runId, goal: a.task, ...(title ? { title } : {}), ...(Object.keys(machine).length ? { machine } : {}), ...(exec ? { agent: exec, ...(prepared ?? a.spec ? { agentSpec: (prepared ?? a.spec) as Record<string, unknown> } : {}) } : {}), ...fakeFileParams(fakeFile), ...(vmRpc ? { subagents: vmRpc.params } : {}), ...(review ? { review } : {}), ...(report ? { report: true } : {}), ...(consolidate ? { consolidate } : {}), ...(from ? { from } : {}), ...(target ? { target } : {}) });
+  const doPush = () => push({ workerId: agentId, parentAgentId: a.parent ?? null, taskId: taskLabel, epoch, ...(continued ? { continued: true } : epoch > 1 ? { resumed: true } : {}), branch, runId, goal: a.task, ...(title ? { title } : {}), ...(Object.keys(machine).length ? { machine } : {}), ...(exec ? { agent: exec, ...(prepared ?? a.spec ? { agentSpec: (prepared ?? a.spec) as Record<string, unknown> } : {}) } : {}), ...fakeFileParams(fakeFile), ...(vmRpc ? { subagents: vmRpc.params } : {}), ...(review ? { review } : {}), ...(report ? { report: true } : {}), ...(direct ? { direct: { opening: epoch === 1 && !startedAlone(a) } } : {}), ...(consolidate ? { consolidate } : {}), ...(from ? { from } : {}), ...(target ? { target } : {}) });
   const pushed: any = vmRpc ? await vmRpc.run(doPush) : await doPush();
   // `vmRpc`: an agent that may spawn ran with its capcomd, so its work may be all its children's (no branch of its own).
   return { kind: "pushed", pushed, vmRpc: !!vmRpc && a.limits.allowSpawn };
@@ -1171,11 +1274,13 @@ async function settlePushed(runId: string, a: ScopeAgent, w: any, out: Extract<A
   const c = client();
   const agentId = a.agentId, exec = execOf(a), mode = env("SPAWN_EXEC");
   const s = c.scope.getOrCreate([runId]);
-  const cancelled = async () => (await s.getAgent({ agentId }))?.status === "cancelled";
+  // Stopped; or stopped and sent a message since, so that its next attempt has begun.
+  const cancelled = async () => { const now = await s.getAgent({ agentId }); return now?.status === "cancelled" || (!!now && now.epoch !== a.epoch); };
   const login = exec ? loginOf(a.spec) : null;
   const branch = `capcomd/${runId}/${agentId}`;
   const review = reviewOf(a);
   const report = (a.contract as any)?.report === true;
+  const direct = !review && !report && ((await import("../actors/scope")).answersOther(a) || startedAlone(a));
   const pushed = out.pushed;
   const rec = pushed.recorded ?? pushed; // a replayed push reports what the first push recorded
   const costUsd = Number(rec.costUsd ?? 0);
@@ -1224,26 +1329,38 @@ async function settlePushed(runId: string, a: ScopeAgent, w: any, out: Extract<A
   // ADR-026 §7: its verdict is also typed, review-verdict@1 (passed, findings), checked like any typed hand-back.
   const reviewed = review ? parseReview(declared.data, rec.resultText) : null;
   const verdict = reviewed?.verdict ?? null;
-  const typedVerdict = reviewed ? checkPayload(REVIEW_VERDICT, { passed: reviewed.verdict.passed, findings: reviewed.findings }) : null;
-  const verdictOf = review ? { verdict, ...(typedVerdict?.ok ? { typed: { schema: REVIEW_VERDICT, value: typedVerdict.value } } : {}), ...(verdict ? { summary: verdictSummary(verdict) } : declared.summary || limit ? {} : { summary: verdictSummary(null) }) } : {};
+  // review-verdict@2 when it answered the requirements one by one; else (or when that doesn't fit) @1, as before.
+  const given = reviewed ? { passed: reviewed.verdict.passed, findings: reviewed.findings } : null;
+  const ticked = given && reviewed!.requirements ? checkPayload(REVIEW_VERDICT_2, { ...given, requirements: reviewed!.requirements }) : null;
+  const verdictSchema = ticked?.ok ? REVIEW_VERDICT_2 : REVIEW_VERDICT;
+  const typedVerdict = ticked?.ok ? ticked : given ? checkPayload(REVIEW_VERDICT, given) : null;
+  const verdictOf = review ? { verdict, ...(typedVerdict?.ok ? { typed: { schema: verdictSchema, value: typedVerdict.value } } : {}), ...(verdict ? { summary: verdictSummary(verdict) } : declared.summary || limit ? {} : { summary: verdictSummary(null) }) } : {};
   const limitOf = limit ? { limit, error: `${stoppedAt(limit)}; its work so far is on ${branch}${pushed.sha ? ` (${String(pushed.sha).slice(0, 12)})` : ""}` } : {};
-  const reportOf = report ? { ...(reportText ? { report: reportText } : {}), ...(!declared.summary && reportText ? { summary: reportText.slice(0, 2000) } : {}) } : {};
+  const reportOf = report ? { ...(reportText ? { report: reportText } : {}), ...(reportText ? { summary: reportText.slice(0, 2000) } : {}) } : {};
   // Plugin API §16.1: an open question can end the turn. Otherwise require
   // a child or an actual decision this attempt on explicitly inherited work.
   const orchestrate = (a.spec as { toolMode?: string } | null)?.toolMode === "orchestrate";
   const lastWords = typeof rec.resultText === "string" && rec.resultText.trim() ? rec.resultText.trim().slice(0, 2000) : null;
   const waiting = orchestrate && !limit ? (await s.getAgent({ agentId }))?.asked ?? null : null;
   const blocker = !limit && !review && !waiting ? declaredBlocker(declared) : null;
-  const blocked = blocker ?? (orchestrate && !limit && !waiting && !(await s.hasOrchestrated({ agentId, epoch: a.epoch }))
+  // The run's planner is who the user talks to: a turn that only replied to them (no agent, no declared result) is a
+  // conversation, not a job it gave up on.
+  const idle = orchestrate && !limit && !waiting && !(await s.hasOrchestrated({ agentId, epoch: a.epoch }));
+  // An artifact is something it made for the person, and what it did at a service with a key is done: nothing to land, but
+  // that turn did its job too.
+  const talked = idle && !blocker && (madeArtifact(runId, agentId, a.epoch) || workedWithKey(runId, agentId, a.epoch) || (!!lastWords && !declared.summary && (await s.isPlanner({ agentId }))));
+  const blocked = blocker ?? (idle && !talked
     ? { error: `${agentId} is an orchestrate agent and spawned no agents, so nothing it did can land${lastWords ? `. It said: ${lastWords.slice(0, 500)}` : ""}`, errorKind: "orchestrate_no_children" } : {});
   // An agent that declared no summary (`capcomd result --summary`) has its final message as one, so its parent reads
   // what it said it did (a reviewer's summary is its verdict: verdictOf).
-  const said = !review && !declared.summary && lastWords ? { summary: lastWords } : {};
+  // A reply to the user is what it said, in full.
+  const reply = direct && !limit && typeof rec.resultText === "string" ? rec.resultText.trim() : "";
+  const said = reply ? { summary: reply } : !review && !declared.summary && lastWords ? { summary: lastWords } : {};
   // ADR-025 §5.2: a consolidator's answer is staged on its branch by the kernel; that branch is its work.
   const consolidated = !limit && !review && !report ? await consolidatedOf(runId, a, declared, rec) : null;
   // A consolidator's work is only what was staged: no list, nothing to stage or a staging that failed is no branch.
-  const work = consolidated ? { branch: consolidated.staged?.sha ? branch : null, commit: consolidated.staged?.sha ?? null } : { branch: review || report || (!pushed.sha && out.vmRpc) ? null : branch, commit: pushed.sha || null };
-  const fin = await s.finish({ agentId, status: limit || "error" in blocked || consolidated?.error ? "failed" : "done", ...(exec ? {} : { readsMessages: false }), spent, result: { ...declared, ...said, ...blocked, ...(waiting ? { asked: waiting.questionId } : {}), ...verdictOf, ...reportOf, ...limitOf, ...consolidated?.result, verification: null, ...work, costUsd, turns: spent.turns, wallSeconds: spent.wallSeconds, billing: rec.billing ?? (costUsd ? "api" : "subscription-or-fake"), ...(Number(rec.notionalCostUsd) > 0 ? { notionalCostUsd: Number(rec.notionalCostUsd) } : {}), ...(pushed.adopted ? { adopted: true } : {}) } });
+  const work = consolidated ? { branch: consolidated.staged?.sha ? branch : null, commit: consolidated.staged?.sha ?? null } : { branch: review || report || (!pushed.sha && (out.vmRpc || direct)) ? null : branch, commit: pushed.sha || null };
+  const fin = await s.finish({ agentId, status: limit || "error" in blocked || consolidated?.error ? "failed" : "done", ...(exec ? {} : { readsMessages: false }), spent, result: { ...declared, ...said, ...blocked, ...(waiting ? { asked: waiting.questionId } : {}), ...(talked ? { talked: true } : {}), ...verdictOf, ...reportOf, ...limitOf, ...consolidated?.result, verification: null, ...work, costUsd, turns: spent.turns, wallSeconds: spent.wallSeconds, billing: rec.billing ?? (costUsd ? "api" : "subscription-or-fake"), ...(Number(rec.notionalCostUsd) > 0 ? { notionalCostUsd: Number(rec.notionalCostUsd) } : {}), ...(pushed.adopted ? { adopted: true } : {}) } });
   return fin.agent;
 }
 
@@ -1349,9 +1466,9 @@ async function driveOnce(runId: string, agentId: string, driver = `${process.pid
 
 /** Claim the agent for the workflow and make the driver's checks. "end": nothing to do (finished, paused, cancelled,
  *  or driven by a live driver); "paused": paused before it ran (its usage reset, or 0). */
-export async function prepareDrive(runId: string, agentId: string, driver: string, ttlMs: number): Promise<{ kind: "go"; startedAt: number } | { kind: "end" } | { kind: "paused"; until: number }> {
+export async function prepareDrive(runId: string, agentId: string, driver: string, ttlMs: number, epoch?: number): Promise<{ kind: "go"; startedAt: number } | { kind: "end" } | { kind: "paused"; until: number }> {
   const s = client().scope.getOrCreate([runId]);
-  const claim = await s.claimDriver({ agentId, driver, ttlMs }).catch(asRelay);
+  const claim = await s.claimDriver({ agentId, driver, ttlMs, ...(epoch !== undefined ? { epoch } : {}) }).catch(asRelay);
   if (!claim.ok) return { kind: "end" };
   const paused = await preflightDrive(runId, agentId, s, claim.agent);
   return paused ? { kind: "paused", until: Number(paused.pausedUntil ?? 0) } : { kind: "go", startedAt: Date.now() };
@@ -1449,7 +1566,7 @@ export async function agentPreparing(runId: string, a: ScopeAgent, attempt = 1):
   // Skills go after the profile's text and the plugins' appends: the profile's first, then the plugins' in the order
   // they added them, each in a block named for it as a message's are (src/agents/skills.ts `skillBlock`). The agent
   // reads them as its instructions (Claude Code's appended system prompt, Codex's prompt); the spec records which, by hash.
-  const append = [n.prompt.append, ...n.prompt.skills.map((s) => skillBlock(s.name, s.text))].filter(Boolean).join("\n\n");
+  const append = [n.prompt.append, ...n.prompt.skills.map((s) => skillBlock(s.name, s.text, pinnedSkills(a.spec).find((p) => p.hash === s.hash)?.folder))].filter(Boolean).join("\n\n");
   const env = Object.assign({}, ...patches.map((x) => x.patch.env ?? {})) as Record<string, string>;
   return {
     ...(a.spec ?? {}), ...(append ? { appendSystemPrompt: append } : {}), ...(JSON.stringify(n.egress) !== JSON.stringify(egress) ? { egress: n.egress } : {}),
@@ -1475,10 +1592,12 @@ export function agentEnvNames(provider: string | undefined): string[] {
   return [...names];
 }
 
-/** The workflow's settle step after a run that came to an outcome. Returns the agent as it ends (paused included). */
+/** The workflow's settle step after a run that came to an outcome. Returns the agent as it ends (paused included). An
+ *  attempt whose next one has begun (stopped, then sent a message) settles nothing: the agent's record is that one's. */
 export async function settleAttempt(runId: string, agentId: string, epoch: number, out: AttemptOutcome): Promise<ScopeAgent> {
   const a = await getAgentOrThrow(runId, agentId);
   const w = workerOf(runId, agentId, epoch);
+  if (a.epoch !== epoch) return a;
   if (out.kind === "ended" || TERMINAL_AGENT.has(a.status)) return settleEnded(runId, agentId, epoch);
   return settlePushed(runId, a, w, out);
 }
@@ -1538,6 +1657,7 @@ export async function recordAgentRunSpan(runId: string, agentId: string, started
 /** The agent failed for good: its result says why (a cancel meanwhile wins: its VM is released). */
 export async function finishFailed(runId: string, agentId: string, epoch: number, err: { message: string; exitCode?: number; kind?: string; resultText?: string }): Promise<ScopeAgent> {
   const a = await getAgentOrThrow(runId, agentId);
+  if (a.epoch !== epoch) return a;
   if (a.status === "cancelled") return settleEnded(runId, agentId, epoch);
   // Its jobs settle and its machine goes once it has failed (here too when an earlier settle recorded the failure but
   // stopped before this).
@@ -1575,7 +1695,7 @@ async function vmRpcFor(runId: string, a: ScopeAgent, w: any, agentId: string, p
   // Its machine's sandbox, as recorded on its worker when it was made (its profile's, else the run's).
   const made = typeof wk?.context?.sandbox === "string" && wk.context.sandbox ? wk.context.sandbox as string : null;
   const { provider, sandbox } = await (await import("../dependencies")).providerForAgent(runId, pinnedMachine(a.spec).sandbox ?? made);
-  const { VM_RPC_DIR, workerSkill } = await import("../subagents/skill");
+  const { VM_RPC_DIR, workerSkill, reportSkill } = await import("../subagents/skill");
   const kind = (a.spec as any)?.kind ?? (a.spec as any)?.provider;
   // A place whose machines share this host (This Mac, the host test fake): each agent's spool gets its own folder, in
   // capcomd's home (src/providers/host.ts hostRpcRoot), never TMPDIR, which is cleaned under an agent that runs for days.
@@ -1586,7 +1706,10 @@ async function vmRpcFor(runId: string, a: ScopeAgent, w: any, agentId: string, p
   const effective = await (async () => { try { return (await import("../agents/config")).loadAgentConfig(withSandbox(process.env, sandbox), a.ref, a.spec); } catch { return null; } })();
   const jobs = mayRunJobs(a.spec, effective);
   const orchestrate = (a.spec as { toolMode?: string } | null)?.toolMode === "orchestrate";
-  const skill = maySpawn ? await unpreparedSkill(runId, a, prepared) : workerSkill({ mcp: true, jobs: jobs && !orchestrate, wake: (a.spec as { provider?: string } | null)?.provider !== "codex" });
+  const { teamFor } = await import("./team"), { helperText } = await import("../profiles/team");
+  const team = maySpawn ? null : teamFor(a), lead = team && a.parent ? (await getAgentOrThrow(runId, a.parent).catch(() => null))?.profile : null;
+  const report = (a.contract as { report?: unknown } | null)?.report === true, told = team ? helperText(team, { profile: a.profile, lead, report }) : "";
+  const skill = maySpawn ? await unpreparedSkill(runId, a, prepared) : report ? reportSkill({ team: told, mcp: true }) : workerSkill({ team: told, mcp: true, jobs: jobs && !orchestrate, wake: (a.spec as { provider?: string } | null)?.provider !== "codex" });
   const params = { kind, rpcDir, ...(skill ? { skill } : {}), ...(maySpawn ? {} : { maySpawn: false }) };
   return { params, run: <T>(fn: () => Promise<T>) => withVmRpc(runId, a, provider, vmId, undefined, fn, rpcDir, { jobs }) };
 }
@@ -1802,16 +1925,91 @@ export const continuedNote = (to: string) => `${to} was idle: this message is it
  * An idle agent continues with it as its next turn (`continued`); an archived run refuses (`archived`). `model` and
  * `effort` (capability agents.messages.model) apply to its next turn, checked against what its harness offers.
  */
-export async function sendToAgent(runId: string, o: { to: string; from: string; body: string; key?: string; skills?: AttachedSkill[]; model?: string | null; effort?: string | null }) {
+/**
+ * The user wrote to someone of the team by name in a thread: it reaches them, not the leader, who only knows of it at its
+ * next turn. Whoever is already in the thread goes on with it; anyone else joins, under the thread's planner.
+ */
+export async function writeTo(runId: string, o: { tag: string[]; body: string; key: string; skills?: AttachedSkill[]; files?: SentFile[]; settingUp?: boolean }): Promise<{ seq: number; to: import("../actors/scope").Tagged[] }> {
   await assertEngine();
-  if (o.model || o.effort) {
+  const s = client().scope.getOrCreate([runId]);
+  const planner = String(((await s.kvGet({ k: PLANNER_KV }))?.value as { agentId?: unknown } | undefined)?.agentId ?? "");
+  const root = planner ? await s.getAgent({ agentId: planner }) : null;
+  if (!root) throw new RelayError("conflict", `${runId} has no planner, so nobody of a team can join it`, "Write to its agent directly.", { code: "tag" });
+  const agents: ScopeAgent[] = await s.listAgents({});
+  // The project's team, as the thread's planner has it: this process's own settings may be of no project.
+  return withDriveEnv(root.driveEnv, async () => {
+    const { teamFor } = await import("./team"), { called } = await import("../profiles/team");
+    const team = teamFor(root);
+    const to: import("../actors/scope").Tagged[] = [];
+    for (const profile of [...new Set(o.tag)]) {
+      // One agent of the thread, by its id: whoever wrote a line answers for it, not another of the same profile.
+      const known = agents.find((a) => a.agentId === profile && a.parent === planner && !reviewOf(a));
+      if (known) {
+        const who = team?.members.find((m) => m.profile === known.profile);
+        await sendToAgent(runId, { to: known.agentId, from: "operator", body: o.body, key: `${o.key}:${known.agentId}`, ...(o.skills?.length ? { skills: o.skills } : {}), ...(o.files?.length ? { files: o.files } : {}) });
+        to.push({ agentId: known.agentId, name: who ? called(who) : shownTitle(known.titleState, known.task).title ?? known.agentId });
+        continue;
+      }
+      const person = team?.members.find((m) => m.profile === profile);
+      if (!person || profile === root.profile) throw new RelayError("usage", `${profile} isn't someone to write to in this thread`, "Name a profile of the project other than its planner.", { code: "tag" });
+      const theirs = agents.filter((a) => a.parent === planner && a.profile === profile && !reviewOf(a));
+      // The one they have talked to, else whoever is free, else the latest.
+      const latest = (f: (a: ScopeAgent) => boolean) => theirs.filter(f).sort((x, y) => y.updatedAt - x.updatedAt)[0];
+      const one = latest((a) => (a.contract as { direct?: unknown } | null)?.direct === true) ?? latest((a) => TERMINAL_AGENT.has(a.status)) ?? latest(() => true);
+      const id = one ? one.agentId : (await spawnAgent({ runId, profile, parent: planner, key: `tag:${profile}`, task: withFiles(o.body, o.files), ...(o.skills?.length ? { skills: o.skills } : {}), direct: true, ...(o.settingUp ? { whileSettingUp: true } : {}) })).agentId;
+      if (one) await sendToAgent(runId, { to: id, from: "operator", body: o.body, key: `${o.key}:${profile}`, ...(o.skills?.length ? { skills: o.skills } : {}), ...(o.files?.length ? { files: o.files } : {}) });
+      to.push({ agentId: id, name: called(person) });
+    }
+    const r = await s.sendMessage({ to: planner, from: "operator", body: o.body, key: o.key, quiet: true, tagged: to, ...(o.skills?.length ? { skills: o.skills.map((x) => ({ name: x.name, content: "" })) } : {}), ...(o.files?.length ? { files: o.files } : {}) }).catch(asRelay);
+    return { seq: r.seq, to };
+  });
+}
+
+export async function sendToAgent(runId: string, o: { to: string; from: string; body: string; key?: string; skills?: AttachedSkill[]; files?: SentFile[]; provider?: string | null; model?: string | null; effort?: string | null }) {
+  await assertEngine();
+  let swap: import("../actors/scope").AgentSwap | null = null;
+  if (o.provider || o.model || o.effort) {
     const a = await getAgentOrThrow(runId, o.to);
-    const problem = turnChangeProblem(a, o.model ?? null, o.effort ?? null);
+    const now = (a.spec as { provider?: unknown } | null)?.provider;
+    if (o.provider && o.provider !== now) {
+      const s = await agentSwap(runId, a, o.provider);
+      if ("problem" in s) throw new RelayError("usage", s.problem, "GET /v1/run-options drivers[] says which agents can run here.", { code: "invalid" });
+      swap = s;
+    }
+    const problem = turnChangeProblem(swap ? { agentId: a.agentId, spec: { ...a.spec, ...swap } as ScopeAgent["spec"] } : a, o.model ?? null, o.effort ?? null);
     if (problem) throw new RelayError("usage", problem, "Pick a model and effort from `capcomd run-options` (GET /v1/run-options drivers[].models / efforts) for the agent's provider.", { code: "invalid" });
+    // Its parked machine was made for the other agent's login: the next one is made for this one's.
+    if (swap && (await agentPlace(runId, a)) !== "host") await (await import("./park")).dropParkedOf(runId, { agentId: a.agentId, agents: [] }).catch(() => []);
   }
-  const r = await client().scope.getOrCreate([runId]).sendMessage({ to: o.to, from: o.from, body: o.body, ...(o.key ? { key: o.key } : {}), ...(o.skills?.length ? { skills: o.skills } : {}),
-    ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}) }).catch(asRelay);
+  const r = await client().scope.getOrCreate([runId]).sendMessage({ to: o.to, from: o.from, body: o.body, ...(o.key ? { key: o.key } : {}), ...(o.skills?.length ? { skills: o.skills } : {}), ...(o.files?.length ? { files: o.files } : {}),
+    ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}), ...(swap ? { swap } : {}) }).catch(asRelay);
   return { ...r, note: (r as { continued?: boolean }).continued ? continuedNote(o.to) : await messageNote(runId, o.to) };
+}
+
+/**
+ * Capability agents.messages.provider: `provider` taking over the agent's thread, on a login it has where the agent runs
+ * (the agent's own kind of login first), or why it can't. The rest of its profile (instructions, tool mode, limits) stays.
+ */
+export async function agentSwap(runId: string, a: Pick<ScopeAgent, "agentId" | "spec">, provider: string): Promise<import("../actors/scope").AgentSwap | { problem: string }> {
+  const spec = a.spec as { provider?: unknown; kind?: unknown; auth?: unknown } | null;
+  const { DRIVERS, credentialReady } = await import("../agents/run-driver");
+  if (spec?.kind === "fake" || !DRIVERS.includes(spec?.provider as never)) return { problem: `${a.agentId} can't be handed to another agent (it isn't a Claude, Codex or fx agent)` };
+  if (!DRIVERS.includes(provider as never)) return { problem: `provider ${JSON.stringify(provider)} isn't one a thread can switch to: use one of ${DRIVERS.join(", ")}` };
+  // The user's limits hold: a tool list, and Codex's own sandbox, mean nothing to another agent program. (What an
+  // orchestrating agent may do is capcomd's policy, which each program applies its own way.)
+  const limits = a.spec as { allowedTools?: string[]; disallowedTools?: string[]; sandbox?: string } | null;
+  const label = (p: unknown) => (p === "codex" ? "Codex" : p === "fx" ? "fx" : "Claude Code");
+  if (provider !== spec!.provider && (limits?.allowedTools || limits?.disallowedTools?.length || (spec!.provider === "codex" && limits?.sandbox && limits.sandbox !== "danger-full-access")))
+    return { problem: `this agent's profile limits what it may do, and ${label(provider)} can't keep to those limits: stay on ${label(spec!.provider)}, or change the limits in the profile` };
+  const { providerKind } = await import("../profiles");
+  const env = await (await import("../providers/run-sandbox")).agentSandboxEnv(runId, pinnedMachine(a.spec).sandbox ?? null);
+  const missing = envSnapshotProblem(provider, env);
+  if (missing) return { problem: missing };
+  const modes = spec!.auth === "apikey" ? ["apikey", "subscription"] as const : ["subscription", "apikey"] as const;
+  const checks = modes.map((auth) => ({ auth, c: credentialReady(provider as "claude", auth, env) }));
+  const ok = checks.find((x) => x.c.ready);
+  if (!ok) return { problem: checks.find((x) => x.auth === "subscription")!.c.reason! };
+  return { provider, kind: providerKind(provider as "claude"), auth: ok.auth };
 }
 
 /**
@@ -2422,6 +2620,8 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
     const policy = { ...(await runPolicy(runId)), mode: "shadow" as const };
     const pin = (await client().scope.getOrCreate([runId]).kvGet({ k: POLICY_KV }).catch(() => null))?.value as { source?: unknown } | undefined;
     const plugins = hooks.listening("verify.judging") ? hooks.order("verify.judging") : [];
+    const declared = (a.author?.contract as { owns?: unknown } | null | undefined)?.owns;
+    const owns = Array.isArray(declared) ? declared.filter((p): p is string => typeof p === "string") : null;
     return runPipeline({
       runId, vfyId, store: evidence(), policy, policyId: typeof pin?.source === "string" ? pin.source : "default",
       checks: [check], reviewerConfigured: !!reviewProfile, authors: d.agentId ? [d.agentId] : [], kinds: [],
@@ -2458,6 +2658,8 @@ function shadowVerify(a: { runId: string; op: import("../actors/scope").ScopeOp;
         return { ...r, whole };
       }, asked.length ? hostGit(i.worktree) : undefined) : null),
       also: [
+        // These read the change alone, before anything runs. The default policy advises them: they never stop a merge.
+        ...(git ? [testsKeptVerifier(policy.testGlobs), ...(limited(owns, policy.scope) ? [scopeVerifier(owns)] : [])] : []),
         ...(seam ? [commandVerifier({
           async runCheck() {
             const c1 = Date.now();
@@ -3053,7 +3255,7 @@ export async function openQuestions(runId: string) {
   return [...qs].reverse().map((q) => {
     const a = byId.get(q.agentId);
     return { questionId: q.questionId, agentId: q.agentId, title: a ? shownTitle(a.titleState, redactShapes(a.task)).title : null, to: q.to, kind: q.kind,
-      question: q.question, recommend: q.recommend, options: q.options, why: q.why, holds: q.holds, since: new Date(q.askedAt).toISOString(), sinceMs: q.askedAt };
+      question: q.question, recommend: q.recommend, options: q.options, ...(q.questions ? { questions: q.questions } : {}), why: q.why, holds: q.holds, since: new Date(q.askedAt).toISOString(), sinceMs: q.askedAt };
   });
 }
 export type OpenQuestion = Awaited<ReturnType<typeof openQuestions>>[number];
@@ -3076,7 +3278,7 @@ export async function answerOpenQuestion(runId: string, ref: string, o: { answer
   }
   const r: any = await s.answerQuestion({ questionId, by: o.by ?? "operator", ...(o.recommended ? { recommended: true } : { answer: o.answer ?? "" }), note: o.note ?? null, ...(o.key ? { key: o.key } : {}) }).catch(asRelay);
   const q = r.question as import("../actors/questions").QuestionRow;
-  return { runId, questionId: q.questionId, agentId: q.agentId, answer: q.answer, recommended: q.answer != null && q.answer.trim().toLowerCase() === q.recommend.trim().toLowerCase(),
+  return { runId, questionId: q.questionId, agentId: q.agentId, answer: q.answer, recommended: q.answer != null && !!q.recommend && q.answer.trim().toLowerCase() === q.recommend.trim().toLowerCase(),
     seq: r.seq ?? null, ...(r.continued ? { continued: true } : {}), ...(r.replayed ? { replayed: true } : {}) };
 }
 

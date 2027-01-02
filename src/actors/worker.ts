@@ -1,3 +1,5 @@
+import { sessionIsCurrent, switchedOf } from "../agents/continue";
+import { agentSeam } from "../plugins/agents";
 import { identityOf } from "../merge/identity";
 import { readFileSync } from "fs";
 import { TITLE_SHIM_SOURCE, VM_CLI_SOURCE } from "../utils/assets";
@@ -26,10 +28,11 @@ import { forgetMachine, machineNameFor, recordAgentMachine, recordParked } from 
 import { sandboxCaps, sandboxName } from "../providers/registry";
 import { slotsFor } from "../providers/capacity";
 import { agentFromEnv, isRealAgent, loadAgentConfig } from "../agents/config";
-import { runAgent, SessionMissingError, stoppedAt } from "../agents/runner";
+import { runAgent, SessionMissingError, stoppedAt, WarmCliGone } from "../agents/runner";
 import { activityReporter, setupReporter } from "../agents/activity";
 import { noteStep } from "../jobs/service";
 import { itemWriter } from "../agents/thread-store";
+import { itemsStored, showLive } from "../agents/live-items";
 import { heartbeatEveryMs } from "../subagents/results";
 import { adapterFor, envPins } from "../agents/adapters";
 import type { AttachedSkill } from "../agents/skills";
@@ -421,6 +424,8 @@ export type PushBranchParams = {
   review?: { sha: string; branch: string; target: string; targetSha?: string };
   /** Report mode: read-only work; the final message is the result, nothing is pushed. */
   report?: boolean;
+  /** It answers the user or a teammate who wrote to it by name (AgentTask.direct). */
+  direct?: { opening: boolean };
   /** ADR-025 §5.2: a consolidator answers with memory changes, which the kernel stages on its branch when it ends; the
    *  agent pushes nothing. `inputs`: the run's candidates and outcomes, which its prompt carries. */
   consolidate?: { inputs: string; brain?: string };
@@ -434,19 +439,36 @@ export type PushBranchParams = {
  * ADR-026 §5: what a continued attempt's runner is given: the scope's record of the agent (its messages after its
  * cursor, its thread, its last hand-back), its saved session to restore in its machine, and the fallback's thread line.
  */
-function continueHooks(scope: any, o: { runId: string; agentId: string; provider: SandboxProvider; machineId: VmId; fromThread?: boolean; parked?: boolean; onLog?: (lines: string[]) => void }): import("../agents/continue").ContinueHooks {
+function continueHooks(scope: any, o: { runId: string; agentId: string; spec?: unknown; provider: SandboxProvider; machineId: VmId; fromThread?: boolean; parked?: boolean; onLog?: (lines: string[]) => void }): import("../agents/continue").ContinueHooks {
+  const switched = switchedOf(o.spec);
+  // Read once: the runner may load the conversation twice, and it is told once.
+  let news: Promise<string | null> | undefined;
+  const teamNews = () => (news ??= (async () => {
+    const a = await scope.getAgent({ agentId: o.agentId });
+    return a ? (await import("../primitives/team")).newsFor(o.runId, a) : null;
+  })().catch(() => null));
   return {
-    load: async () => (await scope.continuation({ agentId: o.agentId })) ?? null,
+    // What changed in its team since it was last told goes before the first message it is woken with.
+    load: async () => {
+      const [k, news] = await Promise.all([scope.continuation({ agentId: o.agentId }), teamNews()]);
+      const [first, ...rest] = k?.messages ?? [];
+      return k ? (first && news ? { ...k, messages: [{ ...first, body: `${news}\n\n${first.body}` }, ...rest] } : k) : null;
+    },
     // `fromThread`: its saved session was restored but its CLI couldn't find it (SessionMissingError): path 4 straight away.
     // `parked` (§5 path 2): its woken machine still has the session file: nothing restored, unless it isn't there.
     restore: async ({ home, cwd }) => {
       if (o.fromThread) return null;
       const S = await import("../sessions");
+      if (!sessionIsCurrent(await S.latestSession(o.runId, o.agentId), o.spec)) return null;
       const at = { runId: o.runId, agentId: o.agentId, provider: o.provider, machineId: o.machineId, home, cwd, ...(o.onLog ? { onLog: o.onLog } : {}) };
       return (o.parked ? await S.parkedSession(at) : null) ?? S.restoreSession(at);
     },
     ...(o.parked ? { parked: true } : {}),
+    ...(switched?.from ? { tookOver: { from: agentSeam(switched.from)?.describe().label ?? switched.from, at: switched.at } } : {}),
     pickedUpFromThread: async () => {
+      // An agent that keeps no sessions always goes on from its thread: nothing went wrong to tell.
+      const own = (o.spec as { provider?: string } | null | undefined)?.provider;
+      if (own && !agentSeam(own)?.session) return;
       const { PICKED_UP_TEXT } = await import("../agents/continue");
       const a = await scope.getAgent({ agentId: o.agentId }).catch(() => null);
       await scope.threadNote({ agentId: o.agentId, id: `itm-${o.agentId}-picked-up-e${a?.epoch ?? 0}`, text: PICKED_UP_TEXT });
@@ -594,7 +616,7 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
     // ADR-019 §1: liveness is reported up by the in-VM supervisor (or, without one, the agent CLI's own events), for
     // every agent, so one that can't spawn isn't flagged stuck while it works. Checkpoints are recorded too.
     const scope = workerId.startsWith("agt-") ? (c as any).client().scope.getOrCreate([runId]) : null;
-    let pauseAsked = false;
+    let pauseAsked = false, replaced = false;
     const beatEvery = heartbeatEveryMs();
     let beatAt = 0;
     /** The stuck notice the runner raised and hasn't cleared (ADR-019 §2). */
@@ -606,11 +628,12 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
     let cancelSeen = false;
     // Its thread (harness.v1 thread items), written in order; flushed before the agent is reported finished. Agents
     // that may spawn get one too: the spool pump forwards only their capcomd calls, not their own events.
-    const items = scope ? itemWriter(scope, workerId) : null;
+    const items = scope ? itemWriter(scope, workerId, () => itemsStored(runId)) : null;
     const attempt = (fromThread: boolean) => runAgent(adapter, provider, vmId, {
       runId, taskId, epoch, branch: params.review?.branch ?? branch, target: params.review?.target ?? params.target ?? cfg.target, repoUrl: cfg.remote,
       goal: params.goal ?? `Task ${taskId}`, ...(params.title ? { title: params.title } : {}), rework: params.rework, ...(params.resumed ? { resumed: true } : {}), ...(params.continued ? { continued: true } : {}), ...(params.from ? { from: params.from } : {}), ...(params.review ? { review: params.review } : {}),
       // A consolidator works as a reporting agent does (a read-only checkout of the target; nothing kept or pushed), with its own prompt.
+      ...(params.direct ? { direct: params.direct } : {}),
       ...(params.report || params.consolidate ? { report: true } : {}), ...(params.consolidate ? { consolidate: params.consolidate } : {}),
       ...(workerId.startsWith("agt-") ? { agentId: workerId, parentAgentId: params.parentAgentId ?? null } : {}), conflictFiles: params.conflictFiles,
     }, setup.config!, {
@@ -622,7 +645,7 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
       warmTemplate: sandboxCaps(runSource).isolation === "container" ? true : sandboxCaps(runSource).isolation === "vm" ? "vm" : false,
       ...(templates ? { onWorkspace: templates.onWorkspace } : {}),
       // ADR-026 §5: a continued attempt picks up its conversation: its saved session (path 3), else its thread (path 4).
-      ...(params.continued && scope ? { continuation: continueHooks(scope, { runId, agentId: workerId, provider, machineId: vmId, fromThread, ...(woke ? { parked: true } : {}), onLog: (lines) => { scope.appendLog({ agentId: workerId, stream: "agent", lines }).catch(() => {}); } }) } : {}),
+      ...(params.continued && scope ? { continuation: continueHooks(scope, { runId, agentId: workerId, spec: params.agentSpec, provider, machineId: vmId, fromThread, ...(woke ? { parked: true } : {}), onLog: (lines) => { scope.appendLog({ agentId: workerId, stream: "agent", lines }).catch(() => {}); } }) } : {}),
       ...(woke ? { parked: true } : {}),
       heartbeatMs: beatEvery,
       vmTtlSeconds: lifeSeconds,
@@ -664,7 +687,7 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
       // Every agent's tool calls, refusals and words; one with the in-VM capcomd also gets a `[capcomd] <op> → …` line per
       // capcomd call from its spool pump (driver.ts).
       ...(scope ? { onLog: (lines: string[]) => { scope.appendLog({ agentId: workerId, stream: "agent", lines }).catch(() => {}); } } : {}),
-      ...(items ? { onItems: items } : {}),
+      ...(items ? { onItems: items, onLive: (it: import("../../packages/agent-thread/src/index").ItemDraft) => showLive(runId, workerId, it) } : {}),
       ...(params.subagents ? { subagents: { ...(params.subagents.skill ? { skill: params.subagents.skill } : {}), cliSource: VM_CLI_SOURCE, rpcDir: params.subagents.rpcDir ?? "/tmp/capcomd-rpc", ...(params.subagents.maySpawn === false ? { maySpawn: false } : {}) } } : {}),
       // agents.title: an agent without the in-VM capcomd (a reviewer, a report agent, the consolidator) names its tab
       // with a local shim; its `capcomd title …` calls, read from its tool calls, are its own renames (rate limited like
@@ -676,12 +699,22 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
             .catch((e: Error) => scope.appendLog({ agentId: workerId, stream: "agent", lines: [`[capcomd] title not recorded: ${String(e?.message ?? e).slice(0, 300)}`] }).catch(() => {}));
         },
       } : {}),
+      // fx and Codex ask with a tool of their own: it is the agent's question, as `capcomd ask` records one.
+      ...(scope && workerId.startsWith("agt-") ? { onAsk: (ask: import("../../packages/plugin/src/seams").AgentAsk) => {
+        asking.push(scope.ask({ agentId: workerId, own: ask.questions, key: `own:${ask.id}` })
+          .catch((e: Error) => scope.appendLog({ agentId: workerId, stream: "agent", lines: [`[capcomd] question not recorded: ${String(e?.message ?? e).slice(0, 300)}`] }).catch(() => {})));
+      } } : {}),
       isCancelled: async () => {
-        const run = await (c as any).client().run.getOrCreate([runId]).getRun({ runId });
-        if (run?.state === "cancelled") { cancelSeen = true; return true; }
-        // Spawned agents (ADR-016): the worker id is the agent id in the run's scope actor.
-        if (!workerId.startsWith("agt-")) return false;
-        const a = await (c as any).client().scope.getOrCreate([runId]).getAgent({ agentId: workerId }).catch(() => null);
+        // Spawned agents (ADR-016): the worker id is the agent id in the run's scope actor. Its own row says whether it
+        // was stopped: a run stays "cancelled" once it was, and a message after that starts the agent again.
+        const a = workerId.startsWith("agt-") ? await (c as any).client().scope.getOrCreate([runId]).getAgent({ agentId: workerId }).catch(() => null) : null;
+        if (!a) {
+          const run = await (c as any).client().run.getOrCreate([runId]).getRun({ runId });
+          if (run?.state === "cancelled") cancelSeen = true;
+          return run?.state === "cancelled";
+        }
+        // Stopped, and a message started its next attempt before this one looked: this one is over all the same.
+        if (a.epoch > epoch) { replaced = cancelSeen = true; return true; }
         pauseAsked = !!a?.pauseRequested;
         if (a?.status === "cancelled") cancelSeen = true;
         return a?.status === "cancelled";
@@ -689,11 +722,15 @@ async function pushBranchRun(c: { db: any; key: string[]; client: () => any }, p
       // The operator's pause (scope requestPause): the runner stops the agent and keeps its work; the driver pauses it.
       // Read from the agent row isCancelled just fetched (the runner asks right after it), so no extra actor call per poll.
       ...(scope ? { isPaused: async () => pauseAsked } : {}),
+      isReplaced: () => replaced,
     });
+    const asking: Promise<unknown>[] = [];
     const res = await attempt(false)
+      // Its CLI had stayed from its last turn and was gone when the message came: a new one resumes its session.
+      .catch((e) => { if (e instanceof WarmCliGone) return attempt(false); throw e; })
       // ADR-026 §5 path 4: the session it was to continue wasn't there for its CLI after all: a fresh one from its thread.
       .catch((e) => { if (e instanceof SessionMissingError && params.continued && scope) return attempt(true); throw e; })
-      .finally(async () => { prep?.stop(); if (cancelSeen) activity?.stop(); else await activity?.finish(); await items?.flush(); });
+      .finally(async () => { prep?.stop(); if (cancelSeen) activity?.stop(); else await activity?.finish(); await items?.flush(); await Promise.all(asking); });
     sha = res.sha;
     costUsd = res.costUsd;
     turns = res.turns;

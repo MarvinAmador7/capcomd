@@ -99,6 +99,14 @@ describe("claude", () => {
 });
 
 describe("codex", () => {
+	test("Codex's wrapper around a step is not a row; the step inside it is, in plain words", () => {
+		const wrap = { id: "w", type: "tool_call", tool: "exec" }, step = { id: "s", type: "mcp_tool_call", server: "capcomd", tool: "capcomd_artifact", arguments: { action: "make" } };
+		const { items } = run("codex", [
+			{ type: "item.started", item: wrap }, { type: "item.started", item: step },
+			{ type: "item.completed", item: { ...step, status: "completed" } }, { type: "item.completed", item: wrap },
+		]);
+		expect(items.map((i) => [i.kind, i.tool?.summary])).toEqual([["tool", "Make the page"]]);
+	});
 	test("reconnect notices are other items, real errors are errors", () => {
 		const { items } = run("codex", [{ type: "error", message: "Reconnecting... 2/5" }, { type: "error", message: "unexpected status 401" }]);
 		expect(items.map((i) => i.kind)).toEqual(["other", "error"]);
@@ -158,6 +166,12 @@ describe("hand-back", () => {
 		expect(d.blocks[1]).toMatchObject({ kind: "image", source: { type: "workspace", path: "charts/rows.png" }, alt: "chart" });
 		const links = (d.blocks[2] as any).items.map((i: any) => i.blocks[0].children[0]);
 		expect(links.map((l: any) => [l.text, l.target])).toEqual([["report.md", "file"], ["log", "artifact"], ["dash", "web"], ["bucket", "none"]]);
+	});
+	test("what a child says of its work goes beside its report, on one card", () => {
+		const d = handoffDraft({ id: "x", at: 0, child: { agentId: "agt-c", status: "done", say: " @Selene it's in. " }, summary: "Done: a long report." });
+		expect(ThreadItem.safeParse({ ...d, seq: 1, order: 1, agentId: "agt-p" }).success).toBe(true);
+		expect(d.child).toMatchObject({ say: "@Selene it's in." });
+		expect(d.text).toBe("Done: a long report.");
 	});
 	test("a reviewer's hand-back is its verdict: child.verdict, and blocks that say it for clients that don't read it", () => {
 		const d = handoffDraft({
@@ -237,5 +251,60 @@ describe("robustness", () => {
 			for (const i of items) expect(ThreadItem.safeParse({ ...i, seq: 0, order: 0, agentId: "a" }).success).toBe(true);
 			expect(items.some((i) => i.kind === "other")).toBe(true);
 		}
+	});
+});
+
+describe("a reply while it is being written (Claude's partial messages)", () => {
+	const ev = (event: unknown) => ({ type: "stream_event", event });
+	const start = (type: "text" | "thinking") => ev({ type: "content_block_start", content_block: type === "text" ? { type, text: "" } : { type, thinking: "" } });
+	const piece = (text: string) => ev({ type: "content_block_delta", delta: { type: "text_delta", text } });
+	const builder = (o: Partial<Parameters<typeof threadBuilder>[0]> = {}) => threadBuilder({ cli: "claude", idPrefix: "itm-t", now: () => 0, ...o });
+
+	test("one open item grows in place, parsed once per look, and the finished message closes that same item", () => {
+		const b = builder();
+		expect(b.event(ev({ type: "message_start" }))).toEqual([]);
+		expect(b.event(start("text"))).toEqual([]);
+		const [first] = b.event(piece("Hi "));
+		expect(first).toMatchObject({ kind: "say", status: "open", text: "Hi ", rev: 1 });
+		expect(b.live()).toEqual([]);
+		expect(b.event(piece("there, "))).toEqual([]);
+		expect(b.event(piece("**you**."))).toEqual([]);
+		const live = b.live();
+		expect(live).toHaveLength(1);
+		expect(live[0]).toMatchObject({ id: first!.id, status: "open", text: "Hi there, **you**.", rev: 2 });
+		expect(b.live()).toEqual([]);
+		const done = b.event(asst("m1", { type: "text", text: "Hi there, **you**. Bye." }));
+		expect(done).toHaveLength(1);
+		expect(done[0]).toMatchObject({ id: first!.id, kind: "say", status: "done", text: "Hi there, **you**. Bye.", rev: 3 });
+		expect(ThreadItem.safeParse({ ...done[0], seq: 1, order: 1, agentId: "agt-p" }).success).toBe(true);
+		// The result repeats the message: nothing new.
+		expect(b.event({ type: "result", result: "Hi there, **you**. Bye." })).toEqual([]);
+		expect(b.all()).toHaveLength(1);
+	});
+
+	test("thinking opens at once and closes as the finished thought; hidden reasoning closes empty", () => {
+		const b = builder();
+		const [open] = b.event(start("thinking"));
+		expect(open).toMatchObject({ kind: "thinking", status: "open", text: "" });
+		expect(b.event(asst("m1", { type: "thinking", thinking: "" }))[0]).toMatchObject({ id: open!.id, status: "done", text: "", redacted: true });
+	});
+
+	test("a reply cut off stays as far as it got", () => {
+		const b = builder();
+		b.event(start("text"));
+		const [open] = b.event(piece("Half a "));
+		b.event(piece("reply"));
+		b.live();
+		expect(b.finish()).toEqual([expect.objectContaining({ id: open!.id, status: "done", text: "Half a reply" })]);
+	});
+
+	test("a secret being written is never shown in part", () => {
+		const secret = "sk-ant-api03-abcdefghijklmnop";
+		const b = builder({ redact: (t) => t.replaceAll(secret, "[redacted]") });
+		b.event(start("text"));
+		const seen: string[] = [];
+		for (const c of ["The key is ", ...secret, " and more"]) { for (const d of b.event(piece(c))) seen.push(d.text); for (const d of b.live()) seen.push(d.text); }
+		expect(seen.at(-1)).toBe("The key is [redacted] and more");
+		expect(seen.filter((t) => t.includes("sk-ant-api03-ab"))).toEqual([]);
 	});
 });

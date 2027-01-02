@@ -134,8 +134,8 @@ describe("profile skills", () => {
     expect(e).toContain(`profiles.escape: skills[0] (link): ${w.at("P/escape/skills/link/SKILL.md")} leads outside the profile's directory`);
     expect(e).not.toContain("secret instructions");
     // The source is one of three.
-    expect(checkManifest({ name: "z", skills: [{ name: "t", source: "github" }] }, "profile", "z")).toEqual(["skills[0].source: must be package, user, bundled (unset: the profile's own skills/, then capcomd's)"]);
-    expect((PROFILE_JSON_SCHEMA.properties.skills as any).items.properties.source.enum).toEqual(["package", "user", "bundled"]);
+    expect(checkManifest({ name: "z", skills: [{ name: "t", source: "github" }] }, "profile", "z")).toEqual(["skills[0].source: must be package, user, bundled, project, plugin (unset: the profile's own skills/, then capcomd's)"]);
+    expect((PROFILE_JSON_SCHEMA.properties.skills as any).items.properties.source.enum).toEqual(["package", "user", "bundled", "project", "plugin"]);
   });
 
   test("a profile with a context block keeps room for the context skills the router attaches (ADR-025 step 6), its `memory:` alias too", () => {

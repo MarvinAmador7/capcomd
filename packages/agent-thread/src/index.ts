@@ -1,6 +1,7 @@
 // @capcomd/agent-thread: agent CLI streams → thread items with a sanitized blocks/1 tree. Pure functions: storing
 // images and knowing the workspace are the caller's (injected through ThreadOptions / LinkContext).
 export * from "./schema";
+export { CODEX_ASK, codexQuestions, fxQuestions, mayAsk, type AskedPart } from "./ask";
 export { sanitize, oneLine, capBytes } from "./sanitize";
 export { toBlocks, blockText, plainBlocks, ITEM_MAX_BYTES, PARSE_MAX_BYTES, CODE_MAX_LINES, TABLE_MAX_ROWS, TABLE_MAX_COLS, MAX_DEPTH, type Parsed } from "./markdown";
 export { classifyLink, resolveMedia, workspacePath, webUrl, hostInText, mediaOfPath, type LinkContext } from "./links";
@@ -18,18 +19,21 @@ export { claudeNaming, codexNaming, fxNaming, isClaudeNamingCall, isCodexNamingC
  * cuts one short: the asker reads why and asks again briefly), so a thread item holds exactly what was asked. One
  * constant for every surface: src/actors/questions.ts re-exports it, and the CLI help, skills, docs and contract quote it.
  */
-export const ASK_LIMITS = { question: 1500, option: 300, why: 1200, holds: 400, options: 5, note: 2000 } as const;
+export const ASK_LIMITS = { question: 1500, option: 300, why: 1200, holds: 400, options: 5, note: 2000, leads: 160, files: 3 } as const;
 
 import { classifyLink, mediaOfPath, resolveMedia, type LinkContext } from "./links";
 import { plainBlocks, toBlocks } from "./markdown";
 import { capBytes, oneLine, sanitize } from "./sanitize";
 import { CHECK_RESULTS, FINDING_SEVERITIES, HANDBACK_STATUSES, THREAD_FORMAT, type BlockNode, type FindingT, type HandbackT, type ItemDraft, type ThreadQuestionT } from "./schema";
 
+/** The most a helper's chat message holds: longer than that is a report. */
+export const SAY_MAX_BYTES = 1000;
+
 /**
  * A child agent handing back (agent.done / agent.failed): its summary as blocks, then its artifacts ({name, ref}) as
  * media blocks (images, video, audio it points at) and a list of links (files, attachments, web pages, agents).
  */
-export function handoffDraft(o: { id: string; at: number; child: { agentId: string; status: string }; summary: string; verdict?: HandoffVerdict | null; handback?: unknown; artifacts?: Array<{ name: string; ref: string }>; link?: LinkContext }): ItemDraft {
+export function handoffDraft(o: { id: string; at: number; child: { agentId: string; status: string; replyTo?: string; say?: string }; summary: string; verdict?: HandoffVerdict | null; handback?: unknown; artifacts?: Array<{ name: string; ref: string }>; link?: LinkContext }): ItemDraft {
 	const findings = o.verdict?.findings ? cleanFindings(o.verdict.findings) : null;
 	const v = o.verdict ? { passed: o.verdict.passed, reasons: o.verdict.reasons.map((r) => sanitize(r).trim()).filter(Boolean).slice(0, VERDICT_MAX_REASONS).map((r) => capBytes(r, VERDICT_REASON_MAX_BYTES)), ...(findings ? { findings } : {}) } : null;
 	const handback = o.handback === undefined || o.handback === null ? null : cleanHandback(o.handback);
@@ -50,7 +54,7 @@ export function handoffDraft(o: { id: string; at: number; child: { agentId: stri
 	const extra: BlockNode[] = [...media, ...(links.length ? [{ t: "list", ordered: false, start: null, items: links.map((b) => ({ checked: null, blocks: [b] })) } as BlockNode] : [])];
 	return {
 		id: o.id, rev: 1, kind: "handoff", status: "done", at: new Date(o.at).toISOString(), durationMs: null, text: p.text, blocks: [...p.blocks, ...extra], format: THREAD_FORMAT,
-		redacted: false, tool: null, error: null, truncated: p.truncated, child: { ...o.child, ...(v ? { verdict: v } : {}), ...(handback ? { handback } : {}) },
+		redacted: false, tool: null, error: null, truncated: p.truncated, child: { ...o.child, ...(o.child.say ? { say: capBytes(sanitize(o.child.say).trim(), SAY_MAX_BYTES) } : {}), ...(v ? { verdict: v } : {}), ...(handback ? { handback } : {}) },
 	};
 }
 
@@ -108,7 +112,8 @@ export function threadNote(o: { id: string; at: number; text: string; internal?:
 export function questionDraft(o: { id: string; rev: number; at: number; question: ThreadQuestionT; holder?: boolean }): ItemDraft {
 	const q = o.question, c = (x: string | null, max: number) => (x == null ? null : oneLine(x, max) || null);
 	const question: ThreadQuestionT = {
-		...q, question: oneLine(q.question, ASK_LIMITS.question), options: q.options.map((x) => ({ label: oneLine(x.label, ASK_LIMITS.option), recommended: x.recommended })),
+		...q, question: oneLine(q.question, ASK_LIMITS.question), options: q.options.map((x) => ({ label: oneLine(x.label, ASK_LIMITS.option), recommended: x.recommended, ...(x.leads ? { leads: oneLine(x.leads, ASK_LIMITS.leads) } : {}) })),
+		...(q.questions?.length ? { questions: q.questions.map((p) => ({ question: oneLine(p.question, ASK_LIMITS.question), options: p.options.map((x) => ({ label: oneLine(x.label, ASK_LIMITS.option), ...(x.leads ? { leads: oneLine(x.leads, ASK_LIMITS.leads) } : {}) })) })) } : {}),
 		why: c(q.why, ASK_LIMITS.why), holds: c(q.holds, ASK_LIMITS.holds), answer: c(q.answer, ASK_LIMITS.note), note: c(q.note, ASK_LIMITS.note),
 	};
 	const rec = question.options.find((x) => x.recommended)?.label;

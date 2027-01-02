@@ -92,11 +92,16 @@ Usage:
   capcomd goal done <runId> [--summary S]  a run you drive yourself (no planner agent): its work is done, the goal
                                            branch is ready for a pull request (refused while an agent still works)
                                            (default on boxd: the profile named "planner", which capcomd setup writes)
-             [--planner-provider claude|codex]  run the planner on that provider (its model and login: the project's
+             [--planner-provider claude|codex|fx]  run the planner on that provider (its model and login: the project's
                                            profile on it, else the provider's defaults)
              [--planner-effort LEVEL]      the planner's reasoning effort (claude low..max, codex minimal..high)
              [--planner-model ID]          the planner's model (one its provider offers: GET /v1/run-options models;
                                            claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5; codex gpt-5.6)
+             [--file PATH]…               give the agent a file or a folder with the goal, without adding it to the repository
+             [--skill NAME]…              have the agent use a skill for the goal (capcomd skills lists them)
+             [--tag PROFILE]…             write the goal to someone of the team: they answer, the planner stays free
+             [--fork RUN[/AGENT]]          start from another run's conversation: its planner reads what was said there,
+                                           and work starts from that run's goal branch when something landed on it
              [--sandbox docker|boxd]       where this run's agents and checks run (default: CAPCOMD_SANDBOX);
                                            every agent, whatever its profile's sandbox.provider
              [--plugin-config P.K=V]…      a plugin's per-run setting for this run (also with run new)
@@ -107,7 +112,7 @@ Usage:
                                        --scopes); revokes the token that app paired before
   capcomd run new [--budget 5|usd=5,turns=200,wallSeconds=3600] [--label L] [--goal G] [--key K] [--checks-set name='cmd']… [--reviewer PROFILE] [--target T [--target-from BASE] | --goal-branch G --base B] [--sandbox docker|boxd]  → runId (a scope; plans nothing; sandbox default: the project's, then your user config's)
   capcomd run archive|restore <runId>  → an archived run is read-only (its agents take no messages) until restored
-  capcomd spawn <runId> --task T [--title "2-4 words"] [--profile P] [--set k=v] [--parent agt] [--key K] [--budget usd=…,turns=…,wallSeconds=…] [--contract JSON|file] [--check NAME] [--report] [--continue agt] [--no-start] [--operator]
+  capcomd spawn <runId> --task T [--title "2-4 words"] [--profile P] [--set k=v] [--parent agt] [--key K] [--budget usd=…,turns=…,wallSeconds=…] [--contract JSON|file] [--check NAME] [--owns GLOBS] [--report] [--continue agt] [--no-start] [--operator]
   capcomd await <runId> <agt…> [--timeout-ms N] [--notices]  ·  capcomd wait-any <runId> <agt…> [--notices]
   capcomd cancel <runId> [agt] [--reason R]     (propagates to all descendants)  ·  capcomd tree <runId>
   capcomd pause <runId> [agt]                   pause agents (and their descendants): each stops with its work kept on its branch
@@ -130,10 +135,10 @@ Usage:
   capcomd tree <runId> [--root agt]      subtree with cost/turn rollups and stuck flags
   capcomd tui [runId] [--view live|waterfall|timeline|rollups|events]   the terminal debugger (no runId: the latest run)
   capcomd inspect <runId> <agt> [--tail N]  ·  capcomd logs <runId> <agt> [--tail N] [--follow]  ·  capcomd budget show <runId> [agt]
-  capcomd send <runId> <agt> <text> [--from agt] [--skill NAME]… [--model M] [--effort E]  ·  capcomd token revoke <runId> <jti> [--reason R]
+  capcomd send <runId> <agt> <text> [--from agt] [--skill NAME]… [--provider claude|codex|fx] [--model M] [--effort E]  ·  capcomd token revoke <runId> <jti> [--reason R]
   capcomd title <runId> <agt> <2-4 words>   name an agent's tab (as the driving harness: the agent's own later renames
                                        replace it; a title the user gave in the apps stays until they clear it)
-  capcomd skills                         skills send --skill attaches (bundled and ~/.claude/skills): the agent reads each with the message
+  capcomd skills                         skills to use here with run --skill and send --skill: the project's, yours, your plugins' and capcomd's
   capcomd task schema [verb] --json    use dataSchema for --data and outsideData for routing and leases
   For each outcome, task work and task show give submit.required and submit.data. Add the missing fields and pass --epoch E.
   capcomd task match <runId> [wrk-ID] --data '{"capabilities":["browser"],"preferred":["ui"]}' [--limit N]   reported and unknown capabilities, optional preferences
@@ -171,8 +176,9 @@ Usage:
                                        or continued a run  ·  capcomd triggers subscriptions [runId] [--source S]: the
                                        threads runs follow (settings: \`triggers.sources.<source>\` in ~/.capcomd/config.json)
   capcomd auth login claude|codex        Log in with your Claude/ChatGPT plan in a VM; saves a private auth profile
+                                       (a working login already on the account is used as it is; --force makes a new one)
   capcomd auth login fx [vercel|grok]    Log fx in with your Vercel account (default) or Grok plan, the same way
-  capcomd auth status [agent] [--quick]  Verify saved logins   |   capcomd auth logout claude|codex|fx
+  capcomd auth status [agent] [--quick]  Verify saved logins   |   capcomd auth logout claude|codex|fx [--force]
   capcomd secrets sync                   Store local ANTHROPIC/OPENAI keys as boxd host-bound secrets
   capcomd doctor                         Check agents + credentials inside a snapshot VM
   capcomd mcp                            Serve capcomd's primitives over MCP (stdio), for your agent
