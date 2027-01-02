@@ -192,9 +192,16 @@ async function takeAway(l: Loop, k: St.Kept) {
 		const p = k.placed;
 		// Closed first, in one short request: removing it is several, and the first may fail.
 		if (p.url && !k.closed) try {
-			await blank(l, k, { access: "people", people: [] });
+			// An app draws by itself, and is then ahead of what this Mac knew.
+			for (let tries = 0, done = false; !done; tries++) {
+				try { await blank(l, k, { access: "people", people: [] }); done = true; } catch (e) { if (!(e instanceof Late) || tries > 4) throw e; }
+			}
 			put(l, (x) => { x.closed = true; });
-		} catch { /* what follows closes it too */ }
+		} catch (e) {
+			if (e instanceof Over) throw e;
+			// What follows closes it too. Not before what people write in it is here, all of it: as long as it is open there may be more.
+			if (k.data?.moved && await (await with_.host()).there(p, l.env)) throw e instanceof HostError ? e : new HostError("It couldn’t be closed yet.", "away");
+		}
 		if (k.data?.moved) {
 			// What people wrote in it comes back first. Deleted there by hand, the last copy is what is left.
 			try { await copy(l, k); } catch (e) { if (await (await with_.host()).there(p, l.env)) throw e instanceof HostError ? e : new HostError("What it keeps couldn’t be fetched yet.", "away"); }
@@ -346,12 +353,14 @@ async function moveData(l: Loop) {
 }
 /** The copy on this Mac, whole or not at all. */
 async function copy(l: Loop, k: St.Kept) {
-	const entries: Entry[] = [], at = Date.now();
-	let changed = 0;
+	let entries: Entry[] = [], changed = 0, tries = 0;
+	const at = Date.now();
 	for (let after: string | null = null; ; ) {
 		const d: { changed: number; seeded: string | null; entries: Entry[]; next: string | null } = await askMac(l, k, "GET", `data${after ? `?after=${encodeURIComponent(after)}` : ""}`);
 		if (d.seeded !== k.data?.seed) throw new HostError("What it keeps isn’t where it was put.", "failed");
 		if (!after) changed = d.changed;
+		// Changed while it was read, it is read again: part of it would be from before.
+		else if (d.changed !== changed && tries < 4) { tries++; entries = []; after = null; continue; }
 		entries.push(...d.entries);
 		if (!d.next) break;
 		after = d.next;
@@ -411,7 +420,7 @@ async function fetchNews(l: Loop) {
 		if (n.opens > x.opens) x.openedAt = new Date().toISOString();
 		x.opens = Number(n.opens) || x.opens;
 		for (const p of n.people ?? []) x.seen[String(p.email).toLowerCase()] = p.openedAt;
-		if (x.app) { x.trouble = n.app?.trouble ? { code: text(n.app.trouble.code, 40), says: text(n.app.trouble.says, 300) } : null; x.asked = (n.asked ?? []).slice(0, 200).flatMap((a): Asked[] => (typeof a.id === "string" && typeof a.action === "string" && typeof a.email === "string" ? [{ id: a.id.slice(0, 80), email: text(a.email, 200).toLowerCase(), action: text(a.action, 80), input: a.input ?? null, at: text(a.at, 40), ...(typeof a.says === "string" ? { says: text(a.says, 160) } : {}), ...(typeof a.of === "string" ? { of: text(a.of, 160) } : {}), part: typeof a.part?.where === "string" ? { where: a.part.where.slice(0, 2000), words: text(a.part.words, 300) } : null }] : [])); }
+		if (x.app) { x.trouble = n.app?.trouble ? { code: text(n.app.trouble.code, 40), says: text(n.app.trouble.says, 300) } : null; x.asked = (n.asked ?? []).slice(0, 200).flatMap((a): Asked[] => (typeof a.id === "string" && typeof a.action === "string" && typeof a.email === "string" ? [{ id: a.id.slice(0, 80), email: text(a.email, 200).toLowerCase(), action: text(a.action, 80), input: a.input ?? null, at: text(a.at, 40), ...(typeof a.says === "string" ? { says: text(a.says, 160) } : {}), ...(typeof a.of === "string" ? { of: text(a.of, 500) } : {}), part: partOf(a.part ?? null) }] : [])); }
 		x.here = { at: Date.now(), who: (n.people ?? []).filter((p) => p.here).map((p) => String(p.email).toLowerCase()) };
 	});
 	l.changed = n.app?.changed;

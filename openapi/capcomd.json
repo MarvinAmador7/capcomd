@@ -2556,6 +2556,14 @@
                                   ],
                                   "x-untrusted": true
                                 },
+                                "of": {
+                                  "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "x-untrusted": true
+                                },
                                 "part": {
                                   "description": "Where on the page it was pressed",
                                   "type": [
@@ -2585,6 +2593,7 @@
                                 "about",
                                 "at",
                                 "says",
+                                "of",
                                 "part"
                               ]
                             },
@@ -5382,6 +5391,14 @@
                             ],
                             "x-untrusted": true
                           },
+                          "of": {
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "x-untrusted": true
+                          },
                           "part": {
                             "description": "Where on the page it was pressed",
                             "type": [
@@ -5411,6 +5428,7 @@
                           "about",
                           "at",
                           "says",
+                          "of",
                           "part"
                         ]
                       },
@@ -5812,6 +5830,14 @@
                             ],
                             "x-untrusted": true
                           },
+                          "of": {
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "x-untrusted": true
+                          },
                           "part": {
                             "description": "Where on the page it was pressed",
                             "type": [
@@ -5841,6 +5867,7 @@
                           "about",
                           "at",
                           "says",
+                          "of",
                           "part"
                         ]
                       },
@@ -6194,6 +6221,14 @@
                             ],
                             "x-untrusted": true
                           },
+                          "of": {
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "x-untrusted": true
+                          },
                           "part": {
                             "description": "Where on the page it was pressed",
                             "type": [
@@ -6223,6 +6258,7 @@
                           "about",
                           "at",
                           "says",
+                          "of",
                           "part"
                         ]
                       },
@@ -6560,6 +6596,14 @@
                                 ],
                                 "x-untrusted": true
                               },
+                              "of": {
+                                "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "x-untrusted": true
+                              },
                               "part": {
                                 "description": "Where on the page it was pressed",
                                 "type": [
@@ -6589,6 +6633,7 @@
                               "about",
                               "at",
                               "says",
+                              "of",
                               "part"
                             ]
                           },

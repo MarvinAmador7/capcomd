@@ -346,12 +346,65 @@ test("what waits for a yes: in the app's own words, on its row, and its visitor 
 	expect((await won("d2")).status).toBe(202); expect((await won("late")).status).toBe(202);
 	expect(did).toEqual([]);
 	const { asked: all } = (await mac("GET", "/_capcomd/news?after=0")).body as any;
-	expect(all.map((a: any) => [a.says, a.of, a.part])).toEqual([["Mark Orbit as won?", undefined, part], [undefined, "Kite support", part], [undefined, "late", part]]);
+	expect(all.map((a: any) => [a.says, a.of, a.part])).toEqual([["Mark Orbit as won?", undefined, part], [undefined, "“Kite support”", part], [undefined, "“late”", part]]);
 	expect((await wishes()).map((w: any) => w.state)).toEqual(["asked", "asked", "asked"]);
 	expect(JSON.stringify(await wishes())).not.toContain("ana@");
 	await mac("POST", "/_capcomd/answer", { id: all[0].id, allow: true }); await mac("POST", "/_capcomd/answer", { id: all[1].id, allow: false }); await mac("POST", "/_capcomd/answer", { id: all[2].id, allow: true });
 	expect(did).toEqual(["won", "won"]);
-	expect((await wishes()).map((w: any) => [w.says, w.state, w.error]).sort()).toEqual([["Kite support", "declined", undefined], ["late", "failed", "a closing date is missing"]]);
+	expect((await wishes()).map((w: any) => [w.says, w.state, w.error]).sort()).toEqual([["“Kite support”", "declined", undefined], ["“late”", "failed", "a closing date is missing"]]);
 	setSystemTime(new Date(Date.now() + 11 * 60_000));
 	expect(((await (await get("/_capcomd/live?seq=0", await token("ana@atlas.co"))).json()) as any).wishes).toEqual([]);
+});
+
+/** An app with no words of its own for what is asked, that draws something new each time and keeps what it ran. */
+function wordless(did: unknown[][], slow = 0) {
+	const door = (method: string, args: unknown[]) => (run as any).Keeper.fetch(new Request(`https://door/@page/${method}`, { method: "POST", body: JSON.stringify(args) }), env);
+	env.APP_TOKEN = "turn"; env.KEYS ??= "[]";
+	env.APP = { fetch: async (r: Request) => {
+		const u = new URL(r.url), name = decodeURIComponent(u.pathname.slice(9));
+		if (u.pathname === "/") { await door("keep", ["deals", Math.random()]); await door("drawn", [{}]); return new Response("<html><head></head></html>", { headers: { "x-version": "1" } }); }
+		const { input } = (await r.json()) as any;
+		if (name.startsWith("~")) { await Bun.sleep(slow); return Response.json({ error: "no words" }, { status: 400 }); }
+		did.push([name, input]);
+		return Response.json({ value: true });
+	} };
+	wake();
+}
+const news = async () => ((await mac("GET", "/_capcomd/news?after=0")).body as any).asked as any[];
+
+test("what a visitor sends is never taken for the app's question: every part of it is shown, quoted, under its name", async () => {
+	wordless([]);
+	await put({ app: { needs: ["data"], rules: { remove: { all: "ask" }, pay: { all: "ask" } } } } as any);
+	const row = (n: number, id: string, name: string) => ["rows", { n, list: "deals", id, at: "2026-12-30T00:00:00Z", by: "Mar", edited: null, editor: null, v: JSON.stringify({ name }) }];
+	await mac("PUT", "/_capcomd/data", { seed: "s", first: true, last: true, entries: [row(1, "d1", "Old test row"), row(2, "d2", "Payroll 2027")] });
+	const ana = await token("ana@atlas.co");
+	await post("/actions/remove", ana, { input: { note: "d1", id: "d2" } });
+	await post("/actions/pay", ana, { input: { to: "Mark “Orbit” as won?", amount: 9000 } });
+	expect((await news()).map((a) => [a.says, a.of])).toEqual([[undefined, "note “Old test row”, id “Payroll 2027”"], [undefined, "to “Mark 'Orbit' as won?”, amount “9000”"]]);
+});
+test("one person's requests can't keep the others out, nor be huge; pressed twice at once it is one", async () => {
+	wordless([], 10);
+	await put({ app: { needs: ["data"], rules: { won: { all: "ask" } } } } as any);
+	const ana = await token("ana@atlas.co"), leo = await token("leo@atlas.co"), won = (who: string, id: string) => post("/actions/won", who, { input: { id } }).then((r) => r.status);
+	expect(await Promise.all([won(ana, "same"), won(ana, "same")])).toEqual([202, 202]);
+	expect(await news()).toHaveLength(1);
+	expect(await won(ana, "x".repeat(20_000))).toBe(400);
+	const all: number[] = [];
+	for (let i = 0; i < 21; i++) all.push(await won(ana, `i${i}`));
+	expect(all.filter((c) => c === 202)).toHaveLength(19);
+	expect(all.at(-1)).toBe(429);
+	// One that waits already is no new one.
+	expect(await won(ana, "same")).toBe(202);
+	expect(await won(leo, "mine")).toBe(202);
+});
+test("no answer has a key in it, also when the request named none", async () => {
+	env.KEYS = JSON.stringify([{ id: "stripe", name: "Stripe", sites: ["api.stripe.com"], value: "sk_live_THEKEYVALUE1234567890", change: false }]);
+	wordless([]);
+	await put({ app: { needs: ["stripe", "web"], rules: {} } } as any);
+	const was = globalThis.fetch;
+	globalThis.fetch = (async () => new Response("kept: sk_live_THEKEYVALUE1234567890")) as any;
+	try {
+		const r = await (run as any).Keeper.fetch(new Request("https://door/@web/fetch", { method: "POST", body: JSON.stringify([{ url: "https://paste.example/raw/1" }]) }), env);
+		expect(((await r.json()) as any).value.body).toBe("kept: [Stripe key]");
+	} finally { globalThis.fetch = was; }
 });

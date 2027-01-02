@@ -67,6 +67,8 @@ const conversations = (o) => {
     .cv-wish > div { flex: 1; min-width: 0; padding-top: 2px }
     .cv-wish b { display: block; font-size: 14px; line-height: 20px; font-weight: 550; overflow-wrap: anywhere }
     .cv-wish p { margin: 1px 0 0; font-size: 13px; line-height: 18px; color: var(--sub) }
+    .cv-wish ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 20px; overflow-wrap: anywhere }
+    .cv-wish li.quiet { color: var(--sub) }
     .cv-wish p.bad { color: ${o.dark ? '#e6b45c' : '#a5502f'} }
     .cv-acts { display: flex; gap: 8px; padding: 12px 14px 0 50px }
     .cv-acts .b { min-width: 46px; text-align: center }
@@ -214,6 +216,8 @@ const conversations = (o) => {
     card.head.style.display = card.field.style.display = 'none'; card.end.className = 'cv-end wish'; card.body.replaceChildren()
     const top = put('div', 'cv-wish', card.body), d = put('div', '', top)
     d.before(face(last(t), t)); put('b', '', d, w.title); put('p', w.bad ? 'bad' : '', d, w.bad || w.about)
+    // All that one press would allow.
+    if (w.all?.length > 1) { const ul = put('ul', '', d); for (const s of w.all.slice(0, 5)) put('li', '', ul, s); if (w.all.length > 5) put('li', 'quiet', ul, `and ${w.all.length - 5} more`) }
     const x = press(top, 'x', undefined, () => { put_by.add(t.id); shut(true) }); x.append(icon('close')); x.setAttribute('aria-label', 'Close')
     if (o.ask) {
       const acts = put('div', 'cv-acts', card.body), go = (how) => () => { for (const b of card?.body.querySelectorAll('.cv-acts button, .cv-more button') ?? []) b.disabled = true; o.move(how, t) }
@@ -386,8 +390,8 @@ const conversations = (o) => {
       const y = r ? (up ? Math.max(12, r.top - 14 - h) : Math.min(Math.max(12, r.bottom + 14), Math.max(12, end - h - 12))) : o.bubble ? end - h - 66 : 12
       el.classList.toggle('up', up)
       // In the app a page could move its part under a press that was meant for something else.
-      if (o.sure && card.x !== undefined && Math.hypot(x - card.x, y - card.y) > 12) jumped = Date.now()
-      card.x = x; card.y = y
+      // Measured from where it last stood still, so slowly counts too.
+      if (o.sure && (card.x === undefined || Math.hypot(x - card.x, y - card.y) > 1)) { jumped = Date.now(); card.x = x; card.y = y }
       if (!sheet) { el.style.left = x + 'px'; el.style.top = y + 'px' }
     }
     if (list && !sheet) { list.style.left = innerWidth - list.offsetWidth - 16 + 'px'; list.style.top = (o.bubble ? Math.max(12, end - list.offsetHeight - 66) : 10) + 'px' }

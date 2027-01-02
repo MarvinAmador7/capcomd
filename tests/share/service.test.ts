@@ -374,6 +374,16 @@ test("stopping closes it first, and keeps trying until it is taken away", async 
 	expect((await Sh.unhost()).state).toBe("off");
 });
 
+test("stopping closes one that drew itself meanwhile, and is ahead of this Mac", async () => {
+	const id = await shared(), p = there(id);
+	p.seq += 7;
+	host.fail = new HostError("Cloudflare isn’t answering.", "away");
+	await Sh.stop(id);
+	await until("closed", () => p.page!.people.length === 0 && p.page!.html === "<!doctype html>");
+	host.fail = null;
+	await until("gone", () => !view(id));
+});
+
 test("stopping in the middle of going up leaves nothing there", async () => {
 	const id = await fresh();
 	let go = () => {}; const wait = new Promise<void>((r) => { go = r; }), place = host.place;

@@ -8,6 +8,7 @@ import { KINDS } from "../connections/store";
 import { homeFile, withProcessHome } from "../utils/home";
 import { prepare, send, type Answer } from "../vault/call";
 import { find, usable } from "../vault/keys";
+import { spellings } from "../vault/spell.js";
 import * as V from "../vault/store";
 import { artifactsDir } from "./base";
 import { filled, standIn, type Filled } from "./standin.js";
@@ -152,11 +153,14 @@ export function lent(id: string, needs: string[], env: Env = process.env): Array
 		} catch { return []; }
 	});
 }
+/** Every key it may use, to take out of whatever it is answered. */
+const held = (id: string, needs: string[], env: Env) => lent(id, needs, env).flatMap((k) => { try { return [{ name: k.name, value: k.value() }]; } catch { return []; } });
 /** What an open page asks for (host.ts). */
 export async function through(id: string, key: string, method: string, args: unknown[], env: Env = process.env): Promise<unknown> {
 	const { a, k } = may(id, key, env), r = prepare(wanted(method, args[0], args[1]), k.sites), host = r.url.hostname, value = V.unseal(k, env);
 	if (!/^[\x21-\x7e]+$/.test(value)) throw new KeyError(`the ${k.name} key can't go in a request`, "failed");
-	const answer = await send(r, value, k.name, { timeoutMs: 30_000 }).catch((e: Error) => { throw new KeyError(e.message, /private network|came packed/.test(e.message) ? "failed" : "away"); });
+	const cleaners = [{ name: k.name, value }, ...held(id, (a.versions.find((v) => v.n === a.current)?.needs ?? []).filter((x) => x !== key), env)].map((x) => spellings(x.value, x.name));
+	const answer = await send(r, value, k.name, { timeoutMs: 30_000, clean: (t) => cleaners.reduce((s, c) => c(s), t) }).catch((e: Error) => { throw new KeyError(e.message, /private network|came packed/.test(e.message) ? "failed" : "away"); });
 	used(a, k, `${r.method} ${host}`, answer.status, env);
 	may(id, key, env); // taken back while it was under way
 	return got(answer, k.name, host, r.method);
@@ -167,7 +171,7 @@ const MOST = 4_000_000;
 export async function fetched(id: string, needs: string[], w: Parameters<typeof filled>[0], env: Env = process.env): Promise<Answer> {
 	const mine = new Map<string, ReturnType<typeof may>>(), no = (e: unknown): never => { const x = e as Error & { code?: KeyError["code"]; hint?: string }; throw e instanceof KeyError ? e : new KeyError(x.message, x.code ?? "refused", x.hint); };
 	let f: Filled;
-	try { f = filled(w, needs, (key, changes) => { const m = may(id, key, env, changes); mine.set(key, m); return { name: m.k.name, sites: m.k.sites, value: V.unseal(m.k, env) }; }); } catch (e) { return no(e); }
+	try { f = filled(w, needs, (key, changes) => { const m = may(id, key, env, changes); mine.set(key, m); return { name: m.k.name, sites: m.k.sites, value: V.unseal(m.k, env) }; }, held(id, needs, env)); } catch (e) { return no(e); }
 	let a: Answer;
 	try { a = await send(prepare({ method: f.method, url: f.url.href, headers: f.headers, ...(f.body === undefined ? {} : { body: f.body }) }, [f.url.hostname.toLowerCase()], { written: f.place }), "", "", { timeoutMs: 30_000, most: MOST, clean: f.clean }); }
 	catch (e) { throw new KeyError((e as Error).message, /didn't answer|wasn't found|can't be reached/.test((e as Error).message) ? "away" : "failed"); }

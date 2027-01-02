@@ -12,8 +12,8 @@ const utf8 = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0))
 const unpacked = (v) => { const m = /^Basic ([A-Za-z0-9+/=]+)$/i.exec(v); if (!m) return null; try { return new TextDecoder().decode(utf8(atob(m[1]))) } catch { return null } }
 const has = (t) => t.search(STAND) >= 0
 
-/** `may(key, changes)` gives { name, sites, value } or throws why not. */
-export function filled(w, needs, may) {
+/** `may(key, changes)` gives { name, sites, value } or throws why not. `held`: every key there is, taken out of the answer whatever the request named: a service can give back what an earlier one left there. */
+export function filled(w, needs, may, held = []) {
   const method = String(w.method ?? 'GET').toUpperCase(), body = w.body === undefined || w.body === null ? undefined : String(w.body)
   const headers = Object.fromEntries(Object.entries(w.headers ?? {}).filter(([k]) => !QUIET.test(k)).map(([k, v]) => [k, String(v)]))
   let url
@@ -29,7 +29,7 @@ export function filled(w, needs, may) {
     if (!k.sites.includes(host)) no(`the ${k.name} key may not go to ${host}`)
     if (!/^[\x21-\x7e]+$/.test(k.value)) no(`the ${k.name} key can't go in a request`, 'failed')
   }
-  const fill = (t) => t.replace(STAND, (_, k) => keys.get(k).value), cleaners = [...keys.values()].map((k) => spellings(k.value, k.name))
+  const fill = (t) => t.replace(STAND, (_, k) => keys.get(k).value), cleaners = [...keys.values(), ...held.filter((h) => ![...keys.values()].some((k) => k.value === h.value))].map((k) => spellings(k.value, k.name))
   return {
     method, url, headers, body, changes, keys: [...keys.keys()],
     place: (x) => {

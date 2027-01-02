@@ -35,7 +35,7 @@ function shownShare(k: St.Kept, env: Env) {
 		people: k.people.map((email) => ({ email, openedAt: k.seen[email] ?? null, here: now.includes(email) })), opens: k.opens, fresh: (k.app ? "always" : "awake") as Fresh, updates: k.updates,
 		version: k.version, behind: !!a && !k.stopping && (a.current !== k.want ? k.updates === "ask" || fresh.length > 0 : fresh.some((x) => !k.kept.includes(x))),
 		held: k.stopping ? [] : fresh.filter((x) => !k.kept.includes(x)).map((id) => ({ id, name: nameOf(id, names, env) })), sentAt: k.sentAt, rules: k.rules ?? {},
-		asked: k.stopping ? [] : (k.asked ?? []).map(({ of, ...x }) => ({ ...x, part: x.part ?? null, says: x.says ?? of ?? null, about: a?.versions.find((v) => v.n === k.version)?.does?.find((d) => d.name === x.action)?.about ?? x.action })),
+		asked: k.stopping ? [] : (k.asked ?? []).map((x) => ({ ...x, part: x.part ?? null, says: x.says ?? null, of: x.of ?? null, about: a?.versions.find((v) => v.n === k.version)?.does?.find((d) => d.name === x.action)?.about ?? x.action })),
 	};
 }
 function nameOf(id: string, names: Map<string, string>, env: Env): string {

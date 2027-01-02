@@ -5,7 +5,7 @@ import { filled, standIn } from './artifacts/standin.js'
 import { spellings } from './vault/spell.js'
 
 const SHOWN_FOR = 10 * 60_000, line = (s) => String(s).replace(/[\s\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, ' ').trim().slice(0, 160)
-const FRESH = 60_000, OLD = 10 * 60_000, KV_MOST = 1_500_000, ANSWER_MOST = 4_000_000
+const FRESH = 60_000, OLD = 10 * 60_000, KV_MOST = 1_500_000, ANSWER_MOST = 4_000_000, ASK_MOST = 16_000
 const SHOWN = /^(content-type|location|retry-after|etag|last-modified|link|x-request-id|request-id|x-ratelimit-.*|ratelimit.*)$/
 const no = (message, code = 'refused') => { throw Object.assign(new Error(message), { code }) }
 const WRITES = new Set(['add', 'set', 'remove'])
@@ -67,7 +67,7 @@ export class App {
       if (!k) no(`the ${key} key isn't here`, 'signin')
       if (changes && !k.change) no(`it may only read with the ${k.name} key`)
       return k
-    })
+    }, keys)
     const { url, headers } = f.place({ url: f.url, headers: { 'user-agent': 'capcomd', ...f.headers } }), host = f.url.hostname
     let r, body
     try {
@@ -148,31 +148,42 @@ export class App {
     if (rule === 'no') return { status: 403, says: { error: `${owner} turned this off.`, code: 'refused' } }
     if (recent(60_000) >= 60 || recent(86_400_000) >= 2000) return { status: 429, says: { error: 'That’s a lot at once. Try again in a bit.', code: 'refused' } }
     if (rule === 'ask') {
-      const text = JSON.stringify(input ?? null)
+      const text = JSON.stringify(input ?? null), waits = () => this.page.sql("SELECT 1 FROM asked WHERE state = 'asked' AND email = ? AND action = ? AND input = ?", me.email, action, text).length > 0
+      if (text.length > ASK_MOST) return { status: 400, says: { error: 'That’s too much for one request.', code: 'failed' } }
+      // One person's can't keep everybody else's out.
+      if (!waits() && this.page.sql("SELECT count(*) AS n FROM asked WHERE state = 'asked' AND email = ?", me.email)[0].n >= 20) return { status: 429, says: { error: `${owner} has a lot of yours to answer. Try again later.`, code: 'refused' } }
       if (this.page.sql("SELECT count(*) AS n FROM asked WHERE state = 'asked'")[0].n >= 200) return { status: 429, says: { error: `${owner} has a lot to answer. Try again later.`, code: 'refused' } }
-      if (!this.page.sql("SELECT 1 FROM asked WHERE state = 'asked' AND email = ? AND action = ? AND input = ?", me.email, action, text).length) {
+      if (!waits()) {
         const is = await this.asking({ kind: 'person', name, email: me.email }, action, input)
         if (is.error) return { status: 400, says: is }
-        this.page.sql("INSERT INTO asked (id, email, action, input, at, state, more) VALUES (?, ?, ?, ?, ?, 'asked', ?)", `act-${crypto.randomUUID()}`, me.email, action, text, new Date().toISOString(), JSON.stringify({ ...is, part }))
+        // Pressed twice at once, it is one.
+        if (!waits()) this.page.sql("INSERT INTO asked (id, email, action, input, at, state, more) VALUES (?, ?, ?, ?, ?, 'asked', ?)", `act-${crypto.randomUUID()}`, me.email, action, text, new Date().toISOString(), JSON.stringify({ ...is, part }))
       }
       return { status: 202, says: { error: `Waiting for ${owner}’s OK.`, code: 'waiting' } }
     }
     const says = await this.run({ kind: 'person', name, email: me.email }, me.email, action, input)
     return { status: 'error' in says ? 400 : 200, says }
   }
-  /** What they want in words: the app's own question, or the name of the thing it is about. */
+  /** What they want in words: the app's own question (`says`), or what they sent, each under its own name (`of`): those are
+      their words, never to be read as the app's. */
   async asking(caller, action, input) {
     try {
       const r = await this.env.APP.fetch(new Request(`http://app/actions/~${action}`, { method: 'POST', headers: { 'x-capcomd': this.env.APP_TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ input, caller }) })), j = await r.json()
       if (j.code === 'input') return { error: String(j.error).slice(0, 400), code: 'failed' }
       if (typeof j.value === 'string' && j.value.trim()) return { says: line(j.value) }
     } catch { /* it is asked about all the same */ }
-    for (const v of Object.values(input && typeof input === 'object' ? input : {})) {
-      const r = typeof v === 'string' && this.page.sql('SELECT v FROM rows WHERE id = ? LIMIT 1', v)[0]
-      if (r) { const row = JSON.parse(r.v), of = [row.name, row.title, ...Object.values(row)].find((x) => typeof x === 'string' && x.trim()); if (of) return { of: line(of) } }
+    // An id says nothing to a person: the name of the thing it is, when it is only one.
+    const named = (v) => {
+      const r = this.page.sql('SELECT v FROM rows WHERE id = ? LIMIT 2', v)
+      if (r.length !== 1) return v
+      const row = JSON.parse(r[0].v)
+      return [row.name, row.title, ...Object.values(row)].find((x) => typeof x === 'string' && x.trim()) ?? v
     }
-    const first = Object.values(input && typeof input === 'object' ? input : {}).find((x) => typeof x === 'string' && x.trim() && !/^[\w-]{20,}$/.test(x))
-    return first ? { of: line(first) } : {}
+    const said = (v) => `“${line(typeof v === 'string' ? named(v) : JSON.stringify(v) ?? '').replace(/[“”]/g, "'").slice(0, 60)}”`
+    if (input === null || input === undefined) return {}
+    if (typeof input !== 'object' || Array.isArray(input)) return { of: said(input) }
+    const all = Object.entries(input), one = all.length === 1
+    return all.length ? { of: all.slice(0, 5).map(([k, v]) => (one ? said(v) : `${line(k).slice(0, 30)} ${said(v)}`)).join(', ') + (all.length > 5 ? `, and ${all.length - 5} more` : '') } : {}
   }
   /** What one person waits for, and what came of it a while ago. */
   wishes(email) {
@@ -181,7 +192,11 @@ export class App {
       return a.state !== 'asked' && !(Date.now() - Date.parse(m.done ?? '') < SHOWN_FOR) ? [] : [{ id: a.id, part: m.part ?? null, says: m.says ?? m.of ?? '', state: a.state, at: a.at, ...(m.error ? { error: m.error } : {}) }]
     })
   }
-  answered(a, state, error) { this.page.sql('UPDATE asked SET state = ?, more = ? WHERE id = ?', state, JSON.stringify({ ...JSON.parse(a.more ?? '{}'), done: new Date().toISOString(), ...(error ? { error } : {}) }), a.id) }
+  answered(a, state, error) {
+    this.page.sql('UPDATE asked SET state = ?, more = ? WHERE id = ?', state, JSON.stringify({ ...JSON.parse(a.more ?? '{}'), done: new Date().toISOString(), ...(error ? { error } : {}) }), a.id)
+    // Answered long ago, it is only in the way.
+    this.page.sql("DELETE FROM asked WHERE state != 'asked' AND at < ?", new Date(Date.now() - 7 * 86_400_000).toISOString())
+  }
   async run(caller, by, action, input) {
     let says
     try {
