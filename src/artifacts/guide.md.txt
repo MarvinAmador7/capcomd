@@ -10,7 +10,7 @@ You write a few files, capcomd does the rest. Never mention files, servers, buil
 **artifact.json** what it is called and what it needs:
     { "name": "Open deals", "needs": { "zoho": true, "data": true } }
 `zoho`: Zoho CRM, read only. `data`: it remembers things. Leave out what it doesn't use.
-`"stripe": "key"`: it reads a service with a key the person saved (`capcomd vault list` has the names). A view then does
+`"stripe": "key"`: it uses a service with a key the person saved (`capcomd vault list` has the names). To only read, a view does
     run: async (_, { stripe }) => {
       const { data: charges } = await stripe.get('https://api.stripe.com/v1/charges?limit=20')
       return { total: charges.reduce((n, c) => n + c.amount, 0) / 100 }
@@ -18,7 +18,17 @@ You write a few files, capcomd does the rest. Never mention files, servers, buil
 `get(url, { headers, auth })` gives the JSON back, already read, or the text; `head` gives { status, headers }. A failed one
 throws: the page keeps its last values and says why. capcomd adds the key: `auth` is where it goes, bearer unless you say
 basic, basic:<user>, header:<Name> or query:<name>. Only GET and HEAD, only to the key's own sites, up to 150,000 characters
-an answer. A service whose reads need POST (GraphQL, most searches) isn't supported: say so, don't work around it.
+an answer.
+For anything else (changing something there, GraphQL, a big answer) use plain `fetch`, and write `stripe.key` where the key goes:
+    run: async ({ id }, { stripe }) => {
+      const r = await fetch(`https://api.stripe.com/v1/refunds`, { method: 'POST', body: new URLSearchParams({ charge: id }),
+        headers: { authorization: `Bearer ${stripe.key}` } })
+      if (!r.ok) throw new Error(`Stripe said no (${r.status})`)
+    }
+`stripe.key` is a stand-in: the real key takes its place on the way out, in a header or in a value of the address, and only to
+the key's own sites. Everything but GET and HEAD has to be allowed: ask with `--change` (below). Change things only in an
+`action`, never in a `view`. Throw what went wrong in words the person understands: the page can show it.
+`"web": true`: it also calls addresses that take no key, with plain `fetch`.
 
 **actions.ts** what it shows and does. Runs apart from the page; the only place that reaches anything:
     import { action, view, z } from 'capcomd/artifact'
@@ -32,12 +42,23 @@ an answer. A service whose reads need POST (GraphQL, most searches) isn't suppor
     export const note = action({
       about: 'Leave a note on a deal',
       input: z.object({ deal: z.string(), text: z.string().max(300) }),
+      ask: ({ deal }) => `Add a note to ${deal}?`,
       run: async ({ deal, text }, { data, caller }) => {
         await data.put('notes', { ...((await data.get('notes')) ?? {}), [deal]: { text, by: caller.name } })
       },
     })
 A `view` takes no input and runs every time the page is opened or refreshed. An `action` changes what `data` keeps
 (`get`, `put`, `delete`), and the views run again after it. Return only what the page shows, already added up and sorted.
+For rows (calls, orders, answers to a form) use a list, never one big value: two people can write at once.
+    const calls = data.list('calls')
+    await calls.add({ deal: 'Orbit', amount: 300 })        // one or up to 500; each gets id, at and by
+    await calls.set(id, { done: true })                    // changes those fields; null takes one away
+    await calls.all({ where: { done: { not: true }, amount: { gte: 100 } }, search: 'orb', sort: '-amount', limit: 50, skip: 0 })
+    await calls.get(id); await calls.remove(id); await calls.count({ where: { done: true } })
+`where` takes a value, or is, not, in, gt, gte, lt, lte. At most 1000 rows come at once.
+Give every action an `ask`: the question somebody reads before saying yes to it for another person. It names the thing as
+the page does, in a few words, never an id: `ask: async ({ id }, { data }) => \`Mark ${(await data.list('deals').get(id)).name} as won?\``.
+It only reads. An action that fails rejects in the page: `note({ … }).catch((e) => setProblem(e.message))`.
 
 **page.tsx** how it looks. React, one default export, any other .tsx or .css files beside it:
     import { useActions, useLive } from 'capcomd/artifact/ui'
@@ -47,7 +68,7 @@ A `view` takes no input and runs every time the page is opened or refreshed. An 
       …
     }
 It has `react` and `zod` and nothing else, and it can load nothing from the internet: no fonts, scripts or pictures from
-another address, no fetch. Draw charts with plain elements or SVG. It must draw without a browser (no `window` outside an
+another address, and no fetch in page.tsx. Draw charts with plain elements or SVG. It must draw without a browser (no `window` outside an
 effect or a handler). For links out use <a href target="_blank">.
 
 ## How it looks
@@ -65,8 +86,9 @@ nothing to show.
    first with `capcomd vault ask` (`capcomd vault guide`).
 2. For a key, try the request: `capcomd artifact read stripe 'https://api.stripe.com/v1/charges?limit=2'` (--args
    '{"auth": "basic"}' for another way to send the key). `capcomd artifact read zoho` lists what can be read there.
-   Try each before you build on it, and look at its real fields:
-   `capcomd artifact read zoho <tool> --args '{"module":"Deals"}'`. Only reading is possible: never promise to change it.
+   If it must change things there too, add `--change` to `artifact connect`: the person is told so. Never try a change out.
+   Try each read before you build on it, and look at its real fields:
+   `capcomd artifact read zoho <tool> --args '{"module":"Deals"}'`. Zoho by `connect zoho` only reads; to change it, use a key.
 3. `capcomd artifact make <folder>` (keep the folder outside the project), or the tool with `files: [{path, text}]`. It is
    built and tried: the answer says what went wrong, or what each view returned. Compare that with what they asked for.
 4. Tell them in a sentence or two what they'll see, with the main figure. Don't list features.
@@ -75,4 +97,10 @@ What it remembers stays. `capcomd artifact list` shows the project's; `capcomd a
 of its views or actions as you.
 When they want somebody else to have it: `capcomd artifact share <id> --with ana@example.com --why "Ana asked for the deals"`
 (`--anyone`: whoever has the link). Only the person can share it: say in one sentence that it's ready, and end your turn. You
-go on when they answer. People see the page as it is and can't use its actions.
+go on when they answer. Shared, it runs by itself online with what it keeps, and everybody invited can use its actions: an
+action knows who it is from `caller.name`. With `--anyone` people only look. Zoho by `connect zoho` can't run there: that page
+shows its values while this Mac is on, and its actions don't work for others. When they want that, use a key instead.
+Who may do what is the person's to say. If they ask for a limit: `capcomd artifact limit <id> <action> --rule ask --why "…"`
+(`--rule no` or `yes`; `--for ana@example.com` for one person), then end your turn. With `ask`, an action rejects with
+`e.code === 'waiting'`: leave the page as it was and say nothing, since capcomd says on that row who it waits for. `capcomd artifact data <id>` shows its lists and who did
+what; `capcomd artifact data <id> calls --args '{"sort": "-at"}'` the rows of one.

@@ -3,7 +3,10 @@ import { lookup } from "node:dns/promises";
 import * as http from "node:http";
 import * as https from "node:https";
 import { BlockList, isIP } from "node:net";
+import { spellings } from "./spell.js";
 import { VaultError } from "./store";
+
+export { spellings };
 
 const inside = new BlockList();
 for (const [a, n] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]] as const) inside.addSubnet(a, n, "ipv4");
@@ -25,7 +28,8 @@ export interface Wanted { method: string; url: string; headers: Record<string, s
 export interface Ready { method: string; url: URL; headers: Record<string, string>; body: Buffer; place: (key: string) => { headers: Record<string, string>; url: URL } }
 
 /** Check a request before a key is opened for it. */
-export function prepare(w: Partial<Wanted>, sites: string[]): Ready {
+/** `written`: whoever asks has put the keys in by themselves, so none is added. */
+export function prepare(w: Partial<Wanted>, sites: string[], o: { written?: (r: { headers: Record<string, string>; url: URL }) => { headers: Record<string, string>; url: URL } } = {}): Ready {
 	const method = String(w.method ?? (w.body === undefined ? "GET" : "POST")).toUpperCase();
 	if (!METHODS.has(method)) throw new VaultError(`method ${method.slice(0, 20)}?`, [...METHODS].join(", "));
 	let url: URL;
@@ -46,38 +50,13 @@ export function prepare(w: Partial<Wanted>, sites: string[]): Ready {
 	const [how = "", ...more] = String(w.auth ?? "bearer").split(":"), arg = more.join(":");
 	const taken = (h: string) => { if (headers[h]) throw new VaultError(`leave ${h} out: the key is put there`, "You don't have the key, and it is added for you."); return h; };
 	let place: Ready["place"];
-	if (how === "bearer" && !arg) { const h = taken("authorization"); place = (k) => ({ url, headers: { ...headers, [h]: `Bearer ${k}` } }); }
+	if (o.written) place = () => o.written!({ url, headers });
+	else if (how === "bearer" && !arg) { const h = taken("authorization"); place = (k) => ({ url, headers: { ...headers, [h]: `Bearer ${k}` } }); }
 	else if (how === "basic") { const h = taken("authorization"); place = (k) => ({ url, headers: { ...headers, [h]: `Basic ${Buffer.from(arg ? `${arg}:${k}` : `${k}:`).toString("base64")}` } }); }
 	else if (how === "header" && TOKEN.test(arg) && !OURS.test(arg)) { const h = taken(arg.toLowerCase()); place = (k) => ({ url, headers: { ...headers, [h]: k } }); }
 	else if (how === "query" && arg) place = (k) => { const u = new URL(url); u.searchParams.set(arg, k); return { url: u, headers }; };
 	else throw new VaultError(`auth ${how.slice(0, 20)}?`, "bearer (what most want) | basic | basic:<user> | header:<Name> | query:<name>");
 	return { method, url, headers, body, place };
-}
-
-/** Every way an answer could spell the key. */
-export function spellings(key: string, name: string): (text: string) => string {
-	const b = Buffer.from(key), all = new Set<string>();
-	for (const k of [key, encodeURIComponent(key), JSON.stringify(key).slice(1, -1), b.toString("hex"), b.toString("hex").toUpperCase()]) all.add(k);
-	// Inside a longer base64 text (Basic, a whole request echoed) it stands in one of three ways.
-	for (const enc of ["base64", "base64url"] as const) for (let i = 0; i < 3; i++) {
-		const s = Buffer.concat([Buffer.alloc(i), b]).toString(enc).replace(/=+$/, ""), from = i ? i + 1 : 0, to = (i + b.length) % 3 ? s.length - 1 : s.length;
-		if (to - from >= 8) all.add(s.slice(from, to));
-	}
-	const list = [...all].filter((s) => s.length >= 8).sort((a, c) => c.length - a.length);
-	const said = `[${name} key]`, escaped = key.length <= 300 ? new RegExp([...key].map(written).join(""), "g") : null;
-	return (t) => { const s = list.reduce((s, x) => s.replaceAll(x, said), t); return escaped ? s.replace(escaped, () => said) : s; };
-}
-const HTML: Record<string, string> = { "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "apos" };
-/** One character of the key, as itself or escaped for an address, JSON or a page: any mix of them is still the key. */
-function written(c: string): string {
-	const code = c.codePointAt(0)!, hex = code.toString(16), any = (h: string) => h.replace(/[a-f]/g, (x) => `[${x}${x.toUpperCase()}]`);
-	const ways = [`&#0*${code};`, `&#[xX]0*${any(hex)};`, code < 0x10000 ? `\\\\u${any(hex.padStart(4, "0"))}` : "", ...[...Buffer.from(c)].reduce<string[]>((s, b) => [`${s[0] ?? ""}%(?:25)*${any(b.toString(16).padStart(2, "0"))}`], [])];
-	if (HTML[c]) ways.push(`&${HTML[c]};`);
-	if (c === "\n") ways.push("\\\\n", "\\r\\n");
-	if (c === " ") ways.push("\\+");
-	const plain = c.replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&");
-	ways.push(/[A-Za-z0-9]/.test(c) ? plain : `\\\\?${plain}`);
-	return `(?:${ways.filter(Boolean).join("|")})`;
 }
 
 /** Tests put a site here, at an address of their own. Never read from the environment: a project's settings reach that. */
@@ -93,11 +72,11 @@ async function addresses(host: string): Promise<string[]> {
 export interface Answer { status: number; headers: Record<string, string>; body?: string; data?: string; cut?: string }
 const SHOWN = /^(content-type|location|retry-after|etag|last-modified|link|x-request-id|request-id|x-ratelimit-.*|ratelimit.*)$/;
 /** Send it. A redirect is an answer, never followed: the key goes only where it was checked to. */
-export async function send(r: Ready, key: string, name: string, o: { timeoutMs?: number } = {}): Promise<Answer> {
-	const clean = spellings(key, name), { url, headers } = r.place(key), host = url.hostname, here = pretend.get(host);
+export async function send(r: Ready, key: string, name: string, o: { timeoutMs?: number; /** Takes the keys out of an answer, when there are several or none. */ clean?: (text: string) => string; /** The most characters of an answer. */ most?: number } = {}): Promise<Answer> {
+	const clean = o.clean ?? spellings(key, name), { url, headers } = r.place(key), host = url.hostname, here = pretend.get(host);
 	const tos = here ? [here] : await addresses(host);
 	for (const [i, to] of tos.entries()) {
-		try { return shape(await once(to), clean); } catch (e) {
+		try { return shape(await once(to), clean, o.most); } catch (e) {
 			const why = (e as { code?: string }).code ?? "";
 			// Another address only when this one was never reached: otherwise it may have been done already.
 			if (i + 1 < tos.length && /^(ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ConnectionRefused)$/.test(why)) continue;
@@ -127,7 +106,7 @@ export async function send(r: Ready, key: string, name: string, o: { timeoutMs?:
 		});
 	}
 }
-function shape(a: { status: number; headers: http.IncomingHttpHeaders; body: Buffer; more: boolean }, clean: (s: string) => string): Answer {
+function shape(a: { status: number; headers: http.IncomingHttpHeaders; body: Buffer; more: boolean }, clean: (s: string) => string, most = ANSWER_MAX): Answer {
 	const enc = a.headers["content-encoding"];
 	if (enc && enc !== "identity") throw new VaultError(`the answer came packed (${clean(String(enc)).slice(0, 40)}), so it can't be checked for the key`, `It was sent, and the service answered ${a.status}.`);
 	const headers = Object.fromEntries(Object.entries(a.headers).filter(([k]) => SHOWN.test(k)).map(([k, v]) => [k, clean(String(v)).slice(0, 2000)]));
@@ -138,8 +117,8 @@ function shape(a: { status: number; headers: http.IncomingHttpHeaders; body: Buf
 		const raw = a.body.toString("latin1");
 		const bare = raw.replaceAll("\0", ""); // UTF-16
 		if (clean(raw) !== raw || clean(bare) !== bare) return { status: a.status, headers, cut: "it had the key in it, so it isn't here" };
-		return a.body.length > ANSWER_MAX * 0.7 ? { status: a.status, headers, cut: `${a.body.length} bytes that aren't text: too many to hand over` } : { status: a.status, headers, data: a.body.toString("base64") };
+		return a.body.length > most * 0.7 ? { status: a.status, headers, cut: `${a.body.length} bytes that aren't text: too many to hand over` } : { status: a.status, headers, data: a.body.toString("base64") };
 	}
 	const said = clean(text);
-	return said.length > ANSWER_MAX ? { status: a.status, headers, body: said.slice(0, ANSWER_MAX), cut: `${said.length} characters, the first ${ANSWER_MAX} are here: ask for less` } : { status: a.status, headers, ...(said ? { body: said } : {}) };
+	return said.length > most ? { status: a.status, headers, body: said.slice(0, most), cut: `${said.length} characters, the first ${most} are here: ask for less` } : { status: a.status, headers, ...(said ? { body: said } : {}) };
 }

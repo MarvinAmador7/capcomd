@@ -3,9 +3,9 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { program } from "../../src/share/worker/index";
 import type { PagePush, SharedTalk } from "../../src/share/types";
 
@@ -24,7 +24,7 @@ const storage = (d: Database) => ({
 const wake = () => { const page = new run.Page({ storage: storage(db) }, env); env.PAGE = { idFromName: (n: string) => n, get: () => page }; };
 beforeAll(async () => {
 	const p = program();
-	for (const m of p.modules) writeFileSync(join(dir, m.name), m.text);
+	for (const m of p.modules) { mkdirSync(dirname(join(dir, m.name)), { recursive: true }); writeFileSync(join(dir, m.name), m.text); }
 	run = await import(join(dir, p.main));
 	key = (await crypto.subtle.generateKey(rsa, true, ["sign", "verify"])) as CryptoKeyPair; other = (await crypto.subtle.generateKey(rsa, true, ["sign", "verify"])) as CryptoKeyPair;
 	const jwk = await crypto.subtle.exportKey("jwk", key.publicKey);
@@ -47,10 +47,10 @@ const refused = async (r: Response) => { const t = await r.text(); expect(r.stat
 
 test("the program is one module, its visitor's script and one storage class", () => {
 	const p = program();
-	expect(p.modules.map((m) => [m.name, m.type])).toEqual([["program.js", "application/javascript+module"], ["visitor.txt", "text/plain"]]);
+	expect(p.modules.map((m) => [m.name, m.type])).toEqual([...["program.js", "keeper.js", "artifacts/lists.js", "artifacts/standin.js", "vault/spell.js"].map((n) => [n, "application/javascript+module"]), ["visitor.txt", "text/plain"]]);
 	expect(run[p.durableObject.className as "Page"]).toBeFunction();
-	expect(p.modules[1]!.text.toLowerCase()).not.toContain("</script");
-	new Function(p.modules[1]!.text.replace("__ABOUT__", "{}"));
+	expect(p.modules.at(-1)!.text.toLowerCase()).not.toContain("</script");
+	new Function(p.modules.at(-1)!.text.replace("__ABOUT__", "{}"));
 });
 
 test("someone named, signed in, gets the page and its files", async () => {
@@ -234,7 +234,7 @@ test("the page's own calls get what the Mac sent, or a plain no", async () => {
 	const act = await post("/_serverFn/abc", ana, body("close"));
 	expect([act.status, act.headers.get("content-type"), await act.text()]).toEqual([403, "text/plain; charset=utf-8", "Only the owner can change this here."]);
 	await refused(await post("/_serverFn/abc", null, body("@views")));
-	expect((await post("/actions/close", ana, "{}")).status).toBe(404);
+	expect((await post("/actions/close", ana, "{}")).status).toBe(403);
 });
 
 const part = { where: "body > main > table:nth-of-type(2)", words: "Orbit rollout" };
@@ -321,4 +321,37 @@ test("Cloudflare's keys are asked for once, and made-up ones don't ask again", a
 	const was = asked;
 	for (let i = 0; i < 5; i++) { await get("/", ana); await get("/", await token("ana@atlas.co", {}, { head: { kid: `made-up-${i}` } })); }
 	expect(asked).toBe(was);
+});
+
+test("what waits for a yes: in the app's own words, on its row, and its visitor hears what came of it", async () => {
+	const did: string[] = [];
+	let words = true;
+	env.APP_TOKEN = "turn"; env.KEYS = "[]";
+	env.APP = { fetch: async (r: Request) => {
+		const u = new URL(r.url);
+		if (u.pathname === "/") return new Response("<html><head></head></html>", { headers: { "x-version": "1" } });
+		const { input } = (await r.json()) as any, name = decodeURIComponent(u.pathname.slice(9));
+		if (name === "~won") return input.id === "bad" ? Response.json({ error: "Pick a deal", code: "input" }, { status: 400 }) : words ? Response.json({ value: " Mark Orbit\u202e as won? " }) : Response.json({ error: "no action \"~won\"" }, { status: 400 });
+		did.push(name);
+		return input.id === "late" ? Response.json({ error: "a closing date is missing" }, { status: 400 }) : Response.json({ value: true });
+	} };
+	wake();
+	await put({ app: { needs: ["data"], rules: { won: { all: "ask" } } } } as any);
+	expect((await mac("PUT", "/_capcomd/data", { seed: "s", first: true, last: true, entries: [["rows", { n: 1, list: "deals", id: "d2", at: "2026-12-30T00:00:00Z", by: "Mar", edited: null, editor: null, v: JSON.stringify({ amount: 3, name: "Kite support" }) }]] })).status).toBe(200);
+	const ana = await token("ana@atlas.co"), part = { where: "li:nth-of-type(2)", words: "Orbit rollout" };
+	const won = (id: string) => post("/actions/won", ana, { input: { id }, part }), wishes = async () => ((await (await get("/_capcomd/live?seq=0", ana)).json()) as any).wishes;
+	expect((await won("bad")).status).toBe(400);
+	expect((await won("d1")).status).toBe(202); expect((await won("d1")).status).toBe(202);
+	words = false;
+	expect((await won("d2")).status).toBe(202); expect((await won("late")).status).toBe(202);
+	expect(did).toEqual([]);
+	const { asked: all } = (await mac("GET", "/_capcomd/news?after=0")).body as any;
+	expect(all.map((a: any) => [a.says, a.of, a.part])).toEqual([["Mark Orbit as won?", undefined, part], [undefined, "Kite support", part], [undefined, "late", part]]);
+	expect((await wishes()).map((w: any) => w.state)).toEqual(["asked", "asked", "asked"]);
+	expect(JSON.stringify(await wishes())).not.toContain("ana@");
+	await mac("POST", "/_capcomd/answer", { id: all[0].id, allow: true }); await mac("POST", "/_capcomd/answer", { id: all[1].id, allow: false }); await mac("POST", "/_capcomd/answer", { id: all[2].id, allow: true });
+	expect(did).toEqual(["won", "won"]);
+	expect((await wishes()).map((w: any) => [w.says, w.state, w.error]).sort()).toEqual([["Kite support", "declined", undefined], ["late", "failed", "a closing date is missing"]]);
+	setSystemTime(new Date(Date.now() + 11 * 60_000));
+	expect(((await (await get("/_capcomd/live?seq=0", await token("ana@atlas.co"))).json()) as any).wishes).toEqual([]);
 });

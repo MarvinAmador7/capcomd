@@ -1,0 +1,235 @@
+// What an app has when it runs here: its lists, the keys it may use, who may do what, and the page it draws. The app itself is
+// a program of its own with no address, and reaches the world only through `door`. It never has a key.
+import { lists } from './artifacts/lists.js'
+import { filled, standIn } from './artifacts/standin.js'
+import { spellings } from './vault/spell.js'
+
+const SHOWN_FOR = 10 * 60_000, line = (s) => String(s).replace(/[\s\u0000-\u001f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, ' ').trim().slice(0, 160)
+const FRESH = 60_000, OLD = 10 * 60_000, KV_MOST = 1_500_000, ANSWER_MOST = 4_000_000
+const SHOWN = /^(content-type|location|retry-after|etag|last-modified|link|x-request-id|request-id|x-ratelimit-.*|ratelimit.*)$/
+const no = (message, code = 'refused') => { throw Object.assign(new Error(message), { code }) }
+const WRITES = new Set(['add', 'set', 'remove'])
+
+export class App {
+  /** `page`: what it is a part of (program.js). `env`: APP, the app's own program; APP_TOKEN, to be let in there; KEYS. */
+  constructor(page, env) {
+    this.page = page; this.env = env; this.going = null; this.tried = 0; this.drawn = null
+    const sql = (q, ...w) => page.sql(q, ...w)
+    sql('CREATE TABLE IF NOT EXISTS asked (id TEXT PRIMARY KEY, email TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, at TEXT NOT NULL, state TEXT NOT NULL)')
+    // One made before requests said more than this.
+    try { sql('ALTER TABLE asked ADD COLUMN more TEXT') } catch { /* it has it */ }
+    let inside = false
+    this.lists = lists({ sql, size: () => page.store.sql.databaseSize ?? 0, together: (fn) => { if (inside) return fn(); inside = true; try { return page.store.transactionSync(fn) } finally { inside = false } } })
+    /** version, needs, rules; null: the page isn't an app that runs here. */
+    this.is = page.fact('app')
+  }
+  get on() { return !!this.is && !!this.env.APP }
+  keys() { try { return JSON.parse(this.env.KEYS ?? '[]') } catch { return [] } }
+  changed() { this.page.setFact('changed', (this.page.fact('changed') ?? 0) + 1) }
+
+  // ---- The app's only way out.
+
+  async door(what, method, args) {
+    const needs = this.is?.needs ?? []
+    if (what === '@page') {
+      if (method === 'last') { const v = this.page.fact(`last:${args[0]}`); return v ? { value: v.value } : null }
+      if (!this.drawn) return true
+      if (method === 'keep') this.drawn.views[String(args[0])] = { value: args[1] ?? null }
+      if (method === 'drawn') this.drawn.bad = Object.values(args[0] ?? {})
+      return true
+    }
+    if (what === '@web') return this.out(needs, args[0] ?? {})
+    if (!needs.includes(what) || what === 'web') no(`${what} isn't in what it needs (artifact.json)`)
+    if (what === 'data') return this.data(method, args)
+    if (method !== 'get' && method !== 'head') no('This only reads, with GET or HEAD.')
+    return this.read(needs, what, method, String(args[0] ?? ''), args[1] ?? {})
+  }
+  data(method, args) {
+    const { sql } = this.page.store
+    if (method === 'get') { const r = sql.exec("SELECT v FROM kv WHERE space = 'data' AND k = ?", String(args[0])).toArray()[0]; return r ? JSON.parse(r.v) : null }
+    if (method === 'put') {
+      const k = args[0], v = JSON.stringify(args[1] ?? null)
+      if (typeof k !== 'string' || !k || k.length > 200) no('a name is 1 to 200 characters')
+      if (v.length > KV_MOST) no(`"${k}" is too big: keep rows in a list`)
+      if ((sql.databaseSize ?? 0) > 80 * 1024 * 1024) no('it already keeps as much as it may')
+      sql.exec("INSERT OR REPLACE INTO kv VALUES ('data', ?, ?)", k, v); this.changed()
+      return true
+    }
+    if (method === 'delete') { sql.exec("DELETE FROM kv WHERE space = 'data' AND k = ?", String(args[0])); this.changed(); return true }
+    if (method !== 'list') no('data has get, put, delete and list')
+    const [list, does, by, ...rest] = args, v = this.lists.do(String(does), String(by ?? ''), [list, ...rest])
+    if (WRITES.has(does)) this.changed()
+    return v ?? null
+  }
+  async out(needs, w) {
+    const keys = this.keys(), f = filled(w, needs, (key, changes) => {
+      const k = keys.find((x) => x.id === key)
+      if (!k) no(`the ${key} key isn't here`, 'signin')
+      if (changes && !k.change) no(`it may only read with the ${k.name} key`)
+      return k
+    })
+    const { url, headers } = f.place({ url: f.url, headers: { 'user-agent': 'capcomd', ...f.headers } }), host = f.url.hostname
+    let r, body
+    try {
+      // A redirect is an answer, never followed here: the key goes only where it was checked to.
+      r = await fetch(url.href, { method: f.method, headers, redirect: 'manual', signal: AbortSignal.timeout(25_000), ...(f.body === undefined ? {} : { body: f.body }) })
+      body = new Uint8Array(await r.arrayBuffer())
+    } catch { no(`${host} didn't answer`, 'away') }
+    const head = Object.fromEntries([...r.headers].filter(([k]) => SHOWN.test(k)).map(([k, v]) => [k, f.clean(v).slice(0, 2000)]))
+    if (body.length > ANSWER_MOST) no(`the answer from ${host} is too big: ask for less`, 'failed')
+    let text = null
+    try { text = body.includes(0) ? null : new TextDecoder('utf-8', { fatal: true }).decode(body) } catch { /* not text */ }
+    if (text !== null) return { status: r.status, headers: head, body: f.clean(text) }
+    let raw = ''
+    for (let i = 0; i < body.length; i += 8192) raw += String.fromCharCode(...body.subarray(i, i + 8192))
+    if (f.clean(raw) !== raw || f.clean(raw.replaceAll('\0', '')) !== raw.replaceAll('\0', '')) no(`the answer from ${host} had the key in it`, 'failed')
+    return { status: r.status, headers: head, data: btoa(raw) }
+  }
+  /** `stripe.get(url)`: as on the Mac (src/artifacts/keys.ts `got`). */
+  async read(needs, key, method, url, { headers = {}, auth = 'bearer' }) {
+    const k = standIn(key), [how, ...more] = String(auth).split(':'), arg = more.join(':'), h = { ...headers }
+    let to = url
+    if (how === 'bearer') h.authorization = `Bearer ${k}`
+    else if (how === 'basic') h.authorization = `Basic ${btoa(arg ? `${arg}:${k}` : `${k}:`)}`
+    else if (how === 'header' && arg) h[arg] = k
+    else if (how === 'query' && arg) { const u = new URL(url); u.searchParams.set(arg, k); to = u.href }
+    else no(`auth ${how}?`)
+    const a = await this.out(needs, { method, url: to, headers: h }), host = new URL(url).hostname
+    if (a.status === 401) no(`${host} refused the key`, 'signin')
+    if (a.status === 429 || a.status >= 500) no(`${host} can't answer now (${a.status})`, 'away')
+    if (a.status >= 300) no(`${host} answered ${a.status}${a.body ? `: ${a.body.slice(0, 300)}` : ''}`, 'failed')
+    if (method === 'head') return { status: a.status, headers: a.headers }
+    if (a.body === undefined) no(`the answer from ${host} isn't text`, 'failed')
+    if (!/\bjson\b/i.test(a.headers['content-type'] ?? '')) return a.body
+    try { return a.body ? JSON.parse(a.body) : null } catch { no(`the answer from ${host} isn't the JSON it says it is`, 'failed') }
+  }
+
+  // ---- What people see: drawn by the app, once for everybody.
+
+  /** Draw it when it is older than it may be. Waits only when what is there is really old. */
+  async look() {
+    if (!this.on) return
+    const age = Date.now() - Date.parse(this.page.now.at)
+    if (age < FRESH || (!this.going && Date.now() - this.tried < FRESH)) return
+    const p = this.going ?? this.draw()
+    if (age > OLD) await Promise.race([p, new Promise((r) => setTimeout(r, 5000))])
+  }
+  draw() {
+    if (this.going) { this.again = true; return this.going }
+    return (this.going = (async () => { do { this.again = false; await this.once().catch(() => {}) } while (this.again) })().finally(() => { this.going = null }))
+  }
+  async once() {
+    this.tried = Date.now()
+    const { version } = this.page.now, mine = (this.drawn = { views: {}, bad: null }), at = new Date().toISOString()
+    let html = null
+    try {
+      const r = await this.env.APP.fetch(new Request('http://app/'))
+      if (r.status === 200 && r.headers.get('x-version') === String(version)) html = await r.text()
+    } finally { if (this.drawn === mine) this.drawn = null }
+    const { page } = this, now = page.now
+    // Another version came meanwhile, or this one isn't up yet.
+    if (html === null || now.version !== version) return
+    for (const [k, v] of Object.entries(mine.views)) page.setFact(`last:${k}`, v)
+    // What a service said may hold anything, and the page has those words in it: it stays as it was.
+    if (!mine.bad || mine.bad.length) { page.setFact('trouble', { at, code: mine.bad?.[0]?.code ?? 'failed', says: String(mine.bad?.[0]?.error ?? 'It couldn’t be drawn.').slice(0, 300) }); return }
+    const views = new TextEncoder().encode(JSON.stringify(mine.views)), was = await page.kept('views').text(), same = was === new TextDecoder().decode(views)
+    if (page.now !== now) { this.again = true; return }
+    const next = { ...now, at, ...(same ? {} : { seq: now.seq + 1 }) }
+    page.store.transactionSync(() => { if (!same) { page.keep('html', new TextEncoder().encode(html)); page.keep('views', views) } page.setFact('now', next); page.setFact('trouble', null) })
+    page.now = next
+  }
+
+  // ---- What people do.
+
+  rule(action, email) { const r = this.is.rules?.[action]; return r?.people?.[email] ?? r?.all ?? 'yes' }
+  /** Somebody pressed something: { status, says }. */
+  async press(me, name, action, input, part) {
+    const rule = this.rule(action, me.email), owner = this.page.now.owner, recent = (ms) => this.page.sql('SELECT count(*) AS n FROM acts WHERE by = ? AND at > ?', me.email, new Date(Date.now() - ms).toISOString())[0].n
+    if (rule === 'no') return { status: 403, says: { error: `${owner} turned this off.`, code: 'refused' } }
+    if (recent(60_000) >= 60 || recent(86_400_000) >= 2000) return { status: 429, says: { error: 'That’s a lot at once. Try again in a bit.', code: 'refused' } }
+    if (rule === 'ask') {
+      const text = JSON.stringify(input ?? null)
+      if (this.page.sql("SELECT count(*) AS n FROM asked WHERE state = 'asked'")[0].n >= 200) return { status: 429, says: { error: `${owner} has a lot to answer. Try again later.`, code: 'refused' } }
+      if (!this.page.sql("SELECT 1 FROM asked WHERE state = 'asked' AND email = ? AND action = ? AND input = ?", me.email, action, text).length) {
+        const is = await this.asking({ kind: 'person', name, email: me.email }, action, input)
+        if (is.error) return { status: 400, says: is }
+        this.page.sql("INSERT INTO asked (id, email, action, input, at, state, more) VALUES (?, ?, ?, ?, ?, 'asked', ?)", `act-${crypto.randomUUID()}`, me.email, action, text, new Date().toISOString(), JSON.stringify({ ...is, part }))
+      }
+      return { status: 202, says: { error: `Waiting for ${owner}’s OK.`, code: 'waiting' } }
+    }
+    const says = await this.run({ kind: 'person', name, email: me.email }, me.email, action, input)
+    return { status: 'error' in says ? 400 : 200, says }
+  }
+  /** What they want in words: the app's own question, or the name of the thing it is about. */
+  async asking(caller, action, input) {
+    try {
+      const r = await this.env.APP.fetch(new Request(`http://app/actions/~${action}`, { method: 'POST', headers: { 'x-capcomd': this.env.APP_TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ input, caller }) })), j = await r.json()
+      if (j.code === 'input') return { error: String(j.error).slice(0, 400), code: 'failed' }
+      if (typeof j.value === 'string' && j.value.trim()) return { says: line(j.value) }
+    } catch { /* it is asked about all the same */ }
+    for (const v of Object.values(input && typeof input === 'object' ? input : {})) {
+      const r = typeof v === 'string' && this.page.sql('SELECT v FROM rows WHERE id = ? LIMIT 1', v)[0]
+      if (r) { const row = JSON.parse(r.v), of = [row.name, row.title, ...Object.values(row)].find((x) => typeof x === 'string' && x.trim()); if (of) return { of: line(of) } }
+    }
+    const first = Object.values(input && typeof input === 'object' ? input : {}).find((x) => typeof x === 'string' && x.trim() && !/^[\w-]{20,}$/.test(x))
+    return first ? { of: line(first) } : {}
+  }
+  /** What one person waits for, and what came of it a while ago. */
+  wishes(email) {
+    return this.page.sql("SELECT * FROM asked WHERE email = ? AND state != 'allowed' ORDER BY at DESC LIMIT 50", email).flatMap((a) => {
+      const m = JSON.parse(a.more ?? '{}')
+      return a.state !== 'asked' && !(Date.now() - Date.parse(m.done ?? '') < SHOWN_FOR) ? [] : [{ id: a.id, part: m.part ?? null, says: m.says ?? m.of ?? '', state: a.state, at: a.at, ...(m.error ? { error: m.error } : {}) }]
+    })
+  }
+  answered(a, state, error) { this.page.sql('UPDATE asked SET state = ?, more = ? WHERE id = ?', state, JSON.stringify({ ...JSON.parse(a.more ?? '{}'), done: new Date().toISOString(), ...(error ? { error } : {}) }), a.id) }
+  async run(caller, by, action, input) {
+    let says
+    try {
+      const r = await this.env.APP.fetch(new Request(`http://app/actions/${action}`, { method: 'POST', headers: { 'x-capcomd': this.env.APP_TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ input, caller }) }))
+      says = await r.json()
+    } catch { says = { error: 'It didn’t answer. Try again.', code: 'away' } }
+    this.lists.did({ by, action, input, error: 'error' in says ? String(says.error).slice(0, 400) : null }); this.changed()
+    // Everybody sees it, whoever pressed first.
+    await this.draw()
+    return 'error' in says ? { error: String(says.error).slice(0, 400), code: says.code } : { value: says.value ?? null }
+  }
+
+  // ---- The Mac.
+
+  news() { return { app: this.is ? { changed: this.page.fact('changed') ?? 0, seeded: this.page.fact('seeded'), trouble: this.page.fact('trouble') } : null, asked: !this.is ? [] : this.page.sql("SELECT * FROM asked WHERE state = 'asked' ORDER BY at LIMIT 200").map((a) => ({ id: a.id, email: a.email, ...JSON.parse(a.more ?? '{}'), action: a.action, input: JSON.parse(a.input), at: a.at })) } }
+  async mac(what, b) {
+    if (what === 'POST /_capcomd/door') {
+      if (b.method === 'about') return { value: { lists: this.lists.names(), acts: this.lists.acts() } }
+      if (b.method === 'did') { this.lists.did(b.args[0]); this.changed(); return { value: true } }
+      const v = await this.data(String(b.method), Array.isArray(b.args) ? b.args : [])
+      if (b.method !== 'get' && !(b.method === 'list' && !WRITES.has(b.args?.[1])) && this.on) this.draw()
+      return { value: v }
+    }
+    if (what === 'POST /_capcomd/answer') {
+      const a = this.page.sql("SELECT * FROM asked WHERE id = ? AND state = 'asked'", String(b.id))[0]
+      if (!a) return { ok: true, gone: true }
+      this.answered(a, b.allow === true ? 'allowed' : 'declined')
+      if (b.allow !== true) return { ok: true }
+      // Taken off meanwhile: what they asked for isn't done any more.
+      if (this.page.now.access !== 'people' || !this.page.now.people.includes(a.email)) return { ok: true, gone: true }
+      const r = await this.run({ kind: 'person', name: String(b.name), email: a.email }, a.email, a.action, JSON.parse(a.input))
+      if (r.error) this.answered(a, 'failed', r.error)
+      return { ok: true, ...r }
+    }
+    if (what === 'PUT /_capcomd/data') {
+      // What the Mac had, once: from then on this is where it is kept.
+      if (typeof b.seed !== 'string' || !b.seed) no('which one?')
+      if (this.page.fact('seeded') === b.seed) return { ok: true, had: true }
+      if (b.first) this.lists.clear(true)
+      this.lists.load(b.entries ?? [])
+      if (b.last) this.page.setFact('seeded', b.seed)
+      return { ok: true }
+    }
+    return no('not found')
+  }
+  dump(after) { return { changed: this.page.fact('changed') ?? 0, seeded: this.page.fact('seeded'), ...this.lists.dump(after) } }
+  setTo(app) {
+    const is = app && Array.isArray(app.needs) ? { needs: app.needs.map(String), rules: app.rules ?? {} } : null
+    this.page.setFact('app', is); this.is = is
+  }
+}

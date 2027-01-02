@@ -27,6 +27,8 @@ export interface PagePush {
 	people: string[];
 	/** The person who shares it, as visitors see them. */
 	owner: string;
+	/** It is an app that runs there by itself: what it may use, and who may do what in it. */
+	app?: { needs: string[]; rules: Rules } | null;
 }
 export type PushAnswer = { ok: true } | { missing: string[] };
 /** PATCH /_capcomd/values: only the values changed. Same `seq` as pushes. */
@@ -47,7 +49,16 @@ export interface News {
 	/** By email; `here`: had it open in the last 30 seconds. Empty when anyone may open it. */
 	people: Array<{ email: string; openedAt: string; here: boolean }>;
 	opens: number;
+	/** What the app keeps there moved on when `changed` did. `trouble`: it couldn't be drawn. */
+	app?: { changed: number; seeded: string | null; trouble: { at: string; code: string; says: string } | null } | null;
+	/** What people want to do that waits for the person's yes. */
+	asked?: Asked[];
 }
+/** yes: done at once. ask: the person is asked each time. no: refused. Without a rule everybody invited may do everything. */
+export type Rule = "yes" | "ask" | "no";
+/** By action: for everybody, and for some people by email. */
+export type Rules = Record<string, { all?: Rule; people?: Record<string, Rule> }>;
+export interface Asked { id: string; email: string; action: string; input: unknown; at: string; /** As the app asks it, or what it is about. */ says?: string; of?: string; /** Where it was pressed. */ part?: { where: string; words: string } | null }
 /** PUT /_capcomd/talks: every talk as its people should see it now, those done too, replacing what was there. */
 export interface TalksPush { talks: SharedTalk[] }
 export interface SharedTalk {
@@ -83,9 +94,11 @@ export interface HostStatus {
 	keyUrl: string; signinUrl: string | null; problem: string | null;
 }
 /** One thing made in the person's account. Written down before it is asked for, so a crash never leaves one unknown. */
-export interface Made { kind: "worker" | "access-app" | "access-policy" | "service-token"; id: string | null; name: string; at: string }
+export interface Made { kind: "worker" | "app" | "access-app" | "access-policy" | "service-token"; id: string | null; name: string; at: string }
 /** What a page has over there. `secret` and `pass` stay on this Mac (<home>/shares, 0600). */
-export interface Placed { url: string; worker: string; secret: string; pass: { id: string; secret: string } | null; made: Made[] }
+export interface Placed { url: string; worker: string; secret: string; pass: { id: string; secret: string } | null; made: Made[]; /** What lets the page's program in at the app's own. */ turn?: string }
+/** A key an app uses there: kept by the program beside it, which puts it in requests to `sites`. */
+export interface Lent { id: string; name: string; sites: string[]; value: string; change: boolean }
 export class HostError extends Error { constructor(message: string, readonly code: "key" | "signin" | "away" | "limit" | "failed") { super(message); } }
 export interface ShareHost {
 	status(env?: Env): Promise<HostStatus>;
@@ -95,9 +108,13 @@ export interface ShareHost {
 	check(env?: Env): Promise<HostStatus>;
 	disconnect(env?: Env): Promise<void>;
 	/** Make or bring up to date the program for a page and who may open it. Safe to repeat. `wrote` is called before each thing is made and after. */
-	place(o: { artifactId: string; name: string; access: Access; people: string[]; had: Placed | null; wrote: (p: Placed) => void }, env?: Env): Promise<Placed>;
+	place(o: { artifactId: string; name: string; access: Access; people: string[]; had: Placed | null; wrote: (p: Placed) => void; keys?: Lent[] }, env?: Env): Promise<Placed>;
 	/** Change who may open it. Going to "people" closes it to everyone else before it returns. */
-	allow(p: Placed, access: Access, people: string[], env?: Env): Promise<Placed>;
+	allow(p: Placed, access: Access, people: string[], env?: Env, keys?: Lent[]): Promise<Placed>;
+	/** Put an app's own program beside its page, with no address of its own, or take it away (null). `p` follows along, also when this throws. */
+	app(p: Placed, a: { out: string; version: number; keys: Lent[] } | null, env?: Env): Promise<Placed>;
+	/** Whether the page's program is still in the account: a person may have deleted it there. */
+	there(p: Placed, env?: Env): Promise<boolean>;
 	/** Take away everything in `made`. What is already gone counts as taken away. */
 	remove(p: Placed, env?: Env): Promise<void>;
 }

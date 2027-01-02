@@ -10,8 +10,9 @@ import { call, ConnectionError } from "../connections/client";
 import { KINDS, read } from "../connections/store";
 import { artifactsDir, bun, runnerOf } from "./base";
 import { fence } from "./fence";
-import { KeyError, through } from "./keys";
+import { fetched, KeyError, through } from "./keys";
 import * as S from "./store";
+import { Away, dataThere, person } from "../share/online";
 
 type Env = Record<string, string | undefined>;
 export interface Caller { kind: "person" | "agent"; name: string }
@@ -55,18 +56,22 @@ async function throughDoor(r: Request, env: Env): Promise<Response> {
 			}
 			return no("no such thing", "refused", 404);
 		}
-		if (!needs.includes(what)) return no(`${what} isn't in what it needs (artifact.json)`, "refused");
+		if (what === "@web") return Response.json({ value: await fetched(o.id, needs, (args[0] ?? {}) as object, env) });
+		if (!needs.includes(what) || what === "web") return no(`${what} isn't in what it needs (artifact.json)`, "refused");
 		if (what === "data") {
+			const there = dataThere(o.id, env);
+			if (there) return Response.json({ value: await there(method, args) });
 			if (method === "get") return Response.json({ value: S.kept(o.id, "data", String(args[0]), env) });
 			if (method === "put") { S.keep(o.id, "data", args[0] as string, args[1], env); return Response.json({ value: true }); }
 			if (method === "delete") { S.unkeep(o.id, "data", String(args[0]), env); return Response.json({ value: true }); }
-			return no("data has get, put and delete", "refused");
+			if (method === "list") { const [list, does, by, ...rest] = args as [string, string, string, ...unknown[]]; return Response.json({ value: S.listsOf(o.id, env).do(String(does), String(by ?? ""), [list, ...rest]) ?? null }); }
+			return no("data has get, put, delete and list", "refused");
 		}
 		if (!Object.hasOwn(KINDS, what)) return Response.json({ value: await through(o.id, what, method, args, env) });
 		if (a.off.includes(what)) return no(`${KINDS[what]!.name} is turned off for ${a.name}`, "refused");
 		if (!read(env).connections[what]?.projects.includes(a.project)) return no(`nobody let this project read ${KINDS[what]!.name}`, "signin");
 		return Response.json({ value: await call(what, method, (args[0] ?? {}) as Record<string, unknown>, env) });
-	} catch (e) { return no(String((e as Error).message), e instanceof ConnectionError || e instanceof KeyError ? e.code : "failed", 400); }
+	} catch (e) { return no(String((e as Error).message), e instanceof ConnectionError || e instanceof KeyError || e instanceof Away ? e.code : "failed", 400); }
 }
 
 async function start(id: string, n: number, env: Env): Promise<Open> {
@@ -98,7 +103,13 @@ async function start(id: string, n: number, env: Env): Promise<Open> {
 		if (r.method !== "GET" && r.method !== "HEAD" && r.headers.get("origin") !== `http://${at}`) return new Response("not found", { status: 404 });
 		o.used = Date.now();
 		if (!o.socket) return guarded(await plain(join(root, "source"), u.pathname));
-		// How capcomd itself asks for an action: never the page.
+		// An action somebody pressed. Who pressed is said here, whatever the page says.
+		const act = /^\/actions\/([A-Za-z_$][\w$]*)$/.exec(u.pathname)?.[1];
+		if (act && r.method === "POST") {
+			const input = ((await r.json().catch(() => null)) as { input?: unknown } | null)?.input;
+			const a = await use(id, n, act, input, { kind: "person", name: person() }, env);
+			return guarded(Response.json(a, { status: "error" in a ? 400 : 200 }));
+		}
 		if (u.pathname.startsWith("/actions/")) return new Response("not found", { status: 404 });
 		o.busy++;
 		try {
@@ -134,7 +145,13 @@ export async function use(id: string, n: number, name: string, input: unknown, c
 	try {
 		const r = await fetch(`http://127.0.0.1/actions/${encodeURIComponent(name)}`, { unix: o.socket, method: "POST", headers: { "x-capcomd": o.key, "x-door": o.key, "content-type": "application/json" }, body: JSON.stringify({ input, caller }), signal: AbortSignal.timeout(90_000) } as RequestInit);
 		const text = await r.text();
-		try { return JSON.parse(text); } catch { return { error: `${text.slice(0, 500)} ${o.errors.slice(-1500)}`.trim() }; }
+		let a: { value: unknown } | { error: string; code?: string };
+		try { a = JSON.parse(text); } catch { a = { error: `${text.slice(0, 500)} ${o.errors.slice(-1500)}`.trim() }; }
+		if (!name.startsWith("@") && S.get(id, env)?.current) {
+			const did = { by: caller.name, action: name, input, error: "error" in a ? a.error.slice(0, 400) : null }, there = dataThere(id, env);
+			if (there) await there("did", [did]).catch(() => {}); else S.listsOf(id, env).did(did);
+		}
+		return a;
 	} catch (e) { return { error: `${(e as Error).message} ${o.errors.slice(-1500)}`.trim() }; } finally { o.busy--; }
 }
 /** What it looks like to a browser: its status and the start of its page. */

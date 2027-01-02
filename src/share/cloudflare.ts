@@ -7,8 +7,8 @@ import { dirname } from "node:path";
 import { homeFile, withProcessHome } from "../utils/home";
 import { alone, seal, unseal, type Key } from "../vault/store";
 import { call, denied, Form, look, make, missing, plain, Refusal, SIGNIN_OFF, signinOff, type Conn } from "./cloudflare-api";
-import { HostError, WORKER_PREFIX, type Access, type Env, type HostStatus, type Made, type Placed, type ShareHost } from "./types";
-import { program, SETTINGS } from "./worker/index";
+import { HostError, WORKER_PREFIX, type Access, type Env, type HostStatus, type Lent, type Made, type Placed, type ShareHost } from "./types";
+import { APP, appProgram, program, SETTINGS } from "./worker/index";
 
 // ---- The key, and what it must be able to do.
 
@@ -117,7 +117,8 @@ async function subdomain(c: Conn): Promise<string> {
 	if (!s || !/^[a-z0-9-]+$/.test(s)) throw new HostError("Cloudflare gave this account no address for pages. Choose one under Workers & Pages there, then try again.", "failed");
 	return s;
 }
-async function upload(c: Conn, name: string, secret: string, gate: { team: string; aud: string } | null) {
+/** `beside`: the app's own program, which is up already, and what the page's keeps for it. */
+async function upload(c: Conn, name: string, secret: string, gate: { team: string; aud: string } | null, beside: { turn: string; keys: Lent[] } | null) {
 	const p = program(), object = p.durableObject;
 	const form = (fresh: boolean) => new Form({
 		main_module: p.main, compatibility_date: p.compatibilityDate,
@@ -125,6 +126,7 @@ async function upload(c: Conn, name: string, secret: string, gate: { team: strin
 			{ type: "durable_object_namespace", name: object.binding, class_name: object.className },
 			{ type: "secret_text", name: SETTINGS.secret, text: secret },
 			...(gate ? [{ type: "plain_text", name: SETTINGS.team, text: gate.team }, { type: "plain_text", name: SETTINGS.aud, text: gate.aud }] : []),
+			...(beside ? [{ type: "service", name: APP.app, service: appName(name) }, { type: "secret_text", name: APP.appToken, text: beside.turn }, { type: "secret_text", name: APP.keys, text: JSON.stringify(beside.keys) }] : []),
 		],
 		...(fresh ? { migrations: { new_tag: object.migrationTag, new_sqlite_classes: [object.className] } } : {}),
 	}, p.modules);
@@ -135,6 +137,16 @@ async function upload(c: Conn, name: string, secret: string, gate: { team: strin
 		try { return await call(c, "PUT", `workers/scripts/${name}`, form(!tag), true); } catch (e) { if (!(e instanceof Refusal) || !e.unsure || n >= 3) throw e; }
 	}
 }
+
+const appName = (name: string) => `${name}-app`;
+/** A new program in the account, without an address. */
+async function bare(c: Conn, name: string, before: () => void): Promise<Worker> {
+	const byName = () => look<Worker>(c, `workers/workers/${name}`), w = await byName();
+	if (w) return w;
+	before();
+	return make(() => call<Worker>(c, "POST", "workers/workers", { name, subdomain: { enabled: false, previews_enabled: false }, logpush: false, observability: { enabled: false }, tags: [], tail_consumers: [] }, true), byName);
+}
+const beside = (p: Placed, keys: Lent[]) => (p.turn && p.made.some((m) => m.kind === "app" && m.id) ? { turn: p.turn, keys } : null);
 
 const lower = (people: string[]) => [...new Set(people.map((e) => e.trim().toLowerCase()))].filter(Boolean).sort();
 const rules = (name: string, pass: string, people: string[], had: Policy[] = []): Policy[] => {
@@ -151,7 +163,7 @@ function kept(a: App, w: Worker, asked: Policy[]) {
 	return !!a.aud && guards(a, w) && JSON.stringify((a.policies ?? []).map(flat).sort()) === JSON.stringify(asked.map(flat).sort());
 }
 
-async function settle(c: Conn, name: string, access: Access, emails: string[], had: Placed | null, always: boolean, wrote: (p: Placed) => void): Promise<Placed> {
+async function settle(c: Conn, name: string, access: Access, emails: string[], had: Placed | null, always: boolean, wrote: (p: Placed) => void, keys: Lent[]): Promise<Placed> {
 	if (!/^capcomd-[a-z0-9-]{1,50}$/.test(name) || name.endsWith("-") || (had && had.worker !== name)) throw new HostError("This page can't be shared under its name.", "failed");
 	const people = access === "people", list = lower(emails), gate = people ? await signin(c) : null;
 	if (people && !gate) throw new HostError(SIGNIN_OFF, "signin");
@@ -165,12 +177,7 @@ async function settle(c: Conn, name: string, access: Access, emails: string[], h
 	const host = `${name}.${await subdomain(c)}.workers.dev`;
 	p.url = `https://${host}`;
 
-	const byName = () => look<Worker>(c, `workers/workers/${name}`);
-	let w = await byName();
-	if (!w) {
-		put("worker", null);
-		w = await make(() => call<Worker>(c, "POST", "workers/workers", { name, subdomain: { enabled: false, previews_enabled: false }, logpush: false, observability: { enabled: false }, tags: [], tail_consumers: [] }, true), byName);
-	}
+	const w = await bare(c, name, () => put("worker", null));
 	put("worker", w.id);
 	let app = await find<App>(c, APPS, name, id("access-app")), pass = await find<Pass>(c, PASSES, name, id("service-token"));
 	// Off means new, or a change that stopped halfway: then the program may not match who may open it.
@@ -209,9 +216,9 @@ async function settle(c: Conn, name: string, access: Access, emails: string[], h
 			if (open) await address(c, w, false);
 			throw new HostError("Cloudflare didn't keep who may open the page as asked, so it stays closed. Try again.", "failed");
 		}
-		if (always || !open || app.aud !== was) await upload(c, name, p.secret, { team: gate!.team, aud: app.aud });
+		if (always || !open || app.aud !== was) await upload(c, name, p.secret, { team: gate!.team, aud: app.aud }, beside(p, keys));
 	} else {
-		if (always || !open) await upload(c, name, p.secret, null);
+		if (always || !open) await upload(c, name, p.secret, null, beside(p, keys));
 		// The app names the pass in its rules, so it goes first.
 		if (app) await gone(c, `${APPS}/${app.id}`);
 		if (pass) await gone(c, `${PASSES}/${pass.id}`);
@@ -251,9 +258,41 @@ export const cloudflare: ShareHost = {
 		return status(env);
 	},
 	async disconnect(env = process.env) { rmSync(path(env), { force: true }); },
-	place: (o, env = process.env) => using(env, (c) => settle(c, `${WORKER_PREFIX}${o.artifactId}`, o.access, o.people, o.had, true, o.wrote)),
+	place: (o, env = process.env) => using(env, (c) => settle(c, `${WORKER_PREFIX}${o.artifactId}`, o.access, o.people, o.had, true, o.wrote, o.keys ?? [])),
 	/** `p` itself follows along, also when this throws: keep it either way. */
-	allow: (p, access, people, env = process.env) => using(env, (c) => settle(c, p.worker, access, people, p, false, (q) => void Object.assign(p, q))),
+	allow: (p, access, people, env = process.env, keys = []) => using(env, (c) => settle(c, p.worker, access, people, p, false, (q) => void Object.assign(p, q), keys)),
+	app: (p, a, env = process.env) => using(env, async (c) => {
+		const name = appName(p.worker), had = p.made.find((m) => m.kind === "app");
+		if (!a && !had) return p;
+		// The page's program is put up again with or without it, behind the same sign-in as before.
+		const people = p.made.some((m) => m.kind === "access-app"), app = people ? await find<App>(c, APPS, p.worker, p.made.find((m) => m.kind === "access-app")!.id) : null, team = people ? (await signin(c))?.team : null;
+		if (people && !team) throw new HostError(SIGNIN_OFF, "signin");
+		if (people && !app?.aud) throw new HostError("The sign-in in front of the page isn't there any more. Stop sharing it, then share it again.", "failed");
+		const front = (b: Parameters<typeof upload>[4]) => upload(c, p.worker, p.secret, people ? { team: team!, aud: app!.aud } : null, b);
+		if (!a) {
+			await front(null);
+			const w = await look<Worker>(c, `workers/workers/${name}`);
+			if (w) await gone(c, `workers/workers/${w.id}?force=true`);
+			p.made = p.made.filter((m) => m.kind !== "app");
+			return p;
+		}
+		const put = (id: string | null) => { const m = p.made.find((x) => x.kind === "app"); if (m) m.id = id; else p.made.push({ kind: "app", id, name, at: new Date().toISOString() }); };
+		p.turn ??= randomBytes(32).toString("base64url");
+		const w = await bare(c, name, () => put(null)), own = appProgram(a.out);
+		put(w.id);
+		if (w.subdomain?.enabled || w.subdomain?.previews_enabled) await address(c, w, false);
+		// It goes up twice over the same when an answer is lost: nothing in it is made only once.
+		await call(c, "PUT", `workers/scripts/${name}`, new Form({
+			main_module: own.main, compatibility_date: own.compatibilityDate, compatibility_flags: own.flags,
+			bindings: [
+				{ type: "plain_text", name: "DOOR", text: "https://door" }, { type: "secret_text", name: "DOOR_TOKEN", text: p.turn }, { type: "plain_text", name: "NODE_ENV", text: "production" }, { type: "plain_text", name: "VERSION", text: String(a.version) },
+				{ type: "service", name: APP.keeper, service: p.worker, entrypoint: APP.entrypoint },
+			],
+		}, own.modules));
+		await front({ turn: p.turn, keys: a.keys });
+		return p;
+	}),
+	there: (p, env = process.env) => using(env, async (c) => !!(await look<Worker>(c, `workers/workers/${p.worker}`))),
 	/** `p.made` ends up holding what is left. */
 	remove: (p, env = process.env) => using(env, async (c) => {
 		if (!p.worker.startsWith(WORKER_PREFIX) || p.worker.length === WORKER_PREFIX.length) throw new HostError("This page can't be taken away by its name.", "failed");
@@ -261,7 +300,7 @@ export const cloudflare: ShareHost = {
 		let first: unknown = null;
 		const take = async (kind: Made["kind"], words: string, ids: () => Promise<string[]>, at: string) => {
 			try {
-				for (const id of new Set([...p.made.filter((m) => m.kind === kind && m.id).map((m) => m.id!), ...(await ids())])) await gone(c, `${at}/${id}${kind === "worker" ? "?force=true" : ""}`);
+				for (const id of new Set([...p.made.filter((m) => m.kind === kind && m.id).map((m) => m.id!), ...(await ids())])) await gone(c, `${at}/${id}${kind === "worker" || kind === "app" ? "?force=true" : ""}`);
 				p.made = p.made.filter((m) => m.kind !== kind);
 				if (kind === "service-token") p.pass = null;
 				return true;
@@ -269,9 +308,10 @@ export const cloudflare: ShareHost = {
 		};
 		// The page goes first: while it is up, its sign-in stays in front of it.
 		if (await take("worker", "the page", async () => { const w = await look<Worker>(c, `workers/workers/${p.worker}`); return w ? [w.id] : []; }, "workers/workers")) {
+			if (p.made.some((m) => m.kind === "app")) await take("app", "the app", async () => { const w = await look<Worker>(c, `workers/workers/${appName(p.worker)}`); return w ? [w.id] : []; }, "workers/workers");
 			if (await take("access-app", "its sign-in", async () => (await named<App>(c, APPS, p.worker)).map((a) => a.id), APPS)) p.made = p.made.filter((m) => m.kind !== "access-policy");
 			await take("service-token", "this Mac's pass", async () => (await named<Pass>(c, PASSES, p.worker)).map((t) => t.id), PASSES);
-		} else left.push(...(p.made.some((m) => m.kind === "access-app") ? ["its sign-in"] : []), ...(p.made.some((m) => m.kind === "service-token") ? ["this Mac's pass"] : []));
+		} else left.push(...(p.made.some((m) => m.kind === "app") ? ["the app"] : []), ...(p.made.some((m) => m.kind === "access-app") ? ["its sign-in"] : []), ...(p.made.some((m) => m.kind === "service-token") ? ["this Mac's pass"] : []));
 		if (first) { const e = plain(first); throw new HostError(`Not everything is gone from Cloudflare. Still there: ${left.join(", ")}. ${e.message}`, e.code); }
 	}),
 };

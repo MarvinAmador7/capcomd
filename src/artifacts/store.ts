@@ -6,11 +6,12 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { artifactsDir } from "./base";
+import { lists, type Lists } from "./lists.js";
 
 type Env = Record<string, string | undefined>;
 /** page: plain files. app: built, with live data or actions. */
 export type ArtifactKind = "page" | "app";
-export interface Version { n: number; at: string; kind: ArtifactKind; needs: string[]; runId: string; agentId: string; note: string | null; /** The turn it was made in. */ epoch?: number; /** A small change asked for on the page itself (quick.ts), not its agent's own. */ quick?: true }
+export interface Version { n: number; at: string; kind: ArtifactKind; needs: string[]; runId: string; agentId: string; note: string | null; /** The turn it was made in. */ epoch?: number; /** What people can do in it. */ does?: Array<{ name: string; about: string }>; /** A small change asked for on the page itself (quick.ts), not its agent's own. */ quick?: true }
 export interface Artifact { id: string; name: string; project: string; runId: string; agentId: string; createdAt: string; current: number; versions: Version[]; /** Connections a person turned off for it. */ off: string[]; /** The version a person last had open, and when. */ seen?: { version: number; at: string }; /** A person deleted it: it can be put back for a while. */ deletedAt?: string }
 /** Did this agent make one, or a version of one, in this turn? */
 export const madeBy = (runId: string, agentId: string, epoch: number, env?: Env) => list(env).some((a) => a.versions.some((v) => v.runId === runId && v.agentId === agentId && v.epoch === epoch));
@@ -82,7 +83,20 @@ export function keep(id: string, space: string, k: string, v: unknown, env: Env 
 }
 export const kept = (id: string, space: string, k: string, env: Env = process.env): unknown => { const r = db(id, env).query("SELECT v FROM kv WHERE space = ? AND k = ?").get(space, String(k)) as { v: string } | null; return r ? JSON.parse(r.v) : null; };
 export const unkeep = (id: string, space: string, k: string | null, env: Env = process.env) => { k === null ? db(id, env).query("DELETE FROM kv WHERE space = ?").run(space) : db(id, env).query("DELETE FROM kv WHERE space = ? AND k = ?").run(space, k); };
-export const keptCount = (id: string, env: Env = process.env) => (existsSync(join(homeOf(id, env), "data.sqlite")) ? (db(id, env).query("SELECT count(*) AS n FROM kv WHERE space = 'data'").get() as { n: number }).n : 0);
+const tables = new WeakMap<Database, Lists>();
+/** Its lists: rows that sort, filter and search. */
+export function listsOf(id: string, env: Env = process.env): Lists {
+	const d = db(id, env);
+	let l = tables.get(d);
+	if (!l) {
+		// A change inside a change is part of it, as in the keeper of a shared one.
+		const sql = (q: string, ...w: any[]) => d.query(q).all(...w) as any[];
+		l = lists({ sql, size: () => { const n = (k: string) => Number(Object.values(d.query(`PRAGMA ${k}`).get() as object)[0]); return (n("page_count") - n("freelist_count")) * n("page_size"); }, together: (fn) => (d.inTransaction ? fn() : d.transaction(fn)()) });
+		tables.set(d, l);
+	}
+	return l;
+}
+export const keptCount = (id: string, env: Env = process.env) => (existsSync(join(homeOf(id, env), "data.sqlite")) ? (db(id, env).query("SELECT count(*) AS n FROM kv WHERE space = 'data'").get() as { n: number }).n + listsOf(id, env).total() : 0);
 export function remove(id: string, env: Env = process.env) { const p = join(homeOf(id, env), "data.sqlite"); dbs.get(p)?.close(); dbs.delete(p); rmSync(homeOf(id, env), { recursive: true, force: true }); }
 
 /** What a version that is still being checked says it needs (its own file: it has no record yet). */

@@ -11,7 +11,8 @@ import * as H from "./host";
 import * as P from "./keys";
 import * as A from "./service";
 import * as S from "./store";
-import { ask as askShare, ShareError } from "../share/service";
+import { dataThere } from "../share/online";
+import { ask as askShare, askLimit, ShareError } from "../share/service";
 import { VaultError } from "../vault/store";
 
 /** Where a run's artifacts belong: its project's folder. */
@@ -45,7 +46,7 @@ export async function artifactOp(runId: string, agentId: string, args: Record<st
 		if (action === "get") { const a = mine(args.id); has.set(`${agentId} ${a.id}`, a.current); return { id: a.id, name: a.name, version: a.current, files: filesOf(a.id, a.current) }; }
 		const key = !Object.hasOwn(KINDS, String(args.service ?? "")); // the name of a key the person saved
 		if (action === "connect" && key) {
-			const r = P.ask({ runId, agentId, project }, { key: String(args.service ?? ""), page: args.page, why: args.why });
+			const r = P.ask({ runId, agentId, project }, { key: String(args.service ?? ""), page: args.page, why: args.why, change: args.change === true });
 			return "allowed" in r ? { ...r, hint: `Go on: "needs": {"${r.key}": "key"} in artifact.json.` } : { ...r, hint: "The person sees it in the chat with a button. Say in one sentence what the page will show with it, then end your turn: their answer starts your next one. Use that name for the page." };
 		}
 		if (action === "read" && key) return { value: fit(await tried({ runId, agentId, project }, String(args.service ?? ""), args.tool, args.input)) };
@@ -54,6 +55,12 @@ export async function artifactOp(runId: string, agentId: string, args: Record<st
 			return "allowed" in r ? { allowed: true, hint: `Go on: capcomd artifact read ${args.service}` } : { ...r, hint: "The person sees it in the chat with a button. Say in one sentence what you'll make once it's connected, then end your turn: their answer starts your next one." };
 		}
 		if (action === "share") return { ...askShare({ runId, agentId, project }, mine(args.id).id, { people: [args.with ?? []].flat().map(String), anyone: args.anyone === true, why: args.why }), hint: "The person sees it in the chat with a button: only they can share it. Say in one sentence that it's ready to share, then end your turn: their answer starts your next one." };
+		if (action === "limit") return { ...askLimit({ runId, agentId, project }, mine(args.id).id, { action: args.name, rule: args.rule, people: [args.with ?? []].flat().map(String), why: args.why }), hint: "The person sees it in the chat with a button: only they can set it. Say it in one sentence, then end your turn." };
+		if (action === "data") {
+			const a = mine(args.id), there = dataThere(a.id), own = S.listsOf(a.id), q = (args.input ?? {}) as object;
+			if (!args.name) return fit(there ? await there("about", []) : { lists: own.names(), acts: own.acts() });
+			return { value: fit(there ? await there("list", [String(args.name), "all", agentId, q]) : own.do("all", agentId, [String(args.name), q])) };
+		}
 		if (action === "read") { const r = await A.readFrom(project, String(args.service ?? ""), args.tool ? String(args.tool) : undefined, args.input); return "tools" in r ? r : { value: fit(r.value) }; }
 		const { name: who, epoch } = await whoIs(runId, agentId);
 		if (action === "use") { const a = mine(args.id), r = await H.use(a.id, a.current, String(args.name ?? ""), args.input, { kind: "agent", name: who }); if ("error" in r) throw new RelayError("usage", r.error, "capcomd artifact get shows what it has."); return { value: fit(r.value) }; }
@@ -66,7 +73,7 @@ export async function artifactOp(runId: string, agentId: string, args: Record<st
 		if (e instanceof ConnectionError) throw new RelayError("usage", e.message, e.code === "signin" ? `Ask the person to sign in again: capcomd artifact connect ${args.service ?? "zoho"} --why "…", then end your turn.` : "Check the tool's input with capcomd artifact read.");
 		throw e;
 	}
-	throw new RelayError("usage", `artifact ${action}?`, "guide | make | get | list | share | connect | read | use");
+	throw new RelayError("usage", `artifact ${action}?`, "guide | make | get | list | data | share | limit | connect | read | use");
 }
 
 /** An agent tries a request as a page would make it. The vault already lets this project use the key. */

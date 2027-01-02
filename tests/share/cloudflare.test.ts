@@ -1,6 +1,6 @@
 // Pages in the person's own Cloudflare, against one that remembers: closed until it should be open, and nothing left behind.
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cloudflare as cf } from "../../src/share/cloudflare";
@@ -291,4 +291,25 @@ test("refusals: what a person can do about each; a key that stopped working show
 	expect((await cf.status(env)).problem).toContain("Make a new key");
 	st.key = key;
 	expect(await cf.check(env)).toMatchObject({ state: "on", problem: null });
+});
+
+test("an app's own program: no address of its own, and a failure at any call leaves nothing that can't be finished or taken away", async () => {
+	const out = join(root, "out");
+	mkdirSync(join(out, "server"), { recursive: true });
+	writeFileSync(join(out, "server/server.js"), "export default { fetch: () => new Response('hi') }");
+	const a = { out, version: 1, keys: [{ id: "crm", name: "CRM", sites: ["crm.example.com"], value: "made-up-value", change: true }] }, app = () => [...fake.state.workers.values()].find((w) => w.name === `${NAME}-app`);
+	for (const failure of [{ status: 500 }, { status: 503, done: true }]) for (let at = 1; ; at++) {
+		const st = await begin(), foreign = theirs(), p = await place("people", ["ana@example.com"]);
+		let k = 0, hit = "";
+		st.fail = (c) => { const key = `${c.method} ${c.path}`; if (!hit && ++k === at) hit = key; return key === hit ? failure : undefined; };
+		st.after = () => { expect(st.visit(NAME)).not.toBe("page"); expect(!!app()?.subdomain.enabled).toBe(false); };
+		await cf.app(p, a, env).catch(() => {});
+		if (!hit) { st.fail = undefined; expect(JSON.stringify(app()!.script)).not.toContain("made-up-value"); await cf.remove(p, env); expect(app()).toBeUndefined(); break; }
+		st.fail = undefined;
+		// Half of them go on, the others are given up.
+		if (at % 2) { await cf.app(p, a, env); expect(app()?.script).toBeTruthy(); await cf.app(p, null, env); expect(app()).toBeUndefined(); expect(st.visit(NAME)).not.toBe("page"); }
+		await cf.remove(p, env);
+		expect(app()).toBeUndefined(); expect(ours()).toEqual([]); expect(p.made).toEqual([]);
+		foreign.same();
+	}
 });

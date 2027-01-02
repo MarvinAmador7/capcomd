@@ -68,6 +68,7 @@ class Page {
 }
 class Host implements ShareHost {
 	state: HostState = "on"; pages = new Map<string, Page>(); calls: string[] = []; fail: HostError | null = null; lets = new Map<string, string[]>(); left = new Set<string>();
+	app = async (p: Placed) => p; there = async (p: Placed) => this.pages.has(p.worker);
 	of(worker: string) { let p = this.pages.get(worker); if (!p) this.pages.set(worker, (p = new Page())); return p; }
 	status = async () => ({ id: "cloudflare" as const, name: "Cloudflare", state: this.state, account: null, keyUrl: "", signinUrl: null, problem: null });
 	connect = async () => { this.state = "on"; return this.status(); };
@@ -134,7 +135,6 @@ test("sharing answers at once, and the page goes up with its files", async () =>
 	host.state = "on";
 	await expect(Sh.share(id, {})).rejects.toMatchObject({ code: "invalid" });
 	await expect(Sh.share(id, { people: ["ana"] })).rejects.toMatchObject({ code: "invalid" });
-	await expect(Sh.share(id, { people: ["ana@x.co"], fresh: "always" })).rejects.toThrow("stay fresh while this Mac is off");
 	await expect(Sh.share("art-000000000000", {})).rejects.toMatchObject({ code: "not_found" });
 	expect(Y.running()).toBe(0);
 	const r = await Sh.share(id, { people: ["Ana@x.co", "ana@x.co"] });
@@ -737,7 +737,7 @@ test("a limit reached is said, and waited out", async () => {
 test("its values, real ones: nothing of what makes them goes along", async () => {
 	if (process.platform !== "darwin") return;
 	const files = [
-		{ path: "artifact.json", text: JSON.stringify({ name: "Figs", needs: { data: true }, plan: "PLANTED-MANIFEST" }) },
+		{ path: "artifact.json", text: JSON.stringify({ name: "Figs", needs: { data: true, zoho: true }, plan: "PLANTED-MANIFEST" }) },
 		{ path: "actions.ts", text: `import { action, view, z } from 'capcomd/artifact'
 const plantedSource = 'PLANTED-SOURCE'
 export const figs = view({ about: 'PLANTED-ABOUT', run: async (_, { data }) => { const all = (await data.get('figs')) ?? { count: 3, hidden: 'PLANTED-DATA' }; await data.put('figs', all); if (all.broken) throw new Error('PLANTED-ERROR ' + plantedSource); return { count: all.count } } })
@@ -747,6 +747,7 @@ import './look.css'
 export default () => { const { count } = useLive('figs'), { pick } = useActions(); return <main><h1>{count} figs</h1><button onClick={() => pick({ n: 1 })}>Pick</button></main> }` },
 		{ path: "look.css", text: "h1 { color: green }" }, { path: "notes.md", text: "PLANTED-NOTES" },
 	];
+	(await import("../../src/connections/store")).change((f) => { f.connections.zoho = { url: "https://zoho.test", connectedAt: "2027-01-01T00:00:00Z", projects: [me.project] } as any; });
 	const { id } = await A.make(me, { files }), H = await import("../../src/artifacts/host"), who = { kind: "person" as const, name: "you" };
 	Y.with_.times.drawn = 60_000; // it is built once more first
 	await Sh.share(id, { people: ["ana@x.co"] });

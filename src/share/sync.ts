@@ -1,14 +1,16 @@
 // Keeping shared pages as they are here: one loop for each, one step at a time. It makes the place, sends the page and its
 // values, and fetches what visitors wrote. Everything it needs to go on is on disk (store.ts) before it is relied on, so
 // it can stop anywhere. With nothing shared there is no loop and no timer.
-import { userInfo } from "node:os";
 import * as A from "../artifacts/service";
 import * as Q from "../artifacts/quick";
 import * as Art from "../artifacts/store";
-import { draw, markOf, NotDrawn, tidy, type Drawing } from "./draw";
+import * as K from "../artifacts/keys";
+import { draw, markOf, NotDrawn, outOf, tidy, type Drawing } from "./draw";
+import { askThere, person, runsThere } from "./online";
 import * as St from "./store";
-import { program } from "./worker/index";
-import { HostError, restOf, type Beat, type Env, type News, type PagePush, type Placed, type PushAnswer, type ShareHost, type SharedTalk, type TalksPush, type ValuesPush } from "./types";
+import { APP_OWN, program } from "./worker/index";
+import type { Entry } from "../artifacts/lists.js";
+import { HostError, restOf, type Asked, type Beat, type Env, type Lent, type News, type PagePush, type Placed, type PushAnswer, type ShareHost, type SharedTalk, type TalksPush, type ValuesPush } from "./types";
 
 /** As the app draws them: apps/menubar/rune/src/avatar.rs `looks`. */
 const roleOf = (profile?: string | null) => (profile === "planner" || profile === "lead" ? profile : profile === "critic" || profile === "reviewer" ? "critic" : "worker");
@@ -16,7 +18,7 @@ export interface Agent { name: string; face: string | null }
 /** What tests put something of their own in place of. */
 export const with_ = {
 	host: async (): Promise<ShareHost> => (await import("./cloudflare")).cloudflare,
-	draw,
+	draw, outOf,
 	/** Who made a version, as people know them. */
 	who: async (runId: string, agentId: string): Promise<Agent> => {
 		const ask = async () => {
@@ -30,7 +32,7 @@ export const with_ = {
 	note: async (runId: string, agentId: string, body: string, key: string): Promise<unknown> => (await import("../core/relay")).client().scope.getOrCreate([runId]).sendMessage({ to: agentId, from: "capcomd", body, key, quiet: true, internal: true }),
 	hand: (async (a, c) => (await import("../artifacts/op")).hand(a, c)) as Q.Hand,
 	/** The person, as visitors see them: the name this Mac has for them. */
-	owner: () => { owner ??= (process.platform === "darwin" ? Bun.spawnSync(["/usr/bin/id", "-F"]).stdout.toString().trim() : "") || userInfo().username; return (owner = first(owner)); },
+	owner: person,
 	/**
 	 * How often, in milliseconds. A free Cloudflare account answers 100,000 requests a day, for everything in it. News of a
 	 * page somebody has open, every 3 s, is 28,800 a day; of one nobody has, every 20 s, 4,320. With more pages each waits
@@ -38,20 +40,19 @@ export const with_ = {
 	 * services a read: once a minute while somebody looks. When nobody does, every half hour: whoever opens it then sees
 	 * something that recent at once, and new values within one `quiet`, when it is known that they are there.
 	 */
-	times: { news: 3000, quiet: 20_000, values: 60_000, rare: 30 * 60_000, here: 45_000, visit: 60 * 60_000, retry: 3000, most: 60_000, limited: 10 * 60_000, ask: 30_000, drawn: 150_000 },
+	times: { news: 3000, quiet: 20_000, values: 60_000, rare: 30 * 60_000, here: 45_000, visit: 60 * 60_000, retry: 3000, most: 60_000, limited: 10 * 60_000, ask: 30_000, drawn: 150_000, copy: 10 * 60_000 },
 };
-let owner: string | undefined;
 const first = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** What the program over there is made of: changed by an update of capcomd. */
-const edition = (() => { const h = new Bun.CryptoHasher("sha256"); for (const m of program().modules) h.update(m.text); return h.digest("hex").slice(0, 16); })();
+const edition = (() => { const h = new Bun.CryptoHasher("sha256"); for (const m of program().modules) h.update(m.text); h.update(APP_OWN); return h.digest("hex").slice(0, 16); })();
 
 interface Loop {
 	id: string; env: Env; timer?: ReturnType<typeof setTimeout>; busy: Promise<void> | null; again: boolean; fails: number; over: boolean;
 	/** The last page drawn, and what was drawn since that hasn't gone out. */
 	page: Drawing | null; fresh: Drawing | null; saved: Drawing | null;
 	drawing: boolean; drewAt: number; undrawn: { n: number; says: string } | null; /** Whose turn it is, while the newer version can't be drawn. */ older: boolean;
-	newsAt: number; /** When its program was last asked to be replaced. */ renewedAt: number; stop: AbortController;
+	newsAt: number; /** What it keeps there, as of the last news. */ changed?: number; /** When its program was last asked to be replaced. */ renewedAt: number; stop: AbortController;
 }
 const loops = new Map<string, Loop>();
 /** It is being taken away: whatever was under way ends here. */
@@ -63,9 +64,13 @@ const whoOf = (k: St.Kept): St.Who => ({ access: k.access, people: [...k.people]
 export const isOn = (k: St.Kept) => k.version !== null && same(k.told, k) && same(k.pushed, k);
 /** Somebody who may no longer open it still can, as far as the page over there knows. */
 const keepsIn = (k: St.Kept) => k.version !== null && !!k.pushed && (k.pushed.access === "anyone" ? k.access === "people" : k.pushed.people.some((p) => !k.people.includes(p)));
-export const reads = (a: Art.Artifact, n: number) => (a.versions.find((v) => v.n === n)?.needs ?? []).filter((x) => x !== "data");
+/** Where an app runs there, a key that may change things counts as one more thing it does: `stripe:change`. */
+export const reads = (a: Art.Artifact, n: number, env: Env = process.env) => {
+	const all = (a.versions.find((v) => v.n === n)?.needs ?? []).filter((x) => x !== "data" && x !== "web");
+	return runsThere(a, n) ? [...all, ...K.lent(a.id, all, env).filter((k) => k.change).map((k) => `${k.id}:change`)] : all;
+};
 /** What the newest version reads that these people haven't been shown. */
-export const newTo = (a: Art.Artifact, k: St.Kept) => reads(a, a.current).filter((x) => !k.shown.includes(x));
+export const newTo = (a: Art.Artifact, k: St.Kept, env: Env = process.env) => reads(a, a.current, env).filter((x) => !k.shown.includes(x));
 export const isHere = (k: St.Kept) => k.access === "people" && k.here.who.length > 0 && Date.now() - k.here.at < with_.times.here;
 /** Of a page anyone may open it is only known that it was opened: it counts as open for a while. */
 const looked = (k: St.Kept) => isHere(k) || (k.access === "anyone" && !!k.openedAt && Date.now() - Date.parse(k.openedAt) < with_.times.visit);
@@ -107,7 +112,7 @@ async function step(l: Loop): Promise<number | null> {
 	let wrong: unknown = null;
 	try {
 		if (k.stopping) { await takeAway(l, k); return null; }
-		k = St.change(l.id, (x) => { if (x.want !== a!.current && x.updates === "now" && !newTo(a!, x).length) x.want = a!.current; }, l.env)!;
+		k = St.change(l.id, (x) => { if (x.want !== a!.current && x.updates === "now" && !newTo(a!, x, l.env).length) x.want = a!.current; }, l.env)!;
 		// Whom it is taken from comes first: a sign-in over there lasts a week, so the page itself has to refuse them.
 		if (keepsIn(k)) try { await sendPage(l); } catch (e) { if (e instanceof Over) throw e; wrong = e; }
 		// Somebody else was taken off meanwhile, or it didn't arrive: once more, before the others lose sight of it.
@@ -117,18 +122,21 @@ async function step(l: Loop): Promise<number | null> {
 		if (!same(k.told, k)) try { await admit(l, k); } catch (e) { wrong ??= e; } else if (k.program !== edition) await renew(l, k);
 		k = now(l);
 		if (k.placed?.url && (k.told || k.version !== null)) {
+			// Its keys changed, or one was taken back.
+			if (k.version && k.app) await appThere(l, k.version);
 			await sendPage(l);
 			if (now(l).version !== null) {
 				if (Date.now() - l.newsAt >= pace(l, now(l)) - 5) await fetchNews(l);
 				follow(l);
 				await sendTalks(l);
+				await copyBack(l);
 			}
 		}
 		if (wrong) throw wrong;
 		l.fails = 0;
 		k = now(l);
-		const unread = l.undrawn && l.undrawn.n === k.want && wantsPage(k) ? l.undrawn.says : null;
-		St.change(l.id, (x) => { x.problem = unread ? { code: "failed", message: `${unread} ${x.version === null ? "It goes up once that works." : x.mark === null ? "They see an empty page until that works." : "They still see it as it was."}` } : null; }, l.env);
+		const unread = l.undrawn && l.undrawn.n === k.want && wantsPage(k) ? l.undrawn.says : null, trouble = k.app ? k.trouble : null;
+		St.change(l.id, (x) => { x.problem = unread ? { code: "failed", message: `${unread} ${x.version === null ? "It goes up once that works." : x.mark === null ? "They see an empty page until that works." : "They still see it as it was."}` } : trouble ? { code: "failed", message: `It can’t read what it shows: ${trouble.says.replace(/[.\s]+$/, "")}. They still see it as it was.` } : null; }, l.env);
 	} catch (e) {
 		if (e instanceof Over || St.get(l.id, l.env)?.stopping && !k.stopping) { l.again = true; return 0; }
 		l.fails++;
@@ -158,13 +166,13 @@ async function admit(l: Loop, k: St.Kept) {
 	const keep = (p: Placed) => put(l, (x) => {
 		x.placed = p;
 		// Made again over there, it has nothing yet and counts from the start.
-		if (was && worker(p) && worker(p) !== was) { x.cursor = 0; x.toldTalks = -1; x.pushed = null; x.mark = null; }
+		if (was && worker(p) && worker(p) !== was) { x.cursor = 0; x.toldTalks = -1; x.pushed = null; x.mark = null; delete x.app; delete x.data; delete x.copied; }
 	});
 	// Stopped halfway, whom it lets in isn't known, and is asked for whole again. `k.placed` follows what was changed.
 	put(l, (x) => { x.told = null; });
 	const made = !(k.told && k.placed);
-	const placed = !made ? await h.allow(k.placed!, asked.access, asked.people, l.env).catch((e) => { keep(k.placed!); throw e; })
-		: await h.place({ artifactId: l.id, name: Art.get(l.id, l.env)?.name ?? l.id, ...asked, had: k.placed, wrote: keep }, l.env);
+	const placed = !made ? await h.allow(k.placed!, asked.access, asked.people, l.env, keysOf(l, k.app?.version)).catch((e) => { keep(k.placed!); throw e; })
+		: await h.place({ artifactId: l.id, name: Art.get(l.id, l.env)?.name ?? l.id, ...asked, had: k.placed, wrote: keep, keys: keysOf(l, k.app?.version) }, l.env);
 	keep(placed);
 	put(l, (x) => { x.told = asked; if (made) x.program = edition; if (isOn(x)) x.problem = null; });
 }
@@ -173,9 +181,9 @@ async function renew(l: Loop, k: St.Kept) {
 	if (Date.now() - l.renewedAt < with_.times.limited) return;
 	l.renewedAt = Date.now();
 	try {
-		const placed = await (await with_.host()).place({ artifactId: l.id, name: Art.get(l.id, l.env)?.name ?? l.id, ...whoOf(k), had: k.placed, wrote: (p) => put(l, (x) => { x.placed = p; }) }, l.env);
+		const placed = await (await with_.host()).place({ artifactId: l.id, name: Art.get(l.id, l.env)?.name ?? l.id, ...whoOf(k), had: k.placed, wrote: (p) => put(l, (x) => { x.placed = p; }), keys: keysOf(l, k.app?.version) }, l.env);
 		// Talks it didn't know how to show go out again.
-		put(l, (x) => { x.placed = placed; x.program = edition; x.toldTalks = -1; });
+		put(l, (x) => { x.placed = placed; x.program = edition; x.toldTalks = -1; if (x.app) x.app.mark = ""; });
 	} catch (e) { if (e instanceof Over) throw e; console.error(`sharing ${l.id}: its program stays as it was: ${String((e as Error)?.message ?? e).slice(0, 300)}`); }
 }
 const blank = (l: Loop, k: St.Kept, who: St.Who) => ask(l, k, "PUT", "page", { seq: up(l), version: 0, name: "", html: "<!doctype html>", files: [], views: {}, at: new Date().toISOString(), ...who, owner: "" } satisfies PagePush);
@@ -187,6 +195,11 @@ async function takeAway(l: Loop, k: St.Kept) {
 			await blank(l, k, { access: "people", people: [] });
 			put(l, (x) => { x.closed = true; });
 		} catch { /* what follows closes it too */ }
+		if (k.data?.moved) {
+			// What people wrote in it comes back first. Deleted there by hand, the last copy is what is left.
+			try { await copy(l, k); } catch (e) { if (await (await with_.host()).there(p, l.env)) throw e instanceof HostError ? e : new HostError("What it keeps couldn’t be fetched yet.", "away"); }
+			put(l, (x) => { delete x.data; });
+		}
 		try { await (await with_.host()).remove(p, l.env); } catch (e) { put(l, (x) => { x.placed = p; }); throw e; }
 	}
 	St.drop(l.id, l.env);
@@ -222,30 +235,34 @@ async function ask<T>(l: Loop, k: St.Kept, method: string, path: string, body?: 
 }
 async function pushPage(l: Loop, d: Drawing & { html: string }) {
 	let had: string[] = [];
+	await appThere(l, d.n);
 	for (let tries = 0; ; tries++) {
 		const k = now(l), who = whoOf(k), mark = markOf(d.n, d.views);
 		const files = d.files.map(({ data, ...f }) => (had.includes(f.path) ? { ...f, data } : f));
 		let r: PushAnswer;
-		try { r = await ask<PushAnswer>(l, k, "PUT", "page", { seq: up(l), version: d.n, name: Art.get(l.id, l.env)?.name ?? "", html: d.html, files, views: d.views, at: d.at, ...who, owner: with_.owner() }); }
+		try { r = await ask<PushAnswer>(l, k, "PUT", "page", { seq: up(l), version: d.n, name: Art.get(l.id, l.env)?.name ?? "", html: d.html, files, views: d.views, at: d.at, ...who, owner: with_.owner(), app: k.app ? { needs: Art.get(l.id, l.env)?.versions.find((v) => v.n === d.n)?.needs ?? [], rules: k.rules ?? {} } : null }); }
 		catch (e) { if (e instanceof Late && tries < 4) continue; throw e; }
 		if ("missing" in r) { if (tries > 3) throw new HostError("The page’s files didn’t arrive. capcomd keeps trying.", "failed"); had = [...had, ...r.missing]; continue; }
 		// Kept as it went: somebody can be taken off later without drawing it again, also after a restart.
 		if (l.saved !== d) { St.savePage(l.id, d, l.env); l.saved = d; }
-		put(l, (x) => { x.pushed = who; x.version = d.n; x.mark = mark; x.sentAt = d.at; if (isOn(x)) x.problem = null; });
+		put(l, (x) => { x.pushed = who; x.version = d.n; x.mark = mark; x.toldRules = rulesOf(k); x.sentAt = d.at; if (isOn(x)) x.problem = null; });
 		return;
 	}
 }
 const drawable = (d: Drawing | null): d is Drawing & { html: string } => d?.html != null;
-const wantsPage = (k: St.Kept) => k.version !== k.want || !same(k.pushed, k) || k.mark === null;
+const rulesOf = (k: St.Kept) => JSON.stringify(k.rules ?? {});
+/** The same version has to be sent again: for other people, or with other rules. */
+const again = (k: St.Kept) => !same(k.pushed, k) || k.mark === null || (!!k.app && (k.toldRules ?? "{}") !== rulesOf(k));
+const wantsPage = (k: St.Kept) => k.version !== k.want || again(k);
 /** The page to send now: the one they should see, or the one they do while the newer one can't be drawn. */
-const pageFor = (l: Loop, k: St.Kept) => (drawable(l.page) && (l.page.n === k.want || (l.page.n === k.version && (!same(k.pushed, k) || k.mark === null))) ? l.page : null);
+const pageFor = (l: Loop, k: St.Kept) => (drawable(l.page) && (l.page.n === k.want || (l.page.n === k.version && again(k))) ? l.page : null);
 async function sendPage(l: Loop) {
 	const f = l.fresh, k = now(l);
 	if (!l.page && k.version !== null) l.page = l.saved = St.page(l.id, l.env);
 	if (drawable(f)) l.page = f; else if (f?.whole && l.page?.n === f.n) l.page = { ...l.page, at: f.at };
 	const page = pageFor(l, k);
 	if (wantsPage(k) && page) await pushPage(l, page);
-	else if (f && f.n === k.version && k.mark !== null) {
+	else if (f && f.n === k.version && k.mark !== null && !k.app) {
 		const html = f.html ?? (l.page?.n === f.n ? l.page.html : null);
 		try {
 			if (markOf(f.n, f.views) === k.mark) { if (f.whole) { await ask(l, k, "POST", "beat", { at: f.at }); put(l, (x) => { x.sentAt = f.at; }); } }
@@ -268,10 +285,12 @@ function drawIn(l: Loop, k: St.Kept): number {
 	const T = with_.times;
 	if (l.drawing) return T.most;
 	const missing = wantsPage(k) && !pageFor(l, k), stuck = l.undrawn?.n === k.want;
+	// Over there it draws itself.
+	if (!missing && k.app) return T.most;
 	const wait = l.drewAt + (missing ? (stuck ? T.values : 0) : looked(k) || k.version === null ? T.values : T.rare) - Date.now();
 	if (wait > 0) return wait;
 	// While the newer one can't be drawn, the one they have is looked after too, in turn.
-	l.older = missing && stuck && k.version !== null && k.version !== k.want && same(k.pushed, k) && !l.older;
+	l.older = missing && stuck && k.version !== null && k.version !== k.want && !k.app && same(k.pushed, k) && !l.older;
 	const n = missing && !l.older ? k.want : k.version ?? k.want, whole = missing && !l.older;
 	l.drawing = true; l.drewAt = Date.now();
 	const undrawn = (says: string) => { l.undrawn = { n, says }; };
@@ -280,6 +299,76 @@ function drawIn(l: Loop, k: St.Kept): number {
 		.catch((e) => { undrawn(e instanceof NotDrawn ? e.message : "The page couldn’t be drawn."); if (!(e instanceof NotDrawn)) console.error(`sharing ${l.id}: ${String((e as Error)?.message ?? e).slice(0, 300)}`); })
 		.finally(() => { l.drawing = false; if (!l.over) void next(l); });
 	return T.most;
+}
+
+// ---- An app runs over there, and what it keeps is there.
+
+/** The keys it may use there: those the person let it, as the people it is shared with were shown. */
+function keysFor(l: Loop, n: number | undefined) {
+	const a = Art.get(l.id, l.env), k = St.get(l.id, l.env);
+	if (!a || !k || n === undefined) return [];
+	return K.lent(l.id, a.versions.find((v) => v.n === n)?.needs ?? [], l.env).filter((x) => k.shown.includes(x.id)).map((x) => ({ ...x, change: x.change && k.shown.includes(`${x.id}:change`) }));
+}
+const keysOf = (l: Loop, n: number | undefined): Lent[] => keysFor(l, n).map(({ mark: _, value, ...x }) => ({ ...x, value: value() }));
+/** Its own program is there, this version with what it may use; or isn't, when it needs none. */
+async function appThere(l: Loop, n: number) {
+	const a = Art.get(l.id, l.env), k = now(l);
+	if (!runsThere(a, n)) {
+		if (!k.app) return;
+		if (k.data?.moved) await copy(l, k);
+		const p = now(l).placed!;
+		try { await (await with_.host()).app(p, null, l.env); } finally { put(l, (x) => { x.placed = p; }); }
+		put(l, (x) => { delete x.app; delete x.data; delete x.copied; delete x.trouble; x.asked = []; });
+		return;
+	}
+	const mark = new Bun.CryptoHasher("sha256").update(JSON.stringify([n, edition, keysFor(l, n).map(({ value: _, ...x }) => x)])).digest("hex");
+	if (k.app?.mark !== mark) {
+		const out = await with_.outOf(l.id, n, l.env);
+		// Written down before it is asked for: stopping finds it, also after this Mac died halfway.
+		put(l, (x) => { const made = x.placed!.made; if (!made.some((m) => m.kind === "app")) made.push({ kind: "app", id: null, name: `${x.placed!.worker}-app`, at: new Date().toISOString() }); });
+		const p = now(l).placed!;
+		try { await (await with_.host()).app(p, { out, version: n, keys: keysOf(l, n) }, l.env); } finally { put(l, (x) => { x.placed = p; }); }
+		put(l, (x) => { x.app = { version: n, mark }; });
+	}
+	if (!now(l).data?.moved) await moveData(l);
+}
+/** What it kept on this Mac goes along, once. From then on it is kept there (online.ts). */
+async function moveData(l: Loop) {
+	put(l, (x) => { x.data ??= { seed: crypto.randomUUID(), moved: false }; });
+	const k = now(l), from = Art.listsOf(l.id, l.env);
+	for (let after: string | null = null, first = true; ; first = false) {
+		const d = from.dump(after);
+		const r = await askMac<{ had?: true }>(l, k, "PUT", "data", { seed: k.data!.seed, first, last: !d.next, entries: d.entries });
+		if (r.had || !d.next) break;
+		after = d.next;
+	}
+	put(l, (x) => { if (x.data?.seed === k.data!.seed) x.data.moved = true; });
+}
+/** The copy on this Mac, whole or not at all. */
+async function copy(l: Loop, k: St.Kept) {
+	const entries: Entry[] = [], at = Date.now();
+	let changed = 0;
+	for (let after: string | null = null; ; ) {
+		const d: { changed: number; seeded: string | null; entries: Entry[]; next: string | null } = await askMac(l, k, "GET", `data${after ? `?after=${encodeURIComponent(after)}` : ""}`);
+		if (d.seeded !== k.data?.seed) throw new HostError("What it keeps isn’t where it was put.", "failed");
+		if (!after) changed = d.changed;
+		entries.push(...d.entries);
+		if (!d.next) break;
+		after = d.next;
+	}
+	const to = Art.listsOf(l.id, l.env);
+	to.replace(entries);
+	put(l, (x) => { x.copied = { changed, at }; });
+}
+async function copyBack(l: Loop) {
+	const k = now(l);
+	if (!k.data?.moved || l.changed === undefined || l.changed === (k.copied?.changed ?? 0) || Date.now() - (k.copied?.at ?? 0) < with_.times.copy) return;
+	await copy(l, k).catch((e) => { if (e instanceof Over) throw e; console.error(`sharing ${l.id}: what it keeps wasn't copied: ${String((e as Error)?.message ?? e).slice(0, 300)}`); });
+}
+async function askMac<T>(l: Loop, k: St.Kept, method: string, path: string, body?: unknown): Promise<T> {
+	const a = await askThere(k.placed!, method, path, body, AbortSignal.any([l.stop.signal, AbortSignal.timeout(60_000)])).catch(() => null);
+	try { if (a?.status === 200) return JSON.parse(a.text) as T; } catch { /* below */ }
+	throw new HostError(`What the app keeps can’t be reached right now${a ? ` (it answered ${a.status})` : ""}.`, "away");
 }
 
 // ---- What visitors write. Theirs, whatever it says: it is kept and shown, and nothing here acts on it.
@@ -322,8 +411,10 @@ async function fetchNews(l: Loop) {
 		if (n.opens > x.opens) x.openedAt = new Date().toISOString();
 		x.opens = Number(n.opens) || x.opens;
 		for (const p of n.people ?? []) x.seen[String(p.email).toLowerCase()] = p.openedAt;
+		if (x.app) { x.trouble = n.app?.trouble ? { code: text(n.app.trouble.code, 40), says: text(n.app.trouble.says, 300) } : null; x.asked = (n.asked ?? []).slice(0, 200).flatMap((a): Asked[] => (typeof a.id === "string" && typeof a.action === "string" && typeof a.email === "string" ? [{ id: a.id.slice(0, 80), email: text(a.email, 200).toLowerCase(), action: text(a.action, 80), input: a.input ?? null, at: text(a.at, 40), ...(typeof a.says === "string" ? { says: text(a.says, 160) } : {}), ...(typeof a.of === "string" ? { of: text(a.of, 160) } : {}), part: typeof a.part?.where === "string" ? { where: a.part.where.slice(0, 2000), words: text(a.part.words, 300) } : null }] : [])); }
 		x.here = { at: Date.now(), who: (n.people ?? []).filter((p) => p.here).map((p) => String(p.email).toLowerCase()) };
 	});
+	l.changed = n.app?.changed;
 	for (const p of picked) answered(l.id, p.id, p.said, l.env);
 }
 /** Who can press one of the agent's answers, beside the person: whoever of the visitors wrote last, and is still let in. */

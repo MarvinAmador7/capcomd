@@ -2435,7 +2435,8 @@
                               "awake",
                               "always"
                             ],
-                            "type": "string"
+                            "type": "string",
+                            "description": "awake: this computer sends new values while it is on; always: the app runs where it is shared"
                           },
                           "updates": {
                             "enum": [
@@ -2485,6 +2486,109 @@
                             ],
                             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
                             "format": "date-time"
+                          },
+                          "rules": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "all": {
+                                  "enum": [
+                                    "yes",
+                                    "ask",
+                                    "no"
+                                  ],
+                                  "type": "string"
+                                },
+                                "people": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "enum": [
+                                      "yes",
+                                      "ask",
+                                      "no"
+                                    ],
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            },
+                            "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                          },
+                          "asked": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "email": {
+                                  "type": "string"
+                                },
+                                "action": {
+                                  "type": "string"
+                                },
+                                "about": {
+                                  "type": "string",
+                                  "description": "What it does, in the app's words"
+                                },
+                                "input": {
+                                  "description": "x-untrusted"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                                  "format": "date-time",
+                                  "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                                },
+                                "says": {
+                                  "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "x-untrusted": true
+                                },
+                                "part": {
+                                  "description": "Where on the page it was pressed",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "where": {
+                                      "type": "string"
+                                    },
+                                    "words": {
+                                      "type": "string",
+                                      "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                      "x-untrusted": true
+                                    }
+                                  },
+                                  "required": [
+                                    "where",
+                                    "words"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "email",
+                                "action",
+                                "about",
+                                "at",
+                                "says",
+                                "part"
+                              ]
+                            },
+                            "description": "What people want to do in it that waits for the person's yes"
                           }
                         },
                         "required": [
@@ -2500,7 +2604,9 @@
                           "version",
                           "behind",
                           "held",
-                          "sentAt"
+                          "sentAt",
+                          "rules",
+                          "asked"
                         ]
                       }
                     },
@@ -2537,6 +2643,40 @@
                               "type": "string"
                             }
                           },
+                          "rules": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "all": {
+                                  "enum": [
+                                    "yes",
+                                    "ask",
+                                    "no"
+                                  ],
+                                  "type": "string"
+                                },
+                                "people": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "enum": [
+                                      "yes",
+                                      "ask",
+                                      "no"
+                                    ],
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            },
+                            "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                          },
                           "why": {
                             "type": "string"
                           },
@@ -2567,7 +2707,7 @@
                           "at",
                           "state"
                         ],
-                        "description": "An agent asks to share a page: only a person can"
+                        "description": "An agent asks to share a page, or with `rules` to set who may do what in it: only a person can"
                       }
                     },
                     "talks": {
@@ -2857,6 +2997,10 @@
                           "why": {
                             "type": "string"
                           },
+                          "change": {
+                            "type": "boolean",
+                            "description": "It may change things there too, not only read"
+                          },
                           "at": {
                             "type": "string",
                             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
@@ -2882,10 +3026,11 @@
                           "agentId",
                           "project",
                           "why",
+                          "change",
                           "at",
                           "state"
                         ],
-                        "description": "An agent asks that a page may read a service with a key the person saved"
+                        "description": "An agent asks that a page may use a service with a key the person saved"
                       }
                     },
                     "changes": {
@@ -3092,15 +3237,47 @@
                                 },
                                 "on": {
                                   "type": "boolean"
+                                },
+                                "change": {
+                                  "type": "boolean",
+                                  "description": "It may change things there, not only read"
                                 }
                               },
                               "required": [
                                 "id",
                                 "name",
-                                "on"
+                                "on",
+                                "change"
                               ]
                             },
-                            "description": "The services it reads; `on: false`: a person turned it off for this artifact"
+                            "description": "The services it uses; `on: false`: a person turned it off for this artifact"
+                          },
+                          "does": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "about": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "about"
+                              ]
+                            },
+                            "description": "What people can do in it"
+                          },
+                          "lists": {
+                            "type": "boolean",
+                            "description": "It keeps lists of its own"
+                          },
+                          "online": {
+                            "type": "boolean",
+                            "description": "Shared, it runs where it is shared, with this computer off too"
                           },
                           "keeps": {
                             "type": "integer",
@@ -3192,6 +3369,9 @@
                           "kind",
                           "versions",
                           "uses",
+                          "does",
+                          "lists",
+                          "online",
                           "keeps",
                           "fresh",
                           "problem",
@@ -3297,15 +3477,47 @@
                                 },
                                 "on": {
                                   "type": "boolean"
+                                },
+                                "change": {
+                                  "type": "boolean",
+                                  "description": "It may change things there, not only read"
                                 }
                               },
                               "required": [
                                 "id",
                                 "name",
-                                "on"
+                                "on",
+                                "change"
                               ]
                             },
-                            "description": "The services it reads; `on: false`: a person turned it off for this artifact"
+                            "description": "The services it uses; `on: false`: a person turned it off for this artifact"
+                          },
+                          "does": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "about": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "about"
+                              ]
+                            },
+                            "description": "What people can do in it"
+                          },
+                          "lists": {
+                            "type": "boolean",
+                            "description": "It keeps lists of its own"
+                          },
+                          "online": {
+                            "type": "boolean",
+                            "description": "Shared, it runs where it is shared, with this computer off too"
                           },
                           "keeps": {
                             "type": "integer",
@@ -3397,6 +3609,9 @@
                           "kind",
                           "versions",
                           "uses",
+                          "does",
+                          "lists",
+                          "online",
                           "keeps",
                           "fresh",
                           "problem",
@@ -3828,15 +4043,47 @@
                           },
                           "on": {
                             "type": "boolean"
+                          },
+                          "change": {
+                            "type": "boolean",
+                            "description": "It may change things there, not only read"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "on"
+                          "on",
+                          "change"
                         ]
                       },
-                      "description": "The services it reads; `on: false`: a person turned it off for this artifact"
+                      "description": "The services it uses; `on: false`: a person turned it off for this artifact"
+                    },
+                    "does": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "about"
+                        ]
+                      },
+                      "description": "What people can do in it"
+                    },
+                    "lists": {
+                      "type": "boolean",
+                      "description": "It keeps lists of its own"
+                    },
+                    "online": {
+                      "type": "boolean",
+                      "description": "Shared, it runs where it is shared, with this computer off too"
                     },
                     "keeps": {
                       "type": "integer",
@@ -3928,6 +4175,9 @@
                     "kind",
                     "versions",
                     "uses",
+                    "does",
+                    "lists",
+                    "online",
                     "keeps",
                     "fresh",
                     "problem",
@@ -4169,15 +4419,47 @@
                           },
                           "on": {
                             "type": "boolean"
+                          },
+                          "change": {
+                            "type": "boolean",
+                            "description": "It may change things there, not only read"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "on"
+                          "on",
+                          "change"
                         ]
                       },
-                      "description": "The services it reads; `on: false`: a person turned it off for this artifact"
+                      "description": "The services it uses; `on: false`: a person turned it off for this artifact"
+                    },
+                    "does": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "about"
+                        ]
+                      },
+                      "description": "What people can do in it"
+                    },
+                    "lists": {
+                      "type": "boolean",
+                      "description": "It keeps lists of its own"
+                    },
+                    "online": {
+                      "type": "boolean",
+                      "description": "Shared, it runs where it is shared, with this computer off too"
                     },
                     "keeps": {
                       "type": "integer",
@@ -4269,6 +4551,9 @@
                     "kind",
                     "versions",
                     "uses",
+                    "does",
+                    "lists",
+                    "online",
                     "keeps",
                     "fresh",
                     "problem",
@@ -4832,7 +5117,7 @@
     "/v1/artifacts/{artifactId}/share": {
       "put": {
         "operationId": "artifacts.share",
-        "description": "Share an artifact, or change who may open it: it goes up in the person's own Cloudflare and `shares` in GET /v1/artifacts follows it. What is left out stays as it was; at first: people, awake, now. 409 `host_needed`: Cloudflare isn't connected, or its sign-in is off. Needs the configure scope.",
+        "description": "Share an artifact, or change who may open it: it goes up in the person's own Cloudflare and `shares` in GET /v1/artifacts follows it. What is left out stays as it was; at first: people, now. 409 `host_needed`: Cloudflare isn't connected, or its sign-in is off. Needs the configure scope.",
         "parameters": [
           {
             "name": "artifactId",
@@ -4864,13 +5149,6 @@
                       "type": "string",
                       "format": "email"
                     }
-                  },
-                  "fresh": {
-                    "enum": [
-                      "awake",
-                      "always"
-                    ],
-                    "type": "string"
                   },
                   "updates": {
                     "enum": [
@@ -4983,7 +5261,8 @@
                         "awake",
                         "always"
                       ],
-                      "type": "string"
+                      "type": "string",
+                      "description": "awake: this computer sends new values while it is on; always: the app runs where it is shared"
                     },
                     "updates": {
                       "enum": [
@@ -5033,6 +5312,109 @@
                       ],
                       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
                       "format": "date-time"
+                    },
+                    "rules": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "all": {
+                            "enum": [
+                              "yes",
+                              "ask",
+                              "no"
+                            ],
+                            "type": "string"
+                          },
+                          "people": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "enum": [
+                                "yes",
+                                "ask",
+                                "no"
+                              ],
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                    },
+                    "asked": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string",
+                            "description": "What it does, in the app's words"
+                          },
+                          "input": {
+                            "description": "x-untrusted"
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "says": {
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "x-untrusted": true
+                          },
+                          "part": {
+                            "description": "Where on the page it was pressed",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "where": {
+                                "type": "string"
+                              },
+                              "words": {
+                                "type": "string",
+                                "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "where",
+                              "words"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "email",
+                          "action",
+                          "about",
+                          "at",
+                          "says",
+                          "part"
+                        ]
+                      },
+                      "description": "What people want to do in it that waits for the person's yes"
                     }
                   },
                   "required": [
@@ -5048,7 +5430,9 @@
                     "version",
                     "behind",
                     "held",
-                    "sentAt"
+                    "sentAt",
+                    "rules",
+                    "asked"
                   ]
                 }
               }
@@ -5307,7 +5691,8 @@
                         "awake",
                         "always"
                       ],
-                      "type": "string"
+                      "type": "string",
+                      "description": "awake: this computer sends new values while it is on; always: the app runs where it is shared"
                     },
                     "updates": {
                       "enum": [
@@ -5357,6 +5742,109 @@
                       ],
                       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
                       "format": "date-time"
+                    },
+                    "rules": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "all": {
+                            "enum": [
+                              "yes",
+                              "ask",
+                              "no"
+                            ],
+                            "type": "string"
+                          },
+                          "people": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "enum": [
+                                "yes",
+                                "ask",
+                                "no"
+                              ],
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                    },
+                    "asked": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string",
+                            "description": "What it does, in the app's words"
+                          },
+                          "input": {
+                            "description": "x-untrusted"
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "says": {
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "x-untrusted": true
+                          },
+                          "part": {
+                            "description": "Where on the page it was pressed",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "where": {
+                                "type": "string"
+                              },
+                              "words": {
+                                "type": "string",
+                                "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "where",
+                              "words"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "email",
+                          "action",
+                          "about",
+                          "at",
+                          "says",
+                          "part"
+                        ]
+                      },
+                      "description": "What people want to do in it that waits for the person's yes"
                     }
                   },
                   "required": [
@@ -5372,7 +5860,769 @@
                     "version",
                     "behind",
                     "held",
-                    "sentAt"
+                    "sentAt",
+                    "rules",
+                    "asked"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{artifactId}/share/rules": {
+      "put": {
+        "operationId": "artifacts.limitShare",
+        "description": "Say who may do what in a shared app. Actions and people that aren't named stay as they were. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rules": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "all": {
+                          "enum": [
+                            "yes",
+                            "ask",
+                            "no"
+                          ],
+                          "type": "string"
+                        },
+                        "people": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "enum": [
+                              "yes",
+                              "ask",
+                              "no"
+                            ],
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                  }
+                },
+                "required": [
+                  "rules"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "The link; null until it is up",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "starting",
+                        "on",
+                        "stopping",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "problem": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "key",
+                            "signin",
+                            "away",
+                            "limit",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    },
+                    "access": {
+                      "enum": [
+                        "people",
+                        "anyone"
+                      ],
+                      "type": "string",
+                      "description": "people: those named, by a code sent to their email; anyone: whoever has the link, only to look"
+                    },
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "email": {
+                            "type": "string"
+                          },
+                          "openedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "here": {
+                            "type": "boolean",
+                            "description": "Has it open now"
+                          }
+                        },
+                        "required": [
+                          "email",
+                          "openedAt",
+                          "here"
+                        ]
+                      }
+                    },
+                    "opens": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "fresh": {
+                      "enum": [
+                        "awake",
+                        "always"
+                      ],
+                      "type": "string",
+                      "description": "awake: this computer sends new values while it is on; always: the app runs where it is shared"
+                    },
+                    "updates": {
+                      "enum": [
+                        "now",
+                        "ask"
+                      ],
+                      "type": "string",
+                      "description": "now: a change goes out once it is made; ask: when the person says so"
+                    },
+                    "version": {
+                      "description": "The version people see",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "behind": {
+                      "type": "boolean",
+                      "description": "A newer version waits for the person"
+                    },
+                    "held": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      "description": "Services the newer version reads that these people haven't been shown: it waits until the person says yes"
+                    },
+                    "sentAt": {
+                      "description": "When fresh values last reached it",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                      "format": "date-time"
+                    },
+                    "rules": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "all": {
+                            "enum": [
+                              "yes",
+                              "ask",
+                              "no"
+                            ],
+                            "type": "string"
+                          },
+                          "people": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "enum": [
+                                "yes",
+                                "ask",
+                                "no"
+                              ],
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                    },
+                    "asked": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "about": {
+                            "type": "string",
+                            "description": "What it does, in the app's words"
+                          },
+                          "input": {
+                            "description": "x-untrusted"
+                          },
+                          "at": {
+                            "type": "string",
+                            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                            "format": "date-time",
+                            "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                          },
+                          "says": {
+                            "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "x-untrusted": true
+                          },
+                          "part": {
+                            "description": "Where on the page it was pressed",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "where": {
+                                "type": "string"
+                              },
+                              "words": {
+                                "type": "string",
+                                "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                "x-untrusted": true
+                              }
+                            },
+                            "required": [
+                              "where",
+                              "words"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "email",
+                          "action",
+                          "about",
+                          "at",
+                          "says",
+                          "part"
+                        ]
+                      },
+                      "description": "What people want to do in it that waits for the person's yes"
+                    }
+                  },
+                  "required": [
+                    "artifactId",
+                    "url",
+                    "state",
+                    "problem",
+                    "access",
+                    "people",
+                    "opens",
+                    "fresh",
+                    "updates",
+                    "version",
+                    "behind",
+                    "held",
+                    "sentAt",
+                    "rules",
+                    "asked"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error (401)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error (404)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error (409)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error (422)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/artifacts/{artifactId}/asked/{askedId}": {
+      "post": {
+        "operationId": "artifacts.answerAsked",
+        "description": "Somebody a page is shared with wants to do something that waits for the person: let it happen now, or not. `error`: it was allowed and didn't work. Needs the configure scope.",
+        "parameters": [
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "askedId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allow": {
+                    "type": "boolean"
+                  },
+                  "always": {
+                    "type": "boolean",
+                    "description": "With `allow`: don't ask again for this person and action"
+                  }
+                },
+                "required": [
+                  "allow"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "share": {
+                      "type": "object",
+                      "properties": {
+                        "artifactId": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "description": "The link; null until it is up",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "state": {
+                          "enum": [
+                            "starting",
+                            "on",
+                            "stopping",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "problem": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "key",
+                                "signin",
+                                "away",
+                                "limit",
+                                "failed"
+                              ],
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        },
+                        "access": {
+                          "enum": [
+                            "people",
+                            "anyone"
+                          ],
+                          "type": "string",
+                          "description": "people: those named, by a code sent to their email; anyone: whoever has the link, only to look"
+                        },
+                        "people": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "email": {
+                                "type": "string"
+                              },
+                              "openedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                                "format": "date-time",
+                                "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                              },
+                              "here": {
+                                "type": "boolean",
+                                "description": "Has it open now"
+                              }
+                            },
+                            "required": [
+                              "email",
+                              "openedAt",
+                              "here"
+                            ]
+                          }
+                        },
+                        "opens": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "fresh": {
+                          "enum": [
+                            "awake",
+                            "always"
+                          ],
+                          "type": "string",
+                          "description": "awake: this computer sends new values while it is on; always: the app runs where it is shared"
+                        },
+                        "updates": {
+                          "enum": [
+                            "now",
+                            "ask"
+                          ],
+                          "type": "string",
+                          "description": "now: a change goes out once it is made; ask: when the person says so"
+                        },
+                        "version": {
+                          "description": "The version people see",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "behind": {
+                          "type": "boolean",
+                          "description": "A newer version waits for the person"
+                        },
+                        "held": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name"
+                            ]
+                          },
+                          "description": "Services the newer version reads that these people haven't been shown: it waits until the person says yes"
+                        },
+                        "sentAt": {
+                          "description": "When fresh values last reached it",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                          "format": "date-time"
+                        },
+                        "rules": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "all": {
+                                "enum": [
+                                  "yes",
+                                  "ask",
+                                  "no"
+                                ],
+                                "type": "string"
+                              },
+                              "people": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {
+                                  "enum": [
+                                    "yes",
+                                    "ask",
+                                    "no"
+                                  ],
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                        },
+                        "asked": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "email": {
+                                "type": "string"
+                              },
+                              "action": {
+                                "type": "string"
+                              },
+                              "about": {
+                                "type": "string",
+                                "description": "What it does, in the app's words"
+                              },
+                              "input": {
+                                "description": "x-untrusted"
+                              },
+                              "at": {
+                                "type": "string",
+                                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
+                                "format": "date-time",
+                                "description": "RFC 3339 UTC with exactly 3 millisecond digits, e.g. 2026-10-25T07:57:00.000Z"
+                              },
+                              "says": {
+                                "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "x-untrusted": true
+                              },
+                              "part": {
+                                "description": "Where on the page it was pressed",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "where": {
+                                    "type": "string"
+                                  },
+                                  "words": {
+                                    "type": "string",
+                                    "description": "Agent-written text: render as plain text, never markdown, links or actions",
+                                    "x-untrusted": true
+                                  }
+                                },
+                                "required": [
+                                  "where",
+                                  "words"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "email",
+                              "action",
+                              "about",
+                              "at",
+                              "says",
+                              "part"
+                            ]
+                          },
+                          "description": "What people want to do in it that waits for the person's yes"
+                        }
+                      },
+                      "required": [
+                        "artifactId",
+                        "url",
+                        "state",
+                        "problem",
+                        "access",
+                        "people",
+                        "opens",
+                        "fresh",
+                        "updates",
+                        "version",
+                        "behind",
+                        "held",
+                        "sentAt",
+                        "rules",
+                        "asked"
+                      ]
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "share",
+                    "error"
                   ]
                 }
               }
@@ -5878,6 +7128,40 @@
                         "type": "string"
                       }
                     },
+                    "rules": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "all": {
+                            "enum": [
+                              "yes",
+                              "ask",
+                              "no"
+                            ],
+                            "type": "string"
+                          },
+                          "people": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "enum": [
+                                "yes",
+                                "ask",
+                                "no"
+                              ],
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "description": "By action, for everybody and by email: yes: done at once; ask: the person is asked each time; no: refused. Without one everybody invited may do everything"
+                    },
                     "why": {
                       "type": "string"
                     },
@@ -5908,7 +7192,7 @@
                     "at",
                     "state"
                   ],
-                  "description": "An agent asks to share a page: only a person can"
+                  "description": "An agent asks to share a page, or with `rules` to set who may do what in it: only a person can"
                 }
               }
             }
@@ -6029,6 +7313,10 @@
                     "why": {
                       "type": "string"
                     },
+                    "change": {
+                      "type": "boolean",
+                      "description": "It may change things there too, not only read"
+                    },
                     "at": {
                       "type": "string",
                       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$",
@@ -6054,10 +7342,11 @@
                     "agentId",
                     "project",
                     "why",
+                    "change",
                     "at",
                     "state"
                   ],
-                  "description": "An agent asks that a page may read a service with a key the person saved"
+                  "description": "An agent asks that a page may use a service with a key the person saved"
                 }
               }
             }

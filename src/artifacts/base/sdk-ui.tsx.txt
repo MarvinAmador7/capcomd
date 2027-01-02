@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { useRouter, getRouteApi } from '@tanstack/react-router'
-import { call } from './call'
+import { act } from './call'
 // On a shared page: what its owner's Mac sent since the page was drawn (src/share/worker/visitor.js.txt).
 let sent: any
 const heard = new Set<() => void>()
@@ -22,5 +22,5 @@ export function useLive<T = any>(name: string): T {
 /** The actions, each a function of its input. The page's views run again after one. */
 export function useActions(): Record<string, (input?: any) => Promise<any>> {
   const router = useRouter()
-  return new Proxy({}, { get: (_, name) => async (input?: any) => { const v = await call({ data: { name: String(name), input } }); await router.invalidate(); return v } }) as any
+  return new Proxy({}, { get: (_, name) => async (input?: any) => { const v = await act(String(name), input); await router.invalidate(); sent = undefined; heard.forEach((f) => f()); return v } }) as any
 }

@@ -91,8 +91,9 @@ export function startFakeCloudflare(o: Options = {}): { url: string; state: Stat
 				const w = worker(id), tag = w?.tag ?? null, m = meta.migrations;
 				if (m && (m.old_tag ?? "") !== (tag ?? "")) throw new No(412, 10079, "migration tag precondition failed");
 				for (const b of meta.bindings) if (b.type === "durable_object_namespace" && !tag && !m?.new_sqlite_classes?.includes(b.class_name)) throw new No(400, 10061, `no such class ${b.class_name}`);
+				for (const b of meta.bindings) if (b.type === "service" && (!worker(b.service)?.script || (b.entrypoint && !Object.values(worker(b.service)!.script!.parts).some((p) => p.text.includes(`export const ${b.entrypoint} `))))) throw new No(400, 10143, `Could not resolve service binding '${b.name}'`);
 				const x = w ?? { id: hex(32), name: id, subdomain: { enabled: false, previews_enabled: false }, tag, uploads: 0, script: null };
-				Object.assign(x, { tag: m?.new_tag ?? tag, uploads: x.uploads + 1, script: { main: meta.main_module, parts: files, bindings: meta.bindings, date: meta.compatibility_date } });
+				Object.assign(x, { tag: m?.new_tag ?? tag, uploads: x.uploads + 1, script: { main: meta.main_module, parts: files, bindings: meta.bindings, date: meta.compatibility_date, flags: meta.compatibility_flags ?? [] } });
 				st.workers.set(x.id, x);
 				return { id, migration_tag: x.tag };
 			}

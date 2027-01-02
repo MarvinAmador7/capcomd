@@ -4,5 +4,5 @@ export type Caller = { kind: 'person' | 'agent'; name: string }
 type Run = (input: any, uses: any) => unknown
 /** Something the page shows. It runs each time the page is opened or refreshed. */
 export const view = (v: { about: string; run: Run }) => ({ ...v, kind: 'view' as const })
-/** Something a person or an agent can do. */
-export const action = (a: { about: string; input?: ZodType; run: Run }) => ({ ...a, kind: 'action' as const })
+/** Something a person or an agent can do. `ask`: it as a short question naming the thing, for whoever has to say yes first. */
+export const action = (a: { about: string; input?: ZodType; ask?: (input: any, uses: any) => string | Promise<string>; run: Run }) => ({ ...a, kind: 'action' as const })

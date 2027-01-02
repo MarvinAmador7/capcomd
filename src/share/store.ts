@@ -6,7 +6,7 @@ import { homeFile, withProcessHome } from "../utils/home";
 import { isArtifact } from "../artifacts/store";
 import { alone } from "../vault/store";
 import type { Drawing } from "./draw";
-import type { Access, Env, HostError, Part, Placed, TalkAsk, TalkState, Updates } from "./types";
+import type { Access, Asked, Env, HostError, Part, Placed, Rules, TalkAsk, TalkState, Updates } from "./types";
 
 export interface Said { from: "visitor" | "owner" | "agent"; name: string; email?: string; text: string; at: string }
 export interface Talk {
@@ -51,10 +51,20 @@ export interface Kept extends Who {
 	/** Who has it open, as of the last news. */
 	here: { at: number; who: string[] };
 	talks: Talk[];
+	/** Its app runs over there: which version of it, with what. */
+	app?: { version: number; mark: string };
+	/** What it keeps is there too (`moved`), or on its way: `seed` names that move. */
+	data?: { seed: string; moved: boolean };
+	/** The copy of that on this Mac: as of which change there, and when it was made. */
+	copied?: { changed: number; at: number };
+	/** Who may do what, and what the page over there was told of it. */
+	rules?: Rules; toldRules?: string;
+	/** What people want to do that waits for a yes, and what kept it from being drawn. */
+	asked?: Asked[]; trouble?: { code: string; says: string } | null;
 	/** Goes up when a talk changes, and what the page over there has. */
 	talked: number; toldTalks: number;
 }
-export interface Ask extends Who { id: string; artifactId: string; runId: string; agentId: string; project: string; why: string; at: string; state: "asked" | "allowed" | "declined" }
+export interface Ask extends Who { /** Not to share it: who may do what in it. */ rules?: Rules; id: string; artifactId: string; runId: string; agentId: string; project: string; why: string; at: string; state: "asked" | "allowed" | "declined" }
 
 const dir = (env: Env) => homeFile("shares", withProcessHome(env));
 const file = (id: string, env: Env) => { if (!isArtifact(id)) throw new Error("no such artifact"); return join(dir(env), `${id}.json`); };

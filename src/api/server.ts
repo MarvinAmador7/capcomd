@@ -10,7 +10,7 @@ import { again as againChange, answer as answerChange, changes as changesOf, sta
 import { address as artifactAddress, all as allArtifacts, decide as decideAsk, deleted as deletedArtifacts, drop as dropArtifact, restore as restoreArtifact, update as updateArtifact } from "../artifacts/service";
 import { begin as beginSignIn, cancel as stopSigningIn, forget as forgetConnection, view as connectionView } from "../connections/client";
 import { KINDS, read as readConnections } from "../connections/store";
-import { ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactShareBody, ArtifactShareUpdateBody, ArtifactTalkBody, ShareAskBody, ShareHostBody, ArtifactPatch, ConnectionAskBody, ConnectionBody, VaultAskBody, VaultKeyBody, VaultKeyPatch } from "./contract";
+import { ArtifactAskedBody, ArtifactRulesBody, ArtifactOpenBody, ArtifactChangeBody, ArtifactAnswerBody, ArtifactShareBody, ArtifactShareUpdateBody, ArtifactTalkBody, ShareAskBody, ShareHostBody, ArtifactPatch, ConnectionAskBody, ConnectionBody, VaultAskBody, VaultKeyBody, VaultKeyPatch } from "./contract";
 import * as K from "../vault/keys";
 import { read as readVault, VaultError } from "../vault/store";
 import { type SentFile, FILE_ID, FILE_MAX_BYTES, FileRefused, filePath, putFile, putPath, resolveFiles } from "../files/store";
@@ -66,7 +66,7 @@ const STATUS_CODE: Record<number, string> = { 400: "invalid", 401: "unauthorized
 /** POST routes that need the configure scope (projects.setup, projects.git). */
 const CONFIGURE_POSTS = new Set(["/v1/projects", "/v1/projects/git-init", "/v1/projects/publish", "/v1/projects/folder", "/v1/files/local"]);
 /** POST …/brain-proposals/send (capability context.brain_proposals): the configure scope too (drafts in the caller's name). */
-const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?|\/share(\/update)?|\/talks\/[^/]+)?|share-asks\/[^/]+|artifact-key-asks\/[^/]+|share-hosts\/[^/]+|connections\/[^/]+|connection-asks\/[^/]+|vault\/(keys(\/[^/]+)?|asks\/[^/]+))$/;
+const ARTIFACT_WRITES = /^\/v1\/(artifacts\/[^/]+(\/restore|\/changes(\/[^/]+)?|\/share(\/update|\/rules)?|\/asked\/[^/]+|\/talks\/[^/]+)?|share-asks\/[^/]+|artifact-key-asks\/[^/]+|share-hosts\/[^/]+|connections\/[^/]+|connection-asks\/[^/]+|vault\/(keys(\/[^/]+)?|asks\/[^/]+))$/;
 const BRAIN_SEND = /^\/v1\/runs\/[^/]+\/brain-proposals\/send$/;
 /** Connect boxd (capability sandboxes.connect): every route, GET too, needs the configure scope. */
 const BOXD_CONNECT = /^\/v1\/sandboxes\/boxd\/(connect(\/cancel)?|key)$/;
@@ -1322,8 +1322,10 @@ export function harnessApp(o: ServerOptions) {
 		}
 	};
 	const telling_ = async () => (await import("../artifacts/op")).tell;
-	app.put("/v1/artifacts/:id/share", async (c) => { const p = await bodyOf(c, ArtifactShareBody, "{access, people, fresh, updates}"); return p.body ? sharing(c, () => Share.share(c.req.param("id"), p.body)) : p.refused!; });
+	app.put("/v1/artifacts/:id/share", async (c) => { const p = await bodyOf(c, ArtifactShareBody, "{access, people, updates}"); return p.body ? sharing(c, () => Share.share(c.req.param("id"), p.body)) : p.refused!; });
 	app.post("/v1/artifacts/:id/share/update", async (c) => { const p = await bodyOf(c, ArtifactShareUpdateBody, "{show, held}"); return p.body ? sharing(c, () => Share.send(c.req.param("id"), p.body)) : p.refused!; });
+	app.put("/v1/artifacts/:id/share/rules", async (c) => { const p = await bodyOf(c, ArtifactRulesBody, "{rules}"); return p.body ? sharing(c, async () => Share.limit(c.req.param("id"), p.body.rules)) : p.refused!; });
+	app.post("/v1/artifacts/:id/asked/:asked", async (c) => { const p = await bodyOf(c, ArtifactAskedBody, "{allow, always}"); return p.body ? sharing(c, () => Share.answerAsked(c.req.param("id"), c.req.param("asked"), p.body)) : p.refused!; });
 	app.delete("/v1/artifacts/:id/share", (c) => sharing(c, async () => ({ stopped: await Share.stop(c.req.param("id")) })));
 	app.post("/v1/artifacts/:id/talks/:talk", async (c) => { const p = await bodyOf(c, ArtifactTalkBody, "{reply}, {ask: true} or {close: true}, each with seen"); return p.body ? sharing(c, () => Share.talk(c.req.param("id"), c.req.param("talk"), p.body)) : p.refused!; });
 	app.post("/v1/share-asks/:id", async (c) => { const p = await bodyOf(c, ShareAskBody, "{allow}"); return p.body ? sharing(c, async () => Share.decide(c.req.param("id"), p.body.allow, await telling_())) : p.refused!; });

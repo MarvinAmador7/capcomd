@@ -2,19 +2,31 @@ import * as actions from '@artifact/actions'
 import manifest from '@artifact/artifact.json'
 import type { Caller } from './index'
 
+const out = globalThis.fetch
 // The page's only way out: one door, which holds the sign-ins and checks what was allowed.
 async function door(what: string, method: string, args: unknown[]) {
-  const r = await fetch(`${process.env.DOOR}/${what}/${encodeURIComponent(method)}`, { method: 'POST', headers: { authorization: `Bearer ${process.env.DOOR_TOKEN}` }, body: JSON.stringify(args) })
+  const r = await out(`${process.env.DOOR}/${what}/${encodeURIComponent(method)}`, { method: 'POST', headers: { authorization: `Bearer ${process.env.DOOR_TOKEN}` }, body: JSON.stringify(args) })
   const j = await r.json() as any
   if (!r.ok) throw Object.assign(new Error(j.error), { code: j.code })
   return j.value
 }
+// An ordinary request goes out by the door too. Where it says a key's stand-in, the door puts the key.
+globalThis.fetch = (async (a: any, o?: any) => {
+  const r = new Request(a, o), body = r.body ? await r.text() : undefined
+  const ask = (url: string) => door('@web', 'fetch', [{ method: r.method, url, headers: Object.fromEntries(r.headers), body }])
+  let url = r.url, v = await ask(url)
+  // Followed like any other, except with a key: the door refuses that one where the key may not go.
+  for (let n = 0; n < 5 && r.method === 'GET' && r.redirect === 'follow' && v.status >= 300 && v.status < 400 && v.headers.location; n++) v = await ask((url = new URL(v.headers.location, url).href))
+  const bytes = v.data ? Uint8Array.from(atob(v.data), (c) => c.charCodeAt(0)) : v.body ?? null
+  return new Response([101, 204, 205, 304].includes(v.status) ? null : bytes, { status: v.status, headers: v.headers })
+}) as typeof fetch
 const uses = (caller: Caller) => ({
   caller,
-  data: { get: (k: string) => door('data', 'get', [k]), put: (k: string, v: unknown) => door('data', 'put', [k, v]), delete: (k: string) => door('data', 'delete', [k]) },
-  ...Object.fromEntries(Object.entries((manifest as any).needs ?? {}).filter(([n]) => n !== 'data').map(([n, how]) => [n, how === 'key'
+  data: { get: (k: string) => door('data', 'get', [k]), put: (k: string, v: unknown) => door('data', 'put', [k, v]), delete: (k: string) => door('data', 'delete', [k]),
+    list: (name: string) => Object.fromEntries(['add', 'get', 'set', 'remove', 'all', 'count'].map((m) => [m, (...a: unknown[]) => door('data', 'list', [name, m, caller.name, ...a])])) },
+  ...Object.fromEntries(Object.entries((manifest as any).needs ?? {}).filter(([n]) => n !== 'data' && n !== 'web').map(([n, how]) => [n, how === 'key'
     // The door only lets get and head through, and says so about the others.
-    ? Object.fromEntries(['get', 'head', 'post', 'put', 'patch', 'delete'].map((m) => [m, (url: string, o: unknown = {}) => door(n, m, [url, o])]))
+    ? { key: `capcomd-key-${n}.`, ...Object.fromEntries(['get', 'head', 'post', 'put', 'patch', 'delete'].map((m) => [m, (url: string, o: unknown = {}) => door(n, m, [url, o])])) }
     : { call: (tool: string, args: unknown = {}) => door(n, tool, [args]) }])),
 })
 const all = () => Object.entries(actions as Record<string, any>).filter(([, a]) => a?.kind)
@@ -22,6 +34,14 @@ export async function run(name: string, input: unknown, caller: Caller) {
   const a = all().find(([n]) => n === name)?.[1]
   if (!a) throw new Error(`no action "${name}"`)
   return a.run(a.input ? a.input.parse(input) : input, uses(caller))
+}
+/** What somebody wants to do, as its `ask` says it. Nothing is done. */
+export async function asks(name: string, input: unknown, caller: Caller) {
+  const a = all().find(([n]) => n === name)?.[1]
+  if (!a) throw new Error(`no action "${name}"`)
+  const r = a.input ? a.input.safeParse(input) : { success: true, data: input }
+  if (!r.success) throw Object.assign(new Error(r.error.issues[0]?.message ?? 'That isn’t filled in right.'), { code: 'input' })
+  return a.ask ? String(await a.ask(r.data, uses(caller))) : null
 }
 /** Every view's value. One that fails keeps the last value it had, and says so. */
 export async function views(caller: Caller) {
@@ -39,4 +59,4 @@ export async function views(caller: Caller) {
   await door('@page', 'drawn', [Object.fromEntries(Object.entries(out).filter(([, v]) => v.error).map(([n, v]) => [n, { error: v.error, code: v.code, missing: !!v.missing }]))]).catch(() => {})
   return out
 }
-export const list = () => all().map(([name, a]) => ({ name, kind: a.kind, about: a.about, input: !!a.input }))
+export const list = () => all().map(([name, a]) => ({ name, kind: a.kind, about: a.about, input: !!a.input, ask: !!a.ask }))

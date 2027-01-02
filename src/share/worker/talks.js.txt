@@ -20,7 +20,7 @@ const conversations = (o) => {
     .cv-pin.was { animation: none }
     .cv-pin:focus { outline: none }
     .cv-pin.new { box-shadow: 0 0 0 2px #8a5bb5, var(--deep) }
-    .cv-pin .say { font-size: 13.5px; font-weight: 500; padding: 0 9px 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    .cv-pin .cv-say { font-size: 13.5px; font-weight: 500; padding: 0 9px 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
     .cv-pin .n { font-size: 12.5px; font-weight: 600; color: var(--sub); padding: 0 7px 0 6px }
     .cv-f { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-content: center; font: 600 11px/1 Inter, -apple-system, system-ui, sans-serif; color: #fff }
     .cv-pin .cv-f { width: 24px; height: 24px }
@@ -59,6 +59,21 @@ const conversations = (o) => {
     .cv .b { min-height: 28px; border-radius: 9px; padding: 4px 12px; font-size: 13px; font-weight: 550; background: var(--soft); transition: background .15s, transform .12s }
     .cv .pick { min-height: 34px; border-radius: 10px; padding: 7px 12px; font-size: 13.5px; font-weight: 500; background: var(--soft); overflow-wrap: anywhere; transition: background .15s, transform .12s }
     .cv .pick.use { display: flex; align-items: center; gap: 8px; background: var(--main); color: var(--on) }
+    .cv-pin.wish { height: 26px; border-radius: 13px; padding: 0 2px; box-shadow: var(--edge) }
+    .cv-pin.wish .cv-f { width: 20px; height: 20px; font-size: 9.5px; margin-left: 1px }
+    .cv-pin.wish span:last-child { flex: none; font-size: 12.5px; line-height: 18px; font-weight: 500; padding: 0 9px 0 7px; white-space: nowrap }
+    .cv-pin.wish span:only-child { padding: 0 9px }
+    .cv-wish { display: flex; gap: 10px; padding: 14px 8px 0 14px }
+    .cv-wish > div { flex: 1; min-width: 0; padding-top: 2px }
+    .cv-wish b { display: block; font-size: 14px; line-height: 20px; font-weight: 550; overflow-wrap: anywhere }
+    .cv-wish p { margin: 1px 0 0; font-size: 13px; line-height: 18px; color: var(--sub) }
+    .cv-wish p.bad { color: ${o.dark ? '#e6b45c' : '#a5502f'} }
+    .cv-acts { display: flex; gap: 8px; padding: 12px 14px 0 50px }
+    .cv-acts .b { min-width: 46px; text-align: center }
+    .cv-more { display: flex; gap: 14px; padding: 10px 14px 0 50px }
+    .cv-more button { font-size: 13px; line-height: 20px; color: var(--sub) }
+    .cv-more button:hover { color: var(--ink) }
+    .cv-end.wish { height: 14px }
     .cv .b:active, .cv .pick:active, .cv .go:active, .cv .done:active { transform: scale(.97) }
     @media (hover: hover) { .cv .b:hover, .cv .pick:hover, .cv .done:hover, .cv .x:hover, .cv .row:hover { background: var(--hover) } .cv .b.main:hover, .cv .done.main:hover { background: var(--main); opacity: .88 } .cv .pick.use:hover { background: var(--main); opacity: .88 } .cv .more:hover { color: var(--ink) } }
     .cv-field { flex: none; margin: 12px 10px 10px; height: 38px; border-radius: 12px; background: var(--soft); display: flex; align-items: center; gap: 8px; padding: 0 5px 0 12px }
@@ -101,6 +116,16 @@ const conversations = (o) => {
 
   let talks = [], pins = new Map(), card = null, list = null, jumped = 0, sending = false, first = true
   const drafts = new Map(), seen = new Map(Object.entries(o.seen?.() ?? {}))
+  // Something waits for a yes: on the row it was pressed on, whatever is said about that row.
+  const kOf = (t) => (t.wish ? 'wish ' + t.id : keyOf(t.part)), told = () => talks.filter((t) => !t.wish), put_by = new Set()
+  const bare = (s) => (s ?? '').replace(/\s+/g, '').slice(0, 24)
+  const spot = (t) => {
+    const { part } = t, el = part && o.find(part)
+    if (!t.wish || !part || (el && bare(el.innerText || el.textContent) === bare(part.words))) return el
+    // The list moved since: it goes with its row, never on another one.
+    const tag = /([a-z][\w-]*)(?::nth-of-type\(\d+\))?$/.exec(part.where)?.[1]
+    return (tag && bare(part.words) && [...doc.querySelectorAll(tag)].slice(0, 2000).find((x) => bare(x.innerText || x.textContent) === bare(part.words))) || null
+  }
   const keyOf = (part) => part?.where ?? '', isOpen = (t) => t.state !== 'closed', last = (t) => t.messages.at(-1)
   const heard = put('div', 'cv-heard', root); heard.style.cssText = 'position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'; heard.setAttribute('role', 'status')
   const TONES = ['#8a5bb5', '#3f7d6b', '#4a6fb5', '#a0527a', '#7a6a3a', '#5b62b0']
@@ -132,21 +157,22 @@ const conversations = (o) => {
     const peek = was ? was.peek : 0
     const arrived = !first && isNew(t) && (!was || was.n < t.messages.length || was.t.id !== t.id), until = arrived ? Date.now() + 4200 : peek
     was?.el.remove(); was?.ring?.remove()
-    const fresh = isNew(t), el = put('div', 'cv cv-pin' + (was ? ' was' : '') + (fresh ? ' new' : ''))
-    const ring = fresh || t.state === 'working' ? put('div', 'cv-ring' + (t.state === 'working' ? ' work' : '')) : null
+    const fresh = isNew(t), el = put('div', 'cv cv-pin' + (was ? ' was' : '') + (t.wish ? ' wish' : fresh ? ' new' : ''))
+    const ring = t.wish ? null : fresh || t.state === 'working' ? put('div', 'cv-ring' + (t.state === 'working' ? ' work' : '')) : null
     if (ring) root.insertBefore(ring, heard)
     root.append(el)
     el.tabIndex = 0; el.setAttribute('role', 'button')
-    const words = t.state === 'working' ? `${t.agent || 'Somebody'} is on it` : fresh && until > Date.now() ? last(t).text.replace(/\s+/g, ' ') : ''
-    if (t.state === 'working') { el.append(face(bot(t), t, ' bob')); put('span', 'say shim', el, words) }
-    else if (words) { el.append(face(last(t), t)); put('span', 'say', el, words) }
+    const words = t.wish ? t.wish.pin : t.state === 'working' ? `${t.agent || 'Somebody'} is on it` : fresh && until > Date.now() ? last(t).text.replace(/\s+/g, ' ') : ''
+    if (t.wish) { if (o.ask) el.append(face(last(t), t)); put('span', '', el, words) }
+    else if (t.state === 'working') { el.append(face(bot(t), t, ' bob')); put('span', 'cv-say shim', el, words) }
+    else if (words) { el.append(face(last(t), t)); put('span', 'cv-say', el, words) }
     else {
       const by = []
       for (const m of [...t.messages].reverse()) if (by.length < 3 && !by.some((x) => x.from === m.from && x.name === m.name) && (!m.me || t.messages.every((x) => x.me))) by.push(m)
       for (const m of by.reverse()) el.append(face(m, t))
       if (t.messages.length > 3) put('span', 'n', el, String(t.messages.length))
     }
-    el.setAttribute('aria-label', `${title(t.part)}: ${words || `${last(t)?.name}: ${last(t)?.text}`}. Open the conversation`)
+    el.setAttribute('aria-label', t.wish ? `${t.wish.title}. ${words}` : `${title(t.part)}: ${words || `${last(t)?.name}: ${last(t)?.text}`}. Open the conversation`)
     const go = (e) => { if (e.isTrusted && (!o.sure || o.sure())) show(t) }
     el.addEventListener('click', go)
     const g = { k, t, el, ring, n: t.messages.length, peek: until, is: JSON.stringify([t, fresh]) }
@@ -182,7 +208,27 @@ const conversations = (o) => {
   }
   const act = (how, t, a) => { if (card) { card.oops.textContent = ''; if (!matchMedia('(pointer: coarse)').matches) card.box.focus({ preventScroll: true }) } Promise.resolve(o.move(how, t, a)).catch((e) => { if (card) { card.oops.textContent = e.message; o.follow() } }) }
   const place = (t) => (!t ? o.first : t.state === 'asking' && t.ask?.answers.length && !t.ask.who ? (o.ask ? 'Or say it your way' : `Or write to ${o.owner}`) : t.state === 'failed' && o.ask ? `Say it another way` : 'Reply')
+  // A question with a yes and a no, where its row is.
+  const fillWish = () => {
+    const { t } = card, w = t.wish
+    card.head.style.display = card.field.style.display = 'none'; card.end.className = 'cv-end wish'; card.body.replaceChildren()
+    const top = put('div', 'cv-wish', card.body), d = put('div', '', top)
+    d.before(face(last(t), t)); put('b', '', d, w.title); put('p', w.bad ? 'bad' : '', d, w.bad || w.about)
+    const x = press(top, 'x', undefined, () => { put_by.add(t.id); shut(true) }); x.append(icon('close')); x.setAttribute('aria-label', 'Close')
+    if (o.ask) {
+      const acts = put('div', 'cv-acts', card.body), go = (how) => () => { for (const b of card?.body.querySelectorAll('.cv-acts button, .cv-more button') ?? []) b.disabled = true; o.move(how, t) }
+      if (w.busy) put('span', 'shim', acts, 'One moment')
+      else {
+        press(acts, 'b main', 'Yes', go('yes')); press(acts, 'b', 'No', go('no'))
+        const more = put('div', 'cv-more', card.body)
+        if (w.many > 1) press(more, '', `Yes to all ${w.many}`, go('all'))
+        press(more, '', 'Yes, and stop asking', go('always'))
+      }
+    }
+    card.el.setAttribute('aria-label', w.title); card.drawn = 1; card.state = t.state; card.is = JSON.stringify(t)
+  }
   const fill = () => {
+    if (card.t?.wish) return fillWish()
     const { t, part } = card, had = card.drawn
     card.head.replaceChildren(); card.slot?.remove(); card.slot = null
     card.head.style.display = t ? '' : 'none'
@@ -220,14 +266,15 @@ const conversations = (o) => {
     card = { el, head, body, oops, field, box, go, end, t, part, k: t?.id ?? 'new ' + keyOf(part), slot: null, drawn: null, whole: false }
     box.value = text ?? drafts.get(card.k) ?? ''; go.disabled = !box.value.trim()
     fill(); root.append(el)
-    const at = part && o.find(part), r = at?.getBoundingClientRect()
+    const at = t?.wish ? spot(t) : part && o.find(part), r = at?.getBoundingClientRect()
     if (r && (r.bottom < 40 || r.top > innerHeight - 40)) at.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-    draw(); o.opened?.(t?.id ?? null, part); o.mount(); o.follow(700)
+    draw(); if (!t?.wish) o.opened?.(t?.id ?? null, part); o.mount(); o.follow(700)
     if (focus && !(t && matchMedia('(pointer: coarse)').matches)) (t && !isOpen(t) ? el : box).focus({ preventScroll: true })
   }
   const shut = (focus) => {
     if (!card) return
-    const { el, k, part, box } = card
+    const { el, k, part, box, t } = card
+    if (t?.wish) { put_by.add(t.id); el.remove(); card = null; draw(); if (focus) pins.get(kOf(t))?.el.focus({ preventScroll: true }); return }
     if (box.value.trim()) drafts.set(k, box.value); else drafts.delete(k)
     el.remove(); card = null; o.opened?.(null, null); draw()
     if (focus) pins.get(keyOf(part))?.el.focus({ preventScroll: true })
@@ -250,7 +297,7 @@ const conversations = (o) => {
     const was = list, y = was?.scrollTop
     was?.remove()
     list = put('div', 'cv cv-card cv-list' + (was ? ' was' : ''), root); list.tabIndex = -1; list.setAttribute('role', 'dialog'); list.setAttribute('aria-label', 'Conversations on this page')
-    for (const [name, of] of [['Open', talks.filter(isOpen)], ['Done', talks.filter((t) => !isOpen(t))]]) {
+    for (const [name, of] of [['Open', told().filter(isOpen)], ['Done', told().filter((t) => !isOpen(t))]]) {
       if (!of.length) continue
       put('div', 'l', list, name)
       for (const t of of.sort((a, b) => (b.at ?? last(b)?.at ?? '').localeCompare(a.at ?? last(a)?.at ?? ''))) {
@@ -262,7 +309,7 @@ const conversations = (o) => {
         if (!isOpen(t)) row.append(icon('check', 15))
       }
     }
-    if (!talks.length) put('div', 'l', list, 'Nobody has written here yet')
+    if (!told().length) put('div', 'l', list, 'Nobody has written here yet')
     if (was) list.scrollTop = y; else list.focus({ preventScroll: true })
     list.dataset.is = JSON.stringify(talks)
   }
@@ -270,18 +317,18 @@ const conversations = (o) => {
   let chat = null
   const bubble = () => {
     if (!o.bubble) return
-    if (!talks.length) { chat?.remove(); chat = null; return }
+    if (!told().length) { chat?.remove(); chat = null; return }
     if (!chat) { chat = put('div', 'cv cv-chat', root); const b = press(chat, '', undefined, () => toggle()); b.append(icon('chat', 18)) }
     chat.querySelector('i')?.remove()
-    const n = talks.filter(isOpen).length
+    const n = told().filter(isOpen).length
     if (n) put('i', '', chat, String(n))
     chat.firstChild.setAttribute('aria-label', `Conversations on this page${n ? `, ${n} open` : ''}`)
   }
 
   const draw = () => {
     const by = new Map()
-    for (const t of talks) if (isOpen(t) && t.messages.length && (!by.has(keyOf(t.part)) || (last(t).at > last(by.get(keyOf(t.part))).at))) by.set(keyOf(t.part), t)
-    if (card) by.delete(keyOf(card.part))
+    for (const t of talks) if (isOpen(t) && t.messages.length && (!by.has(kOf(t)) || (last(t).at > last(by.get(kOf(t))).at))) by.set(kOf(t), t)
+    if (card) by.delete(card.t ? kOf(card.t) : keyOf(card.part))
     for (const g of [...pins.values()]) if (!by.has(g.k)) drop(g)
     for (const [k, t] of by) { const was = pins.get(k); if (was?.is !== JSON.stringify([t, isNew(t)])) { const held = was && root.activeElement === was.el; pin(k, t, was); if (held) pins.get(k).el.focus({ preventScroll: true }) } }
     bubble()
@@ -291,25 +338,32 @@ const conversations = (o) => {
     if (first) for (const t of talks) if (!seen.has(t.id) && o.calm) seen.set(t.id, t.messages.length)
     if (card) {
       // What was just begun here is this one from now on.
-      const t = card.t ? talks.find((x) => x.id === card.t.id) : talks.find((x) => isOpen(x) && keyOf(x.part) === keyOf(card.part) && x.messages.some((m) => m.me))
+      const t = card.t ? talks.find((x) => x.id === card.t.id) : talks.find((x) => !x.wish && isOpen(x) && keyOf(x.part) === keyOf(card.part) && x.messages.some((m) => m.me))
       if (card.t && !t) shut()
       else if (t && card.is !== JSON.stringify(t)) { card.t = t; if (card.k !== t.id) { drafts.delete(card.k); card.k = t.id; o.opened?.(t.id, t.part) } fill() }
     }
     if (list && list.dataset.is !== JSON.stringify(talks)) lists()
+    // One that just came is asked at once, when its row is in sight and nothing else is being done.
+    if (o.ask && !card && !list && !o.held?.()) {
+      const t = talks.find((t) => { if (!t.wish || t.wish.busy || put_by.has(t.id)) return false; const r = spot(t)?.getBoundingClientRect(); return r && r.width && r.top > 0 && r.bottom < innerHeight })
+      if (t) { show(t, t.part, undefined, false); jumped = Date.now(); heard.textContent = `${t.wish.title} ${t.wish.about}` }
+    }
     draw(); first = false
     if (talks.length || card) o.mount()
     o.follow()
   }
   /** Where everything goes. `end`: the window's height that is free. */
   const lay = (end = innerHeight) => {
-    const taken = [], rectOf = (part) => { const r = part && o.find(part)?.getBoundingClientRect(); return r && r.width ? r : null }
+    const taken = [], rectOf = (x) => { const r = (x.t ? spot(x.t) : x.part && o.find(x.part))?.getBoundingClientRect(); return r && r.width ? r : null }
     let loose = 0
     for (const g of pins.values()) {
-      const r = rectOf(g.t.part), w = g.el.offsetWidth, h = g.el.offsetHeight
+      const r = rectOf(g), w = g.el.offsetWidth, h = g.el.offsetHeight
       if (g.ring) { g.ring.style.display = r ? '' : 'none'; if (r) Object.assign(g.ring.style, { left: r.left - 6 + 'px', top: r.top - 6 + 'px', width: r.width + 12 + 'px', height: r.height + 12 + 'px' }) }
       // Above the corner, clear of what the part says.
       let x = r ? Math.min(Math.max(8, r.right + 12 - w), innerWidth - w - 8) : innerWidth - w - 12, y = r ? r.top - h - 2 : 12 + (h + 6) * loose++
       if (r && y < 8 && r.bottom > 50) y = 8
+      // In its own row, never between two: beside it where there is room, else low in its right end.
+      if (r && g.t.wish) { const out = innerWidth - r.right > w + 16; x = out ? r.right + 8 : Math.max(8, r.right - w - 4); y = out || r.height < 52 ? r.top + (r.height - h) / 2 : r.bottom - h - 5 }
       for (let t; (t = taken.find((t) => x < t.x + t.w + 4 && t.x < x + w + 4 && Math.abs(t.y - y) < h + 4));) y = t.y + h + 4
       taken.push({ x, y, w })
       g.el.style.left = x + 'px'; g.el.style.top = y + 'px'
@@ -317,7 +371,7 @@ const conversations = (o) => {
     if (chat) chat.style.bottom = innerHeight - end + 16 + 'px'
     const sheet = innerWidth <= 520
     if (card) {
-      const { el } = card, r = rectOf(card.part), top = card.body.scrollTop, low = card.body.scrollHeight - top - card.body.clientHeight < 30
+      const { el } = card, r = rectOf(card), top = card.body.scrollTop, low = card.body.scrollHeight - top - card.body.clientHeight < 30
       el.style.maxHeight = sheet ? '75vh' : ''
       const below = r ? end - r.bottom - 26 : 0, above = r ? r.top - 26 : 0, most = Math.min(520, end - 24)
       const need = Math.min(el.offsetHeight + card.body.scrollHeight - card.body.clientHeight, most)
@@ -337,7 +391,7 @@ const conversations = (o) => {
       if (!sheet) { el.style.left = x + 'px'; el.style.top = y + 'px' }
     }
     if (list && !sheet) { list.style.left = innerWidth - list.offsetWidth - 16 + 'px'; list.style.top = (o.bubble ? Math.max(12, end - list.offsetHeight - 66) : 10) + 'px' }
-    return card ? rectOf(card.part) : null
+    return card ? rectOf(card) : null
   }
   /** What is typed here, heard by the window before the page. True when it was for this. */
   const typed = () => { if (!card) return; card.go.disabled = sending || !card.box.value.trim(); card.oops.textContent = ''; o.typed?.(card.t, card.part, card.box.value) }
@@ -352,7 +406,7 @@ const conversations = (o) => {
   return {
     set, lay, typed, keyed, toggle, shut, hide,
     /** Write about a part: in the conversation it has, or a new one. */
-    write: (part, text) => { const t = talks.find((x) => isOpen(x) && keyOf(x.part) === keyOf(part)); show(t ?? null, t?.part ?? part, text) },
+    write: (part, text) => { const t = talks.find((x) => !x.wish && isOpen(x) && keyOf(x.part) === keyOf(part)); show(t ?? null, t?.part ?? part, text) },
     open: (id, text, focus) => { const t = talks.find((x) => x.id === id); if (t) show(t, t.part, text, focus); return !!t },
     get at() { return card ? { id: card.t?.id ?? null, part: card.part, text: card.box.value } : null },
     get any() { return !!card || !!list || pins.size > 0 || !!chat },

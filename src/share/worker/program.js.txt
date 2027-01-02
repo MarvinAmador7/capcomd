@@ -1,6 +1,7 @@
-// Serves one shared page: what the Mac last sent, to the people it named. It holds no sign-in or key of the owner's and
-// runs nothing the page's actions would. Everything it keeps is in one place, Page below.
+// Serves one shared page to the people it is for: what the Mac last sent or, for an app, what the app beside it draws and
+// does (keeper.js). Everything it keeps is in one place, Page below.
 import visitor from './visitor.txt'
+import { App } from './keeper.js'
 
 const MB = 1024 * 1024
 const NO = 'This page isn’t shared with you', OWNER_ONLY = 'Only the owner can change this here.'
@@ -84,7 +85,7 @@ async function signedIn(request, env) {
   } catch { return null }
 }
 
-const MAC = new Map([['PUT /_capcomd/page', 32 * MB], ['PATCH /_capcomd/values', 16 * MB], ['POST /_capcomd/beat', 1024], ['GET /_capcomd/news', 0], ['PUT /_capcomd/talks', 1.5 * MB]])
+const MAC = new Map([['PUT /_capcomd/page', 32 * MB], ['PATCH /_capcomd/values', 16 * MB], ['POST /_capcomd/beat', 1024], ['GET /_capcomd/news', 0], ['PUT /_capcomd/talks', 1.5 * MB], ['GET /_capcomd/data', 0], ['PUT /_capcomd/data', 8 * MB], ['POST /_capcomd/door', 4 * MB], ['POST /_capcomd/answer', 4096]])
 const MACS = new Set([...MAC.keys()].map((k) => k.split(' ')[1]))
 
 export default {
@@ -92,7 +93,7 @@ export default {
     try {
       const { pathname } = new URL(request.url), headers = new Headers(request.headers)
       // Only this says who is asking, whatever came in.
-      headers.delete('x-from-mac'); headers.delete('x-from-person')
+      headers.delete('x-from-mac'); headers.delete('x-from-person'); headers.delete('x-from-app')
       if (MACS.has(pathname)) {
         const given = /^Bearer (.+)$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? '', right = typeof env.SECRET === 'string' && env.SECRET.length >= 16
         if (!(await same(given, right ? env.SECRET : crypto.randomUUID())) || !right) return json({ error: 'not found' }, 404)
@@ -112,6 +113,14 @@ export default {
   },
 }
 
+/** How the app's own program gets to what it may use. Only that one is bound to this. */
+export const Keeper = {
+  fetch(request, env) {
+    const headers = new Headers({ 'x-from-app': '1' }), page = env.PAGE.get(env.PAGE.idFromName('page'))
+    return page.fetch(new Request(request.url, { method: 'POST', headers, body: request.body, ...(request.body ? { duplex: 'half' } : {}) }))
+  },
+}
+
 // ---- What is kept, and what each may do with it.
 
 const PIECE = 1_500_000 // a row holds 2 MB
@@ -126,7 +135,7 @@ const when = (v) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; if 
 const seqOf = (v) => { if (!Number.isSafeInteger(v) || v < 1) throw new Refusal(400, 'not a number to go by'); return v }
 
 export class Page {
-  constructor(state) {
+  constructor(state, env) {
     this.store = state.storage
     this.here = new Map() // email → when it last asked, while this is awake
     for (const q of [
@@ -138,6 +147,7 @@ export class Page {
     /** seq, version, name, at, access, people, owner, files, read (the last seq whose values these are) */
     this.now = this.fact('now')
     this.talks = this.fact('talks') ?? []
+    this.app = new App(this, env ?? {})
   }
   sql(q, ...with_) { return this.store.sql.exec(q, ...with_).toArray() }
   fact(k) { const r = this.sql('SELECT v FROM facts WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null }
@@ -151,12 +161,20 @@ export class Page {
   async fetch(request) {
     try {
       const u = new URL(request.url), what = `${request.method} ${u.pathname}`
+      if (request.headers.get('x-from-app') === '1') return await this.fromApp(request, u)
       if (request.headers.get('x-from-mac') === '1') return await this.mac(what, request, u)
       return await this.visit(what, request, u, request.headers.get('x-from-person'))
     } catch (e) {
       if (e instanceof Refusal) return json({ error: e.message, ...e.more }, e.status)
       throw e
     }
+  }
+
+  async fromApp(request, u) {
+    try {
+      const [, what = '', method = ''] = u.pathname.split('/').map(decodeURIComponent), args = JSON.parse(await textOf(request, 16 * MB))
+      return json({ value: await this.app.door(what, method, Array.isArray(args) ? args : []) })
+    } catch (e) { return json({ error: String(e?.message ?? e), code: e?.code ?? 'failed' }, 400) }
   }
 
   // ---- The Mac
@@ -166,8 +184,10 @@ export class Page {
   has() { if (!this.now) throw new Refusal(409, 'there is no page yet', { seq: 0 }) }
   async mac(what, request, u) {
     if (what === 'GET /_capcomd/news') return this.news(u)
+    if (what === 'GET /_capcomd/data') return json(this.app.dump(u.searchParams.get('after')))
     const b = await objectOf(request, MAC.get(what))
     if (what === 'PUT /_capcomd/page') return this.push(b)
+    if (/ \/_capcomd\/(data|door|answer)$/.test(what)) try { return json(await this.app.mac(what, what.endsWith('answer') ? { ...b, name: this.askedBy(b.id) } : b)) } catch (e) { return json({ error: String(e?.message ?? e), code: e?.code ?? 'failed' }, 400) }
     if (what === 'PATCH /_capcomd/values') {
       const seq = seqOf(b.seq), at = when(b.at)
       if (!b.views || typeof b.views !== 'object' || typeof b.html !== 'string' || !b.html) throw new Refusal(400, 'values need views and html')
@@ -217,22 +237,26 @@ export class Page {
         fresh.set(f.sha256, data)
       }
     }
+    // An app that runs here has newer ones of its own: only who may open it, or what they may do, is new.
+    const own = b.app && this.now?.version === b.version && this.app.on ? this.now : null
     const html = bytes(b.html), views = bytes(JSON.stringify(b.views))
     const has = (sha) => fresh.has(sha) || this.sql('SELECT 1 AS yes FROM pieces WHERE k = ? AND n = 0', `file:${sha}`).length > 0
     for (const [path, f] of Object.entries(files)) if (!has(f.sha)) missing.push(path)
     this.newer(seq)
     if (missing.length) return json({ missing })
-    const now = { seq, version: b.version, name: line(b.name, 200), at, access: b.access, people: [...new Set(b.people.map((p) => p.trim().toLowerCase()))], owner: line(b.owner, 80) || 'the owner', files }
+    const now = { seq, version: b.version, name: line(b.name, 200), at: own ? own.at : at, access: b.access, people: [...new Set(b.people.map((p) => p.trim().toLowerCase()))], owner: line(b.owner, 80) || 'the owner', files }
     this.store.transactionSync(() => {
-      this.keep('html', html); this.keep('views', views)
+      if (!own) { this.keep('html', html); this.keep('views', views) }
       for (const [sha, data] of fresh) this.keep(`file:${sha}`, data)
       const used = new Set(Object.values(files).map((f) => `file:${f.sha}`))
       for (const { k } of this.sql("SELECT DISTINCT k FROM pieces WHERE k LIKE 'file:%'")) if (!used.has(k)) this.sql('DELETE FROM pieces WHERE k = ?', k)
       this.setFact('now', now)
+      this.app.setTo(b.app ?? null)
     })
     this.now = now
     return json({ ok: true })
   }
+  askedBy(id) { const r = this.sql('SELECT email FROM asked WHERE id = ?', String(id))[0]; return r ? nameOf(r.email) : '' }
   news(u) {
     const after = Number(u.searchParams.get('after') ?? 0)
     if (!Number.isSafeInteger(after) || after < 0) throw new Refusal(400, 'after is a number')
@@ -249,6 +273,7 @@ export class Page {
       picked: rows.filter((r) => r.kind === 'picked').map((r) => ({ cursor: r.cursor, talk: r.talk, email: r.email, name: nameOf(r.email), text: r.text, at: r.at })),
       people: this.sql('SELECT email, at FROM opened').filter((p) => named.has(p.email)).map((p) => ({ email: p.email, openedAt: p.at, here: Date.now() - (this.here.get(p.email) ?? 0) < 30_000 })),
       opens: this.fact('opens') ?? 0,
+      ...this.app.news(),
     })
   }
 
@@ -272,11 +297,24 @@ export class Page {
     // Anything that writes comes from this page, not from another site in the same browser.
     if (request.method === 'POST' && request.headers.get('origin') !== u.origin) return words('not found', 404)
     if (request.method === 'POST' && u.pathname.startsWith('/_serverFn/')) return this.call(request)
+    if (request.method === 'POST' && u.pathname.startsWith('/actions/')) return this.act(me, request, u)
     if (what === 'POST /_capcomd/say') return this.say(me, request)
     if (what === 'POST /_capcomd/close' || what === 'POST /_capcomd/open' || what === 'POST /_capcomd/pick') return this.move(me, request, what.slice(15))
     return words('not found', 404)
   }
+  async act(me, request, u) {
+    const name = /^\/actions\/([A-Za-z_$][\w$]*)$/.exec(u.pathname)?.[1]
+    if (!this.app.on) return json({ error: OWNER_ONLY, code: 'refused' }, 403)
+    if (!name) return words('not found', 404)
+    if (!me.email) return json({ error: 'This page is only for looking.', code: 'refused' }, 403)
+    if (!(request.headers.get('content-type') ?? '').startsWith('application/json')) throw new Refusal(400, 'not what was expected')
+    const b = await objectOf(request, MB)
+    if (!this.who(encodeURIComponent(me.email))) throw new Refusal(403, NO)
+    const r = await this.app.press(me, nameOf(me.email), name, b.input, partOf(b.part))
+    return json(r.says, r.status)
+  }
   async page(me, request) {
+    await this.app.look()
     const { now } = this, html = await this.kept('html').text()
     if (request.method === 'GET') {
       if (me.email) this.sql('INSERT OR REPLACE INTO opened (email, at) VALUES (?, ?)', me.email, new Date().toISOString())
@@ -305,6 +343,7 @@ export class Page {
   async call(request) {
     const asks = await textOf(request, 64 * 1024).catch(() => '')
     if (!/"s":"@views"/.test(asks)) return words(OWNER_ONLY, 403)
+    await this.app.look()
     return reply(`{"result":${await this.kept('views').text()}}`, 200, { 'content-type': 'application/json' })
   }
 
@@ -328,7 +367,8 @@ export class Page {
   }
   async live(me, request, u) {
     this.saw(me)
-    const { now } = this, says = { seq: now.seq, version: now.version, at: now.at, talks: me.email ? this.seen(me.email) : [] }
+    await this.app.look()
+    const { now } = this, says = { seq: now.seq, version: now.version, at: now.at, talks: me.email ? this.seen(me.email) : [], ...(me.email && this.app.is ? { wishes: this.app.wishes(me.email) } : {}) }
     const etag = `"${(await hash(bytes(JSON.stringify(says)))).slice(0, 24)}"`
     // Cloudflare marks it W/ when it makes the answer smaller.
     if ((request.headers.get('if-none-match') ?? '').replace(/^W\//, '') === etag) return reply(null, 304, { etag })

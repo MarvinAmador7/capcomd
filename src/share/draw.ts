@@ -68,6 +68,8 @@ async function again(id: string, n: number, env: Env): Promise<number> {
 	rmSync(other, { recursive: true, force: true });
 	throw new NotDrawn("The page couldn’t be made ready to share.");
 }
+/** Where the built app of a version is, for the place it runs in once it is shared. */
+export const outOf = async (id: string, n: number, env: Env) => join(S.versionDir(id, await built(id, n, env), env), "out");
 /** Forget what was built again to share it. */
 export async function tidy(id: string, env: Env = process.env) {
 	for (const { n } of S.get(id, env)?.versions ?? []) { const d = S.versionDir(id, AGAIN + n, env); if (existsSync(d)) { await H.close(id, AGAIN + n); rmSync(d, { recursive: true, force: true }); } }

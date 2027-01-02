@@ -8,6 +8,7 @@ import { change, KINDS, read, type Ask } from "../connections/store";
 import { build } from "./base";
 import * as H from "./host";
 import * as P from "./keys";
+import { dataThere, runsThere } from "../share/online";
 import * as S from "./store";
 import { find } from "../vault/keys";
 import { VaultError } from "../vault/store";
@@ -51,7 +52,7 @@ export async function make(m: Maker, o: { files: unknown; name?: string; id?: st
 	name = name?.replace(/\s+/g, " ").trim();
 	if (!name || name.length > 60) throw new ArtifactError("it needs a name of at most 60 characters", "Two or three plain words a person will look for: \"Open deals\".");
 	for (const n of needs) {
-		if (n === "data" || !Object.hasOwn(KINDS, n)) continue; // a key is checked below, against the page it is for
+		if (n === "data" || n === "web" || !Object.hasOwn(KINDS, n)) continue; // a key is checked below, against the page it is for
 		// A quick change can't ask for more than the page already has, and a new look doesn't wait for a sign-in.
 		if (!o.quick && !allowed(n, m.project, env)) throw new ArtifactError(`this project can't read ${KINDS[n]!.name} yet`, `Ask first: capcomd artifact connect ${n} --why "…", then end your turn.`);
 	}
@@ -99,7 +100,7 @@ export async function make(m: Maker, o: { files: unknown; name?: string; id?: st
 			// One was stopped, or the person went to another version meanwhile.
 			if (o.quick && (!o.quick.still() || S.get(id, env)!.current !== o.quick.base)) throw new Moved();
 			const a = S.get(id, env)!;
-			a.versions.push({ n, at: now, kind: app ? "app" : "page", needs, runId: m.runId, agentId: m.agentId, note: o.note?.slice(0, 200) ?? null, ...(m.epoch === undefined ? {} : { epoch: m.epoch }), ...(o.quick ? { quick: true as const } : {}) });
+			a.versions.push({ n, at: now, kind: app ? "app" : "page", needs, runId: m.runId, agentId: m.agentId, note: o.note?.slice(0, 200) ?? null, ...(m.epoch === undefined ? {} : { epoch: m.epoch }), ...(app ? { does: doing(actions) } : {}), ...(o.quick ? { quick: true as const } : {}) });
 			a.current = n; a.name = name!; a.runId = m.runId; a.agentId = m.agentId;
 			if (!old) P.bind({ ...mark, id }, env);
 			S.save(a, env);
@@ -149,19 +150,20 @@ export async function readFrom(project: string, connection: string, tool: string
 	return tool ? { value: await C.call(connection, tool, (args ?? {}) as Record<string, unknown>, env) } : { tools: await C.readTools(connection, env) };
 }
 
+const doing = (all: unknown[]) => (all as Array<{ name?: unknown; kind?: unknown; about?: unknown }>).filter((x) => x.kind === "action" && typeof x.name === "string").slice(0, 50).map((x) => ({ name: String(x.name).slice(0, 80), about: String(x.about ?? x.name).replace(/\s+/g, " ").slice(0, 120) }));
 export interface ArtifactView {
 	id: string; name: string; project: string; runId: string; agentId: string; createdAt: string; changedAt: string; version: number; kind: S.ArtifactKind;
 	versions: Array<{ n: number; at: string; note: string | null; runId: string }>;
-	uses: Array<{ id: string; name: string; on: boolean }>; keeps: number;
+	uses: Array<{ id: string; name: string; on: boolean; change: boolean }>; does: Array<{ name: string; about: string }>; lists: boolean; online: boolean; keeps: number;
 	fresh: string | null; problem: S.Drawn["problem"];
 	seen: { version: number; at: string } | null; deletedAt: string | null;
 }
 export function shown(a: S.Artifact, env: Env = process.env): ArtifactView {
-	const v = a.versions.find((x) => x.n === a.current)!, d = S.drawn(a.id, env);
+	const v = a.versions.find((x) => x.n === a.current)!, d = S.drawn(a.id, env), lent = P.lent(a.id, v.needs, env);
 	return {
 		id: a.id, name: a.name, project: a.project, runId: a.runId, agentId: a.agentId, createdAt: a.createdAt, changedAt: v.at, version: a.current, kind: v.kind,
 		versions: a.versions.map(({ n, at, note, runId }) => ({ n, at, note, runId })).reverse(),
-		uses: v.needs.filter((n) => n !== "data").map((n) => ({ id: n, name: KINDS[n]?.name ?? P.nameOf(n, env), on: !a.off.includes(n) })), keeps: v.needs.includes("data") ? S.keptCount(a.id, env) : 0,
+		uses: v.needs.filter((n) => n !== "data" && n !== "web").map((n) => ({ id: n, name: KINDS[n]?.name ?? P.nameOf(n, env), on: !a.off.includes(n), change: lent.some((k) => k.id === n && k.change) })), does: v.does ?? [], lists: v.needs.includes("data"), online: runsThere(a, a.current), keeps: v.needs.includes("data") ? S.keptCount(a.id, env) : 0,
 		fresh: d.fresh, problem: d.problem, seen: a.seen ?? null, deletedAt: a.deletedAt ?? null,
 	};
 }
@@ -178,7 +180,8 @@ export function update(id: string, o: { version?: number; off?: string[]; clear?
 	if (!a?.current || a.deletedAt) return null;
 	if (o.version !== undefined) { if (!a.versions.some((v) => v.n === o.version)) return `it has no version ${o.version}`; a.current = o.version; }
 	if (o.off) a.off = o.off.filter((x) => Object.hasOwn(KINDS, x) || (x !== "data" && a.versions.some((v) => v.needs.includes(x))));
-	if (o.clear) S.unkeep(id, "data", null, env);
+	if (o.clear && dataThere(id, env)) return "what it keeps is online while it’s shared: stop sharing it first";
+	if (o.clear) { S.unkeep(id, "data", null, env); S.listsOf(id, env).clear(); }
 	S.save(a, env);
 	told(id, env);
 	return shown(a, env);

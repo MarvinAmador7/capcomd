@@ -119,7 +119,12 @@
 
   // ---- Talking about a part
   const SEEN = 'capcomd-seen', CALLS = { ask: null, pick: 'pick', close: 'close', open: 'open' }
-  const taken = (all) => { tag = ''; talking.set(all.map(shown)) }
+  let wishes = []
+  const told = (w) => (w.state === 'asked' ? `Waiting for ${owner}` : w.state === 'declined' ? `${owner} said no` : 'That didn’t work')
+  /** What they pressed that waits for the owner, on the same row. */
+  const wished = () => wishes.map((w) => ({ id: w.id, part: w.part, state: 'wish', at: w.at, messages: [{ from: 'visitor', name: about.me, me: true, text: w.says, at: w.at }], wish: { title: w.says, pin: told(w), about: w.error ?? told(w), off: w.state !== 'asked' } }))
+  let said = []
+  const taken = (all) => { tag = ''; said = all.map(shown); talking.set([...said, ...wished()]) }
   /** As the drawing takes them: who is who to whoever reads here. */
   const shown = (t) => ({
     id: t.id, part: t.part, state: t.state, closedBy: t.closedBy, agent: t.agent?.name ?? null, face: t.agent?.face ?? null, ask: t.ask,
@@ -141,6 +146,20 @@
     say: async (t, part, text) => taken((await tell('/_capcomd/say', t ? { talk: t.id, text } : { part, text })).talks),
     move: async (how, t, a) => { if (CALLS[how]) taken((await tell(`/_capcomd/${CALLS[how]}`, { talk: t.id, ...(a ? { answer: a } : {}) })).talks) },
   })
+
+  // ---- What the page itself does is told where it was pressed, so that a question about it can be asked there.
+  let pressed = null
+  for (const n of ['pointerdown', 'keydown', 'click']) listen(window, n, (e) => { if (e.isTrusted && !ours(e) && e.target instanceof Element) pressed = e.target.closest('tr, li, [role="row"], [role="listitem"], article, form') ?? partOf(e.target) }, true)
+  window.fetch = async (a, o) => {
+    let mine = false
+    try {
+      mine = typeof a === 'string' && a.startsWith('/actions/') && typeof o?.body === 'string'
+      if (mine && pressed?.isConnected) o = { ...o, body: JSON.stringify({ ...JSON.parse(o.body), part: { where: whereOf(pressed), words: textOf(pressed) } }) }
+    } catch { /* it goes as it is */ }
+    const r = await ask(a, o)
+    if (mine && r.status === 202) { active = Date.now(); setTimeout(tick, 30) }
+    return r
+  }
 
   // ---- Pressing a part. What the page does with a press comes first.
   const ITS = 'a[href], area, button, input, select, textarea, option, label, summary, video, audio, iframe, embed, object, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="slider"], [role="option"], [role="combobox"], [role="textbox"], [role^="menuitem"], [tabindex]:not([tabindex^="-"]), [onclick], [draggable="true"], dialog, [popover]'
@@ -204,7 +223,8 @@
   }
   const take = (now) => {
     skew = Date.parse(now.now) - Date.now(); at = now.at
-    if (JSON.stringify(now.talks) !== was) { was = JSON.stringify(now.talks); talking.set(now.talks.map(shown)) }
+    const is = JSON.stringify([now.talks, now.wishes])
+    if (is !== was) { was = is; wishes = now.wishes ?? []; said = now.talks.map(shown); talking.set([...said, ...wished()]) }
     // Loaded again for a new version: the conversation that was open still is.
     if (quiet && before?.talk) { const { id, part, text } = before.talk; if (id) talking.open(id, text, !!text); else if (part && text) talking.write(part, text) }
     quiet = false

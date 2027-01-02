@@ -1,8 +1,15 @@
 import { createServerFn } from '@tanstack/react-start'
 export const call = createServerFn({ method: 'POST' })
-  .validator((d: { name: string; input?: any }) => d)
-  .handler(async ({ data }): Promise<any> => {
-    const { run, views } = await import('./server')
+  .validator((d: { name: '@views' }) => d)
+  .handler(async (): Promise<any> => {
+    const { views } = await import('./server')
     const caller = { kind: 'person' as const, name: process.env.ARTIFACT_PERSON ?? 'you' }
-    return data.name === '@views' ? views(caller) : run(data.name, data.input, caller)
+    return views(caller)
   })
+/** An action goes by its own name, so that what runs the page knows who did what, and may say no. */
+export async function act(name: string, input: unknown): Promise<any> {
+  const r = await fetch('/actions/' + encodeURIComponent(name), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input }) })
+  const j = await r.json().catch(() => null) as any
+  if (!r.ok || !j || 'error' in j) throw Object.assign(new Error(j?.error ?? 'That didn’t work. Try again.'), { code: j?.code })
+  return j.value
+}

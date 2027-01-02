@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import * as H from "../../src/artifacts/host";
 import * as A from "../../src/artifacts/service";
 import * as S from "../../src/artifacts/store";
+import { person } from "../../src/share/online";
 import * as C from "../../src/connections/client";
 import { address, change, KINDS, read } from "../../src/connections/store";
 import { DEALS, fakeZoho } from "./fake-zoho";
@@ -107,7 +108,7 @@ test.if(mac)("a live artifact is built, tried and opened", async () => {
 	// Nobody without the key, the page's own address, or capcomd's own way in.
 	expect((await fetch(v.at)).status).toBe(403);
 	expect((await fetch(v.at, { headers: { cookie: v.cookie, host: "evil.example" } })).status).toBe(404);
-	expect((await fetch(`${v.at}/actions/note`, { method: "POST", headers: { cookie: v.cookie, origin: v.at }, body: "{}" })).status).toBe(404);
+	expect((await fetch(`${v.at}/actions/@list`, { method: "POST", headers: { cookie: v.cookie, origin: v.at }, body: "{}" })).status).toBe(404);
 	expect((await fetch(`${v.at}/_serverFn/x`, { method: "POST", headers: { cookie: v.cookie, origin: "http://127.0.0.1:1" }, body: "{}" })).status).toBe(404);
 }, 200_000);
 
@@ -123,6 +124,29 @@ test.if(mac)("an agent uses the same actions, and what it keeps outlives a versi
 	expect(seen((await visit((await A.address(id))!)).html)).toContain("Open deals");
 	expect(A.update(id, { version: 9 })).toContain("no version 9");
 	A.update(id, { version: 2 });
+}, 100_000);
+
+test.if(mac)("an app keeps lists, its buttons go by name, and who pressed is written down", async () => {
+	const r = await A.make(me, { name: "Calls", files: [
+		{ path: "artifact.json", text: JSON.stringify({ name: "Calls", needs: { data: true } }) },
+		{ path: "actions.ts", text: `import { action, view, z } from 'capcomd/artifact'
+export const calls = view({ about: 'Calls', run: async (_, { data }) => ({ rows: await data.list('calls').all({ sort: 'deal' }), open: await data.list('calls').count({ where: { done: { not: true } } }) }) })
+export const add = action({ about: 'Add one', input: z.object({ deal: z.string() }), run: ({ deal }, { data }) => data.list('calls').add({ deal }) })
+export const tick = action({ about: 'Tick it', input: z.object({ id: z.string() }), run: ({ id }, { data }) => data.list('calls').set(id, { done: true }) })` },
+		{ path: "page.tsx", text: "import { useLive } from 'capcomd/artifact/ui'\nexport default () => { const { rows, open } = useLive('calls'); return <main>{open} open{rows.map((r: any) => <p key={r.id}>{r.deal} {r.done ? 'called by ' + r.editedBy : ''}</p>)}</main> }" },
+	] }), v = await visit((await A.address(r.id))!);
+	const press = (name: string, input: object, headers: Record<string, string> = {}) => fetch(`${v.at}/actions/${name}`, { method: "POST", headers: { cookie: v.cookie, origin: v.at, "content-type": "application/json", ...headers }, body: JSON.stringify({ input, caller: { kind: "agent", name: "Somebody" } }) });
+	const orbit = (await (await press("add", { deal: "Orbit" })).json() as any).value;
+	await H.use(r.id, 1, "add", { deal: "Acme" }, { kind: "agent", name: "Selene" });
+	expect((await press("tick", { id: orbit.id })).status).toBe(200);
+	expect(seen((await visit((await A.address(r.id))!)).html)).toBe(`Calls 1 open Acme Orbit called by ${person()}`);
+	expect((await press("tick", {})).status).toBe(400);
+	expect((await press("nothing", {})).status).toBe(400);
+	expect((await press("tick", { id: orbit.id }, { origin: "https://evil.example" })).status).toBe(404);
+	expect((await press("@views", {})).status).toBe(404);
+	expect(S.listsOf(r.id).acts().map((a) => [a.by, a.action, !!a.error])).toEqual([[person(), "nothing", true], [person(), "tick", true], [person(), "tick", false], ["Selene", "add", false], [person(), "add", false]]);
+	expect(A.update(r.id, { clear: true })).toMatchObject({ keeps: 0 });
+	await A.drop(r.id);
 }, 100_000);
 
 test.if(mac)("one that doesn't work is never shown", async () => {
