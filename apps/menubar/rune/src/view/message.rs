@@ -38,6 +38,7 @@ pub(super) fn composer(s: &State, d: &TextEdit, key: DraftKey) -> El {
         format!("Drop to show {to}")
     } else if let Some(pin) = s.pins.get(&key) {
         match pin.to.as_str() {
+            _ if pin.on.is_some() => "What should change?".to_owned(),
             "" => format!("Ask {to} about it…"),
             name => format!("Ask {name} about it…"),
         }

@@ -156,10 +156,12 @@ impl State {
             return;
         };
         d.full = !d.full;
+        let beside = !d.full;
         if library {
-            self.prefs.artifact_beside = !d.full;
+            self.prefs.artifact_beside = beside;
             self.save()
         }
+        self.show_work()
     }
     /// One step out: of full screen in a thread, of the page in the library.
     pub fn leave_stage(&mut self) {
@@ -167,6 +169,7 @@ impl State {
             Some(d) if d.full && self.page != Page::Artifacts => d.full = false,
             _ => self.close_artifact(),
         }
+        self.show_work()
     }
     /// The next one that waits.
     pub fn next_artifact(&mut self) {

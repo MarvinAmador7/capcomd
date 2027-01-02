@@ -1,5 +1,6 @@
 //! What came of a thread: one card under the leader's last word on it, and its changes beside the
 //! thread, file by file. A line of them can be asked about.
+use super::artifact::Part;
 use super::tasks::{RED, WARN, calls, note, plain};
 use super::*;
 use crate::files::Place;
@@ -34,9 +35,14 @@ pub struct Pin {
     pub to: String,
     /// The very agent, when whoever leads brought it in: it answers.
     pub agent: String,
+    /// It is a part of an open artifact instead: which, what it is called, and where on it.
+    pub on: Option<(String, String, Part)>,
 }
 impl Pin {
     fn name(&self) -> String {
+        if let Some((_, _, part)) = &self.on {
+            return called(part);
+        }
         format!("{}, line {}", last(&self.path), self.line)
     }
     /// The message as it is sent. Naming somebody in the question is enough.
@@ -49,6 +55,14 @@ impl Pin {
     }
     /// The question with whom it is for and what it is about.
     pub fn asks(&self, question: &str) -> String {
+        // As a change handed over from the page is said (src/artifacts/op.ts).
+        if let Some((id, name, part)) = &self.on {
+            return format!(
+                "on “{}” in the artifact “{name}” ({id}, {}): {question}",
+                called(part),
+                part.at
+            );
+        }
         let to = if self.to.is_empty() {
             String::new()
         } else {
@@ -67,6 +81,15 @@ impl Pin {
             self.line, self.path
         )
     }
+}
+/// A part of a page by its first words.
+fn called(part: &Part) -> String {
+    let words = part.words.replace(['“', '”'], "\"");
+    let mut short: String = words.chars().take(60).collect();
+    if short.len() < words.len() {
+        short = short.trim_end().to_owned() + "…"
+    }
+    short
 }
 /// A sent message about a line, read back: what it is about, and the question with whom it is for.
 pub(super) fn asked(t: &str) -> Option<(String, String)> {
@@ -1209,6 +1232,7 @@ fn code_line(l: &Value, i: usize, path: &str, who: &Value, place: &Place, pin: O
         _ => ("", DIM),
     };
     let to = Pin {
+        on: None,
         path: path.into(),
         line: n,
         removed,
@@ -1285,7 +1309,10 @@ pub(super) fn pinned(s: &State, place: &Place) -> Option<El> {
                 .radius(8.)
                 .max_w_full()
                 .fill(ink(0xa9baff).alpha(0.17))
-                .help(pin.code.trim().to_owned())
+                .help(match &pin.on {
+                    Some((_, name, part)) => format!("{name}: {}", part.words),
+                    None => pin.code.trim().to_owned(),
+                })
                 .child(label(pin.name(), 12.5, 520., 0xc6d1ff).shrink().min_w(0.))
                 .child(
                     button(
@@ -1294,12 +1321,17 @@ pub(super) fn pinned(s: &State, place: &Place) -> Option<El> {
                             .center()
                             .child(icon(&CLOSE, 10.).color(ink(0xc6d1ff))),
                         "unpin",
-                        "Don’t ask about this line",
+                        if pin.on.is_some() {
+                            "Not about this part"
+                        } else {
+                            "Don’t ask about this line"
+                        },
                         false,
                     )
                     .radius(6.)
                     .on_press(move |s: &mut State| {
                         s.pins.remove(&place);
+                        s.show_work()
                     }),
                 ),
         ),

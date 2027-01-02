@@ -6710,10 +6710,7 @@ fn what_somebody_wants_to_do_waits_for_a_yes() {
     let d = rt.state.artifacts.desk.as_ref().unwrap();
     let on = rt.state.talks_on(d).pop().unwrap();
     assert_eq!(on["wish"]["title"], "Mark Orbit rollout as won?");
-    assert_eq!(
-        on["wish"]["about"],
-        "Ana asks. It may change CRM as you."
-    );
+    assert_eq!(on["wish"]["about"], "Ana asks. It may change CRM as you.");
     assert_eq!(on["part"]["words"], "Orbit rollout");
     assert!(shows(&rt, "1 waiting on you") && !shows(&rt, "wants to"));
     rt.update(|s, _| {
@@ -6845,4 +6842,47 @@ fn cloudflare_is_disconnected_in_settings_once_nothing_is_shared_there() {
         s.section(section::CLOUD);
         assert!(s.sharing.key.text.is_empty() && s.sharing.want.is_none())
     });
+}
+
+#[test]
+fn a_part_pressed_beside_the_thread_is_written_about_in_the_thread() {
+    use view::artifact::{Did, Part};
+    let (mut rt, mut rx) = staged("artifact-open");
+    calls(&mut rx);
+    press(&mut rt, "artifact-change");
+    let (run, agent) = rt.state.written_in("art-1").unwrap();
+    let place = (run, agent.clone());
+    let part = || Part {
+        at: "main > li".into(),
+        words: "Orbit “rollout”".into(),
+    };
+    rt.update(move |s, _| s.did("art-1", Did::Part(part())));
+    settle(&mut rt);
+    // It is in the thread's box, and the page can be used again.
+    assert!(!rt.state.artifacts.desk.as_ref().unwrap().pointing);
+    assert!(shows(&rt, "Orbit \"rollout\""));
+    while rx.try_recv().is_ok() {}
+    rt.state
+        .drafts
+        .insert(place.clone(), TextEdit::new("Show who owns it"));
+    rt.state.message(&agent);
+    let body = loop {
+        if let Command::Post(_, path, data) = rx.try_recv().unwrap()
+            && path.ends_with("/messages")
+        {
+            break data["body"].as_str().unwrap().to_owned();
+        }
+    };
+    assert_eq!(
+        body,
+        "on “Orbit \"rollout\"” in the artifact “Open deals” (art-1, main > li): Show who owns it"
+    );
+    // Taken off again, nothing is outlined any more.
+    press(&mut rt, "unpin");
+    assert!(rt.state.pins.is_empty());
+    // Over the whole window there is no thread to write in: it is said on the page.
+    rt.update(|s, _| s.artifacts.desk.as_mut().unwrap().full = true);
+    assert!(rt.state.written_in("art-1").is_none());
+    rt.update(move |s, _| s.did("art-1", Did::Part(part())));
+    assert!(rt.state.pins.is_empty() && rt.state.artifacts.drafts.contains_key("art-1"));
 }

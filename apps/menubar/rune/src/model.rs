@@ -2741,6 +2741,7 @@ impl State {
                         let pin = asked;
                         if pin.is_some() && self.pins.get(&place) == pin.as_ref() {
                             self.pins.remove(&place);
+                            self.show_work()
                         }
                         let files = self.went(&(r.clone(), id.clone()));
                         let d = self.drafts.get(&(r.clone(), id.clone()));

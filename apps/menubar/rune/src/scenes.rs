@@ -2986,6 +2986,7 @@ fn result_review(s: &mut State) {
     s.pins.insert(
         ("r1".into(), "a1".into()),
         crate::view::Pin {
+            on: None,
             path: "src/pay/card.ts".into(),
             line: 14,
             removed: false,

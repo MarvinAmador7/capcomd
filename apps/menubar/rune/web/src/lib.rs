@@ -80,6 +80,8 @@ pub enum Did {
     Was(String),
     /// The conversation that is open on the page now.
     Talk(Option<String>),
+    /// A part was pressed, and what is said about it is written in the thread beside the page.
+    Part(Part),
     /// Escape while pointing.
     Left,
 }
@@ -254,6 +256,10 @@ impl Page {
     }
     pub fn focus(&self) {
         let _ = self.view.focus();
+    }
+    /// The keys go to the app's own window again.
+    pub fn release(&self) {
+        let _ = self.view.focus_parent();
     }
     /// Say what the page is as one file; with its scripts when it needs nothing else to run.
     pub fn file(&self, scripts: bool) {
@@ -486,6 +492,7 @@ fn did(rest: &str) -> Option<Did> {
     let want = text.to_owned();
     Some(match kind {
         "ask" if !want.trim().is_empty() => Did::Ask { part, want, after },
+        "part" => Did::Part(part?),
         "draft" => Did::Draft { part, want, after },
         "answer" => Did::Answer(after?, want),
         "stop" => Did::Stop(after?),

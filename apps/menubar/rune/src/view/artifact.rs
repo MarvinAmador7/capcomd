@@ -662,6 +662,21 @@ impl State {
         Some((run, agent))
     }
     /// Let parts of the page be pressed. It stays on, so one after another can be said.
+    /// The thread it was made in, when it is on screen next to the page: what to change is said there.
+    pub(crate) fn written_in(&self, id: &str) -> Option<(String, String)> {
+        if self.page != Page::Run || self.staged() {
+            return None;
+        }
+        let run = field(self.artifact(id), "runId");
+        let mut panes = vec![self.focus()];
+        if !self.reel() {
+            panes.extend(self.columns().iter().flatten().map(String::as_str))
+        }
+        (panes.into_iter())
+            .filter(|p| !p.is_empty() && !self.panes.tabs.contains_key(*p))
+            .find(|p| self.pane_run(p) == run)
+            .map(|p| (run.to_owned(), p.to_owned()))
+    }
     pub(crate) fn point(&mut self, on: bool) {
         if let Some(d) = &mut self.artifacts.desk {
             d.pointing = on;
@@ -726,7 +741,7 @@ impl State {
         (labels, told)
     }
     /// Tell the open page who is at work on what.
-    pub(super) fn show_work(&mut self) {
+    pub(crate) fn show_work(&mut self) {
         let Some(d) = &self.artifacts.desk else {
             return;
         };
@@ -740,7 +755,13 @@ impl State {
                     .map(|p| json!({"where": p.at, "words": p.words}));
                 json!({"part": part, "after": w.after, "text": w.want, "talk": w.talk})
             });
+        // What the next message in the thread is about keeps its outline.
+        let beside = self.written_in(&d.id).filter(|_| !d.earlier);
+        let picked = (beside.as_ref().and_then(|p| self.pins.get(p)?.on.as_ref()))
+            .filter(|(of, ..)| *of == d.id)
+            .map(|(_, _, p)| json!({"where": p.at, "words": p.words}));
         let work = json!({"labels": labels, "pointing": d.pointing && !d.earlier, "draft": draft,
+            "beside": beside.is_some(), "picked": picked,
             "talks": self.talks_on(d), "call": {"n": d.called, "id": d.talk}, "list": d.lists})
         .to_string();
         for id in told {
@@ -797,6 +818,27 @@ impl State {
     pub fn did(&mut self, id: &str, did: Did) {
         match did {
             Did::Left => return self.point(false),
+            Did::Part(part) => {
+                let Some(place) = self.written_in(id) else {
+                    // The thread went away meanwhile: it is written on the page.
+                    let draft = Draft {
+                        part: Some(part),
+                        want: String::new(),
+                        after: None,
+                        talk: None,
+                    };
+                    self.artifacts.drafts.insert(id.into(), draft);
+                    return self.show_work();
+                };
+                let on = (id.to_owned(), name(self.artifact(id)).to_owned(), part);
+                let pin = result::Pin {
+                    on: Some(on),
+                    ..Default::default()
+                };
+                self.pins.insert(place, pin);
+                // The page is the page again: it was pressed, and what comes next is written.
+                return self.point(false);
+            }
             Did::Draft { part, want, after } => {
                 if want.trim().is_empty() {
                     self.artifacts.drafts.remove(id);
@@ -1019,7 +1061,15 @@ impl State {
             Said::Did(did) => {
                 let (id, earlier) = (d.id.clone(), d.earlier);
                 if !earlier {
-                    self.did(&id, did)
+                    let pressed = matches!(did, Did::Part(_));
+                    self.did(&id, did);
+                    if let Some((_, agent)) = self.written_in(&id).filter(|_| pressed) {
+                        if let Some(p) = self.artifacts.desk.as_ref().and_then(|d| d.page.as_ref())
+                        {
+                            p.release()
+                        }
+                        tx.focus(format!("message-{agent}"), false)
+                    }
                 }
             }
         }

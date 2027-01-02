@@ -70,7 +70,8 @@
   const box = put('input', '', form, 'What should change'), go = put('button', '', form, 'Send')
   go.textContent = '↑'
   const mark = make('div'); mark.className = 'ring over'
-  let pointing = false, about = null, after = '', shown = new Map(), running = false, over = null, cursor = '', quiet = 0
+  // Beside the thread the box is the thread's own: a press says which part, and it keeps its outline while it is written about.
+  let beside = false, picked = null, pointing = false, about = null, after = '', shown = new Map(), running = false, over = null, cursor = '', quiet = 0
 
   const textOf = (el) => (el.innerText || el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300)
   // The smallest part with something to call it by, not the letter under the pointer nor the whole page.
@@ -119,14 +120,21 @@
       else if (over && over.isConnected) lay(mark, over.getBoundingClientRect(), 6)
       mark.style.opacity = r || over ? 1 : 0
     }
+    if (marking()) {
+      const el = over?.isConnected ? over : find(picked), r = el && el.getBoundingClientRect()
+      if (r && r.width) lay(mark, r, 6)
+      mark.style.opacity = r && r.width ? 1 : 0
+    }
     const r = talking.lay()
     if (r) { lay(held, r, 6); if (!held.isConnected) root.insertBefore(held, css.nextSibling) } else held.remove()
   }
+  const marking = () => !form.parentNode && ((beside && pointing) || !!picked)
+  const outline = () => { if (marking()) { if (!mark.isConnected) root.appendChild(mark); run() } else if (!form.parentNode) mark.remove() }
   const run = () => {
     if (running) return
     running = true
     const step = () => {
-      if (!shown.size && !form.parentNode && !talking.any) { running = false; host.remove(); return }
+      if (!shown.size && !form.parentNode && !talking.any && !marking()) { running = false; host.remove(); return }
       if (!host.isConnected) doc.documentElement.appendChild(host)
       if (host.style.cssText !== ASIS) host.style.cssText = OVER
       if (host.popover && !host.matches(':popover-open')) host.showPopover()
@@ -182,7 +190,8 @@
     stop(e)
     // VoiceOver presses without a place.
     const el = e.isTrusted && (e.clientX || e.clientY ? partAt(e.clientX, e.clientY) : partOf(e.target))
-    if (el) { open({ where: whereOf(el), words: textOf(el) }, ''); if (typed()) draft() }
+    if (el && beside && !form.parentNode) { over = null; say('part', '', '', whereOf(el), textOf(el)) }
+    else if (el) { open({ where: whereOf(el), words: textOf(el) }, ''); if (typed()) draft() }
   }, true)
   for (const n of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'submit']) listen(window, n, (e) => { if (pointing && !ours(e)) stop(e) }, true)
   // What is typed here is not for the page: this hears it before anything of the page's does, and ends it.
@@ -226,13 +235,14 @@
     draw(put('canvas', '', tag), c.face)
     put('span', '', tag).textContent = c.says
     if (c.state === 'asking') for (const a of c.answers) press(tag, a, '', a, () => say('answer', c.id, a))
-    if (c.state === 'done') press(tag, 'Not quite?', '', 'Not quite?', () => { drop(c.id); open(c.part, c.id, '') })
+    if (c.state === 'done') press(tag, 'Not quite?', '', 'Not quite?', () => { drop(c.id); if (beside && c.part) say('part', '', '', c.part.where, c.part.words); else open(c.part, c.id, '') })
     if (c.state === 'failed') press(tag, 'Try again', '', 'Try again', () => say('again', c.id))
     if (c.state !== 'done') press(tag, live && c.state !== 'handed' ? 'Stop' : 'Put away', 'x', '×', () => { drop(c.id); say('stop', c.id) })
     shown.set(c.id, { c, tag, ring })
   }
   const drop = (id) => { const x = shown.get(id); if (x) { x.tag.remove(); x.ring.remove(); shown.delete(id) } }
   const set = (o) => {
+    beside = !!o.beside; picked = o.picked || null
     for (const [id, x] of shown) if (!o.labels.some((c) => c.id === id)) {
       if (x.c.state !== 'done') { drop(id); continue }
       // Somebody about to press it keeps it.
@@ -244,8 +254,10 @@
     if (o.pointing !== pointing) {
       pointing = o.pointing
       if (pointing) { cursor = doc.documentElement.style.cursor; doc.documentElement.style.cursor = 'crosshair' } else { doc.documentElement.style.cursor = cursor; if (!o.draft) close() }
-      if (pointing && !o.draft && !form.parentNode) open(null, '', '')
+      if (!pointing) over = null
+      if (pointing && !beside && !o.draft && !form.parentNode) open(null, '', '')
     }
+    outline()
     if (o.draft && !o.draft.talk && !form.parentNode) open(o.draft.part, o.draft.after, o.draft.text)
     talking.set(o.talks || [])
     // One is opened from elsewhere in the app, and stays open when a new version takes the page's place.
