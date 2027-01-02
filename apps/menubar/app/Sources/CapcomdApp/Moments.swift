@@ -19,20 +19,19 @@ struct MeetTeamView: View {
     let kids = Array((root?.children ?? []).prefix(Theme.Moments.maxKids))
     VStack(spacing: 0) {
       if let root {
-        let av = model.avatar(runId: runId, agentId: root.id)
-        let waved = av.map { withAvatarOverrides($0, pose: "wave") }
-        ProvidedBot(avatar: waved, traits: model.bot(runId: runId, agentId: root.id), size: .full, cell: Theme.Moments.leadCell,
+        let t = model.bot(runId: runId, agentId: root.id)
+        ProvidedBot(traits: t.flatMap { try? withOverrides($0, pose: "wave") } ?? t, size: .full, cell: Theme.Moments.leadCell,
                     provider: model.provider(runId: runId, agentId: root.id)?.provider)
           .accessibilityHidden(true)
-        label(root.name, av?.name ?? model.botName(runId: runId, agentId: root.id), big: true).padding(.top, Theme.Moments.labelTop)
+        label(root.name, t?.name, big: true).padding(.top, Theme.Moments.labelTop)
         if !kids.isEmpty {
           TeamTraces(count: kids.count).frame(height: Theme.Moments.traceHeight).padding(.top, Theme.Moments.traceTop)
           HStack(alignment: .top, spacing: 0) {
             ForEach(Array(kids.enumerated()), id: \.element.id) { i, k in
               TeamMember(index: i) {
                 VStack(spacing: Theme.Moments.memberGap) {
-                  ProvidedBot(avatar: model.avatar(runId: runId, agentId: k.id), traits: model.bot(runId: runId, agentId: k.id), size: .full, cell: 1, provider: model.provider(runId: runId, agentId: k.id)?.provider)
-                  label(k.name, model.botName(runId: runId, agentId: k.id), big: false)
+                  ProvidedBot(traits: model.bot(runId: runId, agentId: k.id), size: .full, cell: 1, provider: model.provider(runId: runId, agentId: k.id)?.provider)
+                  label(k.name, model.bot(runId: runId, agentId: k.id)?.name, big: false)
                 }
               }
               .frame(maxWidth: .infinity)
@@ -125,9 +124,7 @@ struct CelebrationCard: View {
         Text(verbatim: parts[0]).font(Theme.Finished.trailingFont).foregroundStyle(Theme.Finished.trailingText)
       }
       HStack(spacing: Theme.Moments.cheerGap) {
-        ForEach(Array(team.enumerated()), id: \.offset) { _, av in
-          BotAvatar(avatar: av, size: .full, cell: team.count <= Theme.Moments.maxCheer ? 2 : 1)
-        }
+        ForEach(team, id: \.self) { t in BotAvatar(traits: t, size: .full, cell: team.count <= Theme.Moments.maxCheer ? 2 : 1) }
       }
       .frame(maxWidth: .infinity)
       .padding(.vertical, Theme.Moments.cheerPadding)
@@ -144,15 +141,15 @@ struct CelebrationCard: View {
   }
 
   /// Orchestrators first (they keep their crown and flag), then the rest in spawn order.
-  private func members() -> [ResolvedAvatar] {
+  private func members() -> [BotTraits] {
     let agents = run.agents.values.sorted { a, b in
       let oa = a.kind == .planner || a.kind == .lead, ob = b.kind == .planner || b.kind == .lead
       return oa != ob ? oa : (a.spawnedAtMs, a.id) < (b.spawnedAtMs, b.id)
     }
     return agents.prefix(Theme.Moments.maxCheer).compactMap { a in
-      guard let av = model.avatar(runId: run.id, agentId: a.id) else { return nil }
+      guard let t = model.bot(runId: run.id, agentId: a.id) else { return nil }
       let orchestrator = a.kind == .planner || a.kind == .lead
-      return withAvatarOverrides(av, mood: .happy, pose: "cheer", accessory: orchestrator ? nil : "party")
+      return (try? withOverrides(t, mood: .happy, pose: "cheer", accessory: orchestrator ? nil : "party")) ?? t
     }
   }
 }

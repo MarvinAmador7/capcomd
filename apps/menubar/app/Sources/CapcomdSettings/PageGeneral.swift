@@ -32,25 +32,6 @@ struct GeneralPage: View {
           .opacity(model.showAppIcon == .dockOnly ? 0.45 : 1)
       }
 
-      SGroup("Bot Avatars", id: "general.avatars") {
-        AvatarModePicker()
-        SRow("Default view") {
-          Picker("Default view", selection: $model.defaultAvatarView) {
-            ForEach(AvatarView.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
-          }
-          .labelsHidden().pickerStyle(.menu).fixedSize()
-        }
-        SSep()
-        SRow("Default eyes") {
-          Picker("Default eyes", selection: $model.defaultAvatarEyeStyle) {
-            ForEach(AvatarEyeStyle.allCases, id: \.self) { Text(verbatim: $0.label).tag($0) }
-          }
-          .labelsHidden().pickerStyle(.menu).fixedSize()
-        }
-      } foot: {
-        SFoot(verbatim: "Applied to bots without a profile-pinned avatar. Customize individual profiles in Team.")
-      }
-
       SGroup("Launch", id: "general.launch") {
         openAtLoginRow
       } foot: {
@@ -203,28 +184,6 @@ struct IconTile<Art: View>: View {
     .accessibilityLabel("\(group): \(title)")
     .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     .accessibilityAction { pick() }
-  }
-}
-
-/// Settings › General › Bot Avatars: live-rendered Flat / Skin tiles.
-struct AvatarModePicker: View {
-  @Environment(SettingsModel.self) private var model
-  var body: some View {
-    HStack(alignment: .top, spacing: 10) {
-      ForEach(AvatarMode.allCases, id: \.self) { mode in
-        let sample = resolveAvatar(AvatarSpec(seed: "capcomd-lead", role: .planner, mode: mode))
-        IconTile(title: mode.label, on: model.defaultAvatarMode == mode, group: "Bot avatar style") {
-          BotAvatar(avatar: sample, size: .full, cell: 42.0 / 32.0)
-            .frame(width: 42, height: 42)
-        } pick: {
-          model.defaultAvatarMode = mode
-        }
-        .accessibilityIdentifier("settings-avatar-mode-\(mode.rawValue)")
-      }
-    }
-    .padding(.top, 10).padding(.horizontal, 12).padding(.bottom, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .overlay(alignment: .bottom) { Rectangle().fill(ST.hair).frame(height: 0.5) }
   }
 }
 #endif

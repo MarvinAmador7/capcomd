@@ -243,42 +243,19 @@ final class AppModel {
     if let u = card.diffURL { NSWorkspace.shared.open(u) } else { viewDiff(runId: card.runId) }
   }
 
-  // Bot avatars (brand direction B): one team per run, siblings kept distinct (botTeam / avatarTeam). Agents join in spawn order, so
+  // Bot avatars (brand direction B): one team per run, siblings kept distinct (botTeam). Agents join in spawn order, so
   // a newcomer never changes an earlier agent's bot. Recomputed only when the run's agents change.
   @ObservationIgnored private var teams: [String: (sig: String, bots: [String: BotTraits])] = [:]
-  @ObservationIgnored private var avatarTeams: [String: (sig: String, avatars: [String: ResolvedAvatar])] = [:]
   func bot(runId: String, agentId: String) -> BotTraits? {
     _ = revision
     guard let run = store.runs[runId] else { return nil }
     let agents = run.agents.values.sorted { ($0.spawnedAtMs, $0.id) < ($1.spawnedAtMs, $1.id) }
-    let sig = agents.map { "\($0.id):\($0.kind.rawValue):\($0.avatarSeed ?? "")" }.joined(separator: ",")
+    let sig = agents.map { "\($0.id):\($0.kind.rawValue)" }.joined(separator: ",")
     if let t = teams[runId], t.sig == sig { return t.bots[agentId] }
-    let traits = botTeam(agents.map { (seed: $0.avatarSeed ?? $0.id, role: Optional($0.kind.rawValue)) })
+    let traits = botTeam(agents.map { (seed: $0.id, role: Optional($0.kind.rawValue)) })
     let bots = Dictionary(uniqueKeysWithValues: zip(agents.map(\.id), traits))
     teams[runId] = (sig, bots)
     return bots[agentId]
-  }
-
-  func avatar(runId: String, agentId: String) -> ResolvedAvatar? {
-    _ = revision
-    _ = settings.revision
-    guard let run = store.runs[runId] else { return nil }
-    let def = AvatarBridge.defaultStyle(from: store.prefs)
-    let agents = run.agents.values.sorted { ($0.spawnedAtMs, $0.id) < ($1.spawnedAtMs, $1.id) }
-    let defSig = "\(def.mode?.rawValue ?? ""):\(def.view?.rawValue ?? ""):\(def.eyeStyle?.rawValue ?? ""):\(def.crest.map(String.init) ?? "")"
-    let sig = defSig + "|" + agents.map { "\($0.id):\($0.kind.rawValue):\($0.avatarSeed ?? ""):\($0.avatar?.encodeJSON() ?? "")" }.joined(separator: ",")
-    if let t = avatarTeams[runId], t.sig == sig { return t.avatars[agentId] }
-    let members = agents.map { a in
-      AvatarTeamMember(
-        seed: a.avatarSeed ?? a.id,
-        role: a.kind.rawValue,
-        pinned: AvatarBridge.spec(from: a.avatar, fallbackSeed: a.avatarSeed ?? a.id, role: a.kind.rawValue)
-      )
-    }
-    let resolved = CapcomdBot.avatarTeam(members, defaultStyle: def)
-    let map = Dictionary(uniqueKeysWithValues: zip(agents.map(\.id), resolved))
-    avatarTeams[runId] = (sig, map)
-    return map[agentId]
   }
 
   /// Which AI the agent runs on, and its model when the daemon says.
@@ -289,7 +266,7 @@ final class AppModel {
   }
 
   /// The agent's bot name ("Ziggy"), shown beside its role in headers and handoffs and read in tooltips and VoiceOver.
-  func botName(runId: String, agentId: String) -> String? { avatar(runId: runId, agentId: agentId)?.name ?? bot(runId: runId, agentId: agentId)?.name }
+  func botName(runId: String, agentId: String) -> String? { bot(runId: runId, agentId: agentId)?.name }
 
   /// The menu bar mark's face: a raised mitt when an approval waits, open eyes while anything runs, else sleepy.
   /// With bot faces off (Settings › General) it stays the plain mark, eyes open.

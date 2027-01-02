@@ -593,7 +593,7 @@ struct PaneHead: View {
     // Working on a turn (not waiting on you, not between turns on a wake): the bot twinkles, "working" shimmers.
     let working = state == "working"
     return HStack(spacing: 8) {
-      BotAvatar(avatar: slice.avatar, traits: slice.bot, size: .small, cell: 1).frame(width: 24, height: 24).modifier(Twinkle(working))
+      BotAvatar(traits: slice.bot, size: .small, cell: 1).frame(width: 24, height: 24).modifier(Twinkle(working))
       if slice.renaming == .header {
         InlineTitleField(agentId: slice.id, font: Theme.PaneHead.title, width: Theme.Desk.headerField)
       } else {
@@ -733,7 +733,7 @@ struct PaneMore: View {
   let slice: AgentSlice
   var body: some View {
     let h = slice.header
-    let row = SidebarRow(id: h.agentId, runId: h.runId, projectId: model.openProjectId ?? "", title: h.tabLabel, bot: slice.bot, avatar: slice.avatar,
+    let row = SidebarRow(id: h.agentId, runId: h.runId, projectId: model.openProjectId ?? "", title: h.tabLabel, bot: slice.bot,
                          provider: h.provider, level: 0, word: nil, tone: .plain)
     return Menu {
       ForEach(model.agentMenu(row), id: \.self) { item in

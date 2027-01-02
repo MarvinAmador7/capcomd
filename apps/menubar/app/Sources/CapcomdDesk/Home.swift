@@ -600,8 +600,8 @@ struct CrewStack: View {
   let agentIds: [String]
   var body: some View {
     HStack(spacing: -Theme.Desk.Home.headOverlap) {
-      ForEach(Array(model.avatarHeads(run: runId, agents: agentIds).enumerated()), id: \.offset) { _, av in
-        BotAvatar(avatar: av, size: .xs, cell: 1.5)
+      ForEach(Array(model.heads(run: runId, agents: agentIds).enumerated()), id: \.offset) { _, t in
+        BotAvatar(traits: t, size: .xs, cell: 1.5)
           .frame(width: Theme.Desk.Home.head, height: Theme.Desk.Home.head)
           .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.Desk.Home.headFill))
           .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.Desk.ground, lineWidth: 1.5))

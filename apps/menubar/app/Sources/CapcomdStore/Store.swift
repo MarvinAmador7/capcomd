@@ -444,8 +444,6 @@ public final class CapcomdStore {
       ag.activityAtMs = epochMs(iso: a.activity?.at) ?? old?.activityAtMs
       ag.read(result: a.result)
       ag.title = a.title.map(UntrustedText.init) ?? old?.title; ag.titleSource = a.titleSource ?? old?.titleSource
-      ag.avatarSeed = a.avatarSeed ?? old?.avatarSeed
-      ag.avatar = a.avatar ?? old?.avatar
       ag.continuedAtMs = epochMs(iso: a.continued?.at) ?? old?.continuedAtMs
       ag.asked = AskedQuestion(a.asked)
       runs[a.runId]?.agents[a.id] = ag
@@ -536,8 +534,6 @@ public final class CapcomdStore {
       a.model = d["agent"]?["model"]?.string
       a.createdAtMs = e.epochMs
       a.title = d["title"]?.string.map(UntrustedText.init); a.titleSource = d["titleSource"]?.string
-      a.avatarSeed = d["avatarSeed"]?.string
-      a.avatar = ProfileAvatar(d["avatar"])
       runs[runId]?.agents[id] = a
       upsertStep(runId: runId, Step(id: "agent:\(id)", seq: e.seq, epochMs: e.epochMs, agentId: id, kind: .agent,
                                     phase: Self.phase(a.kind), text: a.displayName, detail: a.task, status: .queued))
@@ -722,8 +718,6 @@ public final class CapcomdStore {
         old.createdAtMs = epochMs(iso: a.createdAt) ?? old.createdAtMs
         old.read(result: a.result)
         if let t = a.title { old.title = UntrustedText(t); old.titleSource = a.titleSource }
-        old.avatarSeed = a.avatarSeed ?? old.avatarSeed
-        old.avatar = a.avatar ?? old.avatar
         old.continuedAtMs = epochMs(iso: a.continued?.at) ?? old.continuedAtMs
         old.asked = AskedQuestion(a.asked)
         runs[a.runId]?.agents[a.id] = old
@@ -736,8 +730,6 @@ public final class CapcomdStore {
         ag.provider = Provider(wire: a.provider); ag.model = a.model
         ag.activityAtMs = epochMs(iso: a.activity?.at); ag.read(result: a.result)
         ag.title = a.title.map(UntrustedText.init); ag.titleSource = a.titleSource
-        ag.avatarSeed = a.avatarSeed
-        ag.avatar = a.avatar
         ag.continuedAtMs = epochMs(iso: a.continued?.at)
         ag.asked = AskedQuestion(a.asked)
         runs[a.runId]?.agents[a.id] = ag

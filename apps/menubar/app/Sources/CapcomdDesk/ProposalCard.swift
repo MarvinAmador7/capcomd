@@ -61,27 +61,24 @@ struct ProposalCard: View {
   /// "rate limit api  planner · proposes a profile", with its bot.
   private var who: some View {
     HStack(spacing: 6) {
-      if let s = model.agent(card.askerId), s.avatar != nil || s.bot != nil {
-        BotAvatar(avatar: s.avatar, traits: s.bot, size: .xs).frame(width: 16, height: 16)
-      }
+      if let b = model.agent(card.askerId)?.bot { BotAvatar(traits: b, size: .xs).frame(width: 16, height: 16) }
       Text(verbatim: card.askerName).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.AskCard.t1).lineLimit(1)
       Text(verbatim: card.whoLine).font(.system(size: 12)).foregroundStyle(Theme.AskCard.t3).lineLimit(1)
     }
   }
 
-  /// The proposed bot (a click opens the Avatar Studio), its name (edited in place), its role word.
+  /// The proposed bot (a click: a new face), its name (edited in place), its role word.
   private var face: some View {
     let p = card.proposal
     let box = RoundedRectangle(cornerRadius: 11, style: .continuous)
     return HStack(spacing: 12) {
-      Button { model.openProposalAvatarBuilder(card) } label: {
-        BotAvatar(avatar: model.proposalAvatar(card), size: .full, cell: 34.0 / 32.0).frame(width: 34, height: 34)
+      Button { model.newProposalFace(card.approvalId) } label: {
+        BotAvatar(traits: model.proposalBot(card), size: .full, cell: 34.0 / 32.0).frame(width: 34, height: 34)
           .frame(width: 48, height: 48).background(box.fill(Theme.Desk.Team.surface))
           .overlay(box.strokeBorder(Theme.Desk.Team.botRing, lineWidth: 0.5)).contentShape(box)
       }
       .buttonStyle(PressableStyle()).disabled(card.busy)
-      .help("Customize avatar").accessibilityLabel("Customize avatar")
-      .accessibilityIdentifier("proposal-customize-avatar")
+      .help("Change its bot").accessibilityLabel("Change its bot")
       TextField("", text: $name)
         .textFieldStyle(.plain).font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.AskCard.t1)
         .fixedSize().frame(minWidth: 60, alignment: .leading)
@@ -363,9 +360,7 @@ struct ProposalLineView: View {
 
   private var openLine: some View {
     HStack(spacing: 8) {
-      ProvidedBot(avatar: host?.host.avatar(runId: runId, agentId: line.askerId),
-                  traits: host?.host.bot(runId: runId, agentId: line.askerId),
-                  size: .xs, provider: host?.host.agentProvider(runId: runId, agentId: line.askerId))
+      ProvidedBot(traits: host?.host.bot(runId: runId, agentId: line.askerId), size: .xs, provider: host?.host.agentProvider(runId: runId, agentId: line.askerId))
         .frame(width: 16, height: 16)
       Text(verbatim: line.askerName).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.AskCard.t1).lineLimit(1).fixedSize()
       Text(verbatim: line.asked).font(.system(size: 13)).foregroundStyle(Theme.AskCard.t2).lineLimit(1).truncationMode(.tail)
@@ -390,7 +385,7 @@ struct ProposalLineView: View {
 
   private func createdLine(name: String, edited: Bool, at: Int) -> some View {
     HStack(spacing: 8) {
-      BotAvatar(avatar: model.profileAvatar(name: name, role: line.card?.proposal.role ?? .builds, seed: nil, avatar: nil), size: .xs).frame(width: 16, height: 16)
+      BotAvatar(traits: model.team.bot(name: name, role: line.card?.proposal.role ?? .builds, seed: nil), size: .xs).frame(width: 16, height: 16)
       Text(verbatim: name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.AskCard.t1).lineLimit(1).fixedSize()
       Text(verbatim: line.createdWords ?? "created").font(.system(size: 13)).foregroundStyle(Theme.AskCard.t2).lineLimit(1).truncationMode(.tail)
       Text(verbatim: "· \(AnsweredLine.clock(at))").font(.system(size: 13)).monospacedDigit().foregroundStyle(Theme.AskCard.t3).fixedSize()
@@ -431,9 +426,7 @@ struct ProposedByBar: View {
     return Group {
       if let card {
         HStack(spacing: 8) {
-          if let s = model.agent(card.askerId), s.avatar != nil || s.bot != nil {
-            BotAvatar(avatar: s.avatar, traits: s.bot, size: .xs).frame(width: 16, height: 16)
-          }
+          if let b = model.agent(card.askerId)?.bot { BotAvatar(traits: b, size: .xs).frame(width: 16, height: 16) }
           if declining {
             TextField("", text: $note, prompt: Text(verbatim: "A note for \(card.askerName)").foregroundStyle(Theme.AskCard.t3))
               .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.AskCard.t1)
@@ -484,48 +477,6 @@ extension DeskModel {
     var seed = card.proposal.profile.avatarSeed
     if case .some(.some(let s)) = card.draft.values["identity.avatar.seed"] { seed = s }
     return team.bot(name: card.proposal.name, role: card.proposal.role, seed: seed)
-  }
-
-  /// The proposed profile's resolved v2 avatar (checking draft overrides, then proposal profile, then global default style).
-  package func proposalAvatar(_ card: ProposalCardModel) -> ResolvedAvatar {
-    var seed = card.proposal.profile.avatarSeed
-    if case .some(.some(let s)) = card.draft.values["identity.avatar.seed"] { seed = s }
-    var av = card.proposal.profile.avatar
-    if let raw = card.draft.values["identity.avatar"] {
-      av = raw.flatMap { ProfileAvatar.decode(jsonString: $0) }
-    }
-    return profileAvatar(name: card.proposal.name, role: card.proposal.role, seed: seed, avatar: av)
-  }
-
-  /// Opens the Bot Avatar Builder studio for a profile proposal card.
-  package func openProposalAvatarBuilder(_ card: ProposalCardModel) {
-    let approvalId = card.approvalId
-    let initial = proposalAvatar(card)
-    let botRole = BotRole(rawValue: card.proposal.role.botRole) ?? .worker
-    avatarBuilder = AvatarBuilderModel(
-      profileKey: TeamKey.draft(approvalId),
-      profileTitle: card.draft.name,
-      role: botRole,
-      initial: initial,
-      onSave: { [weak self] next in
-        guard let self else { return }
-        if self.store.team.has(Capability.profilesAvatarV2) {
-          let wire = AvatarBridge.profileAvatar(from: next)
-          self.store.setProposalDraft(approvalId) {
-            $0.values["identity.avatar"] = wire.encodeJSON()
-            $0.values["identity.avatar.seed"] = next.seed
-          }
-        } else {
-          self.store.setProposalDraft(approvalId) { $0.values["identity.avatar.seed"] = next.seed }
-        }
-        self.store.team.syncDraft(TeamKey.draft(approvalId))
-      },
-      onApplyDefault: { [weak self] next in
-        guard let self else { return }
-        AvatarBridge.applyDefaultStyle(next, to: self.store.prefs)
-        self.refreshAvatarDefaults()
-      }
-    )
   }
 
   /// A click on the proposed bot: a new face, kept with the draft.

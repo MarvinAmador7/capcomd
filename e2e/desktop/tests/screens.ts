@@ -48,18 +48,6 @@ export async function openAccounts(app: AppFixture, screen: Screen, desktop: Des
   await screen.getByTestId('accounts-places-claude').waitFor();
 }
 
-// ── Team › Avatar Studio ────────────────────────────────────────────────────────────────────
-
-/** Launch, connect, open Team, and open the Bot Avatar Builder studio for the selected profile. */
-export async function openAvatarStudio(app: AppFixture, screen: Screen): Promise<void> {
-  await openConnected(app, screen);
-  const win = appWindow(screen);
-  await win.getByRole('button', 'Team').tap();
-  await win.getByTestId('team-customize-avatar').waitFor();
-  await win.getByTestId('team-customize-avatar').tap();
-  await win.getByTestId('avatar-builder-studio').waitFor();
-}
-
 // ── the model menu ──────────────────────────────────────────────────────────────────────────
 
 /** The model chip in the composer's tool row ("Planner: Claude Code, …"). */

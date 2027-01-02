@@ -341,9 +341,7 @@ package struct ThinkingRunRow: View {
       Button { withTransaction(Transaction(animation: nil)) { open.toggle() } } label: {
         HStack(spacing: Theme.Rows.thinkGap) {
           if run.open {
-            if let av = host?.host.avatar(runId: runId, agentId: agentId) {
-              BotAvatar(avatar: av, size: .xs).frame(width: Theme.Rows.thinkBot, height: Theme.Rows.thinkBot).modifier(Twinkle(true))
-            } else if let bot = host?.host.bot(runId: runId, agentId: agentId) {
+            if let bot = host?.host.bot(runId: runId, agentId: agentId) {
               BotAvatar(traits: bot, size: .xs).frame(width: Theme.Rows.thinkBot, height: Theme.Rows.thinkBot).modifier(Twinkle(true))
             }
             Text("Thinking").modifier(Shimmer(true))

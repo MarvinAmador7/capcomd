@@ -101,7 +101,7 @@ struct ThreadTail: View {
   var body: some View {
     if let a = model.agent(agentId, inNeeds: inNeeds) {
       if let s = a.setupLine {
-        SetupDelay(showsAtMs: s.showsAtMs) { SetupLine(model: s, avatar: a.avatar, bot: a.bot, compact: compact) }
+        SetupDelay(showsAtMs: s.showsAtMs) { SetupLine(model: s, bot: a.bot, compact: compact) }
           .padding(.top, 4).padding(.bottom, Theme.Rows.bottom)
       } else if a.header.status == .running, let w = a.header.waitLine {
         WaitingRow(line: w, sinceMs: a.header.waitSinceMs).padding(.top, 4).padding(.bottom, Theme.Rows.bottom)
@@ -132,12 +132,11 @@ struct SetupDelay<Content: View>: View {
 /// The line, its strip, and on a click its steps (a card in a pane; under the line in a column).
 struct SetupLine: View {
   let model: SetupLineModel
-  let avatar: ResolvedAvatar?
   let bot: BotTraits?
   var compact = false
   @State private var open: Bool
-  init(model: SetupLineModel, avatar: ResolvedAvatar? = nil, bot: BotTraits?, compact: Bool = false, open: Bool = false) {
-    self.model = model; self.avatar = avatar; self.bot = bot; self.compact = compact; _open = State(initialValue: open)
+  init(model: SetupLineModel, bot: BotTraits?, compact: Bool = false, open: Bool = false) {
+    self.model = model; self.bot = bot; self.compact = compact; _open = State(initialValue: open)
   }
   var body: some View {
     Group {
@@ -170,7 +169,7 @@ struct SetupLine: View {
   private var line: some View {
     SetupButton(enabled: canOpen, toggle: { open.toggle() }) {
       HStack(spacing: Theme.Ready.gap) {
-        SetupBot(avatar: avatar, bot: bot)
+        SetupBot(bot: bot)
         if !compact {
           Text(verbatim: model.title).foregroundStyle(Theme.Ready.text).fixedSize()
           if let p = model.phaseShown {
@@ -194,7 +193,7 @@ struct SetupLine: View {
   private var head: some View {
     SetupButton(enabled: true, toggle: { open.toggle() }) {
       HStack(spacing: Theme.Ready.gap) {
-        SetupBot(avatar: avatar, bot: bot)
+        SetupBot(bot: bot)
         Text(verbatim: model.title).foregroundStyle(Theme.Ready.text).fixedSize()
         Spacer(minLength: Theme.Ready.clockLead)
         HStack(spacing: 4) {
@@ -232,11 +231,10 @@ private struct SetupButton<Label: View>: View {
 }
 
 private struct SetupBot: View {
-  let avatar: ResolvedAvatar?
   let bot: BotTraits?
   var body: some View {
-    if avatar != nil || bot != nil {
-      BotAvatar(avatar: avatar, traits: bot, size: .xs).frame(width: Theme.Ready.bot, height: Theme.Ready.bot).modifier(Twinkle(true))
+    if let bot {
+      BotAvatar(traits: bot, size: .xs).frame(width: Theme.Ready.bot, height: Theme.Ready.bot).modifier(Twinkle(true))
     }
   }
 }

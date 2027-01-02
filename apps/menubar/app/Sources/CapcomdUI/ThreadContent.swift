@@ -14,7 +14,6 @@ import CapcomdBot
 /// what it shows changed.
 @MainActor package protocol ThreadHost: AnyObject {
   func bot(runId: String, agentId: String) -> BotTraits?
-  func avatar(runId: String, agentId: String) -> ResolvedAvatar?
   func agentProvider(runId: String, agentId: String) -> Provider?
   /// The agent's role as the tree names it ("worker").
   func role(runId: String, agentId: String) -> String?
@@ -22,10 +21,6 @@ import CapcomdBot
   func loadMedia(_ key: MediaKey) async
   /// A click on a handoff or an agent link: show that agent.
   func openAgent(runId: String, agentId: String)
-}
-
-extension ThreadHost {
-  package func avatar(runId: String, agentId: String) -> ResolvedAvatar? { nil }
 }
 
 /// The host, compared by identity so re-applying the same one never invalidates the views that read it.
@@ -620,10 +615,6 @@ package struct VerdictCard: View {
   package let agentId: String
   package let verdict: Verdict
   package init(runId: String, agentId: String, verdict: Verdict) { self.runId = runId; self.agentId = agentId; self.verdict = verdict }
-  private var faceAvatar: ResolvedAvatar? {
-    guard let a = host?.host.avatar(runId: runId, agentId: agentId) else { return nil }
-    return verdict.passed ? withAvatarOverrides(a, mood: .happy, pose: "cheer") : withAvatarOverrides(a, mood: .oops)
-  }
   private var face: BotTraits? {
     guard let t = host?.host.bot(runId: runId, agentId: agentId) else { return nil }
     return verdict.passed ? ((try? withOverrides(t, mood: .happy, pose: "cheer")) ?? (try? withOverrides(t, mood: .happy)) ?? t)
@@ -632,8 +623,7 @@ package struct VerdictCard: View {
   package var body: some View {
     VStack(alignment: .leading, spacing: Theme.Affect.cardGap) {
       HStack(spacing: Theme.Rows.whoGap) {
-        if let av = faceAvatar { BotAvatar(avatar: av, size: .xs).frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot).accessibilityHidden(true) }
-        else if let face { BotAvatar(traits: face, size: .xs).frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot).accessibilityHidden(true) }
+        if let face { BotAvatar(traits: face, size: .xs).frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot).accessibilityHidden(true) }
         VerdictLine(verdict: verdict)
       }
       if !verdict.findings.isEmpty { FindingsList(findings: verdict.findings) }
@@ -668,15 +658,9 @@ package struct HandoffCard: View {
     VStack(alignment: .leading, spacing: Theme.Affect.cardGap) {
       Button { if let childId { h?.openAgent(runId: runId, agentId: childId) } } label: {
         HStack(spacing: Theme.Rows.whoGap) {
-          let av = childId.flatMap { h?.avatar(runId: runId, agentId: $0) }
           let bot = childId.flatMap { h?.bot(runId: runId, agentId: $0) }
-          if let av {
-            ProvidedBot(avatar: av, size: .xs, provider: childId.flatMap { h?.agentProvider(runId: runId, agentId: $0) })
-              .frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot)
-          } else {
-            ProvidedBot(traits: bot, size: .xs, provider: childId.flatMap { h?.agentProvider(runId: runId, agentId: $0) })
-              .frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot)
-          }
+          ProvidedBot(traits: bot, size: .xs, provider: childId.flatMap { h?.agentProvider(runId: runId, agentId: $0) })
+            .frame(width: Theme.Rows.whoBot, height: Theme.Rows.whoBot)
           // The bot's name leads; the role joins the note ("worker · handed back").
           let role = childId.flatMap { h?.role(runId: runId, agentId: $0) } ?? "Agent", name = bot?.name
           Text(verbatim: name ?? role).font(Theme.Rows.whoName).foregroundStyle(Theme.Rows.whoNameText)

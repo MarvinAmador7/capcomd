@@ -133,27 +133,6 @@ package final class SettingsModel {
     get { _ = revision; return store.prefs.botFaces }
     set { store.prefs.botFaces = newValue; bump() }
   }
-  package var defaultAvatarMode: AvatarMode {
-    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).mode ?? .skin }
-    set {
-      store.prefs.defaultAvatarMode = newValue == .skin ? nil : newValue.rawValue
-      bump(); desk?.refreshAvatarDefaults()
-    }
-  }
-  package var defaultAvatarView: AvatarView {
-    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).view ?? (defaultAvatarMode == .flat ? .twoD : .threeD) }
-    set {
-      store.prefs.defaultAvatarView = newValue.rawValue
-      bump(); desk?.refreshAvatarDefaults()
-    }
-  }
-  package var defaultAvatarEyeStyle: AvatarEyeStyle {
-    get { _ = revision; return AvatarBridge.defaultStyle(from: store.prefs).eyeStyle ?? .classic }
-    set {
-      store.prefs.defaultAvatarEyeStyle = newValue.rawValue
-      bump(); desk?.refreshAvatarDefaults()
-    }
-  }
   package var menuBarMark: MenuBarMark {
     get { _ = revision; return MenuBarMark(stored: store.prefs.menuBarMark) }
     set { store.prefs.menuBarMark = newValue == .dome ? nil : newValue.rawValue; bump() }

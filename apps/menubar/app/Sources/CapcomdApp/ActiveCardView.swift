@@ -286,7 +286,7 @@ struct CrewHeads: View {
     HStack(spacing: -Theme.Ask.headOverlap) {
       ForEach(Array(members.enumerated()), id: \.element.id) { i, m in
         let r = Theme.Ask.headRadius
-        BotAvatar(avatar: model.avatar(runId: m.runId, agentId: m.agentId), traits: model.bot(runId: m.runId, agentId: m.agentId), size: .xs)
+        BotAvatar(traits: model.bot(runId: m.runId, agentId: m.agentId), size: .xs)
           .frame(width: Theme.Ask.head, height: Theme.Ask.head)
           .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Theme.Ask.tile))
           .background(RoundedRectangle(cornerRadius: r + Theme.Ask.headCut, style: .continuous).fill(Theme.Ask.cut).padding(-Theme.Ask.headCut))

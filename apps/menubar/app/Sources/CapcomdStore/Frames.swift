@@ -93,10 +93,6 @@ public struct SnapshotAgent: Codable, Sendable, Hashable {
   public var continued: SnapshotContinued? = nil
   /// Capability agents.ask: the question it asked and stopped on, while it is open (`Agent.asked`); absent otherwise.
   public var asked: JSONValue? = nil
-  /// Capability profiles.avatar: its profile's `identity.avatar.seed` at spawn; absent from older daemons.
-  public var avatarSeed: String? = nil
-  /// Capability profiles.avatar.v2: its profile's full avatar/2 spec at spawn; absent from older daemons.
-  public var avatar: ProfileAvatar? = nil
 }
 public struct SnapshotContinued: Codable, Sendable, Hashable { public var at: String?; public var by: String?; public var from: String? }
 public struct SnapshotApproval: Codable, Sendable, Hashable {

@@ -104,7 +104,6 @@ package struct SidebarRow: Sendable, Hashable, Identifiable {
   package var projectId: String
   package var title: String
   package var bot: BotTraits?
-  package var avatar: ResolvedAvatar?
   package var provider: Provider?
   /// Indent level (0–2): its depth in the tree under the project, capped; 0 in Needs you.
   package var level: Int
@@ -213,14 +212,13 @@ extension DeskModel {
     let runId = deck.runId
     guard let run = store.runs[runId] else { return [] }
     let bots = team(runId)
-    let avatars = avatarTeam(runId)
     var asks: [String: PendingApproval] = [:]
     for a in store.approvals(forRun: runId) { if let w = store.waitingAgent(a), asks[w] == nil { asks[w] = a } }
     return store.reelColumns(runId: runId).map { h in
       let limit = run.agents[h.agentId]?.limit
       let (word, tone) = Self.sidebarWord(h, approval: asks[h.agentId], limit: limit)
       let needs = sidebar.needIds.contains(h.agentId)
-      let row = SidebarRow(id: h.agentId, runId: runId, projectId: deck.id, title: h.tabLabel, bot: bots[h.agentId], avatar: avatars[h.agentId], provider: h.provider,
+      let row = SidebarRow(id: h.agentId, runId: runId, projectId: deck.id, title: h.tabLabel, bot: bots[h.agentId], provider: h.provider,
                            level: needs ? 0 : min(h.depth, 2), word: word, tone: tone)
       return (row, needs)
     }

@@ -34,7 +34,7 @@ struct TeamRosterList: View {
         ForEach(Array(t.roster.enumerated()), id: \.element.id) { i, g in
           TeamGroupLabel(title: g.title, everywhere: g.everywhere, first: i == 0)
           ForEach(g.members) { m in
-            TeamRow(member: m, selected: m.id == selected, visible: visible.contains(m.id), styleRevision: model.avatarStyleRevision).equatable()
+            TeamRow(member: m, selected: m.id == selected, visible: visible.contains(m.id)).equatable()
           }
         }
       }
@@ -81,16 +81,15 @@ struct TeamRow: View, Equatable {
   let member: TeamMember
   let selected: Bool
   let visible: Bool
-  let styleRevision: Int
   @State private var hover = false
-  static func == (a: Self, b: Self) -> Bool { a.member == b.member && a.selected == b.selected && a.visible == b.visible && a.styleRevision == b.styleRevision }
+  static func == (a: Self, b: Self) -> Bool { a.member == b.member && a.selected == b.selected && a.visible == b.visible }
   var body: some View {
-    let av = model.profileAvatar(name: member.name, role: member.role, seed: member.avatarSeed, avatar: member.avatar)
+    let bot = model.team.bot(name: member.name, role: member.role, seed: member.avatarSeed)
     return Button {
       model.showProfile(member.id, split: NSEvent.modifierFlags.contains(.command))
     } label: {
       HStack(spacing: 8) {
-        BotAvatar(avatar: av, size: .xs, cell: 1).frame(width: Theme.Desk.Team.rowBot, height: Theme.Desk.Team.rowBot)
+        BotAvatar(traits: bot, size: .xs, cell: 1).frame(width: Theme.Desk.Team.rowBot, height: Theme.Desk.Team.rowBot)
           .opacity(member.ready ? 1 : 0.55)
         Text(verbatim: member.title).font(Theme.Desk.Side.rowFont)
           .foregroundStyle(selected || hover ? Theme.Desk.text : Theme.Desk.Side.row)

@@ -79,7 +79,7 @@ struct TeamPaneHead: View {
     // A proposal's draft page (profiles.propose): "load-checker reviews · draft".
     let draft = TeamKey.isDraft(pane.key)
     return HStack(spacing: 8) {
-      BotAvatar(avatar: model.profileAvatar(name: name, role: role, seed: slice.avatarSeed, avatar: slice.avatar), size: .small, cell: 1)
+      BotAvatar(traits: model.team.bot(name: name, role: role, seed: slice.avatarSeed), size: .small, cell: 1)
         .frame(width: Theme.Desk.Team.headerBot, height: Theme.Desk.Team.headerBot)
       Text(verbatim: slice.title).font(Theme.PaneHead.title).foregroundStyle(Theme.PaneHead.titleText)
         .lineLimit(1).truncationMode(.tail).layoutPriority(1)
@@ -182,12 +182,11 @@ struct TeamIdentity: View {
     let draft = TeamKey.draftApproval(slice.key)
     let name = slice.row?.name ?? TeamKey.split(slice.key).name
     let role = slice.row.map(TeamRole.of) ?? .builds
-    let canFace = draft != nil ? team.editable(for: slice.key) : team.editable && (team.has(Capability.profilesAvatar) || team.has(Capability.profilesAvatarV2))
+    let canFace = draft != nil ? team.editable(for: slice.key) : team.editable && team.has(Capability.profilesAvatar)
     let box = RoundedRectangle(cornerRadius: t.botRadius, style: .continuous)
-    let resolved = model.profileAvatar(name: name, role: role, seed: slice.avatarSeed, avatar: slice.avatar)
     return HStack(spacing: t.headerGap) {
-      Button { model.openAvatarBuilder(profileKey: slice.key) } label: {
-        BotAvatar(avatar: resolved, size: .full, cell: t.botCell)
+      Button { if let draft { model.newProposalFace(draft) } else { model.newFace(slice.key) } } label: {
+        BotAvatar(traits: model.team.bot(name: name, role: role, seed: slice.avatarSeed), size: .full, cell: t.botCell)
           .frame(width: t.botBox, height: t.botBox)
           .background(box.fill(t.surface))
           .overlay(box.strokeBorder(hover && canFace ? t.botHover : t.botRing, lineWidth: 0.5))
@@ -196,9 +195,8 @@ struct TeamIdentity: View {
       .buttonStyle(PressableStyle())
       .disabled(!canFace)
       .onHover { hover = $0 }
-      .help(canFace ? "Customize avatar" : "")
-      .accessibilityLabel("Customize avatar")
-      .accessibilityIdentifier("team-customize-avatar")
+      .help(canFace ? "Change its bot" : "")
+      .accessibilityLabel("Change its bot")
       if team.editable(for: slice.key) {
         TextField("", text: $title)
           .textFieldStyle(.plain).font(t.title).foregroundStyle(Theme.Affect.t1)

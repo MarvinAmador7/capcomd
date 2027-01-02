@@ -152,7 +152,7 @@ struct CrewTab: View {
       let h = a.header, asks = a.approval != nil
       Button { model.closeNeedsReel(); model.scroll(to: agentId) } label: {
         HStack(spacing: 5) {
-          BotAvatar(avatar: a.avatar, traits: a.bot, size: .xs, cell: 1.5)
+          BotAvatar(traits: a.bot, size: .xs, cell: 1.5)
           if a.renaming == .tab {
             InlineTitleField(agentId: agentId, font: Theme.Desk.label, width: Theme.Desk.tabTitleMax)
           } else if DeskPrefs.shared.crewTabs == .botOnly {
@@ -195,8 +195,8 @@ struct FoldedDeck: View {
         }
         .frame(maxWidth: 150, alignment: .leading)
         HStack(spacing: -Theme.Desk.deckHeadOverlap) {
-          ForEach(Array(model.avatarHeads(deck).prefix(5).enumerated()), id: \.offset) { _, av in
-            BotAvatar(avatar: av, size: .xs, cell: 1.5)
+          ForEach(model.heads(deck).prefix(5), id: \.self) { t in
+            BotAvatar(traits: t, size: .xs, cell: 1.5)
               .frame(width: Theme.Desk.deckHead, height: Theme.Desk.deckHead)
               .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(white: 0.15)))
               .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.Desk.ground, lineWidth: 1.5))

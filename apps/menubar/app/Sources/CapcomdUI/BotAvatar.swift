@@ -3,19 +3,12 @@ import SwiftUI
 import AppKit
 import CapcomdBot
 
-/// Bot avatars: v1 pixel traits still render as a 1-pixel-per-cell bitmap; unified Boop `ResolvedAvatar`
-/// faces render via Retina CoreGraphics `AvatarRenderer`.
+/// Bot avatars (brand direction B, apps/menubar/design/brand): drawn from the engine's pixel grid into a bitmap and
+/// shown with no interpolation, at a whole number of points per cell, so they stay crisp at 1x and 2x.
 @MainActor
 package enum BotImages {
   package struct Key: Hashable { let traits: BotTraits; let size: BotSize }
-  package struct V2Key: Hashable { let avatar: ResolvedAvatar; let size: BotSize; let points: Int }
   private static var cache: [Key: NSImage] = [:]
-  private static var v2Cache: [V2Key: NSImage] = [:]
-
-  package static func clear() {
-    cache.removeAll()
-    v2Cache.removeAll()
-  }
 
   /// One device pixel per cell; the view scales it by a whole factor with `.interpolation(.none)`.
   package static func image(_ traits: BotTraits, size: BotSize) -> NSImage? {
@@ -27,21 +20,6 @@ package enum BotImages {
     cache[key] = img
     return img
   }
-
-  /// Renders a Boop `ResolvedAvatar` with an LRU-style cap at 512 entries.
-  package static func image(_ avatar: ResolvedAvatar, size: BotSize, points: CGFloat? = nil) -> NSImage? {
-    let pt = points ?? CGFloat(BotAvatar.cells(size))
-    let key = V2Key(avatar: avatar, size: size, points: max(14, Int(pt.rounded())))
-    if let hit = v2Cache[key] { return hit }
-    let scene = avatarScene(avatar, size: size)
-    guard let img = AvatarRenderer.render(scene, points: pt, scale: 2) else { return nil }
-    if v2Cache.count > 512 { v2Cache.removeAll() }
-    v2Cache[key] = img
-    return img
-  }
-
-  /// Boop avatars always use high-quality interpolation.
-  package static func isPureV1Pixel(_ avatar: ResolvedAvatar) -> Bool { false }
 
   /// A 1-bit mask as a template image (opaque where set), `cell` points per cell, drawn at 2 device pixels per point.
   package static func template(_ mask: BotMask, cell: CGFloat = 1) -> NSImage {
@@ -66,29 +44,15 @@ package enum BotImages {
 /// full 64 pt (moments). Decorative next to text that already names the agent.
 package struct BotAvatar: View {
   package let traits: BotTraits?
-  package let avatar: ResolvedAvatar?
   package let size: BotSize
   /// Points per cell: xs 14 and small 24 at 1, full 32 at 2 (64 pt).
   package var cell: CGFloat = 1
-
-  package init(traits: BotTraits?, size: BotSize, cell: CGFloat = 1) {
-    self.traits = traits; self.avatar = nil; self.size = size; self.cell = cell
-  }
-
-  package init(avatar: ResolvedAvatar?, size: BotSize, cell: CGFloat = 1) {
-    self.traits = nil; self.avatar = avatar; self.size = size; self.cell = cell
-  }
-
-  package init(avatar: ResolvedAvatar?, traits: BotTraits?, size: BotSize, cell: CGFloat = 1) {
-    self.traits = traits; self.avatar = avatar; self.size = size; self.cell = cell
-  }
+  package init(traits: BotTraits?, size: BotSize, cell: CGFloat = 1) { self.traits = traits; self.size = size; self.cell = cell }
 
   package var body: some View {
     let side = CGFloat(Self.cells(size)) * cell
     Group {
-      if let avatar, let img = BotImages.image(avatar, size: size, points: side) {
-        Image(nsImage: img).interpolation(.high).resizable().frame(width: side, height: side)
-      } else if let traits, let img = BotImages.image(traits, size: size) {
+      if let traits, let img = BotImages.image(traits, size: size) {
         Image(nsImage: img).interpolation(.none).resizable().frame(width: side, height: side)
       } else {
         Color.clear.frame(width: side, height: side)

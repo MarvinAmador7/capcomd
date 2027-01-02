@@ -251,7 +251,7 @@ private struct SearchList: View {
                 .frame(maxWidth: .infinity, minHeight: SearchMetrics.header, maxHeight: SearchMetrics.header, alignment: .bottomLeading)
                 .accessibilityAddTraits(.isHeader)
             } else if let hit = r.hit {
-              SearchRowView(hit: hit, selected: r.index == sel, avatar: Self.avatar(model, hit.item.icon), bot: Self.bot(model, hit.item.icon)) { split in
+              SearchRowView(hit: hit, selected: r.index == sel, bot: Self.bot(model, hit.item.icon)) { split in
                 model.selectPalette(r.index)
                 model.runPaletteSelection(split: split)
               }
@@ -273,18 +273,12 @@ private struct SearchList: View {
     guard case .bot(let run, let agent) = icon else { return nil }
     return m.team(run)[agent]
   }
-
-  static func avatar(_ m: DeskModel, _ icon: SearchIcon) -> ResolvedAvatar? {
-    guard case .bot(let run, let agent) = icon else { return nil }
-    return m.avatarTeam(run)[agent]
-  }
 }
 
 /// One result: icon, title (what matched in semibold), subtitle, then its status, shortcut or, selected, the keys.
 struct SearchRowView: View {
   let hit: SearchHit
   let selected: Bool
-  let avatar: ResolvedAvatar?
   let bot: BotTraits?
   let open: (_ split: Bool) -> Void
 
@@ -320,7 +314,7 @@ struct SearchRowView: View {
   @ViewBuilder private func icon(_ i: SearchIcon, red: Bool) -> some View {
     let tint = red ? Theme.red : selected ? SearchColors.onSelectionSecondary : SearchColors.tertiary
     switch i {
-    case .bot: BotAvatar(avatar: avatar, traits: bot, size: .xs)
+    case .bot: BotAvatar(traits: bot, size: .xs)
     case .place(let sandbox):
       Image(systemName: Place(sandbox: sandbox)?.symbol ?? "folder").font(.system(size: 14)).foregroundStyle(tint)
     case .symbol(let name): Image(systemName: name).font(.system(size: 14)).foregroundStyle(tint)

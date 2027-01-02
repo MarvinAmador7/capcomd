@@ -192,9 +192,7 @@ package struct SteerBubble: View {
       let hit = handles.compactMap { h in rest.range(of: h).map { (h, $0) } }.min { $0.1.lowerBound < $1.1.lowerBound }
       guard let (h, r) = hit else { out = out + Text(verbatim: String(rest)); break }
       let id = agents[h]!
-      let av = host?.host.avatar(runId: runId, agentId: id)
-      let bt = host?.host.bot(runId: runId, agentId: id)
-      let pill = MentionPill.image(label: av?.name ?? bt?.name ?? String(h.dropFirst()), bot: bt, avatar: av)
+      let pill = MentionPill.image(label: host?.host.bot(runId: runId, agentId: id)?.name ?? String(h.dropFirst()), bot: host?.host.bot(runId: runId, agentId: id))
       out = out + Text(verbatim: String(rest[..<r.lowerBound]))
         + Text(Image(nsImage: pill)).baselineOffset(MentionPill.baseline(textSize: Theme.Thread.bubbleFontSize))
       rest = rest[r.upperBound...]
@@ -207,12 +205,11 @@ package struct SteerBubble: View {
 /// A mention pill: a capsule with the bot (14 pt, pixel-exact) and the bot's name. The composer and your sent bubbles
 /// draw the same one.
 @MainActor package enum MentionPill {
-  package static func image(label: String, bot: BotTraits?, avatar: ResolvedAvatar? = nil) -> NSImage {
+  package static func image(label: String, bot: BotTraits?) -> NSImage {
     let font = NSFont.systemFont(ofSize: Theme.Thread.pillFontSize, weight: .medium)
     let text = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor(Theme.Thread.pillText)])
+    let botImage = bot.flatMap { BotImages.image($0, size: .xs) }
     let h = Theme.Thread.pillHeight, side = CGFloat(BotAvatar.cells(.xs))
-    let botImage = avatar.flatMap { BotImages.image($0, size: .xs, points: side) } ?? bot.flatMap { BotImages.image($0, size: .xs) }
-    let isPixel = avatar == nil
     let lead = botImage == nil ? Theme.Thread.pillTrailing : Theme.Thread.pillLeading + side + Theme.Thread.pillGap
     let w = (lead + text.size().width + Theme.Thread.pillTrailing).rounded(.up)
     let fill = NSColor(Theme.Thread.pillFill), stroke = NSColor(Theme.Thread.pillStroke)
@@ -221,7 +218,7 @@ package struct SteerBubble: View {
       fill.setFill(); shape.fill()
       stroke.setStroke(); shape.lineWidth = 0.5; shape.stroke()
       if let botImage {
-        NSGraphicsContext.current?.imageInterpolation = isPixel ? .none : .high
+        NSGraphicsContext.current?.imageInterpolation = .none
         botImage.draw(in: NSRect(x: Theme.Thread.pillLeading, y: ((h - side) / 2).rounded(), width: side, height: side))
       }
       let ts = text.size()

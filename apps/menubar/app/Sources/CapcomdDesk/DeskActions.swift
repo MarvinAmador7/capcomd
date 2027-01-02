@@ -120,10 +120,6 @@ extension DeskModel {
     let t = team(runId)
     return ids.compactMap { t[$0] }
   }
-  package func avatarHeads(run runId: String, agents ids: [String]) -> [ResolvedAvatar] {
-    let t = avatarTeam(runId)
-    return ids.compactMap { t[$0] }
-  }
 
   /// The goal field changed: the bot wakes up at the first word. The goal branch row is not asked anything: the daemon
   /// names the branch from the whole goal when the run starts.
